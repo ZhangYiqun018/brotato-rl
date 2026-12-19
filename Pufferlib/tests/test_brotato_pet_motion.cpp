@@ -455,7 +455,7 @@ int main(void) {
         B.n_live_groups = 0;
         B.curse_apply = 1;
         B.curse_maxmod = 0.0f;
-        bt_apply_item(&B, 201);                        /* item_doc_moth */
+        bt_apply_item(&B, BT_ITEM_IDX_DOC_MOTH);
         B.curse_apply = 0;
         check(B.n_summon_fx == 1, "cursed doc_moth registered one effect instance");
         check(B.summon_fx[0].boost_zone_scale > 1.0f, "curse scaled the instance boost_zone_scale");

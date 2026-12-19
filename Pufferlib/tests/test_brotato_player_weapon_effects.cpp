@@ -817,6 +817,7 @@ int main(void) {
      *     IDENTICAL loadout, so any weapon-set bonus cancels out. */
     {
         int w_add = -1;
+        float add_v = 0.0f;
         for (int q = 0; q < BT_NWEAPONS && w_add < 0; q++) {
             BT_CONST_PTR(BtWeaponDef) D = &BT_WEAPONS[q];
             for (int k = 0; k < (int)D->fx_count; k++) {
@@ -826,9 +827,14 @@ int main(void) {
                 if (row < 0 || row >= BT_NITEM_EFF_ROWS) continue;
                 BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[row];
                 if (E->storage == 1 &&
-                    E->custom_key == (unsigned short)BT_ISTR_ADDITIONAL_WEAPON_EFFECTS) { w_add = q; break; }
+                    E->custom_key == (unsigned short)BT_ISTR_ADDITIONAL_WEAPON_EFFECTS) {
+                    w_add = q;
+                    add_v = (float)E->value;
+                    break;
+                }
             }
         }
+        check(add_v != 0.0f, "the additional_weapon_effects row carries a nonzero armor value");
         check(w_add >= 0, "a weapon carries the additional_weapon_effects row (excalibur)");
 
         int wc = -1, wl = -1, wo = -1;
@@ -913,23 +919,23 @@ int main(void) {
                        "jelly: 2 copies x 2 families -> +4 max_hp");
         }
 
-        /* --- excalibur: additional_weapon_effects, -3 armor (core 2) per owned
-         *     weapon, registered at add and dropped at remove --- */
+        /* --- excalibur: additional_weapon_effects, the row's armor value (core 2)
+         *     per owned weapon, registered at add and dropped at remove --- */
         if (w_add >= 0 && wo >= 0) {
             BtState* s = &A;
             fresh(s, 104);
             float ar0 = bt_core_stat_read(s, 2);
             bt_weapon_add(s, (unsigned short)w_add, 0, 0.0f);
-            check_near(bt_core_stat_read(s, 2), ar0 - 3.0f, 0.0f,
-                       "excalibur alone: additional -3 armor for 1 owned weapon");
+            check_near(bt_core_stat_read(s, 2), ar0 + add_v, 0.0f,
+                       "excalibur alone: one additional armor value for 1 owned weapon");
             check_eq_int(bt_iwb_count(s, BT_IWB_ADDITIONAL), 1, "additional count is 1");
             bt_weapon_add(s, (unsigned short)wo, 0, 0.0f);
-            check_near(bt_core_stat_read(s, 2), ar0 - 6.0f, 0.0f,
-                       "a 2nd weapon raises the additional count to 2 (-6 armor)");
+            check_near(bt_core_stat_read(s, 2), ar0 + 2.0f * add_v, 0.0f,
+                       "a 2nd weapon raises the additional count to 2 (twice the armor value)");
             check_eq_int(bt_iwb_count(s, BT_IWB_ADDITIONAL), 2, "additional count is 2");
             bt_weapon_remove(s, 1);
-            check_near(bt_core_stat_read(s, 2), ar0 - 3.0f, 0.0f,
-                       "removing the 2nd weapon re-derives to -3 armor");
+            check_near(bt_core_stat_read(s, 2), ar0 + add_v, 0.0f,
+                       "removing the 2nd weapon re-derives to one armor value");
             bt_weapon_remove(s, 0);
             check_near(bt_core_stat_read(s, 2), ar0, 0.0f,
                        "removing excalibur unregisters its row -> 0 armor");

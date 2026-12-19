@@ -54,12 +54,38 @@ static void check_near(float got, float want, float tol, const char* msg) {
 /* BtState embeds the physics worlds; keep it in static storage. */
 static BtState A;
 
-enum { K_ANEMONE = 0, K_EVIL_MOB = 29, K_LOOTER = 38, K_SEA_PIG = 17,
-       K_IRON_LUNG = 11, K_EVIL_MOB_SWIMMER = 8, K_LOOTING_PIG = 13,
-       K_STARGAZER = 19, K_STONEFISH = 20, K_BUFFER = 26 };
+static int find_kind(const char* name) {
+    for (int i = 0; i < BT_NKINDS; i++) {
+        const char* n = BT_KIND_NAME[i];
+        if (!n) continue;
+        int same = 1;
+        for (int j = 0; n[j] || name[j]; j++) if (n[j] != name[j]) { same = 0; break; }
+        if (same) return i;
+    }
+    return -1;
+}
 
-/* The source can_be_cursed=false set (enemy.gd:11 + the six scenes). */
-static const int CURSED_FALSE[] = { 8, 11, 13, 17, 29, 38 };
+static int K_ANEMONE, K_EVIL_MOB, K_SEA_PIG, K_STARGAZER, K_STONEFISH, K_BUFFER;
+
+/* Every v1.2 scene exporting can_be_cursed = false (enemy.gd:11 default true). */
+static const char* const CURSED_FALSE[] = {
+    "carnivorus_plant", "evil_mob", "evil_mob_jungle", "evil_mob_swimmer", "harpymimus_looter",
+    "iron_lung", "looter", "looting_pig", "sea_pig", "spiky_lung" };
+static const int N_CURSED_FALSE = (int)(sizeof(CURSED_FALSE) / sizeof(CURSED_FALSE[0]));
+
+static void resolve_kinds(void) {
+    K_ANEMONE = find_kind("anemone");
+    K_EVIL_MOB = find_kind("evil_mob");
+    K_SEA_PIG = find_kind("sea_pig");
+    K_STARGAZER = find_kind("stargazer");
+    K_STONEFISH = find_kind("stonefish");
+    K_BUFFER = find_kind("buffer");
+}
+
+static int first_elite_or_boss_kind(void) {
+    for (int k = 0; k < BT_NKINDS; k++) if (bt_kind_class(k) != 0) return k;
+    return -1;
+}
 
 static void fresh(void) {
     for (int i = 0; i < BT_NITEM_STRS; i++) A.scalar_effect[i] = 0.0f;
@@ -96,10 +122,11 @@ static void place(int slot, int kind, int neutral) {
 static void test_tables() {
     int zeros = 0, loot_cursed = 0;
     for (int k = 0; k < BT_NKINDS; k++) if (!BT_KIND_CAN_BE_CURSED[k]) zeros++;
-    check(zeros == (int)(sizeof(CURSED_FALSE) / sizeof(CURSED_FALSE[0])),
-          "BT_KIND_CAN_BE_CURSED has exactly the six source-false kinds");
-    for (int i = 0; i < (int)(sizeof(CURSED_FALSE) / sizeof(CURSED_FALSE[0])); i++)
-        check(BT_KIND_CAN_BE_CURSED[CURSED_FALSE[i]] == 0, "can_be_cursed false kind");
+    check(zeros == N_CURSED_FALSE, "BT_KIND_CAN_BE_CURSED has exactly the source-false kinds");
+    for (int i = 0; i < N_CURSED_FALSE; i++) {
+        int k = find_kind(CURSED_FALSE[i]);
+        check(k >= 0 && BT_KIND_CAN_BE_CURSED[k] == 0, "can_be_cursed false kind");
+    }
     /* every loot alien is can_be_cursed == false (their scenes export it) */
     for (int k = 0; k < BT_NKINDS; k++)
         if (BT_KIND_IS_LOOT[k]) { loot_cursed++; check(BT_KIND_CAN_BE_CURSED[k] == 0, "loot alien is not cursable"); }
@@ -290,9 +317,10 @@ static void test_roll_end_to_end() {
     /* a Boss/elite and a loot alien never roll */
     fresh();
     A.curse = 100000.0f;
-    place(0, 45, 0);                    /* first elite block row */
-    check(bt_kind_class(45) != 0, "row 45 is elite/boss");
-    for (int t = 0; t < 100; t++) { bt_enemy_curse_roll(&A, 0, 45); }
+    int elite = first_elite_or_boss_kind();
+    check(elite >= 0, "an elite/boss kind exists");
+    place(0, elite, 0);
+    for (int t = 0; t < 100; t++) { bt_enemy_curse_roll(&A, 0, elite); }
     check(bt_enemy_cursed(&A, 0) == 0, "elite/boss never cursed");
 }
 
@@ -377,24 +405,13 @@ static void test_direct_kill_gold() {
 
 /* ------------------------------------------------------- burn kill gold -- */
 
-static int find_kind(const char* name) {
-    for (int i = 0; i < BT_NKINDS; i++) {
-        const char* n = BT_KIND_NAME[i];
-        if (!n) continue;
-        int same = 1;
-        for (int j = 0; n[j] || name[j]; j++) if (n[j] != name[j]) { same = 0; break; }
-        if (same) return i;
-    }
-    return -1;
-}
-
 /* A burn tick that kills (unit.gd:661-707 take_damage with
  * Unit._burning_player_index) must pay the curse gold; in this core every burn
  * is player-0 sourced, so the tick's kill credits it directly. */
 static void test_burn_kill_gold() {
     float obs[BT_OBS_SIZE], rew, term;
-    int kind = find_kind("anemone");
-    check(kind == K_ANEMONE, "anemone resolves to kind 0");
+    int kind = K_ANEMONE;
+    check(kind >= 0, "anemone kind found");
 
     /* cursed burn kill -> direct gold, no coin/XP */
     bt_core_init(&A, 4242u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
@@ -426,6 +443,7 @@ static void test_burn_kill_gold() {
 }
 
 int main() {
+    resolve_kinds();
     test_tables();
     test_chance();
     test_no_draw_at_zero();

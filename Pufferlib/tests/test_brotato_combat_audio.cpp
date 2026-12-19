@@ -96,9 +96,18 @@ int main() {
         BT_AUDIO_EV_COUNT[BT_AUDIO_EV_WEAPON_BREAK] != 3u ||
         BT_AUDIO_EV_COUNT[BT_AUDIO_EV_ONE_SHOT] != 1u)
         return fail("event clip counts must match the source arrays");
-    /* no enemy/neutral scene overrides unit.tscn's sounds, so every kind and both
-     * neutrals resolve the SAME three spans (hurt 8 / crit 4 / burn 4). */
+    /* Every kind resolves unit.tscn's three spans (hurt 8 / crit 4 / burn 4)
+     * except the scenes that override them: v1.2's diplodocus.tscn:26-28 and
+     * diplodocus_mutant.tscn set all three arrays to [  ]. */
     for (int k = 0; k < BT_NAUDIO_KIND; k++) {
+        const int silent = !std::strcmp(BT_KIND_NAME[k], "diplodocus") ||
+                           !std::strcmp(BT_KIND_NAME[k], "diplodocus_mutant");
+        if (silent) {
+            if (BT_AUDIO_KIND_HURT_COUNT[k] != 0u || BT_AUDIO_KIND_CRIT_COUNT[k] != 0u ||
+                BT_AUDIO_KIND_BURN_COUNT[k] != 0u)
+                return fail("a scene that empties its unit sound arrays has empty spans");
+            continue;
+        }
         if (BT_AUDIO_KIND_HURT_COUNT[k] != BT_AUDIO_NEUTRAL_HURT_COUNT[0] ||
             BT_AUDIO_KIND_CRIT_COUNT[k] != BT_AUDIO_NEUTRAL_CRIT_COUNT[0] ||
             BT_AUDIO_KIND_BURN_COUNT[k] != BT_AUDIO_NEUTRAL_BURN_COUNT[0] ||

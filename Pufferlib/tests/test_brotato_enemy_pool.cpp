@@ -449,18 +449,25 @@ int main(void) {
         A.elite_wave[2] = 0; A.elite_type[2] = 0;
         A.n_exg_active = 0;
         bt_build_live_groups(&A);
+        const BtWave* w = &BT_ZONE_WAVES[0][15 - 1];
         int i_wave_last = -1, i_allwave_lo = -1, i_horde_lo = -1, i_allzone = -1, i_horde_hi = -1;
         for (int i = 0; i < A.n_live_groups; i++) {
             unsigned short gi = A.live_group[i];
-            if (gi >= 120 && gi <= 124) { if (i_horde_lo < 0) i_horde_lo = i; i_horde_hi = i; }
+            int horde = 0;
+            for (int h = 0; h < (int)BT_ZONE_HORDE_GROUPS_N[0]; h++)
+                if (gi == BT_ZONE_HORDE_GROUPS[0][h]) horde = 1;
+            if (horde) { if (i_horde_lo < 0) i_horde_lo = i; i_horde_hi = i; }
             if (gi == BT_ZONE_ALLZONE_GROUPS[0][0]) i_allzone = i;
             if (gi == BT_ZONE_ALLWAVE_GROUPS[0][0]) i_allwave_lo = i;
-            if (gi < 120) i_wave_last = i;
+            if (gi >= w->group_first && gi < w->group_first + w->n_groups) i_wave_last = i;
         }
+        check(i_horde_lo >= 0, "the horde block is present");
         check(i_horde_lo > i_allwave_lo, "the horde block follows groups_data_in_all_waves");
         check(i_horde_lo > i_wave_last, "the horde block follows the wave's own groups");
         check(i_allzone > i_horde_hi, "DLC all-zone groups are appended after the horde block");
-        check(A.n_live_groups == 8 + 3 + 5 + 1, "wave 15 = 8 own + 3 all-wave + 5 horde + 1 all-zone");
+        check(A.n_live_groups == (int)w->n_groups + (int)BT_ZONE_ALLWAVE_GROUPS_N[0] +
+                                 (int)BT_ZONE_HORDE_GROUPS_N[0] + (int)BT_ZONE_ALLZONE_GROUPS_N[0],
+              "wave 15 = own + all-wave + horde + all-zone groups");
     }
 
     printf("[10] a repeating group rolls spawn_chance ONCE: repeats emit without one\n"

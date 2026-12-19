@@ -4,8 +4,7 @@
  * recovered Godot 3.x sources.  Regenerate with:
  *
  *   python3 ocean/brotato/extract_characters.py \
- *       --campaign-root migration/game/brotato_recovered \
- *       --dlc-root migration/game/brotato_abyss \
+ *       --game-root /home/dev/game/v1.2.0.7/recovered \
  *       --characters-out ocean/brotato/brotato_characters.h
  *
  * Canonical ids are stable: Bull 0 (default, zero-slot), Knight 1, Demon 2.
@@ -92,10 +91,10 @@ BT_TABLE BtCharacterStat BT_CHARACTER_STATS[7] = {
 };
 
 /* BT_ITEMS indices banned for the character (item_service.gd:313-450). */
-BT_TABLE unsigned short BT_CHARACTER_BAN_ITEMS[9] = { 36, 57, 152, 157, 180, 186, 216, 232, 232 };
+BT_TABLE unsigned short BT_CHARACTER_BAN_ITEMS[9] = { 43, 46, 77, 94, 117, 164, 199, 215, 215 };
 
 /* Interned BT_ISTR_* tag ids the character's shop pool is biased toward. */
-BT_TABLE unsigned short BT_CHARACTER_WANT_TAGS[4] = { 38, 9, 58, 38 };
+BT_TABLE unsigned short BT_CHARACTER_WANT_TAGS[4] = { 23, 11, 82, 23 };
 
 /* Host-only starting-weapon my_id strings, in the character-selection
  * UI order: melee block first, then ranged (ItemService.
@@ -103,9 +102,9 @@ BT_TABLE unsigned short BT_CHARACTER_WANT_TAGS[4] = { 38, 9, 58, 38 };
  * consumes it at ui/menus/run/weapon_selection.gd:92-117).  The
  * selected weapon is resolved to a BT_WEAPONS id by the host config and
  * passed to bt_core_init; the device never reads these names. */
-BT_HOST_ONLY(static const char* const BT_CHARACTER_START_WEAPONS[25] = { "weapon_sword_2", "weapon_hammer_2", "weapon_spear_2", "weapon_torch_2", "weapon_jousting_lance_2", "weapon_fighting_stick_2", "weapon_plank_2", "weapon_rock_2", "weapon_fist_2", "weapon_knife_2", "weapon_scissors_2", "weapon_cacti_club_2", "weapon_vorpal_sword_2", "weapon_dagger_1", "weapon_lightning_shiv_1", "weapon_ghost_axe_1", "weapon_ghost_flint_1", "weapon_torch_1", "weapon_chopper_1", "weapon_sharp_tooth_1", "weapon_wrench_1", "weapon_ghost_scepter_1", "weapon_wand_1", "weapon_taser_1", "weapon_icicle_1" };)
+BT_HOST_ONLY(static const char* const BT_CHARACTER_START_WEAPONS[41] = { "weapon_sword_2", "weapon_hammer_2", "weapon_spear_2", "weapon_torch_2", "weapon_jousting_lance_2", "weapon_fighting_stick_2", "weapon_plank_2", "weapon_rock_2", "weapon_fist_2", "weapon_knife_2", "weapon_scissors_2", "weapon_cacti_club_2", "weapon_vorpal_sword_2", "weapon_mace_2", "weapon_anchor_2", "weapon_crowbar_2", "weapon_shovel_2", "weapon_cestus_2", "weapon_meat_tenderizer_2", "weapon_whip_2", "weapon_flail_2", "weapon_dagger_1", "weapon_lightning_shiv_1", "weapon_ghost_axe_1", "weapon_ghost_flint_1", "weapon_torch_1", "weapon_chopper_1", "weapon_sharp_tooth_1", "weapon_wrench_1", "weapon_spoon_1", "weapon_awl_1", "weapon_crowbar_1", "weapon_shovel_1", "weapon_meat_tenderizer_1", "weapon_ghost_scepter_1", "weapon_wand_1", "weapon_taser_1", "weapon_icicle_1", "weapon_flute_1", "weapon_molotov_1", "weapon_pan_flute_1" };)
 /* WeaponData.type of each start entry: 0 melee, 1 ranged. */
-BT_TABLE unsigned char BT_CHARACTER_START_TYPE[25] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1 };
+BT_TABLE unsigned char BT_CHARACTER_START_TYPE[41] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1 };
 
 BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
     { BT_HOST_ONLY("character_bull", "bull",)
@@ -117,13 +116,13 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
     { BT_HOST_ONLY("character_knight", "knight",)
       6, 0, 1, 1, 99, 0, 0, 0,
       6, 2, 0, 255, 255, 0, 4, 3,
-      0x0005u, 8, 1, 3, 1, 0, 13,
+      0x0005u, 8, 1, 3, 1, 0, 21,
       2, 1, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f },  /* res://items/characters/knight/knight_data.tres */
     { BT_HOST_ONLY("character_demon", "demon",)
       6, 0, 0, 0, 99, 1, 0, 0,
       255, 255, 0, 255, 0, 50, 7, 0,
-      0x0000u, 9, 0, 4, 0, 13, 12,
+      0x0000u, 9, 0, 4, 0, 21, 20,
       0, 0, 13, 1, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f },  /* res://items/characters/demon/demon_data.tres */
 };

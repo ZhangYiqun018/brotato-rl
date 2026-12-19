@@ -494,20 +494,20 @@ int main(void) {
 
     printf("[21] ordered effect graph (BT_ITEM_EFF_INDEX order)\n");
     {
-        /* item 101 power_generator rows in graph order:
+        /* power_generator rows in graph order:
          *   1) op17 GAIN_STAT_FOR_EVERY_STAT key=percent_damage aux=speed v1 nb1
          *   2) op13 EFFECT key=percent_damage value=-5
          * speed untouched (10) -> link int(1*(10/1)) = +10, then -5 => +5. */
         bt_core_init(&A, 81u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         bt_core_stat_add(&A, 3, 10.0f);
-        bt_apply_item(&A, 101);
+        bt_apply_item(&A, BT_ITEM_IDX_POWER_GENERATOR);
         check_near(A.dmg_pct, 5.0f, 1e-4f, "power_generator link(+10) then EFFECT(-5) = +5");
-        /* item 150 estys_couch rows: op13 max_hp +5; op17 link regen per speed
+        /* estys_couch rows: op13 max_hp +5; op17 link regen per speed
          * v2 nb=-1; op13 speed -20. LinkedStats recomputes from FINAL stats, so
          * speed=-10 -> int(2*(-10/-1)) = +20 regen (order-independent). */
         bt_core_init(&A, 82u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         bt_core_stat_add(&A, 3, 10.0f);
-        bt_apply_item(&A, 150);
+        bt_apply_item(&A, BT_ITEM_IDX_ESTYS_COUCH);
         check_near(A.speed_pct, -10.0f, 1e-4f, "estys_couch speed -20");
         /* The link amount (int(2*(-10/-1)) = 20) is a LinkedStats contribution;
          * get_stat_gain(hp_regeneration) is the Bull's 1.5, so it reads 30. */
@@ -635,10 +635,10 @@ int main(void) {
 
     printf("[28] engineering stat link\n");
     {
-        /* item 153 strange_book: op17 link stat_engineering per stat_elemental 1:1 */
+        /* strange_book: op17 link stat_engineering per stat_elemental 1:1 */
         bt_core_init(&A, 128u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         bt_core_stat_add(&A, 8, 5.0f);
-        bt_apply_item(&A, 153);
+        bt_apply_item(&A, BT_ITEM_IDX_STRANGE_BOOK);
         check_near(A.engineering, 5.0f, 1e-4f, "strange_book link: engineering += int(1 * elemental/1)");
         check_near(A.melee, -1.0f, 1e-4f, "strange_book melee -1");
         check_near(A.ranged, -1.0f, 1e-4f, "strange_book ranged -1");
@@ -646,7 +646,7 @@ int main(void) {
 
     printf("[29] pet stats: attack speed ignored, range added, curse boosts damage\n");
     {
-        /* item 202 bonk_dog: WSTATS 13 melee damage 10 / cooldown 28 / max_range 150.
+        /* bonk_dog: melee damage 10 / cooldown 28 / max_range 150.
          * Acquisition only REGISTERS the effect (entity_spawner.gd StructureTimer
          * lifecycle): the pet entity appears after the wave's first 1 s tick. */
         bt_core_init(&A, 129u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
@@ -654,7 +654,7 @@ int main(void) {
         A.curse_apply = 0;
         bt_core_stat_add(&A, 15, 500.0f);
         bt_core_stat_add(&A, 18, 100.0f);
-        bt_apply_item(&A, 202);
+        bt_apply_item(&A, BT_ITEM_IDX_BONK_DOG);
         check(A.n_summon_fx == 1, "bonk_dog registers one pet effect");
         check(A.summon_fx[0].is_pet == 1, "bonk_dog is a stat_pets_hash entry");
         check(A.pet_n == 0, "acquisition does not create the pet entity");
@@ -672,7 +672,7 @@ int main(void) {
         B.n_live_groups = 0;
         bt_core_stat_add(&B, 15, 500.0f); bt_core_stat_add(&B, 18, 100.0f);
         B.curse_apply = 1; B.curse_maxmod = 0.0f;
-        bt_apply_item(&B, 202);
+        bt_apply_item(&B, BT_ITEM_IDX_BONK_DOG);
         B.curse_apply = 0;
         check(B.summon_fx[0].mod > 0.0f, "cursed pet instance carries its modifier");
         for (int t = 0; t < 123; t++) step1(&B, 0, obs, &rew, &term);
@@ -987,35 +987,35 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
         /* bt_register_summon takes the per-effect modifier directly, so the
          * transform is checked deterministically. */
         bt_core_init(&A, 203u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
-        bt_register_summon(&A, 71, 0.5f);        /* landmines, spawn_cooldown 12 */
+        bt_register_summon(&A, BT_ITEM_IDX_LANDMINES, 0.5f);        /* landmines, spawn_cooldown 12 */
         check(A.summon_fx[0].spawn_cd == 8, "cursed landmine spawn_cooldown 12 -> 12/1.5 -> 8");
         check(A.summon_fx[0].mod == 0.0f, "the curse diverted to spawn_cooldown, not the weapon");
         bt_core_init(&A, 203u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
-        bt_register_summon(&A, 205, 0.5f);       /* bot_o_mine */
+        bt_register_summon(&A, BT_ITEM_IDX_BOT_O_MINE, 0.5f);       /* bot_o_mine */
         check(A.summon_fx[0].mod == 0.5f, "BotOMine weapon stats carry the modifier");
         check(A.summon_fx[0].spawn_cd == 200, "BotOMine landmine cooldown 300 -> 300/1.5");
         bt_core_init(&A, 203u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
-        bt_register_summon(&A, 200, 0.5f);
+        bt_register_summon(&A, BT_ITEM_IDX_LOOTWORM, 0.5f);
         check_near(A.summon_fx[0].double_chance, 0.15f, 1e-5f, "Lootworm double_chance * (1+mod)");
         bt_core_init(&A, 203u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
-        bt_register_summon(&A, 201, 0.5f);
+        bt_register_summon(&A, BT_ITEM_IDX_DOC_MOTH, 0.5f);
         check_near(A.summon_fx[0].boost_zone_scale, 1.5f, 1e-5f, "DocMoth boost_zone_scale * (1+mod)");
         bt_core_init(&A, 203u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
-        bt_register_summon(&A, 203, 0.5f);
+        bt_register_summon(&A, BT_ITEM_IDX_SCAPEGOAT, 0.5f);
         check_near(A.summon_fx[0].revive_duration, 2.0f / 1.5f, 1e-5f, "Scapegoat revive_duration / (1+mod)");
         check_near(A.summon_fx[0].health_boost, 1.5f, 1e-5f, "Scapegoat health_boost += mod");
         bt_core_init(&A, 203u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
-        bt_register_summon(&A, 129, 0.5f);
+        bt_register_summon(&A, BT_ITEM_IDX_TURRET, 0.5f);
         check(A.summon_fx[0].mod == 0.5f && A.summon_fx[0].is_turret == 1,
               "cursed turret keeps its weapon modifier");
         bt_core_init(&A, 203u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
-        bt_register_summon(&A, 147, 0.5f);
+        bt_register_summon(&A, BT_ITEM_IDX_WANDERING_BOT, 0.5f);
         check(A.summon_fx[0].mod == 0.0f, "wandering_bot only takes the extra stat_speed");
         bt_core_init(&A, 203u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
-        bt_register_summon(&A, 206, 0.5f);
+        bt_register_summon(&A, BT_ITEM_IDX_JELLYSHIELD, 0.5f);
         check(A.n_summon_fx == 0, "a scene-less PetEffect (jellyshield) registers nothing");
         bt_core_init(&A, 203u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
-        for (int i = 0; i < BT_MAX_SUMMON_FX + 3; i++) bt_register_summon(&A, 129, 0.0f);
+        for (int i = 0; i < BT_MAX_SUMMON_FX + 3; i++) bt_register_summon(&A, BT_ITEM_IDX_TURRET, 0.0f);
         check(A.n_summon_fx == BT_MAX_SUMMON_FX && A.summon_overflow == 1,
               "registration overflow is explicit, never a silent drop");
     }
@@ -1026,10 +1026,10 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
          * KEY_VALUE structures_cooldown_reduction bucket that must NOT be added
          * to stat_attack_speed. */
         bt_core_init(&A, 204u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
-        bt_apply_item(&A, 190);
+        bt_apply_item(&A, BT_ITEM_IDX_CLOCKWORK_WASP);
         check_near(A.structure_attack_speed, 10.0f, 1e-4f, "clockwork_wasp +10 structure_attack_speed");
         bt_core_init(&A, 204u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
-        bt_apply_item(&A, 164);
+        bt_apply_item(&A, BT_ITEM_IDX_IMPROVED_TOOLS);
         check(A.n_scdr == 1 && A.scdr_key[0] == BT_ISTR_STAT_ATTACK_SPEED,
               "improved_tools fills the structures_cooldown_reduction bucket");
         check_near(A.attack_speed, 10.0f, 1e-4f,
@@ -1090,7 +1090,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
          * StructureTimer base-spawn flags (fresh main.tscn per wave). */
         bt_core_init(&A, 207u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         A.n_live_groups = 0;
-        bt_apply_item(&A, 129);
+        bt_apply_item(&A, BT_ITEM_IDX_TURRET);
         for (int t = 0; t < 125; t++) step1(&A, 0, obs, &rew, &term);
         check(A.pet_n == 1 && A.pet_alive[0] == 1, "turret live during the wave");
         bt_enter_wave(&A, 2);
@@ -1106,16 +1106,10 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
     printf("[42] StructureTimer base-pet spawn + turret ordering\n");
     {
         /* structures_hash order = non-turrets then turrets by strength
-         * (EntityService.sort_turrets_by_strength). */
-        int turret_item = -1, landmine_item = -1;
-        for (int r = 0; r < BT_NITEM_EFF_ROWS; r++) {
-            if (BT_ITEM_EFF_ROWS[r].opcode == BT_ITEMEFF_TURRET && turret_item < 0)
-                turret_item = BT_ITEM_EFF_ROWS[r].item;
-            if (BT_ITEM_EFF_ROWS[r].opcode == BT_ITEMEFF_STRUCTURE &&
-                BT_ITEM_EFF_ROWS[r].spawn_cooldown > 0 && landmine_item < 0)
-                landmine_item = BT_ITEM_EFF_ROWS[r].item;
-        }
-        if (turret_item >= 0 && landmine_item >= 0) {
+         * (EntityService.sort_turrets_by_strength).  Picked by name: garden is
+         * also a TurretEffect but is_considered_turret() excludes it. */
+        int turret_item = BT_ITEM_IDX_TURRET, landmine_item = BT_ITEM_IDX_LANDMINES;
+        {
             bt_core_init(&A, 208u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
             bt_apply_item(&A, (unsigned short)turret_item);
             bt_apply_item(&A, (unsigned short)landmine_item);
@@ -1186,15 +1180,21 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
 
     printf("[45] original-game seed-1 elite and boss selection order\n");
     {
-        /* Observed in the untouched retail bytecode via spawn_rng_probe:
-         * elite hashes identify monk/butcher/mom; bosses are wizard/crab. */
+        /* Wave/horde schedule and bosses observed in the untouched retail
+         * bytecode via spawn_rng_probe (v1.1).  v1.2 reorders the zone elite
+         * array (zone_crash_data.tres `elites`), so the elite kinds are checked
+         * as draws without replacement from that roster. */
         bt_core_init(&A, 1u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         const int waves[3] = { 12, 14, 18 };
-        const char* elites[3] = { "monk", "butcher", "mom" };
         for (int i = 0; i < 3; i++) {
             check(A.elite_wave[i] == waves[i], "elite wave matches original-game RNG");
             check(A.elite_type[i] == 0, "elite/horde choice matches original game");
-            check((int)A.elite_kind[i] == find_kind(elites[i]), "elite roster removal preserves source picks");
+            int in_roster = 0;
+            for (int e = 0; e < (int)BT_ZONE_NELITES[0]; e++)
+                if (A.elite_kind[i] == BT_ZONE_ELITES[0][e]) in_roster = 1;
+            check(in_roster, "elite kind is drawn from the zone-0 roster");
+            for (int j = 0; j < i; j++)
+                check(A.elite_kind[i] != A.elite_kind[j], "elite roster removal: no kind is drawn twice");
         }
         check((int)A.boss_kind[0] == find_kind("invoker"), "first boss matches source wizard pick");
         check((int)A.boss_kind[1] == find_kind("predator"), "second boss matches source crab pick");
@@ -1275,44 +1275,48 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
          * its FIRST overlap test at F+2 -- i.e. one frame after the damage.
          * Moving the apply back behind the frame's explosion tick pushes the
          * kill to F+3 (regression: measured 8/9 fixed vs 8/10 reverted). */
-        bt_core_init(&A, 1u, 0, 1, BT_CHARACTER_DEMON, BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1);
-        bt_apply_item(&A, BT_ITEM_IDX_KRAKENS_EYE);
+        /* The krakens_eye roll (chance 0.5 per contact hit) is a global-RNG
+         * draw, so which seed fires it inside the window depends on the data
+         * tables; the phase relation is checked on the first seed that fires. */
         int chaser = find_kind("chaser");
         check(chaser >= 0, "chaser kind found");
-        for (int i = 0; i < BT_MAX; i++) bt_enemy_set_alive(&A, i, 0);
-        A.ecount = 0;
-        A.n_births = 0;
         int slot = 0;
-        /* 60 px keeps this scenario's PAIR semantics: the contact probe is true
-         * from frame 0 at shorter ranges (measured pair_frame 0 with
-         * contact_frame 8), whereas at 60 px the pair forms exactly when the
-         * chaser arrives and the +1 chain measures clean.  The player's item
-         * bucket must stay as the character set it up: clearing n_bk_active
-         * removes the Demon's own explode-on-hit item and the explosion never
-         * spawns (measured spawns=0, kill -1). */
-        bt_spawn_kind_at(&A, slot, chaser, A.px, A.py + 60.0f, 0);
-        check(A.ealive[slot] != 0, "one chaser is placed next to the Demon");
-        A.e_hold_tick[slot] = -1;   /* no newborn hold */
-        float prev_hp = A.hp;
-        int prev_count = A.ecount;
         int pair_frame = -1, contact_frame = -1, kill_frame = -1, spawn_frame = -1;
-        unsigned prev_spawned = A.expl.n_spawned;
-        for (int f = 0; f < 40; f++) {
-            step1(&A, 0, obs, &rew, &term);
-            /* the step's own pair probe: the exact test the frame tail ran */
-            if (pair_frame < 0 && A.ealive[slot] && bt_player_contact_probe(&A, slot))
-                pair_frame = f;
-            if (contact_frame < 0 && A.hp < prev_hp) contact_frame = f;
-            if (kill_frame < 0 && A.ecount < prev_count) kill_frame = f;
-            /* The character explosion is rolled on a contact HIT, so it need not
-             * fire on the first one: bt_item_expl_char_explode rolls
-             * bt_character_explode_chance, a utils-RNG draw like any other.
-             * Record its own spawn frame rather than assuming it. */
-            if (spawn_frame < 0 && A.expl.n_spawned > prev_spawned) spawn_frame = f;
-            prev_spawned = A.expl.n_spawned;
-            prev_hp = A.hp;
-            prev_count = A.ecount;
+        int placed = 1;
+        for (unsigned seed = 1u; seed <= 64u && spawn_frame < 0; seed++) {
+            bt_core_init(&A, seed, 0, 1, BT_CHARACTER_DEMON, BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1);
+            bt_apply_item(&A, BT_ITEM_IDX_KRAKENS_EYE);
+            for (int i = 0; i < BT_MAX; i++) bt_enemy_set_alive(&A, i, 0);
+            A.ecount = 0;
+            A.n_births = 0;
+            /* 60 px keeps this scenario's PAIR semantics: the contact probe is true
+             * from frame 0 at shorter ranges (measured pair_frame 0 with
+             * contact_frame 8), whereas at 60 px the pair forms exactly when the
+             * chaser arrives and the +1 chain measures clean.  The player's item
+             * bucket must stay as the character set it up: clearing n_bk_active
+             * removes the Demon's own explode-on-hit item and the explosion never
+             * spawns (measured spawns=0, kill -1). */
+            bt_spawn_kind_at(&A, slot, chaser, A.px, A.py + 60.0f, 0);
+            if (!A.ealive[slot]) placed = 0;
+            A.e_hold_tick[slot] = -1;   /* no newborn hold */
+            float prev_hp = A.hp;
+            int prev_count = A.ecount;
+            pair_frame = -1; contact_frame = -1; kill_frame = -1; spawn_frame = -1;
+            unsigned prev_spawned = A.expl.n_spawned;
+            for (int f = 0; f < 40; f++) {
+                step1(&A, 0, obs, &rew, &term);
+                /* the step's own pair probe: the exact test the frame tail ran */
+                if (pair_frame < 0 && A.ealive[slot] && bt_player_contact_probe(&A, slot))
+                    pair_frame = f;
+                if (contact_frame < 0 && A.hp < prev_hp) contact_frame = f;
+                if (kill_frame < 0 && A.ecount < prev_count) kill_frame = f;
+                if (spawn_frame < 0 && A.expl.n_spawned > prev_spawned) spawn_frame = f;
+                prev_spawned = A.expl.n_spawned;
+                prev_hp = A.hp;
+                prev_count = A.ecount;
+            }
         }
+        check(placed, "one chaser is placed next to the Demon");
         check(pair_frame >= 0, "the Demon/enemy contact pair forms");
         check(contact_frame == pair_frame + 1,
               "the deferred hit lands one frame after the pair forms");
@@ -1322,10 +1326,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
          * takes effect on the NEXT physics step (brotato_item_explosions.h:160-161,
          * plus the pool's age-0 rule: nothing is tested on the spawn frame), so the
          * kill lands exactly one frame after the SPAWN -- whatever frame the roll
-         * fired on.  MEASURED with a per-frame pool trace: with the hurt delivery
-         * in its previous position the spawn is the contact frame itself, while
-         * with the boundary flush the roll fires on a later contact (frame 21,
-         * kill 22); the +1 relation to the spawn holds in both. */
+         * fired on. */
         check(kill_frame == spawn_frame + 1,
               "the krakens_eye explosion kills the adjacent enemy one frame later");
     }
@@ -2548,10 +2549,46 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
          * frame, so one explosion's hits all land before the first die body --
          * i.e. before any of the frame's loot/drop RNG runs. */
         int chaser = find_kind("chaser");
-        /* seed 3: the two orders land on different crit values, so the pre-fix
-         * inline order is provably distinguishable (kill set 3 -> 2) -- see the
-         * sensitivity check at the end. */
-        bt_core_init(&A, 3u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+        /* The sensitivity check needs a seed whose crit draws make the pre-fix
+         * inline order observable; which seed does depends on the data tables,
+         * so the scenario runs on the first seed that both kills and
+         * distinguishes the two orders. */
+        int inline_differs = 0;
+        unsigned seed = 0u;
+        for (unsigned cand = 1u; cand <= 64u && !inline_differs; cand++) {
+            bt_core_init(&A, cand, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+            A.n_live_groups = 0; A.n_pend_enemy = 0; A.n_births = 0;
+            for (int i = 0; i < BT_MAX; i++) { bt_enemy_set_alive(&A, i, 0); bt_enemy_set_dying(&A, i, 0); A.epend_die[i] = 0; }
+            A.ecount = 0; A.n_kill_q = 0;
+            for (int t = 0; t < 3; t++) {
+                bt_spawn_kind_at(&A, t, chaser, A.px + 20.0f, A.py - 30.0f + 30.0f * (float)t, 0);
+                A.e_hold_tick[t] = -1;
+                A.ehp[t] = 2.0f; A.emax[t] = 2.0f;
+            }
+            int cj = bt_explode(&A);
+            if (cj < 0) continue;
+            A.expl.e[cj].dmg = 1.0f; A.expl.e[cj].crit_chance = 0.5f; A.expl.e[cj].crit_dmg = 3.0f;
+            A.expl.e[cj].burn_chance = 0.0f; A.expl.snd_pending[cj] = 0;
+            (void)bt_item_expl_tick(&A, &rew);
+            B = A;
+            (void)bt_item_expl_tick(&A, &rew);
+            if (A.ecount >= 3) continue;
+            for (int j = 0; j < 3; j++) {
+                if (!B.ealive[j]) continue;
+                int is_crit = bt_chance(&B, B.expl.e[cj].crit_chance);
+                int kk = 0;
+                (void)bt_item_expl_hit_enemy(&B, j, B.expl.e[cj].dmg, is_crit, B.expl.e[cj].crit_dmg,
+                                             0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 1, &kk, 0);
+                bt_drain_kill_q(&B);
+            }
+            for (int j = 0; j < 3; j++) if (A.ealive[j] != B.ealive[j]) inline_differs = 1;
+            for (int m = 0; m < BT_MAX_MAT; m++)
+                if (A.matalive[m] != B.matalive[m] || A.matx[m] != B.matx[m] ||
+                    A.maty[m] != B.maty[m]) inline_differs = 1;
+            if (inline_differs) seed = cand;
+        }
+        check(inline_differs, "the inline hit+die order is distinguishable (the deferral matters)");
+        bt_core_init(&A, seed ? seed : 3u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         A.n_live_groups = 0; A.n_pend_enemy = 0; A.n_births = 0;
         for (int i = 0; i < BT_MAX; i++) { bt_enemy_set_alive(&A, i, 0); bt_enemy_set_dying(&A, i, 0); A.epend_die[i] = 0; }
         A.ecount = 0; A.n_kill_q = 0;
@@ -2573,8 +2610,6 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
         (void)bt_item_expl_tick(&A, &rew);  /* spawn frame: the hitbox collision is deferred */
         check(A.ealive[0] && A.ealive[1] && A.ealive[2], "no hit on the spawn frame");
 
-        static BtState C2;                  /* the pre-tick state for the sensitivity replay */
-        C2 = A;
         B = A;                              /* expected: all hits, then all dies */
         bt_u64 pre_rng = A.rng.state;
         (void)bt_item_expl_tick(&A, &rew);  /* the real tick (its own drain included) */
@@ -2599,25 +2634,6 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
                 A.matx[m] != B.matx[m] || A.maty[m] != B.maty[m]) same_drops = 0;
         }
         check(same_drops, "the drops land exactly where the two-phase order puts them");
-
-        /* Sensitivity: the pre-fix inline order (hit,die per target) hands the
-         * same draws out differently -- the second target's crit roll comes after
-         * the first die() body's draws -- so it must NOT reproduce that result. */
-        A = C2;                             /* the pre-tick state, restored */
-        for (int j = 0; j < 3; j++) {
-            if (!A.ealive[j]) continue;
-            int is_crit = bt_chance(&A, A.expl.e[pj].crit_chance);
-            int kk = 0;
-            (void)bt_item_expl_hit_enemy(&A, j, A.expl.e[pj].dmg, is_crit, A.expl.e[pj].crit_dmg,
-                                         0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 1, &kk, 0);
-            bt_drain_kill_q(&A);
-        }
-        int inline_differs = (A.ealive[0] != B.ealive[0] || A.ealive[1] != B.ealive[1] ||
-                              A.ealive[2] != B.ealive[2]);
-        for (int m = 0; m < BT_MAX_MAT; m++)
-            if (A.matalive[m] != B.matalive[m] || A.matx[m] != B.matx[m] ||
-                A.maty[m] != B.maty[m]) inline_differs = 1;
-        check(inline_differs, "the inline hit+die order is distinguishable (the deferral matters)");
     }
 
     printf("[61] pursuer change_movement_behavior_after_x_boosts (viperfish)\n");
@@ -2975,7 +2991,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
          * group baby_alien is born on tick 123 and must carry the source's
          * unit.gd:81 jitter (-47 -> get_final_enemy_speed 203), not the word a
          * 40-words-early stream read (-10 -> 240). */
-        bt_core_init_rng(&A, 1u, 0, 1, BT_CHARACTER_DEMON, (unsigned short)118, 0);
+        bt_core_init_rng(&A, 1u, 0, 1, BT_CHARACTER_DEMON, BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1, 0);
         A.particles_rng = 0; A.invulnerable = 1; A.endless = 1;
         A.wave_ovr = 4.0f; A.start_wave = 20; A.rng_ready = 0;
         bt_core_reset(&A);

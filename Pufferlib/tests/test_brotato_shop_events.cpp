@@ -103,31 +103,43 @@ int main(void) {
           "piggy_bank has no replacement");
 
     /* ---- exact source elite/boss roster order --------------------------- *
-     * item_service.tscn:703 `elites`/`bosses` (campaign) followed by
-     * dlc_data.tres:224 `elites`/`bosses` (dlc_data.gd:63 append_array), then
-     * get_*_from_zone filters by zone_id (item_service.gd:841-848). */
+     * v1.2 get_elites_from_zone returns zone_data.elites + meca_elites +
+     * mutant_elites and get_bosses_from_zone returns zone_data.bosses
+     * (zone_service.gd:337-377); the arrays below are the `elites`/`bosses`
+     * order of zones/zone_1_crash/zone_crash_data.tres,
+     * zones/zone_2_abyss/zone_abyss_data.tres and
+     * zones/zone_3_jungle/zone_jungle_data.tres. */
     {
-        static const char *z0[8] = {"elite_butcher", "elite_colossus", "elite_croco",
-                                    "elite_insect", "elite_monk", "elite_rhino",
-                                    "elite_demon", "elite_mom"};
+        static const char *z0[8] = {"elite_rhino", "elite_butcher", "elite_monk",
+                                    "elite_croco", "elite_colossus", "elite_insect",
+                                    "elite_mom", "elite_demon"};
         check(BT_ZONE_NELITES[0] == 8, "zone 0 has 8 elites");
         for (int i = 0; i < 8; i++)
             check(std::strcmp(BT_KIND_ID[BT_ZONE_ELITES[0][i]], z0[i]) == 0,
-                  "zone 0 elite roster follows ItemService.elites order");
-        static const char *z1[9] = {"elite_giant", "elite_giant_isopod", "elite_jellyfish",
-                                    "elite_prisoner", "elite_impaled_worm",
-                                    "elite_spider_crab", "elite_turtle", "elite_bat",
-                                    "elite_megalodon"};
+                  "zone 0 elite roster follows zone_crash_data.elites order");
+        static const char *z1[9] = {"elite_bat", "elite_giant", "elite_giant_isopod",
+                                    "elite_impaled_worm", "elite_jellyfish",
+                                    "elite_megalodon", "elite_prisoner",
+                                    "elite_spider_crab", "elite_turtle"};
         check(BT_ZONE_NELITES[1] == 9, "zone 1 has 9 elites");
         for (int i = 0; i < 9; i++)
             check(std::strcmp(BT_KIND_ID[BT_ZONE_ELITES[1][i]], z1[i]) == 0,
-                  "zone 1 elite roster follows dlc_data.elites order");
+                  "zone 1 elite roster follows zone_abyss_data.elites order");
+        static const char *z2[5] = {"elite_silesaurus", "elite_therizinosaurus",
+                                    "elite_diplodocus", "elite_baryonyx_neutral",
+                                    "elite_carnotaurus_neutral"};
+        for (int i = 0; i < 5; i++)
+            check(std::strcmp(BT_KIND_ID[BT_ZONE_ELITES[2][i]], z2[i]) == 0,
+                  "zone 2 roster starts with zone_jungle_data.elites in order");
         check(std::strcmp(BT_KIND_ID[BT_ZONE_BOSSES[0][0]], "boss_crab") == 0 &&
               std::strcmp(BT_KIND_ID[BT_ZONE_BOSSES[0][1]], "boss_wizard") == 0,
-              "zone 0 boss roster follows ItemService.bosses order (predator, invoker)");
-        check(std::strcmp(BT_KIND_ID[BT_ZONE_BOSSES[1][0]], "boss_eel") == 0 &&
-              std::strcmp(BT_KIND_ID[BT_ZONE_BOSSES[1][1]], "boss_dead_whale") == 0,
-              "zone 1 boss roster follows dlc_data.bosses order");
+              "zone 0 boss roster follows zone_crash_data.bosses order (predator, invoker)");
+        check(std::strcmp(BT_KIND_ID[BT_ZONE_BOSSES[1][0]], "boss_dead_whale") == 0 &&
+              std::strcmp(BT_KIND_ID[BT_ZONE_BOSSES[1][1]], "boss_eel") == 0,
+              "zone 1 boss roster follows zone_abyss_data.bosses order");
+        check(std::strcmp(BT_KIND_ID[BT_ZONE_BOSSES[2][0]], "boss_brachiosaurus") == 0 &&
+              std::strcmp(BT_KIND_ID[BT_ZONE_BOSSES[2][1]], "boss_tyranosaurus") == 0,
+              "zone 2 boss roster follows zone_jungle_data.bosses order");
     }
 
     /* ---- item tier domain + increase_tier clamp -------------------------- */

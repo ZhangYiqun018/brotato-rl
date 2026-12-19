@@ -16,8 +16,7 @@
  * Regenerate with:
  *
  *   python3 ocean/brotato/extract_enemy_hit_effects.py \
- *       --campaign-root /Users/leelachebiyyam/brotato_recovered \
- *       --dlc-root /Users/leelachebiyyam/brotato_abyss \
+ *       --game-root /home/dev/game/v1.2.0.7/recovered \
  *       --out ocean/brotato/brotato_enemy_hit_effect_data.h \
  *       --provenance-out <external>/brotato_enemy_hit_effects.json
  */
@@ -25,17 +24,23 @@
 #include "brotato_rng.h"          /* BT_TABLE */
 #include "brotato_item_effects.h" /* BT_ISTR_* / BT_ITEM_EFF_ROWS */
 
-#if defined(BT_NITEM_EFF_ROWS) && BT_NITEM_EFF_ROWS != 903
+#if defined(BT_NITEM_EFF_ROWS) && BT_NITEM_EFF_ROWS != 1095
 #error "brotato_enemy_hit_effect_data.h: BT_NITEM_EFF_ROWS changed; regenerate with extract_enemy_hit_effects.py"
 #endif
 
 /* Distinct source identities (first appearance).  Each entry is a
  * BT_ISTR_* interned id -- exactly BtItemEff.aux_key on the rows below.
- *   BT_ISTR_ITEM_ICE_CUBE  rows 461
- *   BT_ISTR_WEAPON_LUTE  rows 857,863,864,865
+ *   BT_ISTR_ITEM_ICE_CUBE  rows 233
+ *   BT_ISTR_ITEM_BLEEDING_TURRET  rows 643,1047,1050,1053,1056
+ *   BT_ISTR_ITEM_SMELLY_RAFFLESIA  rows 663
+ *   BT_ISTR_WEAPON_LUTE  rows 966,972,973,974
+ *   BT_ISTR_WEAPON_BLOWGUN  rows 1031,1032,1033,1034
  */
-#define BT_EHE_NSOURCES 2
+#define BT_EHE_NSOURCES 5
 BT_TABLE unsigned short BT_EHE_SOURCE_ID[BT_EHE_NSOURCES] = {
-    203,   /* BT_ISTR_ITEM_ICE_CUBE */
-    468,   /* BT_ISTR_WEAPON_LUTE */
+    113,   /* BT_ISTR_ITEM_ICE_CUBE */
+    331,   /* BT_ISTR_ITEM_BLEEDING_TURRET */
+    361,   /* BT_ISTR_ITEM_SMELLY_RAFFLESIA */
+    548,   /* BT_ISTR_WEAPON_LUTE */
+    591,   /* BT_ISTR_WEAPON_BLOWGUN */
 };

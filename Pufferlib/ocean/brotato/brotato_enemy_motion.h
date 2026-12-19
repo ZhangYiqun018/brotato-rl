@@ -103,7 +103,7 @@
 /* ===================== BEGIN GENERATED =====================
  * extract_movement.py -- DO NOT EDIT below; regenerate with
  *   python3 ocean/brotato/extract_movement.py \
- *       --campaign-root <recovered> --dlc-root <abyss> --write <this file>
+ *       --game-root <recovered> --write <this file>
  *
  * BT_MOV_ROOT / BT_MOV_STATE carry only the movement-runtime fields of
  * each scene's MovementBehavior chain; the init draws those behaviours
@@ -123,33 +123,46 @@
 BT_TABLE unsigned char BT_KIND_MOVK[BT_NKINDS] = {
     0u,  /* anemone */
     0u,  /* anglerfish */
+    0u,  /* bloated_pufferfish */
     0u,  /* blobfish */
+    0u,  /* brainy_squid */
     0u,  /* clam */
     0u,  /* colossal_squid */
+    0u,  /* cool_walrus */
     0u,  /* crab */
     0u,  /* diplocaulus */
     0u,  /* dragonfish */
     2u,  /* evil_mob_swimmer */
+    0u,  /* firemane_anemone */
     0u,  /* goblin_shark */
     8u,  /* hermit */
+    0u,  /* infected_blobfish */
     4u,  /* iron_lung */
     0u,  /* lobster */
     0u,  /* looting_pig */
+    0u,  /* mad_dragonfish */
     0u,  /* narwhal */
     0u,  /* plankton */
     0u,  /* pufferfish */
+    0u,  /* scaled_goblin_shark */
+    0u,  /* scaled_stargazer */
     0u,  /* sea_pig */
+    0u,  /* shielded_diplocaulus */
     0u,  /* shrimp */
+    0u,  /* spiky_lung */
     1u,  /* stargazer */
     16u,  /* stonefish */
     0u,  /* vampire_squid */
     0u,  /* viperfish */
     0u,  /* walrus */
     0u,  /* baby_alien */
+    0u,  /* bloated_spawner */
     0u,  /* bruiser */
     16u,  /* buffer */
     0u,  /* charger */
     0u,  /* chaser */
+    0u,  /* corrupted_buffer */
+    0u,  /* dire_junkie */
     2u,  /* evil_mob */
     0u,  /* fin_alien */
     0u,  /* fly */
@@ -157,15 +170,49 @@ BT_TABLE unsigned char BT_KIND_MOVK[BT_NKINDS] = {
     0u,  /* helmet_alien */
     0u,  /* horned_bruiser */
     0u,  /* horned_charger */
+    0u,  /* horned_fly */
+    0u,  /* horned_spitter */
+    0u,  /* infected_slasher_egg */
     0u,  /* junkie */
     0u,  /* lamprey */
     0u,  /* looter */
+    0u,  /* mad_slasher */
     0u,  /* pursuer */
     0u,  /* slasher */
     0u,  /* slasher_egg */
     0u,  /* spawner */
     0u,  /* spitter */
     0u,  /* tentacle */
+    0u,  /* alamosaurus */
+    0u,  /* ankylosaurus */
+    0u,  /* baby_pterosaur */
+    0u,  /* baby_trex */
+    0u,  /* baby_triceratops */
+    0u,  /* carnivorus_plant_mother */
+    0u,  /* carnivorus_plant */
+    0u,  /* dilophosaurus */
+    0u,  /* dimetrodon */
+    0u,  /* dino_egg */
+    0u,  /* enigmacursor */
+    2u,  /* evil_mob_jungle */
+    0u,  /* gallimimus */
+    0u,  /* giant_dragonfly */
+    0u,  /* graciliceratops */
+    0u,  /* harpymimus_looter */
+    0u,  /* hesperosaurus */
+    0u,  /* iguanodon */
+    0u,  /* lystrosaurus */
+    0u,  /* oviraptor */
+    0u,  /* pachycephalosaurus */
+    0u,  /* pachyrhinosaurus */
+    0u,  /* parasaurolorus */
+    0u,  /* pterosaur */
+    0u,  /* pyroraptor */
+    0u,  /* stegosaurus */
+    0u,  /* stintaosaurus */
+    0u,  /* triceratops */
+    0u,  /* velociraptor */
+    0u,  /* brachiosaurus_foot */
     0u,  /* bat */
     0u,  /* giant */
     0u,  /* giant_isopod */
@@ -183,10 +230,25 @@ BT_TABLE unsigned char BT_KIND_MOVK[BT_NKINDS] = {
     0u,  /* mom */
     0u,  /* monk */
     0u,  /* rhino */
+    0u,  /* baryonyx_meca */
+    0u,  /* baryonyx_neutral */
+    0u,  /* carnotaurus_meca */
+    0u,  /* carnotaurus_neutral */
+    0u,  /* diplodocus */
+    0u,  /* diplodocus_mutant */
+    0u,  /* quetzalcoatlus */
+    0u,  /* silesaurus */
+    0u,  /* silesaurus_meca */
+    0u,  /* silesaurus_mutant */
+    0u,  /* spinosaurus */
+    0u,  /* spinosaurus_mutant */
+    0u,  /* therizinosaurus */
     0u,  /* dead_whale */
     0u,  /* eel */
     0u,  /* invoker */
     0u,  /* predator */
+    0u,  /* brachiosaurus */
+    0u,  /* tyranosaurus */
 };
 
 /* evil_mob.gd exports: decrease_speed_by_evolve (bonus_speed = -(dec*evo))
@@ -194,33 +256,46 @@ BT_TABLE unsigned char BT_KIND_MOVK[BT_NKINDS] = {
 BT_TABLE unsigned char BT_KIND_MOB_DECREASE[BT_NKINDS] = {
     0u,  /* anemone */
     0u,  /* anglerfish */
+    0u,  /* bloated_pufferfish */
     0u,  /* blobfish */
+    0u,  /* brainy_squid */
     0u,  /* clam */
     0u,  /* colossal_squid */
+    0u,  /* cool_walrus */
     0u,  /* crab */
     0u,  /* diplocaulus */
     0u,  /* dragonfish */
     125u,  /* evil_mob_swimmer */
+    0u,  /* firemane_anemone */
     0u,  /* goblin_shark */
     0u,  /* hermit */
+    0u,  /* infected_blobfish */
     0u,  /* iron_lung */
     0u,  /* lobster */
     0u,  /* looting_pig */
+    0u,  /* mad_dragonfish */
     0u,  /* narwhal */
     0u,  /* plankton */
     0u,  /* pufferfish */
+    0u,  /* scaled_goblin_shark */
+    0u,  /* scaled_stargazer */
     0u,  /* sea_pig */
+    0u,  /* shielded_diplocaulus */
     0u,  /* shrimp */
+    0u,  /* spiky_lung */
     0u,  /* stargazer */
     0u,  /* stonefish */
     0u,  /* vampire_squid */
     0u,  /* viperfish */
     0u,  /* walrus */
     0u,  /* baby_alien */
+    0u,  /* bloated_spawner */
     0u,  /* bruiser */
     0u,  /* buffer */
     0u,  /* charger */
     0u,  /* chaser */
+    0u,  /* corrupted_buffer */
+    0u,  /* dire_junkie */
     125u,  /* evil_mob */
     0u,  /* fin_alien */
     0u,  /* fly */
@@ -228,15 +303,49 @@ BT_TABLE unsigned char BT_KIND_MOB_DECREASE[BT_NKINDS] = {
     0u,  /* helmet_alien */
     0u,  /* horned_bruiser */
     0u,  /* horned_charger */
+    0u,  /* horned_fly */
+    0u,  /* horned_spitter */
+    0u,  /* infected_slasher_egg */
     0u,  /* junkie */
     0u,  /* lamprey */
     0u,  /* looter */
+    0u,  /* mad_slasher */
     0u,  /* pursuer */
     0u,  /* slasher */
     0u,  /* slasher_egg */
     0u,  /* spawner */
     0u,  /* spitter */
     0u,  /* tentacle */
+    0u,  /* alamosaurus */
+    0u,  /* ankylosaurus */
+    0u,  /* baby_pterosaur */
+    0u,  /* baby_trex */
+    0u,  /* baby_triceratops */
+    0u,  /* carnivorus_plant_mother */
+    0u,  /* carnivorus_plant */
+    0u,  /* dilophosaurus */
+    0u,  /* dimetrodon */
+    0u,  /* dino_egg */
+    0u,  /* enigmacursor */
+    125u,  /* evil_mob_jungle */
+    0u,  /* gallimimus */
+    0u,  /* giant_dragonfly */
+    0u,  /* graciliceratops */
+    0u,  /* harpymimus_looter */
+    0u,  /* hesperosaurus */
+    0u,  /* iguanodon */
+    0u,  /* lystrosaurus */
+    0u,  /* oviraptor */
+    0u,  /* pachycephalosaurus */
+    0u,  /* pachyrhinosaurus */
+    0u,  /* parasaurolorus */
+    0u,  /* pterosaur */
+    0u,  /* pyroraptor */
+    0u,  /* stegosaurus */
+    0u,  /* stintaosaurus */
+    0u,  /* triceratops */
+    0u,  /* velociraptor */
+    0u,  /* brachiosaurus_foot */
     0u,  /* bat */
     0u,  /* giant */
     0u,  /* giant_isopod */
@@ -254,41 +363,69 @@ BT_TABLE unsigned char BT_KIND_MOB_DECREASE[BT_NKINDS] = {
     0u,  /* mom */
     0u,  /* monk */
     0u,  /* rhino */
+    0u,  /* baryonyx_meca */
+    0u,  /* baryonyx_neutral */
+    0u,  /* carnotaurus_meca */
+    0u,  /* carnotaurus_neutral */
+    0u,  /* diplodocus */
+    0u,  /* diplodocus_mutant */
+    0u,  /* quetzalcoatlus */
+    0u,  /* silesaurus */
+    0u,  /* silesaurus_meca */
+    0u,  /* silesaurus_mutant */
+    0u,  /* spinosaurus */
+    0u,  /* spinosaurus_mutant */
+    0u,  /* therizinosaurus */
     0u,  /* dead_whale */
     0u,  /* eel */
     0u,  /* invoker */
     0u,  /* predator */
+    0u,  /* brachiosaurus */
+    0u,  /* tyranosaurus */
 };
 BT_TABLE unsigned short BT_KIND_MOB_QTY[BT_NKINDS][3] = {
     { 0u, 0u, 0u },  /* anemone */
     { 0u, 0u, 0u },  /* anglerfish */
+    { 0u, 0u, 0u },  /* bloated_pufferfish */
     { 0u, 0u, 0u },  /* blobfish */
+    { 0u, 0u, 0u },  /* brainy_squid */
     { 0u, 0u, 0u },  /* clam */
     { 0u, 0u, 0u },  /* colossal_squid */
+    { 0u, 0u, 0u },  /* cool_walrus */
     { 0u, 0u, 0u },  /* crab */
     { 0u, 0u, 0u },  /* diplocaulus */
     { 0u, 0u, 0u },  /* dragonfish */
     { 0u, 10u, 20u },  /* evil_mob_swimmer */
+    { 0u, 0u, 0u },  /* firemane_anemone */
     { 0u, 0u, 0u },  /* goblin_shark */
     { 0u, 0u, 0u },  /* hermit */
+    { 0u, 0u, 0u },  /* infected_blobfish */
     { 0u, 0u, 0u },  /* iron_lung */
     { 0u, 0u, 0u },  /* lobster */
     { 0u, 0u, 0u },  /* looting_pig */
+    { 0u, 0u, 0u },  /* mad_dragonfish */
     { 0u, 0u, 0u },  /* narwhal */
     { 0u, 0u, 0u },  /* plankton */
     { 0u, 0u, 0u },  /* pufferfish */
+    { 0u, 0u, 0u },  /* scaled_goblin_shark */
+    { 0u, 0u, 0u },  /* scaled_stargazer */
     { 0u, 0u, 0u },  /* sea_pig */
+    { 0u, 0u, 0u },  /* shielded_diplocaulus */
     { 0u, 0u, 0u },  /* shrimp */
+    { 0u, 0u, 0u },  /* spiky_lung */
     { 0u, 0u, 0u },  /* stargazer */
     { 0u, 0u, 0u },  /* stonefish */
     { 0u, 0u, 0u },  /* vampire_squid */
     { 0u, 0u, 0u },  /* viperfish */
     { 0u, 0u, 0u },  /* walrus */
     { 0u, 0u, 0u },  /* baby_alien */
+    { 0u, 0u, 0u },  /* bloated_spawner */
     { 0u, 0u, 0u },  /* bruiser */
     { 0u, 0u, 0u },  /* buffer */
     { 0u, 0u, 0u },  /* charger */
     { 0u, 0u, 0u },  /* chaser */
+    { 0u, 0u, 0u },  /* corrupted_buffer */
+    { 0u, 0u, 0u },  /* dire_junkie */
     { 0u, 10u, 20u },  /* evil_mob */
     { 0u, 0u, 0u },  /* fin_alien */
     { 0u, 0u, 0u },  /* fly */
@@ -296,15 +433,49 @@ BT_TABLE unsigned short BT_KIND_MOB_QTY[BT_NKINDS][3] = {
     { 0u, 0u, 0u },  /* helmet_alien */
     { 0u, 0u, 0u },  /* horned_bruiser */
     { 0u, 0u, 0u },  /* horned_charger */
+    { 0u, 0u, 0u },  /* horned_fly */
+    { 0u, 0u, 0u },  /* horned_spitter */
+    { 0u, 0u, 0u },  /* infected_slasher_egg */
     { 0u, 0u, 0u },  /* junkie */
     { 0u, 0u, 0u },  /* lamprey */
     { 0u, 0u, 0u },  /* looter */
+    { 0u, 0u, 0u },  /* mad_slasher */
     { 0u, 0u, 0u },  /* pursuer */
     { 0u, 0u, 0u },  /* slasher */
     { 0u, 0u, 0u },  /* slasher_egg */
     { 0u, 0u, 0u },  /* spawner */
     { 0u, 0u, 0u },  /* spitter */
     { 0u, 0u, 0u },  /* tentacle */
+    { 0u, 0u, 0u },  /* alamosaurus */
+    { 0u, 0u, 0u },  /* ankylosaurus */
+    { 0u, 0u, 0u },  /* baby_pterosaur */
+    { 0u, 0u, 0u },  /* baby_trex */
+    { 0u, 0u, 0u },  /* baby_triceratops */
+    { 0u, 0u, 0u },  /* carnivorus_plant_mother */
+    { 0u, 0u, 0u },  /* carnivorus_plant */
+    { 0u, 0u, 0u },  /* dilophosaurus */
+    { 0u, 0u, 0u },  /* dimetrodon */
+    { 0u, 0u, 0u },  /* dino_egg */
+    { 0u, 0u, 0u },  /* enigmacursor */
+    { 0u, 10u, 20u },  /* evil_mob_jungle */
+    { 0u, 0u, 0u },  /* gallimimus */
+    { 0u, 0u, 0u },  /* giant_dragonfly */
+    { 0u, 0u, 0u },  /* graciliceratops */
+    { 0u, 0u, 0u },  /* harpymimus_looter */
+    { 0u, 0u, 0u },  /* hesperosaurus */
+    { 0u, 0u, 0u },  /* iguanodon */
+    { 0u, 0u, 0u },  /* lystrosaurus */
+    { 0u, 0u, 0u },  /* oviraptor */
+    { 0u, 0u, 0u },  /* pachycephalosaurus */
+    { 0u, 0u, 0u },  /* pachyrhinosaurus */
+    { 0u, 0u, 0u },  /* parasaurolorus */
+    { 0u, 0u, 0u },  /* pterosaur */
+    { 0u, 0u, 0u },  /* pyroraptor */
+    { 0u, 0u, 0u },  /* stegosaurus */
+    { 0u, 0u, 0u },  /* stintaosaurus */
+    { 0u, 0u, 0u },  /* triceratops */
+    { 0u, 0u, 0u },  /* velociraptor */
+    { 0u, 0u, 0u },  /* brachiosaurus_foot */
     { 0u, 0u, 0u },  /* bat */
     { 0u, 0u, 0u },  /* giant */
     { 0u, 0u, 0u },  /* giant_isopod */
@@ -322,10 +493,25 @@ BT_TABLE unsigned short BT_KIND_MOB_QTY[BT_NKINDS][3] = {
     { 0u, 0u, 0u },  /* mom */
     { 0u, 0u, 0u },  /* monk */
     { 0u, 0u, 0u },  /* rhino */
+    { 0u, 0u, 0u },  /* baryonyx_meca */
+    { 0u, 0u, 0u },  /* baryonyx_neutral */
+    { 0u, 0u, 0u },  /* carnotaurus_meca */
+    { 0u, 0u, 0u },  /* carnotaurus_neutral */
+    { 0u, 0u, 0u },  /* diplodocus */
+    { 0u, 0u, 0u },  /* diplodocus_mutant */
+    { 0u, 0u, 0u },  /* quetzalcoatlus */
+    { 0u, 0u, 0u },  /* silesaurus */
+    { 0u, 0u, 0u },  /* silesaurus_meca */
+    { 0u, 0u, 0u },  /* silesaurus_mutant */
+    { 0u, 0u, 0u },  /* spinosaurus */
+    { 0u, 0u, 0u },  /* spinosaurus_mutant */
+    { 0u, 0u, 0u },  /* therizinosaurus */
     { 0u, 0u, 0u },  /* dead_whale */
     { 0u, 0u, 0u },  /* eel */
     { 0u, 0u, 0u },  /* invoker */
     { 0u, 0u, 0u },  /* predator */
+    { 0u, 0u, 0u },  /* brachiosaurus */
+    { 0u, 0u, 0u },  /* tyranosaurus */
 };
 
 /* Scene-root flags for the boost/charm guards (entity.gd:7/107-110
@@ -333,33 +519,46 @@ BT_TABLE unsigned short BT_KIND_MOB_QTY[BT_NKINDS][3] = {
 BT_TABLE unsigned char BT_KIND_BOOSTABLE[BT_NKINDS] = {
     1u,  /* anemone */
     1u,  /* anglerfish */
+    1u,  /* bloated_pufferfish */
     1u,  /* blobfish */
+    1u,  /* brainy_squid */
     1u,  /* clam */
     1u,  /* colossal_squid */
+    1u,  /* cool_walrus */
     1u,  /* crab */
     1u,  /* diplocaulus */
     1u,  /* dragonfish */
     0u,  /* evil_mob_swimmer */
+    1u,  /* firemane_anemone */
     1u,  /* goblin_shark */
     1u,  /* hermit */
+    1u,  /* infected_blobfish */
     1u,  /* iron_lung */
     1u,  /* lobster */
     1u,  /* looting_pig */
+    1u,  /* mad_dragonfish */
     1u,  /* narwhal */
     1u,  /* plankton */
     1u,  /* pufferfish */
+    1u,  /* scaled_goblin_shark */
+    1u,  /* scaled_stargazer */
     0u,  /* sea_pig */
+    1u,  /* shielded_diplocaulus */
     1u,  /* shrimp */
+    1u,  /* spiky_lung */
     1u,  /* stargazer */
     0u,  /* stonefish */
     1u,  /* vampire_squid */
     1u,  /* viperfish */
     1u,  /* walrus */
     1u,  /* baby_alien */
+    1u,  /* bloated_spawner */
     1u,  /* bruiser */
     0u,  /* buffer */
     1u,  /* charger */
     1u,  /* chaser */
+    0u,  /* corrupted_buffer */
+    1u,  /* dire_junkie */
     0u,  /* evil_mob */
     1u,  /* fin_alien */
     1u,  /* fly */
@@ -367,15 +566,49 @@ BT_TABLE unsigned char BT_KIND_BOOSTABLE[BT_NKINDS] = {
     1u,  /* helmet_alien */
     1u,  /* horned_bruiser */
     1u,  /* horned_charger */
+    1u,  /* horned_fly */
+    1u,  /* horned_spitter */
+    1u,  /* infected_slasher_egg */
     1u,  /* junkie */
     1u,  /* lamprey */
     1u,  /* looter */
+    1u,  /* mad_slasher */
     1u,  /* pursuer */
     1u,  /* slasher */
     1u,  /* slasher_egg */
     1u,  /* spawner */
     1u,  /* spitter */
     1u,  /* tentacle */
+    1u,  /* alamosaurus */
+    1u,  /* ankylosaurus */
+    1u,  /* baby_pterosaur */
+    1u,  /* baby_trex */
+    1u,  /* baby_triceratops */
+    0u,  /* carnivorus_plant_mother */
+    1u,  /* carnivorus_plant */
+    1u,  /* dilophosaurus */
+    1u,  /* dimetrodon */
+    1u,  /* dino_egg */
+    1u,  /* enigmacursor */
+    0u,  /* evil_mob_jungle */
+    1u,  /* gallimimus */
+    1u,  /* giant_dragonfly */
+    1u,  /* graciliceratops */
+    1u,  /* harpymimus_looter */
+    1u,  /* hesperosaurus */
+    1u,  /* iguanodon */
+    1u,  /* lystrosaurus */
+    1u,  /* oviraptor */
+    1u,  /* pachycephalosaurus */
+    1u,  /* pachyrhinosaurus */
+    1u,  /* parasaurolorus */
+    1u,  /* pterosaur */
+    1u,  /* pyroraptor */
+    1u,  /* stegosaurus */
+    1u,  /* stintaosaurus */
+    1u,  /* triceratops */
+    1u,  /* velociraptor */
+    1u,  /* brachiosaurus_foot */
     0u,  /* bat */
     0u,  /* giant */
     0u,  /* giant_isopod */
@@ -393,43 +626,71 @@ BT_TABLE unsigned char BT_KIND_BOOSTABLE[BT_NKINDS] = {
     0u,  /* mom */
     0u,  /* monk */
     0u,  /* rhino */
+    0u,  /* baryonyx_meca */
+    0u,  /* baryonyx_neutral */
+    0u,  /* carnotaurus_meca */
+    0u,  /* carnotaurus_neutral */
+    0u,  /* diplodocus */
+    0u,  /* diplodocus_mutant */
+    0u,  /* quetzalcoatlus */
+    0u,  /* silesaurus */
+    0u,  /* silesaurus_meca */
+    0u,  /* silesaurus_mutant */
+    0u,  /* spinosaurus */
+    0u,  /* spinosaurus_mutant */
+    0u,  /* therizinosaurus */
     0u,  /* dead_whale */
     0u,  /* eel */
     0u,  /* invoker */
     0u,  /* predator */
+    0u,  /* brachiosaurus */
+    0u,  /* tyranosaurus */
 };
 /* healer.gd BoostZone exports: heal/heal_grow (enemies) and
  * player_heal/player_heal_grow (the player, charmed only). */
 BT_TABLE float BT_KIND_HEAL[BT_NKINDS][4] = {
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* anemone */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* anglerfish */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* bloated_pufferfish */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* blobfish */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* brainy_squid */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* clam */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* colossal_squid */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* cool_walrus */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* crab */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* diplocaulus */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* dragonfish */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* evil_mob_swimmer */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* firemane_anemone */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* goblin_shark */
     { 100.0f, 10.0f, 1.0f, 0.5f },  /* hermit */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* infected_blobfish */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* iron_lung */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* lobster */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* looting_pig */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* mad_dragonfish */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* narwhal */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* plankton */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* pufferfish */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* scaled_goblin_shark */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* scaled_stargazer */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* sea_pig */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* shielded_diplocaulus */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* shrimp */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* spiky_lung */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* stargazer */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* stonefish */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* vampire_squid */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* viperfish */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* walrus */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* baby_alien */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* bloated_spawner */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* bruiser */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* buffer */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* charger */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* chaser */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* corrupted_buffer */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* dire_junkie */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* evil_mob */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* fin_alien */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* fly */
@@ -437,15 +698,49 @@ BT_TABLE float BT_KIND_HEAL[BT_NKINDS][4] = {
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* helmet_alien */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* horned_bruiser */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* horned_charger */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* horned_fly */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* horned_spitter */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* infected_slasher_egg */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* junkie */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* lamprey */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* looter */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* mad_slasher */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* pursuer */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* slasher */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* slasher_egg */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* spawner */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* spitter */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* tentacle */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* alamosaurus */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* ankylosaurus */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* baby_pterosaur */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* baby_trex */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* baby_triceratops */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* carnivorus_plant_mother */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* carnivorus_plant */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* dilophosaurus */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* dimetrodon */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* dino_egg */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* enigmacursor */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* evil_mob_jungle */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* gallimimus */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* giant_dragonfly */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* graciliceratops */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* harpymimus_looter */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* hesperosaurus */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* iguanodon */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* lystrosaurus */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* oviraptor */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* pachycephalosaurus */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* pachyrhinosaurus */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* parasaurolorus */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* pterosaur */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* pyroraptor */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* stegosaurus */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* stintaosaurus */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* triceratops */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* velociraptor */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* brachiosaurus_foot */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* bat */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* giant */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* giant_isopod */
@@ -463,41 +758,69 @@ BT_TABLE float BT_KIND_HEAL[BT_NKINDS][4] = {
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* mom */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* monk */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* rhino */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* baryonyx_meca */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* baryonyx_neutral */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* carnotaurus_meca */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* carnotaurus_neutral */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* diplodocus */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* diplodocus_mutant */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* quetzalcoatlus */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* silesaurus */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* silesaurus_meca */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* silesaurus_mutant */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* spinosaurus */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* spinosaurus_mutant */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* therizinosaurus */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* dead_whale */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* eel */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* invoker */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* predator */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* brachiosaurus */
+    { 0.0f, 0.0f, 0.0f, 0.0f },  /* tyranosaurus */
 };
 BT_TABLE unsigned char BT_KIND_CHARMABLE[BT_NKINDS] = {
     1u,  /* anemone */
     1u,  /* anglerfish */
+    1u,  /* bloated_pufferfish */
     1u,  /* blobfish */
+    1u,  /* brainy_squid */
     1u,  /* clam */
     1u,  /* colossal_squid */
+    1u,  /* cool_walrus */
     1u,  /* crab */
     1u,  /* diplocaulus */
     1u,  /* dragonfish */
     0u,  /* evil_mob_swimmer */
+    1u,  /* firemane_anemone */
     1u,  /* goblin_shark */
     1u,  /* hermit */
+    1u,  /* infected_blobfish */
     1u,  /* iron_lung */
     1u,  /* lobster */
     0u,  /* looting_pig */
+    1u,  /* mad_dragonfish */
     1u,  /* narwhal */
     1u,  /* plankton */
     1u,  /* pufferfish */
+    1u,  /* scaled_goblin_shark */
+    1u,  /* scaled_stargazer */
     0u,  /* sea_pig */
+    1u,  /* shielded_diplocaulus */
     1u,  /* shrimp */
+    1u,  /* spiky_lung */
     1u,  /* stargazer */
     1u,  /* stonefish */
     1u,  /* vampire_squid */
     1u,  /* viperfish */
     1u,  /* walrus */
     1u,  /* baby_alien */
+    1u,  /* bloated_spawner */
     1u,  /* bruiser */
     1u,  /* buffer */
     1u,  /* charger */
     1u,  /* chaser */
+    1u,  /* corrupted_buffer */
+    1u,  /* dire_junkie */
     0u,  /* evil_mob */
     1u,  /* fin_alien */
     1u,  /* fly */
@@ -505,15 +828,49 @@ BT_TABLE unsigned char BT_KIND_CHARMABLE[BT_NKINDS] = {
     1u,  /* helmet_alien */
     1u,  /* horned_bruiser */
     1u,  /* horned_charger */
+    1u,  /* horned_fly */
+    1u,  /* horned_spitter */
+    1u,  /* infected_slasher_egg */
     1u,  /* junkie */
     1u,  /* lamprey */
     0u,  /* looter */
+    1u,  /* mad_slasher */
     1u,  /* pursuer */
     1u,  /* slasher */
     1u,  /* slasher_egg */
     1u,  /* spawner */
     1u,  /* spitter */
     1u,  /* tentacle */
+    1u,  /* alamosaurus */
+    1u,  /* ankylosaurus */
+    1u,  /* baby_pterosaur */
+    1u,  /* baby_trex */
+    1u,  /* baby_triceratops */
+    1u,  /* carnivorus_plant_mother */
+    1u,  /* carnivorus_plant */
+    1u,  /* dilophosaurus */
+    1u,  /* dimetrodon */
+    1u,  /* dino_egg */
+    1u,  /* enigmacursor */
+    0u,  /* evil_mob_jungle */
+    1u,  /* gallimimus */
+    1u,  /* giant_dragonfly */
+    1u,  /* graciliceratops */
+    0u,  /* harpymimus_looter */
+    1u,  /* hesperosaurus */
+    1u,  /* iguanodon */
+    1u,  /* lystrosaurus */
+    1u,  /* oviraptor */
+    1u,  /* pachycephalosaurus */
+    1u,  /* pachyrhinosaurus */
+    1u,  /* parasaurolorus */
+    1u,  /* pterosaur */
+    1u,  /* pyroraptor */
+    1u,  /* stegosaurus */
+    1u,  /* stintaosaurus */
+    1u,  /* triceratops */
+    1u,  /* velociraptor */
+    1u,  /* brachiosaurus_foot */
     1u,  /* bat */
     1u,  /* giant */
     1u,  /* giant_isopod */
@@ -531,41 +888,69 @@ BT_TABLE unsigned char BT_KIND_CHARMABLE[BT_NKINDS] = {
     1u,  /* mom */
     1u,  /* monk */
     1u,  /* rhino */
+    1u,  /* baryonyx_meca */
+    1u,  /* baryonyx_neutral */
+    1u,  /* carnotaurus_meca */
+    1u,  /* carnotaurus_neutral */
+    1u,  /* diplodocus */
+    1u,  /* diplodocus_mutant */
+    1u,  /* quetzalcoatlus */
+    1u,  /* silesaurus */
+    1u,  /* silesaurus_meca */
+    1u,  /* silesaurus_mutant */
+    1u,  /* spinosaurus */
+    1u,  /* spinosaurus_mutant */
+    1u,  /* therizinosaurus */
     1u,  /* dead_whale */
     1u,  /* eel */
     1u,  /* invoker */
     1u,  /* predator */
+    1u,  /* brachiosaurus */
+    1u,  /* tyranosaurus */
 };
 BT_TABLE unsigned char BT_KIND_IS_LOOT[BT_NKINDS] = {
     0u,  /* anemone */
     0u,  /* anglerfish */
+    0u,  /* bloated_pufferfish */
     0u,  /* blobfish */
+    0u,  /* brainy_squid */
     0u,  /* clam */
     0u,  /* colossal_squid */
+    0u,  /* cool_walrus */
     0u,  /* crab */
     0u,  /* diplocaulus */
     0u,  /* dragonfish */
     1u,  /* evil_mob_swimmer */
+    0u,  /* firemane_anemone */
     0u,  /* goblin_shark */
     0u,  /* hermit */
+    0u,  /* infected_blobfish */
     0u,  /* iron_lung */
     0u,  /* lobster */
     1u,  /* looting_pig */
+    0u,  /* mad_dragonfish */
     0u,  /* narwhal */
     0u,  /* plankton */
     0u,  /* pufferfish */
+    0u,  /* scaled_goblin_shark */
+    0u,  /* scaled_stargazer */
     0u,  /* sea_pig */
+    0u,  /* shielded_diplocaulus */
     0u,  /* shrimp */
+    0u,  /* spiky_lung */
     0u,  /* stargazer */
     0u,  /* stonefish */
     0u,  /* vampire_squid */
     0u,  /* viperfish */
     0u,  /* walrus */
     0u,  /* baby_alien */
+    0u,  /* bloated_spawner */
     0u,  /* bruiser */
     0u,  /* buffer */
     0u,  /* charger */
     0u,  /* chaser */
+    0u,  /* corrupted_buffer */
+    0u,  /* dire_junkie */
     1u,  /* evil_mob */
     0u,  /* fin_alien */
     0u,  /* fly */
@@ -573,15 +958,49 @@ BT_TABLE unsigned char BT_KIND_IS_LOOT[BT_NKINDS] = {
     0u,  /* helmet_alien */
     0u,  /* horned_bruiser */
     0u,  /* horned_charger */
+    0u,  /* horned_fly */
+    0u,  /* horned_spitter */
+    0u,  /* infected_slasher_egg */
     0u,  /* junkie */
     0u,  /* lamprey */
     1u,  /* looter */
+    0u,  /* mad_slasher */
     0u,  /* pursuer */
     0u,  /* slasher */
     0u,  /* slasher_egg */
     0u,  /* spawner */
     0u,  /* spitter */
     0u,  /* tentacle */
+    0u,  /* alamosaurus */
+    0u,  /* ankylosaurus */
+    0u,  /* baby_pterosaur */
+    0u,  /* baby_trex */
+    0u,  /* baby_triceratops */
+    0u,  /* carnivorus_plant_mother */
+    0u,  /* carnivorus_plant */
+    0u,  /* dilophosaurus */
+    0u,  /* dimetrodon */
+    0u,  /* dino_egg */
+    0u,  /* enigmacursor */
+    1u,  /* evil_mob_jungle */
+    0u,  /* gallimimus */
+    0u,  /* giant_dragonfly */
+    0u,  /* graciliceratops */
+    1u,  /* harpymimus_looter */
+    0u,  /* hesperosaurus */
+    0u,  /* iguanodon */
+    0u,  /* lystrosaurus */
+    0u,  /* oviraptor */
+    0u,  /* pachycephalosaurus */
+    0u,  /* pachyrhinosaurus */
+    0u,  /* parasaurolorus */
+    0u,  /* pterosaur */
+    0u,  /* pyroraptor */
+    0u,  /* stegosaurus */
+    0u,  /* stintaosaurus */
+    0u,  /* triceratops */
+    0u,  /* velociraptor */
+    0u,  /* brachiosaurus_foot */
     0u,  /* bat */
     0u,  /* giant */
     0u,  /* giant_isopod */
@@ -599,10 +1018,25 @@ BT_TABLE unsigned char BT_KIND_IS_LOOT[BT_NKINDS] = {
     0u,  /* mom */
     0u,  /* monk */
     0u,  /* rhino */
+    0u,  /* baryonyx_meca */
+    0u,  /* baryonyx_neutral */
+    0u,  /* carnotaurus_meca */
+    0u,  /* carnotaurus_neutral */
+    0u,  /* diplodocus */
+    0u,  /* diplodocus_mutant */
+    0u,  /* quetzalcoatlus */
+    0u,  /* silesaurus */
+    0u,  /* silesaurus_meca */
+    0u,  /* silesaurus_mutant */
+    0u,  /* spinosaurus */
+    0u,  /* spinosaurus_mutant */
+    0u,  /* therizinosaurus */
     0u,  /* dead_whale */
     0u,  /* eel */
     0u,  /* invoker */
     0u,  /* predator */
+    0u,  /* brachiosaurus */
+    0u,  /* tyranosaurus */
 };
 
 /* dlc_1 charm_enemy_effect_behavior.tscn (max_charm_count/damage_increase;
@@ -625,33 +1059,46 @@ typedef struct {
 BT_TABLE float BT_KIND_HALF_W[BT_NKINDS] = {
     75.0f,  /* anemone */
     75.0f,  /* anglerfish */
+    60.0f,  /* bloated_pufferfish */
     75.0f,  /* blobfish */
+    64.0f,  /* brainy_squid */
     75.0f,  /* clam */
     110.0f,  /* colossal_squid */
+    90.0f,  /* cool_walrus */
     60.0f,  /* crab */
     112.5f,  /* diplocaulus */
     125.0f,  /* dragonfish */
     125.0f,  /* evil_mob_swimmer */
+    75.0f,  /* firemane_anemone */
     76.0f,  /* goblin_shark */
     60.0f,  /* hermit */
+    95.0f,  /* infected_blobfish */
     87.5f,  /* iron_lung */
     82.5f,  /* lobster */
     90.0f,  /* looting_pig */
+    125.0f,  /* mad_dragonfish */
     85.0f,  /* narwhal */
     50.0f,  /* plankton */
     60.0f,  /* pufferfish */
+    76.0f,  /* scaled_goblin_shark */
+    75.0f,  /* scaled_stargazer */
     80.0f,  /* sea_pig */
+    112.5f,  /* shielded_diplocaulus */
     60.0f,  /* shrimp */
+    87.5f,  /* spiky_lung */
     75.0f,  /* stargazer */
     75.0f,  /* stonefish */
     64.0f,  /* vampire_squid */
     55.0f,  /* viperfish */
     90.0f,  /* walrus */
     50.0f,  /* baby_alien */
+    75.0f,  /* bloated_spawner */
     112.5f,  /* bruiser */
     50.0f,  /* buffer */
     50.0f,  /* charger */
     50.0f,  /* chaser */
+    50.0f,  /* corrupted_buffer */
+    60.0f,  /* dire_junkie */
     125.0f,  /* evil_mob */
     75.0f,  /* fin_alien */
     50.0f,  /* fly */
@@ -659,15 +1106,49 @@ BT_TABLE float BT_KIND_HALF_W[BT_NKINDS] = {
     60.0f,  /* helmet_alien */
     112.5f,  /* horned_bruiser */
     75.0f,  /* horned_charger */
+    67.5f,  /* horned_fly */
+    63.5f,  /* horned_spitter */
+    50.0f,  /* infected_slasher_egg */
     60.0f,  /* junkie */
     65.0f,  /* lamprey */
     60.0f,  /* looter */
+    127.5f,  /* mad_slasher */
     60.0f,  /* pursuer */
     112.5f,  /* slasher */
     50.0f,  /* slasher_egg */
     75.0f,  /* spawner */
     50.0f,  /* spitter */
     70.0f,  /* tentacle */
+    90.0f,  /* alamosaurus */
+    100.0f,  /* ankylosaurus */
+    55.0f,  /* baby_pterosaur */
+    60.0f,  /* baby_trex */
+    50.0f,  /* baby_triceratops */
+    125.0f,  /* carnivorus_plant_mother */
+    105.0f,  /* carnivorus_plant */
+    75.0f,  /* dilophosaurus */
+    75.0f,  /* dimetrodon */
+    50.0f,  /* dino_egg */
+    75.0f,  /* enigmacursor */
+    125.0f,  /* evil_mob_jungle */
+    65.0f,  /* gallimimus */
+    75.0f,  /* giant_dragonfly */
+    50.0f,  /* graciliceratops */
+    60.0f,  /* harpymimus_looter */
+    85.0f,  /* hesperosaurus */
+    100.0f,  /* iguanodon */
+    50.0f,  /* lystrosaurus */
+    100.0f,  /* oviraptor */
+    75.0f,  /* pachycephalosaurus */
+    60.0f,  /* pachyrhinosaurus */
+    105.0f,  /* parasaurolorus */
+    90.0f,  /* pterosaur */
+    67.5f,  /* pyroraptor */
+    100.0f,  /* stegosaurus */
+    75.0f,  /* stintaosaurus */
+    82.5f,  /* triceratops */
+    75.0f,  /* velociraptor */
+    100.0f,  /* brachiosaurus_foot */
     125.0f,  /* bat */
     125.0f,  /* giant */
     125.0f,  /* giant_isopod */
@@ -685,42 +1166,70 @@ BT_TABLE float BT_KIND_HALF_W[BT_NKINDS] = {
     110.0f,  /* mom */
     125.0f,  /* monk */
     115.0f,  /* rhino */
+    100.0f,  /* baryonyx_meca */
+    100.0f,  /* baryonyx_neutral */
+    100.0f,  /* carnotaurus_meca */
+    100.0f,  /* carnotaurus_neutral */
+    150.0f,  /* diplodocus */
+    150.0f,  /* diplodocus_mutant */
+    100.0f,  /* quetzalcoatlus */
+    125.0f,  /* silesaurus */
+    125.0f,  /* silesaurus_meca */
+    125.0f,  /* silesaurus_mutant */
+    90.0f,  /* spinosaurus */
+    90.0f,  /* spinosaurus_mutant */
+    150.0f,  /* therizinosaurus */
     125.0f,  /* dead_whale */
     125.0f,  /* eel */
     125.0f,  /* invoker */
     125.0f,  /* predator */
+    385.0f,  /* brachiosaurus */
+    190.0f,  /* tyranosaurus */
 };
 
 BT_TABLE float BT_KIND_HALF_H[BT_NKINDS] = {
     75.0f,  /* anemone */
     75.0f,  /* anglerfish */
+    60.0f,  /* bloated_pufferfish */
     75.0f,  /* blobfish */
+    64.0f,  /* brainy_squid */
     75.0f,  /* clam */
     110.0f,  /* colossal_squid */
+    90.0f,  /* cool_walrus */
     60.0f,  /* crab */
     112.5f,  /* diplocaulus */
     125.0f,  /* dragonfish */
     125.0f,  /* evil_mob_swimmer */
+    73.5f,  /* firemane_anemone */
     76.0f,  /* goblin_shark */
     60.0f,  /* hermit */
+    75.0f,  /* infected_blobfish */
     87.5f,  /* iron_lung */
     82.5f,  /* lobster */
     90.0f,  /* looting_pig */
+    125.0f,  /* mad_dragonfish */
     85.0f,  /* narwhal */
     50.0f,  /* plankton */
     60.0f,  /* pufferfish */
+    76.0f,  /* scaled_goblin_shark */
+    75.0f,  /* scaled_stargazer */
     80.0f,  /* sea_pig */
+    112.5f,  /* shielded_diplocaulus */
     60.0f,  /* shrimp */
+    87.5f,  /* spiky_lung */
     75.0f,  /* stargazer */
     75.0f,  /* stonefish */
     64.0f,  /* vampire_squid */
     55.0f,  /* viperfish */
     90.0f,  /* walrus */
     50.0f,  /* baby_alien */
+    75.0f,  /* bloated_spawner */
     112.5f,  /* bruiser */
     50.0f,  /* buffer */
     50.0f,  /* charger */
     50.0f,  /* chaser */
+    50.0f,  /* corrupted_buffer */
+    60.0f,  /* dire_junkie */
     125.0f,  /* evil_mob */
     75.0f,  /* fin_alien */
     75.0f,  /* fly */
@@ -728,15 +1237,49 @@ BT_TABLE float BT_KIND_HALF_H[BT_NKINDS] = {
     60.0f,  /* helmet_alien */
     112.5f,  /* horned_bruiser */
     75.0f,  /* horned_charger */
+    86.5f,  /* horned_fly */
+    62.0f,  /* horned_spitter */
+    50.5f,  /* infected_slasher_egg */
     60.0f,  /* junkie */
     65.0f,  /* lamprey */
     60.0f,  /* looter */
+    127.5f,  /* mad_slasher */
     60.0f,  /* pursuer */
     112.5f,  /* slasher */
     50.0f,  /* slasher_egg */
     75.0f,  /* spawner */
     50.0f,  /* spitter */
     70.0f,  /* tentacle */
+    90.0f,  /* alamosaurus */
+    100.0f,  /* ankylosaurus */
+    55.0f,  /* baby_pterosaur */
+    60.0f,  /* baby_trex */
+    50.0f,  /* baby_triceratops */
+    125.0f,  /* carnivorus_plant_mother */
+    105.0f,  /* carnivorus_plant */
+    75.0f,  /* dilophosaurus */
+    75.0f,  /* dimetrodon */
+    50.0f,  /* dino_egg */
+    75.0f,  /* enigmacursor */
+    125.0f,  /* evil_mob_jungle */
+    65.0f,  /* gallimimus */
+    75.0f,  /* giant_dragonfly */
+    50.0f,  /* graciliceratops */
+    60.0f,  /* harpymimus_looter */
+    85.0f,  /* hesperosaurus */
+    100.0f,  /* iguanodon */
+    50.0f,  /* lystrosaurus */
+    100.0f,  /* oviraptor */
+    75.0f,  /* pachycephalosaurus */
+    60.0f,  /* pachyrhinosaurus */
+    105.0f,  /* parasaurolorus */
+    90.0f,  /* pterosaur */
+    67.5f,  /* pyroraptor */
+    100.0f,  /* stegosaurus */
+    75.0f,  /* stintaosaurus */
+    82.5f,  /* triceratops */
+    75.0f,  /* velociraptor */
+    100.0f,  /* brachiosaurus_foot */
     130.0f,  /* bat */
     130.0f,  /* giant */
     125.0f,  /* giant_isopod */
@@ -754,43 +1297,71 @@ BT_TABLE float BT_KIND_HALF_H[BT_NKINDS] = {
     114.5f,  /* mom */
     130.0f,  /* monk */
     120.0f,  /* rhino */
+    100.0f,  /* baryonyx_meca */
+    100.0f,  /* baryonyx_neutral */
+    100.0f,  /* carnotaurus_meca */
+    100.0f,  /* carnotaurus_neutral */
+    150.0f,  /* diplodocus */
+    150.0f,  /* diplodocus_mutant */
+    100.0f,  /* quetzalcoatlus */
+    125.0f,  /* silesaurus */
+    125.0f,  /* silesaurus_meca */
+    125.0f,  /* silesaurus_mutant */
+    90.0f,  /* spinosaurus */
+    90.0f,  /* spinosaurus_mutant */
+    150.0f,  /* therizinosaurus */
     125.0f,  /* dead_whale */
     125.0f,  /* eel */
     130.0f,  /* invoker */
     130.0f,  /* predator */
+    175.0f,  /* brachiosaurus */
+    190.0f,  /* tyranosaurus */
 };
 
 /* Kind root $MovementBehavior (Unit._ready / Enemy.init, state 0xFF). */
 BT_TABLE BtMovSpec BT_MOV_ROOT[BT_NKINDS] = {
     { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* anemone */
     { 6u, 12u, 7u, 0u, 340.0f, 350.0f },  /* anglerfish */
+    { 4u, 0u, 0u, 0u, 0.0f, 0.0f },  /* bloated_pufferfish */
     { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* blobfish */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* brainy_squid */
     { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* clam */
     { 5u, 0u, 0u, 0u, 120.0f, 0.0f },  /* colossal_squid */
+    { 2u, 0u, 0u, 1u, 0.0f, 0.0f },  /* cool_walrus */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* crab */
     { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* diplocaulus */
     { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* dragonfish */
     { 11u, 0u, 0u, 0u, 0.0f, 0.0f },  /* evil_mob_swimmer */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* firemane_anemone */
     { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* goblin_shark */
     { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* hermit */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* infected_blobfish */
     { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* iron_lung */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* lobster */
     { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* looting_pig */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* mad_dragonfish */
     { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* narwhal */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* plankton */
     { 4u, 0u, 0u, 0u, 0.0f, 0.0f },  /* pufferfish */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* scaled_goblin_shark */
+    { 254u, 0u, 0u, 0u, 0.0f, 0.0f },  /* scaled_stargazer */
     { 4u, 0u, 0u, 0u, 0.0f, 0.0f },  /* sea_pig */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* shielded_diplocaulus */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* shrimp */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* spiky_lung */
     { 13u, 0u, 0u, 0u, 0.0f, 0.0f },  /* stargazer */
     { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* stonefish */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* vampire_squid */
     { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* viperfish */
     { 2u, 0u, 0u, 1u, 0.0f, 0.0f },  /* walrus */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* baby_alien */
+    { 2u, 0u, 0u, 0u, 0.0f, 0.0f },  /* bloated_spawner */
     { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* bruiser */
     { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* buffer */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* charger */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* chaser */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* corrupted_buffer */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* dire_junkie */
     { 11u, 0u, 0u, 0u, 0.0f, 0.0f },  /* evil_mob */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* fin_alien */
     { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* fly */
@@ -798,15 +1369,49 @@ BT_TABLE BtMovSpec BT_MOV_ROOT[BT_NKINDS] = {
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* helmet_alien */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* horned_bruiser */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* horned_charger */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* horned_fly */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* horned_spitter */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* infected_slasher_egg */
     { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* junkie */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* lamprey */
     { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* looter */
+    { 2u, 0u, 0u, 1u, 0.0f, 0.0f },  /* mad_slasher */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* pursuer */
     { 2u, 0u, 0u, 1u, 0.0f, 0.0f },  /* slasher */
     { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* slasher_egg */
     { 2u, 0u, 0u, 0u, 0.0f, 0.0f },  /* spawner */
     { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* spitter */
     { 2u, 0u, 0u, 1u, 0.0f, 0.0f },  /* tentacle */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* alamosaurus */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* ankylosaurus */
+    { 254u, 0u, 0u, 0u, 0.0f, 0.0f },  /* baby_pterosaur */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* baby_trex */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* baby_triceratops */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* carnivorus_plant_mother */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* carnivorus_plant */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* dilophosaurus */
+    { 4u, 0u, 0u, 0u, 0.0f, 0.0f },  /* dimetrodon */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* dino_egg */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* enigmacursor */
+    { 11u, 0u, 0u, 0u, 0.0f, 0.0f },  /* evil_mob_jungle */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* gallimimus */
+    { 6u, 2u, 254u, 0u, 600.0f, 20.0f },  /* giant_dragonfly */
+    { 254u, 0u, 0u, 0u, 0.0f, 0.0f },  /* graciliceratops */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* harpymimus_looter */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* hesperosaurus */
+    { 254u, 0u, 0u, 0u, 0.0f, 0.0f },  /* iguanodon */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* lystrosaurus */
+    { 254u, 0u, 0u, 0u, 0.0f, 0.0f },  /* oviraptor */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* pachycephalosaurus */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* pachyrhinosaurus */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* parasaurolorus */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* pterosaur */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* pyroraptor */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* stegosaurus */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* stintaosaurus */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* triceratops */
+    { 6u, 5u, 7u, 0u, 650.0f, 90.0f },  /* velociraptor */
+    { 254u, 0u, 0u, 0u, 0.0f, 0.0f },  /* brachiosaurus_foot */
     { 5u, 0u, 0u, 0u, 120.0f, 0.0f },  /* bat */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* giant */
     { 5u, 0u, 0u, 0u, 60.0f, 0.0f },  /* giant_isopod */
@@ -824,10 +1429,25 @@ BT_TABLE BtMovSpec BT_MOV_ROOT[BT_NKINDS] = {
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* mom */
     { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* monk */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* rhino */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* baryonyx_meca */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* baryonyx_neutral */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* carnotaurus_meca */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* carnotaurus_neutral */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* diplodocus */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* diplodocus_mutant */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* quetzalcoatlus */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* silesaurus */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* silesaurus_meca */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* silesaurus_mutant */
+    { 5u, 0u, 0u, 0u, 60.0f, 0.0f },  /* spinosaurus */
+    { 5u, 0u, 0u, 0u, 60.0f, 0.0f },  /* spinosaurus_mutant */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* therizinosaurus */
     { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* dead_whale */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* eel */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* invoker */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* predator */
+    { 254u, 0u, 0u, 0u, 0.0f, 0.0f },  /* brachiosaurus */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* tyranosaurus */
 };
 
 /* States/StateN/MovementBehavior (Boss._on_CheckStateTimer_timeout).
@@ -835,33 +1455,46 @@ BT_TABLE BtMovSpec BT_MOV_ROOT[BT_NKINDS] = {
 BT_TABLE BtMovSpec BT_MOV_STATE[BT_NKINDS][BT_MAX_STATES] = {
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* anemone (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* anglerfish (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* bloated_pufferfish (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* blobfish (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* brainy_squid (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* clam (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* colossal_squid (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* cool_walrus (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* crab (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* diplocaulus (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* dragonfish (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* evil_mob_swimmer (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* firemane_anemone (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* goblin_shark (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* hermit (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* infected_blobfish (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* iron_lung (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* lobster (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* looting_pig (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* mad_dragonfish (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* narwhal (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* plankton (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* pufferfish (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* scaled_goblin_shark (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* scaled_stargazer (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* sea_pig (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* shielded_diplocaulus (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* shrimp (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* spiky_lung (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* stargazer (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* stonefish (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* vampire_squid (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* viperfish (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* walrus (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* baby_alien (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* bloated_spawner (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* bruiser (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* buffer (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* charger (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* chaser (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* corrupted_buffer (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* dire_junkie (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* evil_mob (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* fin_alien (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* fly (0 states) */
@@ -869,15 +1502,49 @@ BT_TABLE BtMovSpec BT_MOV_STATE[BT_NKINDS][BT_MAX_STATES] = {
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* helmet_alien (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* horned_bruiser (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* horned_charger (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* horned_fly (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* horned_spitter (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* infected_slasher_egg (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* junkie (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* lamprey (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* looter (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* mad_slasher (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* pursuer (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* slasher (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* slasher_egg (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* spawner (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* spitter (0 states) */
     { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* tentacle (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* alamosaurus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* ankylosaurus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* baby_pterosaur (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* baby_trex (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* baby_triceratops (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* carnivorus_plant_mother (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* carnivorus_plant (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* dilophosaurus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* dimetrodon (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* dino_egg (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* enigmacursor (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* evil_mob_jungle (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* gallimimus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* giant_dragonfly (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* graciliceratops (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* harpymimus_looter (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* hesperosaurus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* iguanodon (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* lystrosaurus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* oviraptor (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* pachycephalosaurus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* pachyrhinosaurus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* parasaurolorus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* pterosaur (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* pyroraptor (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* stegosaurus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* stintaosaurus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* triceratops (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* velociraptor (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* brachiosaurus_foot (0 states) */
     { { 5u, 0u, 0u, 0u, 60.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* bat (1 states) */
     { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* giant (2 states) */
     { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* giant_isopod (1 states) */
@@ -895,10 +1562,25 @@ BT_TABLE BtMovSpec BT_MOV_STATE[BT_NKINDS][BT_MAX_STATES] = {
     { { 1u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* mom (1 states) */
     { { 12u, 0u, 0u, 0u, 0.0f, 0.0f }, { 12u, 0u, 0u, 0u, 0.0f, 0.0f }, { 12u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* monk (3 states) */
     { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* rhino (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* baryonyx_meca (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* baryonyx_neutral (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* carnotaurus_meca (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* carnotaurus_neutral (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* diplodocus (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* diplodocus_mutant (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* quetzalcoatlus (1 states) */
+    { { 5u, 0u, 0u, 0u, 120.0f, 0.0f }, { 5u, 0u, 0u, 0u, 60.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* silesaurus (2 states) */
+    { { 5u, 0u, 0u, 0u, 120.0f, 0.0f }, { 5u, 0u, 0u, 0u, 60.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* silesaurus_meca (2 states) */
+    { { 5u, 0u, 0u, 0u, 120.0f, 0.0f }, { 5u, 0u, 0u, 0u, 60.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* silesaurus_mutant (2 states) */
+    { { 5u, 0u, 0u, 0u, 60.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* spinosaurus (1 states) */
+    { { 5u, 0u, 0u, 0u, 60.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* spinosaurus_mutant (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* therizinosaurus (1 states) */
     { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 5u, 0u, 0u, 0u, 60.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* dead_whale (2 states) */
     { { 12u, 0u, 0u, 0u, 0.0f, 0.0f }, { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* eel (2 states) */
     { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 12u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* invoker (2 states) */
     { { 5u, 0u, 0u, 0u, -1.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* predator (1 states) */
+    { { 254u, 0u, 0u, 0u, 0.0f, 0.0f }, { 254u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* brachiosaurus (2 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* tyranosaurus (1 states) */
 };
 /* ====================== END GENERATED ====================== */
 

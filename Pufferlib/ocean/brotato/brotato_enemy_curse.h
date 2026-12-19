@@ -88,7 +88,7 @@
 /* ===================== BEGIN GENERATED =====================
  * extract_enemy_curse.py -- DO NOT EDIT below; regenerate with
  *   python3 ocean/brotato/extract_enemy_curse.py \
- *       --campaign-root <recovered> --dlc-root <abyss> --write <this file>
+ *       --game-root <recovered> --write <this file>
  * =========================================================== */
 
 /* curse_scene_effect_behavior.tscn (the .gd defaults 200/50/75 are
@@ -105,33 +105,46 @@
 BT_TABLE unsigned char BT_KIND_CAN_BE_CURSED[BT_NKINDS] = {
     1u,  /* anemone */
     1u,  /* anglerfish */
+    1u,  /* bloated_pufferfish */
     1u,  /* blobfish */
+    1u,  /* brainy_squid */
     1u,  /* clam */
     1u,  /* colossal_squid */
+    1u,  /* cool_walrus */
     1u,  /* crab */
     1u,  /* diplocaulus */
     1u,  /* dragonfish */
     0u,  /* evil_mob_swimmer */
+    1u,  /* firemane_anemone */
     1u,  /* goblin_shark */
     1u,  /* hermit */
+    1u,  /* infected_blobfish */
     0u,  /* iron_lung */
     1u,  /* lobster */
     0u,  /* looting_pig */
+    1u,  /* mad_dragonfish */
     1u,  /* narwhal */
     1u,  /* plankton */
     1u,  /* pufferfish */
+    1u,  /* scaled_goblin_shark */
+    1u,  /* scaled_stargazer */
     0u,  /* sea_pig */
+    1u,  /* shielded_diplocaulus */
     1u,  /* shrimp */
+    0u,  /* spiky_lung */
     1u,  /* stargazer */
     1u,  /* stonefish */
     1u,  /* vampire_squid */
     1u,  /* viperfish */
     1u,  /* walrus */
     1u,  /* baby_alien */
+    1u,  /* bloated_spawner */
     1u,  /* bruiser */
     1u,  /* buffer */
     1u,  /* charger */
     1u,  /* chaser */
+    1u,  /* corrupted_buffer */
+    1u,  /* dire_junkie */
     0u,  /* evil_mob */
     1u,  /* fin_alien */
     1u,  /* fly */
@@ -139,15 +152,49 @@ BT_TABLE unsigned char BT_KIND_CAN_BE_CURSED[BT_NKINDS] = {
     1u,  /* helmet_alien */
     1u,  /* horned_bruiser */
     1u,  /* horned_charger */
+    1u,  /* horned_fly */
+    1u,  /* horned_spitter */
+    1u,  /* infected_slasher_egg */
     1u,  /* junkie */
     1u,  /* lamprey */
     0u,  /* looter */
+    1u,  /* mad_slasher */
     1u,  /* pursuer */
     1u,  /* slasher */
     1u,  /* slasher_egg */
     1u,  /* spawner */
     1u,  /* spitter */
     1u,  /* tentacle */
+    1u,  /* alamosaurus */
+    1u,  /* ankylosaurus */
+    1u,  /* baby_pterosaur */
+    1u,  /* baby_trex */
+    1u,  /* baby_triceratops */
+    1u,  /* carnivorus_plant_mother */
+    0u,  /* carnivorus_plant */
+    1u,  /* dilophosaurus */
+    1u,  /* dimetrodon */
+    1u,  /* dino_egg */
+    1u,  /* enigmacursor */
+    0u,  /* evil_mob_jungle */
+    1u,  /* gallimimus */
+    1u,  /* giant_dragonfly */
+    1u,  /* graciliceratops */
+    0u,  /* harpymimus_looter */
+    1u,  /* hesperosaurus */
+    1u,  /* iguanodon */
+    1u,  /* lystrosaurus */
+    1u,  /* oviraptor */
+    1u,  /* pachycephalosaurus */
+    1u,  /* pachyrhinosaurus */
+    1u,  /* parasaurolorus */
+    1u,  /* pterosaur */
+    1u,  /* pyroraptor */
+    1u,  /* stegosaurus */
+    1u,  /* stintaosaurus */
+    1u,  /* triceratops */
+    1u,  /* velociraptor */
+    1u,  /* brachiosaurus_foot */
     1u,  /* bat */
     1u,  /* giant */
     1u,  /* giant_isopod */
@@ -165,10 +212,25 @@ BT_TABLE unsigned char BT_KIND_CAN_BE_CURSED[BT_NKINDS] = {
     1u,  /* mom */
     1u,  /* monk */
     1u,  /* rhino */
+    1u,  /* baryonyx_meca */
+    1u,  /* baryonyx_neutral */
+    1u,  /* carnotaurus_meca */
+    1u,  /* carnotaurus_neutral */
+    1u,  /* diplodocus */
+    1u,  /* diplodocus_mutant */
+    1u,  /* quetzalcoatlus */
+    1u,  /* silesaurus */
+    1u,  /* silesaurus_meca */
+    1u,  /* silesaurus_mutant */
+    1u,  /* spinosaurus */
+    1u,  /* spinosaurus_mutant */
+    1u,  /* therizinosaurus */
     1u,  /* dead_whale */
     1u,  /* eel */
     1u,  /* invoker */
     1u,  /* predator */
+    1u,  /* brachiosaurus */
+    1u,  /* tyranosaurus */
 };
 
 /* curse_scene_effect_behavior.gd:51 the roll/RNG gate: `if enemy is
@@ -177,33 +239,46 @@ BT_TABLE unsigned char BT_KIND_CAN_BE_CURSED[BT_NKINDS] = {
 BT_TABLE unsigned char BT_KIND_CURSE_ROLLS[BT_NKINDS] = {
     1u,  /* anemone */
     1u,  /* anglerfish */
+    1u,  /* bloated_pufferfish */
     1u,  /* blobfish */
+    1u,  /* brainy_squid */
     1u,  /* clam */
     1u,  /* colossal_squid */
+    1u,  /* cool_walrus */
     1u,  /* crab */
     1u,  /* diplocaulus */
     1u,  /* dragonfish */
     0u,  /* evil_mob_swimmer */
+    1u,  /* firemane_anemone */
     1u,  /* goblin_shark */
     1u,  /* hermit */
+    1u,  /* infected_blobfish */
     1u,  /* iron_lung */
     1u,  /* lobster */
     0u,  /* looting_pig */
+    1u,  /* mad_dragonfish */
     1u,  /* narwhal */
     1u,  /* plankton */
     1u,  /* pufferfish */
+    1u,  /* scaled_goblin_shark */
+    1u,  /* scaled_stargazer */
     1u,  /* sea_pig */
+    1u,  /* shielded_diplocaulus */
     1u,  /* shrimp */
+    1u,  /* spiky_lung */
     1u,  /* stargazer */
     1u,  /* stonefish */
     1u,  /* vampire_squid */
     1u,  /* viperfish */
     1u,  /* walrus */
     1u,  /* baby_alien */
+    1u,  /* bloated_spawner */
     1u,  /* bruiser */
     1u,  /* buffer */
     1u,  /* charger */
     1u,  /* chaser */
+    1u,  /* corrupted_buffer */
+    1u,  /* dire_junkie */
     0u,  /* evil_mob */
     1u,  /* fin_alien */
     1u,  /* fly */
@@ -211,15 +286,49 @@ BT_TABLE unsigned char BT_KIND_CURSE_ROLLS[BT_NKINDS] = {
     1u,  /* helmet_alien */
     1u,  /* horned_bruiser */
     1u,  /* horned_charger */
+    1u,  /* horned_fly */
+    1u,  /* horned_spitter */
+    1u,  /* infected_slasher_egg */
     1u,  /* junkie */
     1u,  /* lamprey */
     0u,  /* looter */
+    1u,  /* mad_slasher */
     1u,  /* pursuer */
     1u,  /* slasher */
     1u,  /* slasher_egg */
     1u,  /* spawner */
     1u,  /* spitter */
     1u,  /* tentacle */
+    1u,  /* alamosaurus */
+    1u,  /* ankylosaurus */
+    1u,  /* baby_pterosaur */
+    1u,  /* baby_trex */
+    1u,  /* baby_triceratops */
+    1u,  /* carnivorus_plant_mother */
+    1u,  /* carnivorus_plant */
+    1u,  /* dilophosaurus */
+    1u,  /* dimetrodon */
+    1u,  /* dino_egg */
+    1u,  /* enigmacursor */
+    0u,  /* evil_mob_jungle */
+    1u,  /* gallimimus */
+    1u,  /* giant_dragonfly */
+    1u,  /* graciliceratops */
+    0u,  /* harpymimus_looter */
+    1u,  /* hesperosaurus */
+    1u,  /* iguanodon */
+    1u,  /* lystrosaurus */
+    1u,  /* oviraptor */
+    1u,  /* pachycephalosaurus */
+    1u,  /* pachyrhinosaurus */
+    1u,  /* parasaurolorus */
+    1u,  /* pterosaur */
+    1u,  /* pyroraptor */
+    1u,  /* stegosaurus */
+    1u,  /* stintaosaurus */
+    1u,  /* triceratops */
+    1u,  /* velociraptor */
+    1u,  /* brachiosaurus_foot */
     0u,  /* bat */
     0u,  /* giant */
     0u,  /* giant_isopod */
@@ -237,10 +346,25 @@ BT_TABLE unsigned char BT_KIND_CURSE_ROLLS[BT_NKINDS] = {
     0u,  /* mom */
     0u,  /* monk */
     0u,  /* rhino */
+    0u,  /* baryonyx_meca */
+    0u,  /* baryonyx_neutral */
+    0u,  /* carnotaurus_meca */
+    0u,  /* carnotaurus_neutral */
+    0u,  /* diplodocus */
+    0u,  /* diplodocus_mutant */
+    0u,  /* quetzalcoatlus */
+    0u,  /* silesaurus */
+    0u,  /* silesaurus_meca */
+    0u,  /* silesaurus_mutant */
+    0u,  /* spinosaurus */
+    0u,  /* spinosaurus_mutant */
+    0u,  /* therizinosaurus */
     0u,  /* dead_whale */
     0u,  /* eel */
     0u,  /* invoker */
     0u,  /* predator */
+    0u,  /* brachiosaurus */
+    0u,  /* tyranosaurus */
 };
 /* ====================== END GENERATED ====================== */
 

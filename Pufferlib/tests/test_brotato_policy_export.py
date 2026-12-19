@@ -111,6 +111,7 @@ def test_export_roundtrip_preserves_values_and_metadata(tmp_path):
         "obs_size": OBS, "hidden": HID, "layers": 2, "actions": ACTIONS,
         "continuous": False, "num_heads": 1, "head_sizes": [ACTIONS],
         "mask_size": ACTIONS, "masked_logit": export.MASKED_LOGIT,
+        "combat_frame_skip": 1,
     }
     assert artifact["weight_order"] == [
         "encoder.weight", "decoder.weight", "mingru.0.weight", "mingru.1.weight",

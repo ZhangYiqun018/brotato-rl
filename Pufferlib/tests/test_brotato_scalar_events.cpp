@@ -115,10 +115,29 @@ static int find_item_by_name(const char* name) {
     return -1;
 }
 
+/* The effect row an item owns for one opcode, so the test never hardcodes a
+ * generator index. */
+static int find_item_row(const char* item_name, int opcode) {
+    int item = find_item_by_name(item_name);
+    if (item < 0) return -1;
+    for (int r = 0; r < BT_NITEM_EFF_ROWS; r++)
+        if ((int)BT_ITEM_EFF_ROWS[r].item == item && (int)BT_ITEM_EFF_ROWS[r].opcode == opcode)
+            return r;
+    return -1;
+}
+
 int main(void) {
     float rew = 0.0f, term = 0.0f;
     const int kind_anemone = find_kind("anemone");   /* armor 0.0 -> explosion hits raw */
     check(kind_anemone >= 0, "anemone kind is present (armor 0 fixture)");
+    const int row_gold = find_item_row("baby_elephant", BT_ITEMEFF_CHANCE_STAT_DAMAGE);
+    const int row_death = find_item_row("cyberball", BT_ITEMEFF_CHANCE_STAT_DAMAGE);
+    const int row_riposte = find_item_row("riposte", BT_ITEMEFF_CHANCE_STAT_DAMAGE);
+    const int row_adrenaline = find_item_row("adrenaline", BT_ITEMEFF_CHANCE_STAT_DAMAGE);
+    const int row_alien_eyes = find_item_row("alien_eyes", BT_ITEMEFF_PROJECTILE);
+    const int row_beard = find_item_row("baby_with_a_beard", BT_ITEMEFF_PROJECTILE);
+    check(row_gold >= 0 && row_death >= 0 && row_riposte >= 0 && row_adrenaline >= 0 &&
+          row_alien_eyes >= 0 && row_beard >= 0, "fixture item effect rows are present");
 
     printf("[1] lose_hp_per_second: 1 Hz cadence, raw damage, no dodge/armor/iframe\n");
     {
@@ -271,12 +290,13 @@ int main(void) {
         check(bt_scalar_gold_pickup(&A, 3) == 3, "no modifiers -> plain value");
 
         /* dmg_when_pickup_gold through the registered bucket */
-        bt_scalar_bucket_register(&A, 20, 25, 0);
-        check(A.bk_count[20] == 1, "row 20 registered in the bucket");
-        check(bt_row_owned(&A, 20) == 1, "row 20 owned once");
+        bt_scalar_bucket_register(&A, row_gold, 25, 0);
+        check(A.bk_count[row_gold] == 1, "baby_elephant row registered in the bucket");
+        check(bt_row_owned(&A, row_gold) == 1, "baby_elephant row owned once");
         int rv = 0, rv2 = 0;
-        check(bt_row_get(&A, 20, &BT_ITEM_EFF_ROWS[20], 0, &rv, &rv2) == 1, "row 20 readback ok");
-        check(rv == 25, "row 20 variant value");
+        check(bt_row_get(&A, row_gold, &BT_ITEM_EFF_ROWS[row_gold], 0, &rv, &rv2) == 1,
+              "baby_elephant row readback ok");
+        check(rv == 25, "baby_elephant row variant value");
         bt_core_stat_add(&A, 10, 100.0f);
         if (kind_anemone >= 0) {
             int hits = 0, bad = 0;
@@ -299,7 +319,7 @@ int main(void) {
     printf("[7] dmg_when_death on a credited player kill\n");
     {
         fresh(&A, 107u);
-        bt_scalar_bucket_register(&A, 109, 25, 0);
+        bt_scalar_bucket_register(&A, row_death, 25, 0);
         bt_core_stat_add(&A, 10, 100.0f);
         if (kind_anemone >= 0) {
             int hits = 0, bad = 0;
@@ -316,8 +336,8 @@ int main(void) {
     printf("[8] dodge events: dmg_on_dodge hits the attacker, heal_on_dodge heals\n");
     {
         fresh(&A, 108u);
-        bt_scalar_bucket_register(&A, 410, 300, 0);
-        bt_scalar_bucket_register(&A, 395, 5, 0);
+        bt_scalar_bucket_register(&A, row_riposte, 300, 0);
+        bt_scalar_bucket_register(&A, row_adrenaline, 5, 0);
         bt_core_stat_add(&A, 6, 10.0f);
 
         if (kind_anemone >= 0) {
@@ -401,7 +421,7 @@ int main(void) {
     printf("[13] alien_eyes: 3 s radial emission through the projectile store\n");
     {
         fresh(&A, 113u);
-        bt_scalar_bucket_register(&A, 5, 6, 0);
+        bt_scalar_bucket_register(&A, row_alien_eyes, 6, 0);
 
         A.tick_in_wave = 179;
         check_near(bt_scalar_alien_eyes_tick(&A), 0.0f, 0.0f, "no emission before 3 s");
@@ -422,7 +442,7 @@ int main(void) {
     printf("[14] projectiles_on_death: spawns at the dying enemy\n");
     {
         fresh(&A, 114u);
-        bt_scalar_bucket_register(&A, 23, 1, 0);
+        bt_scalar_bucket_register(&A, row_beard, 1, 0);
         bt_core_stat_add(&A, 7, 9.0f);          /* ranged damage 9 */
         check_near(bt_scalar_proj_on_death(&A, 100.0f, 200.0f), 1.0f, 0.0f, "one shot per kill");
         check(A.pralive[0] == 1, "projectile alive");
@@ -521,7 +541,7 @@ int main(void) {
             BT_ISTR_BONUS_DAMAGE_AGAINST_TARGETS_ABOVE_HP, BT_ITEMEFF_DOUBLE_VALUE);
         check(row_bonus >= 0, "an above-hp DOUBLE_VALUE row is present (small_fish)");
         fresh(&A, 119u);
-        bt_scalar_bucket_register(&A, 109, 25, 0);   /* cyberball dmg_when_death 25% */
+        bt_scalar_bucket_register(&A, row_death, 25, 0);   /* cyberball dmg_when_death 25% */
         bt_core_stat_add(&A, 10, 100.0f);            /* luck 100 -> base 25 */
         if (row_bonus >= 0 && kind_anemone >= 0) {
             A.bk_active[A.n_bk_active] = (unsigned short)row_bonus;

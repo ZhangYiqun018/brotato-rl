@@ -1016,8 +1016,27 @@ def read_item_groups(game_root):
         groups[match.group(1)] = [item for item in _STR_RE.findall(match.group(2))]
     start = text.index("var banned_items_for_endless")
     end = text.index("\n", start)
-    endless = _STR_RE.findall(text[start:end])
+    endless = _endless_ban_ids(game_root, text[start:end])
     return groups, endless
+
+
+def _endless_ban_ids(game_root, line):
+    # v1.2 writes the list as Keys.<name>_hash constants (item_service.gd:194);
+    # keys.gd binds each one to generate_hash("<item id>").
+    tokens = list(re.finditer(r'"([^"]*)"|Keys\.([a-z0-9_]+_hash)', line))
+    key_ids = {}
+    if any(match.group(2) for match in tokens):
+        keys_text = open(os.path.join(game_root, "singletons/keys.gd"), "r", encoding="utf-8").read()
+        key_ids = dict(re.findall(r'^var\s+([a-z0-9_]+_hash)\s*(?::[^=\n]*)?=\s*generate_hash\("([^"]+)"\)', keys_text, re.M))
+    out = []
+    for match in tokens:
+        if match.group(1) is not None:
+            out.append(match.group(1))
+        elif match.group(2) in key_ids:
+            out.append(key_ids[match.group(2)])
+        else:
+            raise ExtractError("banned_items_for_endless: %s is not defined in keys.gd" % match.group(2))
+    return out
 
 
 def read_bull_bans(game_root):

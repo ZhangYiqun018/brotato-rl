@@ -19,14 +19,11 @@
  *   entities/units/unit/unit.gd:661-707 (on_burned before the burn tick)
  *   dlcs/dlc_1/dlc_1_data.gd:261 (a cursed effect value is boosted positively)
  *
- * Canonical producers under test (rows are BT_ITEM_EFF_ROWS ids):
- *   461  ice_cube item  PercentDamageEffect        key stat_elemental_damage
- *        value 10, duration_secs 3, max_stacks 1, max_procs 1, aux_key 203
- *   857  lute 1         WeaponPercentDamageEffect  key stat_all  max_stacks 3
- *   863  lute 2                                    key stat_all  max_stacks 5
- *   864  lute 3                                    key stat_all  max_stacks 7
- *   865  lute 4                                    key stat_all  max_stacks 10
- *        all four share ONE identity (aux_key 468) and max_procs -1
+ * Canonical producers under test are resolved by id from the generated tables
+ * (item_ice_cube's PercentDamageEffect row, key stat_elemental_damage,
+ * max_procs 1; weapon_lute_1..4's WeaponPercentDamageEffect rows, key stat_all,
+ * one shared source_id, max_procs -1).  Expected values are computed from the
+ * rows' own parameters by RefRec, a transcription of add_active_effect.
  *
  * Build and run:
  *     c++ -std=c++17 -O2 -ffp-contract=off -o build/test_brotato_enemy_hit_effects \
@@ -67,11 +64,49 @@ static void reset_world(void) {
     A.e_used = BT_MAX;   /* debuff fixtures address dead slots directly */
 }
 
-static const unsigned short ROW_ICE = 461;
-static const unsigned short ROW_LUTE1 = 857;
-static const unsigned short ROW_LUTE2 = 863;
-static const unsigned short ROW_LUTE3 = 864;
-static const unsigned short ROW_LUTE4 = 865;
+static int ROW_ICE, ROW_LUTE1, ROW_LUTE2, ROW_LUTE3, ROW_LUTE4;
+
+static int ehe_row_of_weapon(const char* my_id) {
+    int w = bt_weapon_index_from_id(my_id);
+    if (w == BT_WEAPON_NONE) return -1;
+    for (int o = 0; o < (int)BT_WEAPONS[w].fx_count; o++) {
+        int r = bt_weapon_effect_row((unsigned short)w, (unsigned short)o);
+        if (r >= 0 && r < BT_NITEM_EFF_ROWS && bt_enemy_hit_is_ehe(&BT_ITEM_EFF_ROWS[r])) return r;
+    }
+    return -1;
+}
+static int ehe_row_of_item(int item) {
+    for (int r = 0; r < BT_NITEM_EFF_ROWS; r++)
+        if (BT_ITEM_EFF_ROWS[r].item == item && bt_enemy_hit_is_ehe(&BT_ITEM_EFF_ROWS[r])) return r;
+    return -1;
+}
+static void resolve_rows(void) {
+    ROW_ICE = ehe_row_of_item(BT_ITEM_IDX_ICE_CUBE);
+    ROW_LUTE1 = ehe_row_of_weapon("weapon_lute_1");
+    ROW_LUTE2 = ehe_row_of_weapon("weapon_lute_2");
+    ROW_LUTE3 = ehe_row_of_weapon("weapon_lute_3");
+    ROW_LUTE4 = ehe_row_of_weapon("weapon_lute_4");
+    check(ROW_ICE >= 0 && ROW_LUTE1 >= 0 && ROW_LUTE2 >= 0 && ROW_LUTE3 >= 0 && ROW_LUTE4 >= 0,
+          "every producer row resolves by id");
+}
+static int VAL(int row) { return BT_ITEM_EFF_ROWS[row].value; }
+
+/* percent_damage_taken_enemy_effect_behavior.gd add_active_effect for one
+ * record with max_procs -1: max-merge max_stacks, and when the incoming percent
+ * is higher re-base every current stack to it (:133-138) before stacking. */
+typedef struct { int active, pct, stacks, maxs, added; } RefRec;
+static void ref_add(RefRec* r, int row) {
+    const BtItemEff* E = &BT_ITEM_EFF_ROWS[row];
+    if (!r->active) {
+        r->active = 1; r->pct = E->value; r->stacks = 1; r->maxs = E->max_stacks; r->added = E->value;
+        return;
+    }
+    if (E->max_stacks > r->maxs) r->maxs = E->max_stacks;
+    if (E->value > r->pct) { r->added += (E->value - r->pct) * r->stacks; r->pct = E->value; }
+    if (r->stacks >= r->maxs) return;
+    r->stacks++;
+    r->added += r->pct;
+}
 
 /* the item bucket needs the item OWNED (its row registered by bt_apply_item) */
 static void own_ice_cube(void) { bt_apply_item(&A, BT_ITEM_IDX_ICE_CUBE); }
@@ -94,7 +129,7 @@ static void test_scaling_gate(void) {
     /* lute (stat_all) applies with an EMPTY mask and with any weapon mask */
     check_int(bt_enemy_hit_apply_row(&A, j, ROW_LUTE1, 0.0f, 0u), 1,
               "lute row applies with an empty scaling view (stat_all)");
-    check_int(bt_enemy_hit_percent_taken(&A, j), 10, "lute adds its 10 percent");
+    check_int(bt_enemy_hit_percent_taken(&A, j), VAL(ROW_LUTE1), "lute adds its own percent");
     check_int(bt_enemy_hit_apply_row(&A, j, ROW_LUTE2, 0.0f, weapon_mask("melee")), 1,
               "lute row applies with a melee-damage view");
 
@@ -108,13 +143,13 @@ static void test_scaling_gate(void) {
     check_int(bt_enemy_hit_percent_taken(&A, j), 0,
               "ice_cube does NOT apply to a hit with no scaling view");
     bt_enemy_hit_bucket_apply(&A, j, elem_mask());
-    check_int(bt_enemy_hit_percent_taken(&A, j), 10,
+    check_int(bt_enemy_hit_percent_taken(&A, j), VAL(ROW_ICE),
               "ice_cube applies to an elemental hit");
     /* the burning path is the same bucket pass with the elemental scaling */
     reset_world();
     own_ice_cube();
     bt_enemy_hit_burn_apply(&A, j);
-    check_int(bt_enemy_hit_percent_taken(&A, j), 10,
+    check_int(bt_enemy_hit_percent_taken(&A, j), VAL(ROW_ICE),
               "on_burned applies ice_cube (BurningData defaults to elemental)");
 
     /* a neutral (tree) slot never carries the debuff (Enemy-only behaviors) */
@@ -132,30 +167,29 @@ static void test_mixed_tiers_same_identity(void) {
     int j = 1;
     reset_world();
 
-    check_int(bt_enemy_hit_apply_row(&A, j, ROW_LUTE1, 0.0f, 0u), 1, "lute1 applies");
-    check_int((long)A.ehitfx.n_rec[j], 1, "one record after lute1");
-    check_int((long)A.ehitfx.stacks[j][0], 1, "stack 1");
-    check_int((long)A.ehitfx.maxstacks[j][0], 3, "max_stacks 3 (tier 1)");
-    check_int((long)A.ehitfx.src[j][0], 468, "identity is the shared aux_key 468");
+    const int lutes[4] = { ROW_LUTE1, ROW_LUTE2, ROW_LUTE3, ROW_LUTE4 };
+    const unsigned short src = BT_ITEM_EFF_ROWS[ROW_LUTE1].aux_key;
+    RefRec ref = { 0, 0, 0, 0, 0 };
+    for (int t = 0; t < 4; t++) {
+        check(BT_ITEM_EFF_ROWS[lutes[t]].aux_key == src, "every lute tier shares one source_id");
+        check_int(bt_enemy_hit_apply_row(&A, j, lutes[t], 0.0f, 0u), 1, "lute tier applies");
+        ref_add(&ref, lutes[t]);
+        check_int((long)A.ehitfx.n_rec[j], 1, "still ONE record: all tiers share the source_id");
+        check_int((long)A.ehitfx.src[j][0], src, "identity is the shared source_id");
+        check_int((long)A.ehitfx.maxstacks[j][0], ref.maxs, "max_stacks max-merged");
+        check_int((long)A.ehitfx.stacks[j][0], ref.stacks, "one stack per tier up to the cap");
+        check_int(bt_enemy_hit_percent_taken(&A, j), ref.added,
+                  "a higher tier re-bases the existing stacks (:133-138)");
+    }
 
-    check_int(bt_enemy_hit_apply_row(&A, j, ROW_LUTE2, 0.0f, 0u), 1, "lute2 applies");
-    check_int((long)A.ehitfx.n_rec[j], 1, "still ONE record: all tiers share the source_id");
-    check_int((long)A.ehitfx.maxstacks[j][0], 5, "max_stacks max-merged to 5");
-    check_int((long)A.ehitfx.stacks[j][0], 2, "second stack");
-    check_int(bt_enemy_hit_percent_taken(&A, j), 20, "two stacks = 20 percent");
-
-    check_int(bt_enemy_hit_apply_row(&A, j, ROW_LUTE3, 0.0f, 0u), 1, "lute3 applies");
-    check_int((long)A.ehitfx.maxstacks[j][0], 7, "max_stacks max-merged to 7");
-    check_int(bt_enemy_hit_apply_row(&A, j, ROW_LUTE4, 0.0f, 0u), 1, "lute4 applies");
-    check_int((long)A.ehitfx.maxstacks[j][0], 10, "max_stacks max-merged to 10");
-    check_int((long)A.ehitfx.stacks[j][0], 4, "four stacks after four tiers");
-    check_int(bt_enemy_hit_percent_taken(&A, j), 40, "four stacks = 40 percent");
-
-    /* cap at max_stacks = 10 */
-    for (int k = 0; k < 20; k++) (void)bt_enemy_hit_apply_row(&A, j, ROW_LUTE4, 0.0f, 0u);
-    check_int((long)A.ehitfx.stacks[j][0], 10, "stacks capped at max_stacks 10");
-    check_int(bt_enemy_hit_percent_taken(&A, j), 100, "ten stacks = 100 percent");
-    check_int((long)A.ehitfx.added[j][0], 100, "the record's own added total is 100");
+    /* cap at the merged max_stacks */
+    for (int k = 0; k < 20; k++) {
+        (void)bt_enemy_hit_apply_row(&A, j, ROW_LUTE4, 0.0f, 0u);
+        ref_add(&ref, ROW_LUTE4);
+    }
+    check_int((long)A.ehitfx.stacks[j][0], ref.maxs, "stacks capped at the merged max_stacks");
+    check_int(bt_enemy_hit_percent_taken(&A, j), ref.added, "capped total");
+    check_int((long)A.ehitfx.added[j][0], ref.added, "the record's own added total");
 
     /* a DIFFERENT source gets its own record */
     reset_world();
@@ -163,7 +197,7 @@ static void test_mixed_tiers_same_identity(void) {
     (void)bt_enemy_hit_apply_row(&A, j, ROW_LUTE1, 0.0f, 0u);
     bt_enemy_hit_bucket_apply(&A, j, elem_mask());
     check_int((long)A.ehitfx.n_rec[j], 2, "lute + ice_cube are two records");
-    check_int(bt_enemy_hit_percent_taken(&A, j), 20, "10 (lute) + 10 (ice_cube)");
+    check_int(bt_enemy_hit_percent_taken(&A, j), VAL(ROW_LUTE1) + VAL(ROW_ICE), "lute + ice_cube");
 
     /* the item bucket pass is the collection order the source uses */
     reset_world();
@@ -188,18 +222,19 @@ static void test_proc_gate_before_refresh(void) {
     /* one frame of the frame clock */
     bt_enemy_hit_tick(&A);
     unsigned long t1 = (unsigned long)A.ehitfx.timer[j][0];
-    check_int((long)t1, 3 * BT_NEH_FRAMES_PER_SEC - 1, "timer counted down one frame");
+    check_int((long)t1, BT_ITEM_EFF_ROWS[ROW_ICE].duration_secs * BT_NEH_FRAMES_PER_SEC - 1,
+              "timer counted down one frame");
 
     /* max_procs 1: the second application must neither stack nor REFRESH */
     bt_enemy_hit_bucket_apply(&A, j, elem_mask());
     check_int((long)A.ehitfx.timer[j][0], (long)t1, "a proc-limited repeat does NOT refresh the timer");
     check_int((long)A.ehitfx.stacks[j][0], 1, "no extra stack");
-    check_int(bt_enemy_hit_percent_taken(&A, j), 10, "no extra percent");
+    check_int(bt_enemy_hit_percent_taken(&A, j), VAL(ROW_ICE), "no extra percent");
 
     /* ... and the proc count persists past expiry, so it can never re-apply */
     for (int k = 0; k < 400; k++) bt_enemy_hit_tick(&A);
     check_int((long)A.ehitfx.active[j][0], 0, "expired");
-    check_int(bt_enemy_hit_percent_taken(&A, j), 0, "expiry removed its own 10");
+    check_int(bt_enemy_hit_percent_taken(&A, j), 0, "expiry removed its own contribution");
     bt_enemy_hit_bucket_apply(&A, j, elem_mask());
     check_int((long)A.ehitfx.active[j][0], 0, "ice_cube is ONCE per enemy: still inactive");
     check_int(bt_enemy_hit_percent_taken(&A, j), 0, "still no debuff");
@@ -213,7 +248,7 @@ static void test_proc_gate_before_refresh(void) {
     check_int(bt_enemy_hit_apply_row(&A, j, ROW_LUTE4, 0.0f, 0u), 1, "lute re-applies");
     check_int((long)A.ehitfx.stacks[j][0], 1, "recreation restarts at one stack");
     check_int((long)A.ehitfx.proc[j][0], 1, "recreation restarts the proc count at 1");
-    check_int(bt_enemy_hit_percent_taken(&A, j), 10, "and adds its 10 again");
+    check_int(bt_enemy_hit_percent_taken(&A, j), VAL(ROW_LUTE4), "and adds its percent again");
 }
 
 /* --- 4. the source clock: the MEASURED engine expiry (3 s -> 180 frames) --- */
@@ -222,7 +257,7 @@ static void test_engine_expiry(void) {
     int j = 3;
     reset_world();
     (void)bt_enemy_hit_apply_row(&A, j, ROW_LUTE1, 0.0f, 0u);
-    check_int((long)A.ehitfx.timer[j][0], 3 * BT_NEH_FRAMES_PER_SEC,
+    check_int((long)A.ehitfx.timer[j][0], BT_ITEM_EFF_ROWS[ROW_LUTE1].duration_secs * BT_NEH_FRAMES_PER_SEC,
               "timer = duration_secs * 60 frames");
 
     /* The pinned Godot 3.7 oracle (--fixed-fps 60) delivers _process delta
@@ -231,7 +266,7 @@ static void test_engine_expiry(void) {
     for (int k = 0; k < 179; k++) bt_enemy_hit_tick(&A);
     check((long)A.ehitfx.timer[j][0] == 1, "one frame of clock left after 179 ticks");
     check_int((long)A.ehitfx.active[j][0], 1, "still active at frame 179 (engine oracle)");
-    check_int(bt_enemy_hit_percent_taken(&A, j), 10, "and still debuffed");
+    check_int(bt_enemy_hit_percent_taken(&A, j), VAL(ROW_LUTE1), "and still debuffed");
     bt_enemy_hit_tick(&A);
     check((long)A.ehitfx.timer[j][0] == 0, "clock reaches 0 at frame 180");
     check_int((long)A.ehitfx.active[j][0], 0, "expires on frame 180 (NOT at an assumed 181)");
@@ -275,13 +310,13 @@ static void test_lifecycle(void) {
     bt_enemy_hit_bucket_apply(&A, j, elem_mask());     /* ice_cube: 3 s, 1 stack */
     for (int k = 0; k < 120; k++) bt_enemy_hit_tick(&A);
     (void)bt_enemy_hit_apply_row(&A, j, ROW_LUTE4, 0.0f, 0u);   /* lute: 3 s, 1 stack */
-    check_int(bt_enemy_hit_percent_taken(&A, j), 20, "10 + 10");
+    check_int(bt_enemy_hit_percent_taken(&A, j), VAL(ROW_ICE) + VAL(ROW_LUTE4), "ice_cube + lute");
     /* the ice_cube record is ~60 frames older: run until it expires but the
      * lute record is still alive */
     for (int k = 0; k < 61; k++) bt_enemy_hit_tick(&A);
     check_int((long)A.ehitfx.active[j][0], 0, "the older ice_cube record expired");
     check_int((long)A.ehitfx.active[j][1], 1, "the younger lute record is still active");
-    check_int(bt_enemy_hit_percent_taken(&A, j), 10, "only the expired 10 was removed");
+    check_int(bt_enemy_hit_percent_taken(&A, j), VAL(ROW_LUTE4), "only the expired record was removed");
 
     /* the mask helper is the canonical id mapping */
     check(bt_enemy_hit_mask_add(0u, (unsigned short)BT_ISTR_STAT_MELEE_DAMAGE) ==
@@ -295,6 +330,7 @@ static void test_lifecycle(void) {
 
 int main(void) {
     memset(&A, 0, sizeof(A));
+    resolve_rows();
     test_scaling_gate();
     test_mixed_tiers_same_identity();
     test_proc_gate_before_refresh();

@@ -818,14 +818,16 @@ def parse_slash_sweep(resolver, scene_res, where):
 
 
 # --------------------------------------------------------------------------
-# Pursuer self-boost (entities/units/enemies/pursuer/pursuer.gd:28-73,94-99).
+# Pursuer self-boost (class_name Pursuer; v1.2 path
+# entities/units/enemies/crash_zone/basic/pursuer/pursuer.gd).
 # --------------------------------------------------------------------------
 # The base Pursuer rule (boost_self + _on_hit_something reset) applies only to a
-# scene whose ROOT script IS pursuer.gd: pursuer.tscn:72 and
-# dlcs/dlc_1/enemies/viperfish/viperfish.tscn:20 attach it directly, while
-# dlcs/dlc_1/enemies/anglerfish/anglerfish.gd:2 `extends Pursuer` overrides
-# boost_self/_physics_process with its own state machine and is not this rule.
-_PURSUER_SCRIPT = "res://entities/units/enemies/pursuer/pursuer.gd"
+# scene whose ROOT script IS the Pursuer class script (pursuer, viperfish and
+# velociraptor in v1.2), while subclasses such as anglerfish.gd `extends
+# Pursuer` override boost_self/_physics_process with their own state machine
+# and are not this rule.  The script is matched by its class_name because v1.2
+# moved the enemy scripts into per-zone directories.
+_PURSUER_CLASS_RE = re.compile(r"^class_name\s+Pursuer\s*$", re.M)
 
 # (BtSelfBoost field, exported property, c type) -- pursuer.gd:5-12.
 SELF_BOOST_EXPORTS = (
@@ -844,11 +846,13 @@ def parse_self_boost(resolver, table, scene):
     """``BtSelfBoost`` row for a base-Pursuer scene, or ``None``."""
     root = table.get(".", {})
     script = root.get("script")
-    if not isinstance(script, tuple) or script[0] != "ext" or script[1] != _PURSUER_SCRIPT:
+    if not isinstance(script, tuple) or script[0] != "ext":
         return None
     text = open(resolver.find(script[1]), "r", encoding="utf-8", errors="replace").read()
+    if not _PURSUER_CLASS_RE.search(text):
+        return None
     if "func boost_self(" not in text:
-        raise ExtractError("%s: %s defines no boost_self" % (scene, _PURSUER_SCRIPT))
+        raise ExtractError("%s: %s defines no boost_self" % (scene, script[1]))
     timer = table.get("BoostTimer")
     if timer is None:
         raise ExtractError("%s: pursuer.gd without a BoostTimer node" % scene)

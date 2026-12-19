@@ -19,6 +19,7 @@
  *                                            Hurtbox/Collision (0,-14) r=48.6621
  *   entities/units/neutral/tree.tscn         Collision shape r=24, stats=tree_stats.tres
  *   dlcs/dlc_1/neutrals/tree/tree.tscn       same body r=24, its own tree_stats.tres
+ *   (v1.2) the jungle zone's tree_jungle.tscn, the same neutral body
  *   tree_stats.tres                          knockback_resistance = 1.0
  * so every tree resolves to: body r=24 @(0,-16), hurt r=48.6621 @(0,-38),
  * no contact Hitbox, mass 1, MODE_CHARACTER.  The centres are root-local sums
@@ -86,7 +87,7 @@ int main(void) {
     {
         check(BT_NEUTRAL_PHYSICS_NKINDS == BT_NNEUTRALS,
               "BT_NEUTRAL_PHYSICS_NKINDS mirrors BT_NNEUTRALS");
-        check(BT_NEUTRAL_PHYSICS_NKINDS == 2, "two neutral scenes (the two zone trees)");
+        check(BT_NEUTRAL_PHYSICS_NKINDS == BT_ZONES, "one neutral tree scene per zone");
 
         for (int i = 0; i < BT_NEUTRAL_PHYSICS_NKINDS; i++) {
             BT_CONST_PTR(BtBodyPhysics) G = &BT_NEUTRAL_PHYSICS[i];

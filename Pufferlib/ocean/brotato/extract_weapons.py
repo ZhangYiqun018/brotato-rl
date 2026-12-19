@@ -1184,7 +1184,10 @@ def emit_weapons(wdata, out_path):
     lines.append("")
     lines.append("#define BT_NWEAPON_START %d" % max(1, len(wdata["start"])))
     lines.append("BT_TABLE unsigned short BT_WEAPON_START[%d] = {" % max(1, len(wdata["start"])))
-    items._emit_ushort_table(lines, wdata["start"])
+    # v1.2 WeaponData no longer carries add_to_chars_as_starting (characters
+    # list their starting_weapons instead), so the table is empty; C forbids a
+    # zero-length initializer, hence the single unused 0.
+    items._emit_ushort_table(lines, wdata["start"] or [0])
     lines.append("};")
     lines.append("")
     lines.append("/* Player weapon-container attachment positions (player.tscn")

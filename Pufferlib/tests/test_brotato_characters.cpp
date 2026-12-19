@@ -23,6 +23,7 @@
 #include "../ocean/brotato/brotato_character_runtime.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #define BT_START_WEAPON_NONE ((unsigned short)0xFFFFu)   /* BT_WEAPON_NONE */
 
@@ -316,10 +317,31 @@ int main(void) {
     printf("[6] starting-weapon pools (host-only resolution)\n");
     {
         check(bt_character_start_count(BT_CHARACTER_BULL) == 0, "Bull has no starting weapons");
-        check(bt_character_start_count(BT_CHARACTER_KNIGHT) == 13,
-              "Knight offers 13 tier-2 melee starting weapons");
-        check(bt_character_start_count(BT_CHARACTER_DEMON) == 12,
-              "Demon offers 12 tier-1 starting weapons");
+        /* items/characters/knight/knight_data.tres:64 and demon_data.tres:61
+         * list 21 and 20 starting_weapons in v1.2. */
+        check(bt_character_start_count(BT_CHARACTER_KNIGHT) == 21,
+              "Knight offers 21 starting weapons");
+        check(bt_character_start_count(BT_CHARACTER_DEMON) == 20,
+              "Demon offers 20 starting weapons");
+        int knight_ok = 1;
+        for (int i = 0; i < bt_character_start_count(BT_CHARACTER_KNIGHT); i++) {
+            const char* name = bt_character_start_name(BT_CHARACTER_KNIGHT, i);
+            size_t len = name ? strlen(name) : 0;
+            if (len < 2 || strcmp(name + len - 2, "_2") != 0 ||
+                bt_character_start_type(BT_CHARACTER_KNIGHT, i) != 0)
+                knight_ok = 0;
+        }
+        check(knight_ok, "every Knight starting weapon is a tier-2 melee weapon");
+        int demon_tier1 = 1, demon_melee = 0, demon_ranged = 0;
+        for (int i = 0; i < bt_character_start_count(BT_CHARACTER_DEMON); i++) {
+            const char* name = bt_character_start_name(BT_CHARACTER_DEMON, i);
+            size_t len = name ? strlen(name) : 0;
+            if (len < 2 || strcmp(name + len - 2, "_1") != 0) demon_tier1 = 0;
+            if (bt_character_start_type(BT_CHARACTER_DEMON, i) == 0) demon_melee++;
+            else demon_ranged++;
+        }
+        check(demon_tier1 && demon_melee > 0 && demon_ranged > 0,
+              "Demon offers tier-1 melee and ranged starting weapons");
         int sword = bt_character_start_index(BT_CHARACTER_KNIGHT, "weapon_sword_2");
         check(sword >= 0, "Knight pool contains weapon_sword_2");
         check(bt_character_start_type(BT_CHARACTER_KNIGHT, sword) == 0,
