@@ -111,45 +111,13 @@
  * attack-behavior `_ready` cooldowns and its `Unit.init` speed jitter.
  * BT_KIND_SCENE_READY + BT_KIND_SCENE_READY_N replay them in that order.
  *
- * BT_KIND_INIT_REPEAT is derived mechanically, not by observation: for each
- * kind, walk BT_KIND_SCENE's root `instance=` chain down to entity.tscn and
- * count the `script = ExtResource(...)` overrides on the root node of every
- * scene above enemy.tscn (baby_alien.tscn -> enemy.tscn = 0, pursuer.tscn ->
- * enemy.tscn = 1, predator.tscn -> boss.tscn -> enemy.tscn = 2).  Re-run that
- * walk after a `BT_KIND_SCENE` change; the deep-start site log pins the three
- * pre-divergence cases (baby_alien 3 words, invoker 21, predator 49).
+ * BT_KIND_INIT_REPEAT, BT_KIND_SCENE_READY, BT_KIND_SCENE_READY_FIRST and
+ * BT_KIND_SCENE_READY_N are generated into brotato_waves.h by
+ * extract_gameplay.py (kind_init_repeat / kind_scene_ready): the repeat count
+ * walks BT_KIND_SCENE's root `instance=` chain down to enemy.tscn counting root
+ * `script` overrides, and the scene-ready rows list the EnemyProjectileRotating
+ * and Pivot children of each kind in bottom-up `_ready` order.
  * ------------------------------------------------------------------------- */
-BT_TABLE unsigned char BT_KIND_INIT_REPEAT[BT_NKINDS] = {
-    0, 1, 1, 0, 0, 1, 0, 0, 1, 0, 1,
-    1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0,
-    1, 1, 0, 0, 1, 0, 0, 1, 0, 1, 1,
-    0, 0, 0, 0, 1, 1, 1, 0, 1, 1, 0,
-    0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1,
-    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2
-};
-/* { op, a, b }: op 0 = one global `rand_range(a, b)`; op 1 = one global
- * `Math::rand() % (unsigned)a` (Utils.get_rand_element over an a-element
- * array).  Shared list; BT_KIND_SCENE_READY_N indexes it. */
-BT_TABLE float BT_KIND_SCENE_READY[][3] = {
-    { 0.0f,  250.0f,  250.0f},   /* Pivot/EnemyProjectile    (predator.tscn) */
-    { 0.0f,  300.0f,  300.0f},   /* Pivot/EnemyProjectile2 */
-    { 0.0f,  350.0f,  350.0f},   /* Pivot/EnemyProjectile3 */
-    { 0.0f,  600.0f,  600.0f},   /* Pivot/EnemyProjectile4 */
-    { 0.0f,  650.0f,  650.0f},   /* Pivot/EnemyProjectile5 */
-    { 0.0f,  700.0f,  700.0f},   /* Pivot/EnemyProjectile6 */
-    { 0.0f,  950.0f,  950.0f},   /* Pivot/EnemyProjectile7 */
-    { 0.0f, 1000.0f, 1000.0f},   /* Pivot/EnemyProjectile8 */
-    { 0.0f, 1050.0f, 1050.0f},   /* Pivot/EnemyProjectile9 */
-    { 1.0f,    2.0f,    0.0f},   /* Pivot/gd `_ready` direction */
-};
-BT_TABLE unsigned char BT_KIND_SCENE_READY_N[BT_NKINDS] = {
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10
-};
 /* Replay one `_init` or `_ready` row's draws: `member` repeats a member-bound
  * rand_range, `speed` (the fresh Unit.init jitter row) runs the kind's scene
  * child draws first, exactly where the post-order `_ready` walk puts them. */
@@ -160,8 +128,9 @@ BT_HD static void bt_enemy_init_scene_extra(BT_DEVICE BtState* s, int kind,
         for (int q = (int)BT_KIND_INIT_REPEAT[kind]; q > 0; q--)
             (void)bt_rng_global_range_bits(&s->rng, lo, hi);
     } else if (site == (unsigned char)BT_INITSITE_SPEED && dest == (unsigned char)BT_INITDEST_SPEED_RAND) {
+        int first = (int)BT_KIND_SCENE_READY_FIRST[kind];
         int n = (int)BT_KIND_SCENE_READY_N[kind];
-        for (int q = 0; q < n; q++) {
+        for (int q = first; q < first + n; q++) {
             float op = BT_KIND_SCENE_READY[q][0];
             if (op == 0.0f) (void)bt_rng_global_range_float(&s->rng, BT_KIND_SCENE_READY[q][1],
                                                            BT_KIND_SCENE_READY[q][2]);

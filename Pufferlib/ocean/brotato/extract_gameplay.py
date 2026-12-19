@@ -842,6 +842,74 @@ SELF_BOOST_EXPORTS = (
 )
 
 
+# --------------------------------------------------------------------------
+# Scene-level fresh-spawn draws outside the generated op list
+# (brotato_core.h bt_enemy_init_scene_extra).
+# --------------------------------------------------------------------------
+# BT_KIND_INIT_REPEAT: every root `script` override above enemy.tscn re-runs the
+# Enemy member initializer (`_idle_playback_speed = rand_range(1, 3)`), so a
+# scripted kind repeats it once per override level.
+# BT_KIND_SCENE_READY: plain children whose `_ready` draws while the instanced
+# tree enters the scene, in Godot's bottom-up `_ready` order.
+_ENEMY_BASE_SCENE = "res://entities/units/enemies/enemy.tscn"
+SCENE_READY_RANGE = 0     # one global rand_range(a, b)
+SCENE_READY_PICK = 1      # one Utils.get_rand_element over an a-element array
+_CLASS_NAME_RE = re.compile(r"^class_name\s+([A-Za-z_][A-Za-z0-9_]*)", re.M)
+_EXPORT_INT_RE = r"^export[^\n]*var\s+%s\s*(?::[^=\n]*)?=\s*(-?\d+)"
+
+
+def kind_init_repeat(resolver, scene):
+    count = 0
+    res = scene
+    while res != _ENEMY_BASE_SCENE:
+        parsed = resolver.parse(res)
+        roots = [n for n in parsed.nodes if n["parent"] is None]
+        if len(roots) != 1:
+            raise ExtractError("%s: expected exactly one root node" % res)
+        if "script" in roots[0]["props"]:
+            count += 1
+        if roots[0]["instance"] is None:
+            raise ExtractError("%s: root instance chain of %s never reaches %s"
+                               % (res, scene, _ENEMY_BASE_SCENE))
+        res = parsed.ext_path(roots[0]["instance"])
+    return count
+
+
+def _script_text(resolver, script_ref):
+    return open(resolver.find(script_ref), "r", encoding="utf-8", errors="replace").read()
+
+
+def _export_int_default(text, name, where):
+    match = re.search(_EXPORT_INT_RE % name, text, re.M)
+    if match is None:
+        raise ExtractError("%s: no integer export default for %s" % (where, name))
+    return int(match.group(1))
+
+
+def kind_scene_ready(resolver, scene, table):
+    ops = []
+    for path in _postorder(scene_child_order(resolver, scene)):
+        node = table.get(path) or {}
+        script = node.get("script")
+        if not isinstance(script, tuple) or script[0] != "ext":
+            continue
+        text = _script_text(resolver, script[1])
+        match = _CLASS_NAME_RE.search(text)
+        cls = match.group(1) if match else ""
+        if cls == "EnemyProjectileRotating":
+            # enemy_projectile.gd _ready -> shoot -> enemy_projectile_rotating.gd
+            # shoot: rand_range(min_target_distance, max_target_distance).
+            lo = get_int(node, "min_target_distance",
+                         _export_int_default(text, "min_target_distance", script[1]))
+            hi = get_int(node, "max_target_distance",
+                         _export_int_default(text, "max_target_distance", script[1]))
+            ops.append({"op": SCENE_READY_RANGE, "a": float(lo), "b": float(hi), "path": path})
+        elif cls in ("Pivot", "TyranosaurusPivots"):
+            # pivot.gd / tyranosaurus_pivots.gd _ready: get_rand_element([-1, 1]).
+            ops.append({"op": SCENE_READY_PICK, "a": 2.0, "b": 0.0, "path": path})
+    return ops
+
+
 def parse_self_boost(resolver, table, scene):
     """``BtSelfBoost`` row for a base-Pursuer scene, or ``None``."""
     root = table.get(".", {})
@@ -2155,6 +2223,9 @@ def build(args):
         table = scene_info(scene)["table"]
         kind_selfboost[scene] = parse_self_boost(resolver, table, scene)
         kind_react[scene] = parse_react_chance(resolver, table, scene)
+    kind_init_repeats = {scene: kind_init_repeat(resolver, scene) for scene in enemy_kinds}
+    kind_scene_ready_ops = {scene: kind_scene_ready(resolver, scene, scene_info(scene)["table"])
+                            for scene in enemy_kinds}
 
     # One sweep row per DISTINCT slash projectile scene any attack uses.  The
     # keyframe arrays are emitted once, so every row must share them (verified).
@@ -2239,6 +2310,8 @@ def build(args):
         "kind_boost": kind_boost,
         "kind_death": kind_death,
         "kind_selfboost": kind_selfboost,
+        "kind_init_repeat": kind_init_repeats,
+        "kind_scene_ready": kind_scene_ready_ops,
         "kind_react": kind_react,
         "slash_rows": slash_rows,
         "slash_keys": slash_keys or [],
@@ -2531,6 +2604,37 @@ def emit_waves(data, out_path):
     L.append("    short change_after;        /* change_movement_behavior_after_x_boosts (-1 none) */")
     L.append("    float bonus_on_change;     /* bonus_speed_on_change_movement_behavior (flat) */")
     L.append("} BtSelfBoost;")
+    L.append("/* Fresh-spawn draws outside the op list (brotato_core.h")
+    L.append(" * bt_enemy_init_scene_extra).  BT_KIND_INIT_REPEAT = root `script`")
+    L.append(" * overrides above enemy.tscn; BT_KIND_SCENE_READY rows are { op, a, b }:")
+    L.append(" * op 0 = one global rand_range(a, b), op 1 = one get_rand_element over an")
+    L.append(" * a-element array, listed per kind in bottom-up `_ready` order. */")
+    L.append("BT_TABLE unsigned char BT_KIND_INIT_REPEAT[BT_NKINDS] = {")
+    for scene in kinds:
+        L.append("    %d,  /* %s */" % (_check(data["kind_init_repeat"][scene], "u8",
+                                                scene + ".init_repeat"), stem(scene)))
+    L.append("};")
+    ready_rows = []
+    ready_first = []
+    for scene in kinds:
+        ready_first.append(len(ready_rows))
+        ready_rows.extend((scene, op) for op in data["kind_scene_ready"][scene])
+    L.append("#define BT_NKIND_SCENE_READY %d" % max(1, len(ready_rows)))
+    L.append("BT_TABLE float BT_KIND_SCENE_READY[BT_NKIND_SCENE_READY][3] = {")
+    for scene, op in ready_rows:
+        L.append("    { %d.0f, %sf, %sf },  /* %s %s */"
+                 % (op["op"], fmt_float(op["a"]), fmt_float(op["b"]), stem(scene), op["path"]))
+    if not ready_rows:
+        L.append("    { 0.0f, 0.0f, 0.0f },")
+    L.append("};")
+    L.append("BT_TABLE unsigned short BT_KIND_SCENE_READY_FIRST[BT_NKINDS] = {")
+    L.append("    %s" % ", ".join(str(_check(v, "u16", "scene_ready_first")) for v in ready_first))
+    L.append("};")
+    L.append("BT_TABLE unsigned char BT_KIND_SCENE_READY_N[BT_NKINDS] = {")
+    L.append("    %s" % ", ".join(str(_check(len(data["kind_scene_ready"][scene]), "u8",
+                                                 scene + ".scene_ready_n")) for scene in kinds))
+    L.append("};")
+    L.append("")
     L.append("#define BT_NSELFBOOST BT_NKINDS")
     L.append("BT_TABLE BtSelfBoost BT_KIND_SELFBOOST[BT_NSELFBOOST] = {")
     for scene in kinds:

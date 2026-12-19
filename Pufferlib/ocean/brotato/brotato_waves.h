@@ -778,6 +778,183 @@ typedef struct {
     short change_after;        /* change_movement_behavior_after_x_boosts (-1 none) */
     float bonus_on_change;     /* bonus_speed_on_change_movement_behavior (flat) */
 } BtSelfBoost;
+/* Fresh-spawn draws outside the op list (brotato_core.h
+ * bt_enemy_init_scene_extra).  BT_KIND_INIT_REPEAT = root `script`
+ * overrides above enemy.tscn; BT_KIND_SCENE_READY rows are { op, a, b }:
+ * op 0 = one global rand_range(a, b), op 1 = one get_rand_element over an
+ * a-element array, listed per kind in bottom-up `_ready` order. */
+BT_TABLE unsigned char BT_KIND_INIT_REPEAT[BT_NKINDS] = {
+    0,  /* anemone */
+    1,  /* anglerfish */
+    1,  /* bloated_pufferfish */
+    1,  /* blobfish */
+    0,  /* brainy_squid */
+    0,  /* clam */
+    0,  /* colossal_squid */
+    1,  /* cool_walrus */
+    1,  /* crab */
+    0,  /* diplocaulus */
+    0,  /* dragonfish */
+    1,  /* evil_mob_swimmer */
+    0,  /* firemane_anemone */
+    0,  /* goblin_shark */
+    1,  /* hermit */
+    1,  /* infected_blobfish */
+    1,  /* iron_lung */
+    0,  /* lobster */
+    1,  /* looting_pig */
+    0,  /* mad_dragonfish */
+    1,  /* narwhal */
+    0,  /* plankton */
+    1,  /* pufferfish */
+    0,  /* scaled_goblin_shark */
+    1,  /* scaled_stargazer */
+    1,  /* sea_pig */
+    0,  /* shielded_diplocaulus */
+    0,  /* shrimp */
+    1,  /* spiky_lung */
+    1,  /* stargazer */
+    1,  /* stonefish */
+    0,  /* vampire_squid */
+    1,  /* viperfish */
+    1,  /* walrus */
+    0,  /* baby_alien */
+    1,  /* bloated_spawner */
+    0,  /* bruiser */
+    1,  /* buffer */
+    0,  /* charger */
+    0,  /* chaser */
+    1,  /* corrupted_buffer */
+    0,  /* dire_junkie */
+    1,  /* evil_mob */
+    0,  /* fin_alien */
+    1,  /* fly */
+    1,  /* healer */
+    0,  /* helmet_alien */
+    0,  /* horned_bruiser */
+    0,  /* horned_charger */
+    1,  /* horned_fly */
+    0,  /* horned_spitter */
+    1,  /* infected_slasher_egg */
+    0,  /* junkie */
+    1,  /* lamprey */
+    1,  /* looter */
+    0,  /* mad_slasher */
+    1,  /* pursuer */
+    0,  /* slasher */
+    1,  /* slasher_egg */
+    1,  /* spawner */
+    0,  /* spitter */
+    0,  /* tentacle */
+    0,  /* alamosaurus */
+    1,  /* ankylosaurus */
+    0,  /* baby_pterosaur */
+    1,  /* baby_trex */
+    0,  /* baby_triceratops */
+    1,  /* carnivorus_plant_mother */
+    1,  /* carnivorus_plant */
+    0,  /* dilophosaurus */
+    1,  /* dimetrodon */
+    1,  /* dino_egg */
+    0,  /* enigmacursor */
+    1,  /* evil_mob_jungle */
+    0,  /* gallimimus */
+    0,  /* giant_dragonfly */
+    0,  /* graciliceratops */
+    1,  /* harpymimus_looter */
+    0,  /* hesperosaurus */
+    1,  /* iguanodon */
+    0,  /* lystrosaurus */
+    1,  /* oviraptor */
+    1,  /* pachycephalosaurus */
+    0,  /* pachyrhinosaurus */
+    0,  /* parasaurolorus */
+    1,  /* pterosaur */
+    0,  /* pyroraptor */
+    0,  /* stegosaurus */
+    1,  /* stintaosaurus */
+    0,  /* triceratops */
+    1,  /* velociraptor */
+    1,  /* brachiosaurus_foot */
+    2,  /* bat */
+    2,  /* giant */
+    2,  /* giant_isopod */
+    2,  /* impaled_worm */
+    2,  /* jellyfish */
+    2,  /* megalodon */
+    2,  /* prisoner */
+    2,  /* spider_crab */
+    2,  /* turtle */
+    1,  /* butcher */
+    2,  /* colossus */
+    2,  /* croc */
+    2,  /* gargoyle */
+    2,  /* mantis */
+    2,  /* mom */
+    2,  /* monk */
+    2,  /* rhino */
+    1,  /* baryonyx_meca */
+    1,  /* baryonyx_neutral */
+    2,  /* carnotaurus_meca */
+    2,  /* carnotaurus_neutral */
+    2,  /* diplodocus */
+    2,  /* diplodocus_mutant */
+    2,  /* quetzalcoatlus */
+    2,  /* silesaurus */
+    2,  /* silesaurus_meca */
+    2,  /* silesaurus_mutant */
+    2,  /* spinosaurus */
+    2,  /* spinosaurus_mutant */
+    2,  /* therizinosaurus */
+    2,  /* dead_whale */
+    2,  /* eel */
+    2,  /* invoker */
+    2,  /* predator */
+    2,  /* brachiosaurus */
+    2,  /* tyranosaurus */
+};
+#define BT_NKIND_SCENE_READY 32
+BT_TABLE float BT_KIND_SCENE_READY[BT_NKIND_SCENE_READY][3] = {
+    { 0.0f, 350.0f, 350.0f },  /* giant Pivot/EnemyProjectile */
+    { 0.0f, 400.0f, 400.0f },  /* giant Pivot/EnemyProjectile2 */
+    { 0.0f, 450.0f, 450.0f },  /* giant Pivot/EnemyProjectile3 */
+    { 0.0f, 700.0f, 700.0f },  /* giant Pivot/EnemyProjectile4 */
+    { 0.0f, 750.0f, 750.0f },  /* giant Pivot/EnemyProjectile5 */
+    { 0.0f, 800.0f, 800.0f },  /* giant Pivot/EnemyProjectile6 */
+    { 1.0f, 2.0f, 0.0f },  /* giant Pivot */
+    { 0.0f, 350.0f, 350.0f },  /* giant Pivot2/EnemyProjectile */
+    { 0.0f, 400.0f, 400.0f },  /* giant Pivot2/EnemyProjectile2 */
+    { 0.0f, 450.0f, 450.0f },  /* giant Pivot2/EnemyProjectile3 */
+    { 0.0f, 700.0f, 700.0f },  /* giant Pivot2/EnemyProjectile4 */
+    { 0.0f, 750.0f, 750.0f },  /* giant Pivot2/EnemyProjectile5 */
+    { 0.0f, 800.0f, 800.0f },  /* giant Pivot2/EnemyProjectile6 */
+    { 1.0f, 2.0f, 0.0f },  /* giant Pivot2 */
+    { 0.0f, 350.0f, 350.0f },  /* jellyfish Pivot4/EnemyProjectile */
+    { 1.0f, 2.0f, 0.0f },  /* jellyfish Pivot4 */
+    { 0.0f, 350.0f, 350.0f },  /* jellyfish Pivot3/EnemyProjectile */
+    { 1.0f, 2.0f, 0.0f },  /* jellyfish Pivot3 */
+    { 0.0f, 350.0f, 350.0f },  /* jellyfish Pivot2/EnemyProjectile */
+    { 1.0f, 2.0f, 0.0f },  /* jellyfish Pivot2 */
+    { 0.0f, 350.0f, 350.0f },  /* jellyfish Pivot/EnemyProjectile */
+    { 1.0f, 2.0f, 0.0f },  /* jellyfish Pivot */
+    { 0.0f, 250.0f, 250.0f },  /* predator Pivot/EnemyProjectile */
+    { 0.0f, 300.0f, 300.0f },  /* predator Pivot/EnemyProjectile2 */
+    { 0.0f, 350.0f, 350.0f },  /* predator Pivot/EnemyProjectile3 */
+    { 0.0f, 600.0f, 600.0f },  /* predator Pivot/EnemyProjectile4 */
+    { 0.0f, 650.0f, 650.0f },  /* predator Pivot/EnemyProjectile5 */
+    { 0.0f, 700.0f, 700.0f },  /* predator Pivot/EnemyProjectile6 */
+    { 0.0f, 950.0f, 950.0f },  /* predator Pivot/EnemyProjectile7 */
+    { 0.0f, 1000.0f, 1000.0f },  /* predator Pivot/EnemyProjectile8 */
+    { 0.0f, 1050.0f, 1050.0f },  /* predator Pivot/EnemyProjectile9 */
+    { 1.0f, 2.0f, 0.0f },  /* predator Pivot */
+};
+BT_TABLE unsigned short BT_KIND_SCENE_READY_FIRST[BT_NKINDS] = {
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 14, 14, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 32, 32
+};
+BT_TABLE unsigned char BT_KIND_SCENE_READY_N[BT_NKINDS] = {
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0
+};
+
 #define BT_NSELFBOOST BT_NKINDS
 BT_TABLE BtSelfBoost BT_KIND_SELFBOOST[BT_NSELFBOOST] = {
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* anemone */
