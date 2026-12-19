@@ -718,7 +718,7 @@ __global__ void k_sqrt(const float *x, float *o, int n) {
 static float (*volatile vp_sinf)(float) = sinf;
 static float (*volatile vp_cosf)(float) = cosf;
 static float (*volatile vp_sqrtf)(float) = sqrtf;
-static float (*volatile vp_atan2f)(float, float) = atan2f;
+static float (*volatile vp_atan2f)(float, float) = bt_mc_atan2f;
 
 static unsigned long long g_rng = 88172645463325252ull;
 static unsigned long long xrand() {

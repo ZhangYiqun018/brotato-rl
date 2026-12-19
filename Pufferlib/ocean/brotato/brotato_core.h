@@ -222,25 +222,30 @@ using namespace metal;
 #define bt_cosf(x)     bt_mc_cosf(x)
 #define bt_sinf(x)     bt_mc_sinf(x)
 #else
-/* Host pass of a .cu: the same libm the CPU build calls, so the host half of a
- * CPU-vs-CUDA comparison is the CPU environment's own arithmetic. */
+/* Host pass of a .cu: the same arithmetic the CPU build uses, so the host half
+ * of a CPU-vs-CUDA comparison is the CPU environment's own arithmetic. */
 #define bt_sqrtf(x)    sqrtf(x)
 #define bt_fabsf(x)    fabsf(x)
 #define bt_roundf(x)   roundf(x)
 #define bt_ceilf(x)    ceilf(x)
 #define bt_floorf(x)   floorf(x)
-#define bt_atan2f(y, x) atan2f((y), (x))
+#define bt_atan2f(y, x) bt_mc_atan2f((y), (x))
 #define bt_cosf(x)     cosf(x)
 #define bt_sinf(x)     sinf(x)
 #endif
 #else
 #include <math.h>
+/* atan2f is the portable CORE-MATH transcription on every backend: glibc only
+ * adopted the correctly rounded atan2f in 2.43, so libm's result depends on the
+ * host (Ubuntu 24.04's glibc 2.39 differs from it by 1 ulp in ~23% of
+ * arguments) while the device pass always uses bt_mc_atan2f. */
+#include "brotato_math_cuda.h"
 #define bt_sqrtf(x)    sqrtf(x)
 #define bt_fabsf(x)    fabsf(x)
 #define bt_roundf(x)   roundf(x)
 #define bt_ceilf(x)    ceilf(x)
 #define bt_floorf(x)   floorf(x)
-#define bt_atan2f(y, x) atan2f((y), (x))
+#define bt_atan2f(y, x) bt_mc_atan2f((y), (x))
 #define bt_cosf(x)     cosf(x)
 #define bt_sinf(x)     sinf(x)
 #endif

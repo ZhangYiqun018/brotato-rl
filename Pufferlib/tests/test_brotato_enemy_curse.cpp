@@ -25,7 +25,7 @@
  *       boost recomputes through (bt_enemy_final_health/damage/speed)
  *
  * Build and run:
- *     c++ -O2 -std=c++11 -o build/test_brotato_enemy_curse \
+ *     c++ -O2 -std=c++17 -o build/test_brotato_enemy_curse \
  *         tests/test_brotato_enemy_curse.cpp -lm
  *     ./build/test_brotato_enemy_curse
  *
