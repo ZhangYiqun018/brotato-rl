@@ -94,7 +94,7 @@ BYTECODE_REVISION = "a7aad78"  # what GDRE auto-detects for engine 3.7.0
 DEST = "res://mods-unpacked/rlbridge-headlessrl/patches/steam_offline.gd"
 
 # SHA-256 of the decompiled retail steam.gdc, recorded in the patch manifest.
-EXPECTED_DECOMPILED_SHA256 = "6c9a6836f836773e0df89868c146d45f51edb6f6f0fc5d11a3058d0f0df7ce70"
+EXPECTED_DECOMPILED_SHA256 = "9c18f05230dcd490419cd98199d3493428241add32113cda9d17824a90274ee5"
 
 DIAG_CONST = """const _RLBOOTDIAG = preload("res://mods-unpacked/rlbridge-headlessrl/diag/boot_diag.gd")
 

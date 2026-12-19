@@ -31,7 +31,6 @@ def run_game(tmp_path, tag, _timeout=75, **overrides):
             env[key] = os.environ[key]
     env.update({
         "BROTATO_RUN_DIR": str(run),
-        "BROTATO_DLC_SRC": str(source / "BrotatoAbyssalTerrors.pck"),
         "BROTATO_STEAM_DATA_SRC": str(source / "steam_data.json"),
         "BROTATO_ISO_HOME": str(run / "home"),
         "BROTATO_TAG": tag,

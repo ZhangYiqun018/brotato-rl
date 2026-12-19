@@ -2459,8 +2459,7 @@ def prepare_run_dir(run_root: Path, tag: str, stage: Path) -> tuple[Path, Path]:
     iso_home = run_dir / "isolated_home"
     (run_dir / "rl_out").mkdir(parents=True, exist_ok=True)
     iso_home.mkdir(parents=True, exist_ok=True)
-    for name in ("Brotato.pck", "BrotatoAbyssalTerrors.pck", "steam_data.json",
-                 "Brotato.rl.pck"):
+    for name in ("Brotato.pck", "steam_data.json", "Brotato.rl.pck"):
         src = stage / name
         if not src.is_file():
             raise EvalError("staging is missing %s" % src)

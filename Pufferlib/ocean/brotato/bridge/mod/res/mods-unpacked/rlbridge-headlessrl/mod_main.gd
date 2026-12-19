@@ -106,7 +106,6 @@ var _pending_action_valid := false
 var _prev_phase := -1
 var _incomplete_rows := 0
 var _exit_code := 0
-var _dlc_preload := {}
 var _movement_probe := {}
 var _scene_preload_done := false
 var _phase_counts := {"combat": 0, "shop": 0, "level_up": 0}
@@ -189,59 +188,8 @@ func _init() -> void:
 
 	# Action injection for player 0 is prepared here, while ModLoader is still
 	# initialising, i.e. before the arena scene or any Player node exists.
-	# Under this engine's editor feature both Utils.get_game_dir() and
-	# _ModLoaderPath.get_local_folder_dir() resolve to "res://", so the game's own
-	# ProgressData.load_dlc_pcks() looks for the DLC pack INSIDE the main pack
-	# (res://BrotatoAbyssalTerrors.pck), which cannot be loaded - and without the
-	# DLC character_bull does not exist at all.  We therefore load the retail DLC
-	# pack ourselves from its real path before ProgressData (#9) runs: this _init
-	# executes during ModLoader (#6) initialisation, i.e. earlier.  The path comes
-	# from BROTATO_RL_DLC_PCK (staged by the launcher); when the game can already
-	# see res://dlcs/ (non-editor run) this is a no-op.
-	_preload_dlc_pack()
-
 	_inject = RLInject.new()
 	_inject.configure(config)
-
-
-func _preload_dlc_pack() -> void:
-	var directory := Directory.new()
-	var already := directory.dir_exists("res://dlcs/")
-	var path := str(config.get("dlc_pck", ""))
-	_dlc_preload = {
-		"requested_path": path,
-		"editor_feature": OS.has_feature("editor"),
-		# Utils is autoload #7 and we are running inside #6, so its
-		# get_game_dir() cannot be called yet; this mirrors it exactly.
-		"game_dir": _game_dir_now(),
-		"dlcs_dir_before": already
-	}
-	if already:
-		_dlc_preload["action"] = "skipped: res://dlcs/ already available"
-		prints("RLBRIDGE: DLC pack preload skipped;", JSON.print(_dlc_preload))
-		return
-	var file := File.new()
-	if path.empty() or not file.file_exists(path):
-		_dlc_preload["action"] = "not attempted: BROTATO_RL_DLC_PCK missing or unreadable"
-		printerr("RLBRIDGE: DLC pack preload cannot run:", JSON.print(_dlc_preload))
-		return
-	var ok: bool = ProjectSettings.load_resource_pack(path)
-	_dlc_preload["loaded"] = ok
-	_dlc_preload["dlcs_dir_after"] = directory.dir_exists("res://dlcs/")
-	_dlc_preload["action"] = "ProjectSettings.load_resource_pack"
-	_dlc_preload["path_size"] = file.get_len() if file.open(path, File.READ) == OK else -1
-	prints("RLBRIDGE: DLC pack preload ->", JSON.print(_dlc_preload))
-
-
-func _game_dir_now() -> String:
-	var game_dir: String = OS.get_executable_path().get_base_dir()
-	if OS.get_name() == "OSX":
-		game_dir = game_dir.get_base_dir().get_base_dir()
-		if game_dir.ends_with(".app"):
-			game_dir = game_dir.get_base_dir()
-	if OS.has_feature("editor"):
-		game_dir = "res://"
-	return game_dir
 
 
 func _ready() -> void:
@@ -969,7 +917,7 @@ func _bootstrap_step() -> void:
 	prints("RLBRIDGE: BOOT OK | char =", facts["character_found"],
 		"| hp =", facts["player_current_hp"], "/", facts["player_max_hp"],
 		"| danger =", facts["difficulty"], "| wave =", facts["wave"], "| zone =", facts["zone"],
-		"| dlc =", str(facts["active_dlc_ids"]))
+		"| dlc =", str(facts["available_dlc_ids"]))
 	prints("RLBRIDGE: changing scene to", MenuData.game_scene)
 	get_tree().change_scene(MenuData.game_scene)
 
@@ -2038,7 +1986,6 @@ func _write_meta() -> void:
 		"environment": {
 			"editor_feature": OS.has_feature("editor"),
 			"game_dir": Utils.get_game_dir(),
-			"dlc_preload": _dlc_preload,
 			"movement_probe": _movement_probe,
 			"viewport_probe": _viewport_probe,
 			"user_dir": ProjectSettings.globalize_path("user://")
@@ -2144,7 +2091,6 @@ func _finish(reason: String) -> void:
 		"environment": {
 			"editor_feature": OS.has_feature("editor"),
 			"game_dir": Utils.get_game_dir(),
-			"dlc_preload": _dlc_preload,
 			"movement_probe": _movement_probe,
 			"viewport_probe": _viewport_probe,
 			"wave_end_probes": _wave_end_probes,

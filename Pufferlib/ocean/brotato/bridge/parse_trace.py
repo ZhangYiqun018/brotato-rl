@@ -464,7 +464,7 @@ def main(argv=None) -> int:
         print(f"  {key:20s} {summary[key]}")
     if meta:
         print(f"  platform            {meta.get('facts', {}).get('platform_type', '?')}")
-        print(f"  active dlc          {meta.get('facts', {}).get('active_dlc_ids', [])}")
+        print(f"  available dlc       {meta.get('facts', {}).get('available_dlc_ids', [])}")
         print(f"  run boot ok         {meta.get('run_boot', {}).get('ok')}")
         print(f"  settings repairs    {meta.get('settings', {}).get('repair_count')}")
         scale = (meta.get("obs") or {}).get("scale") or {}

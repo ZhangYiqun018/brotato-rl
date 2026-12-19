@@ -28,7 +28,10 @@ extends Reference
 #       RunData.current_difficulty = element.item.value
 #       RunData.reset_elites_spawn()
 #       RunData.init_elites_spawn()
-#       RunData.enabled_dlcs = ProgressData.get_active_dlc_ids()
+#       RunData.init_events_nightmare()
+#       RunData.enabled_dlcs = ProgressData.available_dlc_ids.duplicate()
+#       RunData.active_update_data_ids / active_dlc_stats = ProgressData copies
+#       ItemService.init_unlocked_pool()
 #       for effect in element.item.effects: effect.apply(0)
 #       players_data[i].uses_ban / remaining_ban_token = ...
 #       RunData.init_bosses_spawn()
@@ -62,18 +65,16 @@ func _fail(error_code: String, message: String, extra: Dictionary = {}) -> Dicti
 # Environment diagnostics recorded on both success and failure so a run can be
 # attributed without re-running it.
 func environment_facts() -> Dictionary:
-	var dlc_ids := []
-	for dlc in ProgressData.available_dlcs:
-		dlc_ids.push_back(str(dlc.my_id))
 	var dlc_dir := Directory.new()
 	return {
 		"platform_type": Platform.get_type_as_string(),
 		"editor_feature": OS.has_feature("editor"),
 		"game_dir": Utils.get_game_dir(),
 		"steam_singleton_available": Engine.has_singleton("Steam"),
-		"available_dlc_ids": dlc_ids,
-		"active_dlc_ids": ProgressData.get_active_dlc_ids(),
-		"debug_has_dlc": DebugService.has_dlc,
+		"available_dlc_ids": ProgressData.available_dlc_ids.duplicate(),
+		"active_update_data": ProgressData.active_update_data.duplicate(),
+		"active_dlc_stats": ProgressData.active_dlc_stats.duplicate(),
+		"debug_owned_dlc_ids": DebugService.owned_dlc_ids.duplicate(),
 		"dlc_dir_exists": dlc_dir.dir_exists("res://dlcs/"),
 		"characters_loaded": ItemService.characters.size(),
 		"difficulties_loaded": ItemService.difficulties.size(),
@@ -378,7 +379,7 @@ func configure(character_id: String, danger: int, zone: int, starting_weapon: St
 		var by_id = ItemService.get_element_safe(ItemService.characters, character_id)
 		return _fail(
 			"character_not_found",
-			"character '%s' (hash %d) is not in ItemService.characters; is the DLC pack loaded and owned? by_id lookup also returned: %s" % [
+			"character '%s' (hash %d) is not in ItemService.characters; is its item set active and its DLC owned? by_id lookup also returned: %s" % [
 				character_id, Keys.generate_hash(character_id), str(by_id)
 			],
 			facts)
@@ -450,11 +451,18 @@ func configure(character_id: String, danger: int, zone: int, starting_weapon: St
 	facts["weapon_count"] = RunData.get_player_weapons(0).size()
 
 	# --- difficulty_selection.gd _on_element_pressed() --------------------
+	# v1.2 order (difficulty_selection.gd:97-106): the Nightmare events and the
+	# shop pool depend on current_difficulty and the active update data, so the
+	# pool is rebuilt here after RunData.reset() left the difficulty at 0.
 	RunData.current_difficulty = difficulty.value
 	RunData.reset_elites_spawn()
 	RunData.init_elites_spawn()
-	RunData.enabled_dlcs = ProgressData.get_active_dlc_ids()
-	_log("RunData.current_difficulty = %d (element '%s')" % [danger, str(difficulty.name)])
+	RunData.init_events_nightmare()
+	RunData.enabled_dlcs = ProgressData.available_dlc_ids.duplicate()
+	RunData.active_update_data_ids = ProgressData.active_update_data.duplicate()
+	RunData.active_dlc_stats = ProgressData.active_dlc_stats.duplicate()
+	ItemService.init_unlocked_pool()
+	_log("RunData.current_difficulty = %d (element '%s'); nightmare events, active update data and unlocked pool initialised" % [danger, str(difficulty.name)])
 
 	var effects_applied := 0
 	for effect in difficulty.effects:

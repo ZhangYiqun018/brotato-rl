@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # One-command smoke run for the Brotato RL bridge.
 #
-#   * loads the retail DLC pack through the bridge before the game autoloads
-#     need it (macOS: stages a minimal bundle around the vanilla Godot engine);
+#   * stages the vanilla Godot engine (macOS: inside a minimal bundle); v1.2
+#     ships both DLCs inside Brotato.pck, so no separate DLC pack is staged;
 #   * builds the patched pack next to the untouched retail pack with
 #     GDRE --pck-patch (ocean/brotato/bridge/build_mod_pck.py);
 #   * runs one bounded Bull / Danger-5 episode with the bridge environment;
@@ -35,7 +35,6 @@
 #                          macOS default $HOME/tools/Godot.app/Contents/MacOS/Godot)
 #   BROTATO_RETAIL_SRC    retail pack source (default <repo>/migration/game/Brotato.pck,
 #                         else <run dir>/Brotato.pck); staged into the run dir
-#   BROTATO_DLC_SRC       retail DLC pack (default <repo>/migration/game/BrotatoAbyssalTerrors.pck)
 #   BROTATO_STEAM_DATA_SRC retail steam_data.json (default <repo>/migration/game/steam_data.json)
 #   BROTATO_GDRE          GDRE executable (default $HOME/tools/gdre_linux/gdre_tools.x86_64
 #                         on Linux, $HOME/tools/Godot RE Tools.app/Contents/MacOS/Godot RE Tools on macOS)
@@ -145,7 +144,6 @@ fi
 ENGINE_SRC="${BROTATO_ENGINE:-$ENGINE_DEFAULT}"
 GDRE="${BROTATO_GDRE:-$GDRE_DEFAULT}"
 RETAIL_SRC="${BROTATO_RETAIL_SRC:-$(pick_first "$REPO_ROOT/migration/game/Brotato.pck" "$RUN_DIR/Brotato.pck")}"
-DLC_SRC="${BROTATO_DLC_SRC:-$(pick_first "$REPO_ROOT/migration/game/BrotatoAbyssalTerrors.pck" "$RUN_DIR/BrotatoAbyssalTerrors.pck")}"
 STEAM_DATA_SRC="${BROTATO_STEAM_DATA_SRC:-$(pick_first "$REPO_ROOT/migration/game/steam_data.json" "$RUN_DIR/steam_data.json")}"
 BOOT_GRACE="${BROTATO_BOOT_GRACE:-45}"
 MAX_SECONDS="${BROTATO_MAX_SECONDS:-60}"
@@ -180,7 +178,7 @@ else
 	hash_of() { shasum -a 256 "$1" | cut -d' ' -f1; }
 fi
 
-for required in "$RETAIL_SRC" "$ENGINE_SRC" "$DLC_SRC" "$STEAM_DATA_SRC" "$GDRE" "$MANIFEST" "$BUILD_TOOL" "$PARSE_TOOL"; do
+for required in "$RETAIL_SRC" "$ENGINE_SRC" "$STEAM_DATA_SRC" "$GDRE" "$MANIFEST" "$BUILD_TOOL" "$PARSE_TOOL"; do
 	[[ -e "$required" ]] || die "missing required input: $required"
 done
 
@@ -193,10 +191,6 @@ if [[ "${BROTATO_SKIP_STAGE:-0}" != "1" ]]; then
 	if [[ ! -f "$RETAIL_PCK" ]] || ! cmp -s "$RETAIL_SRC" "$RETAIL_PCK"; then
 		echo "smoke: staging retail pack -> $RETAIL_PCK"
 		cp "$RETAIL_SRC" "$RETAIL_PCK"
-	fi
-	if [[ ! -f "$RUN_DIR/BrotatoAbyssalTerrors.pck" ]] || ! cmp -s "$DLC_SRC" "$RUN_DIR/BrotatoAbyssalTerrors.pck"; then
-		echo "smoke: staging DLC pack -> $RUN_DIR/BrotatoAbyssalTerrors.pck"
-		cp "$DLC_SRC" "$RUN_DIR/BrotatoAbyssalTerrors.pck"
 	fi
 	if [[ ! -f "$RUN_DIR/steam_data.json" ]] || ! cmp -s "$STEAM_DATA_SRC" "$RUN_DIR/steam_data.json"; then
 		echo "smoke: staging steam_data.json -> $RUN_DIR/steam_data.json"
@@ -232,9 +226,7 @@ fi
 # 2. Stage the engine.
 #
 # macOS: the bundle provides the native macOS executable layout.  Under the
-# editor feature the game's path helper instead resolves res://, so the bridge
-# loads the DLC explicitly from BROTATO_RL_DLC_PCK before ProgressData
-# initialises.  The vanilla engine is a Developer ID signed + notarized bundle;
+# editor feature the game's path helper instead resolves res://.  The vanilla engine is a Developer ID signed + notarized bundle;
 # copying just its Mach-O into our own bundle invalidates the embedded Info.plist
 # hash, and macOS then kills the process immediately with SIGKILL (observed:
 # 'invalid Info.plist (plist or signature have been modified) In architecture:
@@ -358,9 +350,6 @@ export BROTATO_RL_WAVE_SECONDS="${BROTATO_RL_WAVE_SECONDS:-${BROTATO_WAVE_SECOND
 export BROTATO_RL_ORDER_HURTS="${BROTATO_RL_ORDER_HURTS:-0}"
 # Runtime loader diagnostics (which options/args the loader actually resolved).
 export BROTATO_RL_DIAG="$OUT_DIR/rl_bridge_diag${TAG_SUFFIX}.json"
-# Retail DLC pack: under the editor feature the game's own lookup resolves to
-# res:// and cannot load a nested pack, so the bridge loads it from this path.
-export BROTATO_RL_DLC_PCK="$RUN_DIR/BrotatoAbyssalTerrors.pck"
 if [[ "${BROTATO_PARTIAL:-0}" == "1" ]]; then
 	TRACE="$PARTIAL_TRACE"
 	TRACE_WRITE="$PARTIAL_TRACE.$CAPTURE_ID"

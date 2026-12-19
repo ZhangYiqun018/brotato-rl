@@ -111,9 +111,6 @@ static func from_env() -> Dictionary:
 		"suppress_fullscreen": env_bool("BROTATO_RL_NO_FULLSCREEN", true),
 		# Optional policy harness (see rl_policy.gd).  Off by default: without it
 		# no action is ever produced and the trace keeps action = -1.
-		# Retail DLC pack path; under the editor feature the game's own DLC lookup
-		# resolves to res:// and cannot see it, so the bridge loads it explicitly.
-		"dlc_pck": env_string("BROTATO_RL_DLC_PCK", ""),
 		"policy": env_bool("BROTATO_RL_POLICY", false),
 		# Full 203-float observation (v5: the 161-float core block plus the
 		# appended Demon/endless block at 161..202, including the v5 ban budget
@@ -252,7 +249,6 @@ static func from_env() -> Dictionary:
 			"BROTATO_RL_REPAIR_SETTINGS": _env("BROTATO_RL_REPAIR_SETTINGS"),
 			"BROTATO_RL_APPLY_SETTINGS": _env("BROTATO_RL_APPLY_SETTINGS"),
 			"BROTATO_RL_NO_FULLSCREEN": _env("BROTATO_RL_NO_FULLSCREEN"),
-			"BROTATO_RL_DLC_PCK": _env("BROTATO_RL_DLC_PCK"),
 			"BROTATO_RL_POLICY": _env("BROTATO_RL_POLICY"),
 			"BROTATO_RL_PARTIAL": _env("BROTATO_RL_PARTIAL"),
 			"BROTATO_RL_OBS_TABLES": _env("BROTATO_RL_OBS_TABLES"),
