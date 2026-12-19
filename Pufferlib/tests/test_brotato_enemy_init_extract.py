@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import importlib.util
 import math
-import os
 import sys
 from pathlib import Path
 
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from brotato_v12_layout import GAME_ROOT, needs_game_root, write_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 _MODULE_PATH = ROOT / "ocean" / "brotato" / "extract_gameplay.py"
@@ -42,13 +44,16 @@ SCRIPTS = {
     "mov_follow_rand": "res://scripts/movement_behaviors/follow_rand_pos_around_player_movement_behavior.gd",
     "mov_target_rand": "res://scripts/movement_behaviors/target_rand_pos_around_player_movement_behavior.gd",
     "mov_unknown": "res://scripts/movement_behaviors/alien_new_movement_behavior.gd",
+    "atk_unknown": "res://scripts/attack_behaviors/alien_new_attack_behavior.gd",
     "boss_state": "res://scripts/boss_state.gd",
 }
 
 
-def _write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+@pytest.fixture(autouse=True)
+def _clear_gaps():
+    del physics.GAPS[:]
+    yield
+    del physics.GAPS[:]
 
 
 def _base_enemy() -> str:
@@ -92,16 +97,16 @@ def _boss_state() -> str:
 
 
 def build_project(tmp_path: Path, kind_scenes: dict) -> Path:
-    campaign = tmp_path / "campaign"
-    _write(campaign / "enemy_base.tscn", _base_enemy())
-    _write(campaign / "boss_state.tscn", _boss_state())
+    game = tmp_path / "game"
+    write_text(game / "enemy_base.tscn", _base_enemy())
+    write_text(game / "boss_state.tscn", _boss_state())
     for name, text in kind_scenes.items():
-        _write(campaign / name, text)
-    return campaign
+        write_text(game / name, text)
+    return game
 
 
-def extract(campaign: Path, scene: str, is_boss: bool, speed_rand: int):
-    resolver = physics.Resolver([str(campaign)])
+def extract(game: Path, scene: str, is_boss: bool, speed_rand: int):
+    resolver = physics.Resolver([str(game)])
     table = physics.flatten_scene(resolver, scene, {})
     return extract_gameplay.extract_kind_init(resolver, scene, table, is_boss, speed_rand)
 
@@ -146,8 +151,8 @@ INHERITOR = (
 
 
 def test_fresh_order_includes_inherited_and_added_behaviour_nodes(tmp_path):
-    campaign = build_project(tmp_path, {"inheritor.tscn": INHERITOR})
-    init = extract(campaign, "res://inheritor.tscn", is_boss=False, speed_rand=10)
+    game = build_project(tmp_path, {"inheritor.tscn": INHERITOR})
+    init = extract(game, "res://inheritor.tscn", is_boss=False, speed_rand=10)
 
     assert shape(init["fresh"]) == [
         # Enemy member initializer.
@@ -169,8 +174,8 @@ def test_fresh_order_includes_inherited_and_added_behaviour_nodes(tmp_path):
 
 
 def test_bounds_come_from_the_scene_exports(tmp_path):
-    campaign = build_project(tmp_path, {"inheritor.tscn": INHERITOR})
-    init = extract(campaign, "res://inheritor.tscn", is_boss=False, speed_rand=10)
+    game = build_project(tmp_path, {"inheritor.tscn": INHERITOR})
+    init = extract(game, "res://inheritor.tscn", is_boss=False, speed_rand=10)
     fresh = init["fresh"]
 
     # stay_in_range: `target_range + rand_range(-randomization, +randomization)`
@@ -187,8 +192,8 @@ def test_bounds_come_from_the_scene_exports(tmp_path):
 
 
 def test_reuse_order_is_jitter_then_root_attack_reset(tmp_path):
-    campaign = build_project(tmp_path, {"inheritor.tscn": INHERITOR})
-    init = extract(campaign, "res://inheritor.tscn", is_boss=False, speed_rand=10)
+    game = build_project(tmp_path, {"inheritor.tscn": INHERITOR})
+    init = extract(game, "res://inheritor.tscn", is_boss=False, speed_rand=10)
 
     assert shape(init["reuse"]) == [
         (G.BT_INIT_PHASE_BOTH, G.BT_INITSITE_SPEED,
@@ -200,7 +205,7 @@ def test_reuse_order_is_jitter_then_root_attack_reset(tmp_path):
 
 
 def test_inherited_kind_with_no_overrides_only_pays_idle_and_jitter(tmp_path):
-    campaign = build_project(tmp_path, {
+    game = build_project(tmp_path, {
         "plain.tscn": (
             '[gd_scene load_steps=2 format=2]\n'
             '\n'
@@ -208,7 +213,7 @@ def test_inherited_kind_with_no_overrides_only_pays_idle_and_jitter(tmp_path):
             '\n'
             '[node name="Enemy" instance=ExtResource( 1 )]\n'
         )})
-    init = extract(campaign, "res://plain.tscn", is_boss=False, speed_rand=50)
+    init = extract(game, "res://plain.tscn", is_boss=False, speed_rand=50)
 
     assert shape(init["fresh"]) == [
         (G.BT_INIT_PHASE_FRESH, G.BT_INITSITE_MEMBER,
@@ -223,8 +228,8 @@ def test_inherited_kind_with_no_overrides_only_pays_idle_and_jitter(tmp_path):
 
 
 def test_add_flag_marks_a_base_that_is_added_after_the_draw(tmp_path):
-    campaign = build_project(tmp_path, {"inheritor.tscn": INHERITOR})
-    fresh = extract(campaign, "res://inheritor.tscn", is_boss=False,
+    game = build_project(tmp_path, {"inheritor.tscn": INHERITOR})
+    fresh = extract(game, "res://inheritor.tscn", is_boss=False,
                     speed_rand=10)["fresh"]
 
     # stay_in_range `_actual_target_range` = target_range + rand_range(-rr, rr):
@@ -284,8 +289,8 @@ BOSS = (
 
 
 def test_state_ready_draws_precede_root_init_draws(tmp_path):
-    campaign = build_project(tmp_path, {"boss.tscn": BOSS})
-    fresh = extract(campaign, "res://boss.tscn", is_boss=True, speed_rand=25)["fresh"]
+    game = build_project(tmp_path, {"boss.tscn": BOSS})
+    fresh = extract(game, "res://boss.tscn", is_boss=True, speed_rand=25)["fresh"]
 
     # idle; ready pass over the whole tree (root movement/attack have none, so
     # State1's attack and State2's movement); root movement init; jitter; then
@@ -314,8 +319,8 @@ def test_state_ready_draws_precede_root_init_draws(tmp_path):
 
 
 def test_draw_bounds_chain_to_the_value_just_drawn(tmp_path):
-    campaign = build_project(tmp_path, {"boss.tscn": BOSS})
-    fresh = extract(campaign, "res://boss.tscn", is_boss=True, speed_rand=25)["fresh"]
+    game = build_project(tmp_path, {"boss.tscn": BOSS})
+    fresh = extract(game, "res://boss.tscn", is_boss=True, speed_rand=25)["fresh"]
 
     # State2's `_actual_target_range` from its own exports.
     assert (fresh[2]["lo"], fresh[2]["hi"], fresh[2]["add"]) == (-100.0, 100.0, 200.0)
@@ -349,8 +354,8 @@ def test_pi_bound_stays_binary64(tmp_path):
         '[node name="MovementBehavior" parent="." index="6"]\n'
         'script = ExtResource( 2 )\n'
     ) % "res://scripts/movement_behaviors/patrol_around_the_map_movement_behavior.gd"
-    campaign = build_project(tmp_path, {"patrol.tscn": scene})
-    fresh = extract(campaign, "res://patrol.tscn", is_boss=False, speed_rand=0)["fresh"]
+    game = build_project(tmp_path, {"patrol.tscn": scene})
+    fresh = extract(game, "res://patrol.tscn", is_boss=False, speed_rand=0)["fresh"]
 
     phase = [op for op in fresh if op["dest"] == G.BT_INITDEST_MOV_PHASE]
     assert len(phase) == 1
@@ -362,8 +367,8 @@ def test_pi_bound_stays_binary64(tmp_path):
 
 
 def test_boss_kinds_never_reuse_a_pooled_instance(tmp_path):
-    campaign = build_project(tmp_path, {"boss.tscn": BOSS})
-    init = extract(campaign, "res://boss.tscn", is_boss=True, speed_rand=25)
+    game = build_project(tmp_path, {"boss.tscn": BOSS})
+    init = extract(game, "res://boss.tscn", is_boss=True, speed_rand=25)
     assert init["reuse"] == []
 
 
@@ -388,9 +393,9 @@ def _spawner_scene(max_nb_of_spawns: int, cooldown: float, rand: int) -> str:
 
 
 def test_spawning_skips_the_fresh_roll_when_it_starts_exhausted(tmp_path):
-    campaign = build_project(tmp_path, {
+    game = build_project(tmp_path, {
         "capped.tscn": _spawner_scene(0, "90.0", 0)})
-    init = extract(campaign, "res://capped.tscn", is_boss=False, speed_rand=0)
+    init = extract(game, "res://capped.tscn", is_boss=False, speed_rand=0)
 
     # _ready sets LARGE_NUMBER instead of calling get_cd(), so no fresh roll...
     assert [op["site"] for op in init["fresh"]] == [
@@ -416,8 +421,8 @@ def test_long_cooldown_marks_the_reset_roll_conditional(tmp_path):
         'max_cd_randomization = 10\n'
         'long_cooldown_every_x_shoots = 4\n'
     ) % SCRIPTS["atk_shoot"]
-    campaign = build_project(tmp_path, {"longcd.tscn": scene})
-    init = extract(campaign, "res://longcd.tscn", is_boss=False, speed_rand=0)
+    game = build_project(tmp_path, {"longcd.tscn": scene})
+    init = extract(game, "res://longcd.tscn", is_boss=False, speed_rand=0)
 
     fresh_ready = [op for op in init["fresh"] if op["site"] == G.BT_INITSITE_ATK_READY]
     assert fresh_ready and not fresh_ready[0]["flags"] & G.BT_INITFLAG_COND_SHOTS
@@ -427,9 +432,9 @@ def test_long_cooldown_marks_the_reset_roll_conditional(tmp_path):
 
 
 # --------------------------------------------------------------------------
-# unsupported source branches fail loudly instead of silently emitting nothing
+# unmodeled behaviour scripts are recorded as gaps; malformed trees still fail
 # --------------------------------------------------------------------------
-def test_unmodeled_movement_behavior_is_rejected(tmp_path):
+def test_unmodeled_movement_behavior_is_recorded_as_a_gap(tmp_path):
     scene = (
         '[gd_scene load_steps=3 format=2]\n'
         '\n'
@@ -441,9 +446,34 @@ def test_unmodeled_movement_behavior_is_rejected(tmp_path):
         '[node name="MovementBehavior" parent="." index="6"]\n'
         'script = ExtResource( 2 )\n'
     ) % SCRIPTS["mov_unknown"]
-    campaign = build_project(tmp_path, {"weird.tscn": scene})
-    with pytest.raises(ExtractError):
-        extract(campaign, "res://weird.tscn", is_boss=False, speed_rand=0)
+    game = build_project(tmp_path, {"weird.tscn": scene})
+    init = extract(game, "res://weird.tscn", is_boss=False, speed_rand=0)
+
+    assert [op["site"] for op in init["fresh"]] == [
+        G.BT_INITSITE_MEMBER, G.BT_INITSITE_SPEED]
+    assert [(g["kind"], g["subject"]) for g in physics.GAPS] == [
+        ("movement_behavior", SCRIPTS["mov_unknown"])]
+
+
+def test_unmodeled_attack_behavior_is_recorded_as_a_gap(tmp_path):
+    scene = (
+        '[gd_scene load_steps=3 format=2]\n'
+        '\n'
+        '[ext_resource path="res://enemy_base.tscn" type="PackedScene" id=1]\n'
+        '[ext_resource path="%s" type="Script" id=2]\n'
+        '\n'
+        '[node name="Enemy" instance=ExtResource( 1 )]\n'
+        '\n'
+        '[node name="ExtraAttack" type="Node2D" parent="." index="9"]\n'
+        'script = ExtResource( 2 )\n'
+    ) % SCRIPTS["atk_unknown"]
+    game = build_project(tmp_path, {"jumper.tscn": scene})
+    init = extract(game, "res://jumper.tscn", is_boss=False, speed_rand=0)
+
+    assert [op["site"] for op in init["fresh"]] == [
+        G.BT_INITSITE_MEMBER, G.BT_INITSITE_SPEED]
+    assert [(g["kind"], g["subject"]) for g in physics.GAPS] == [
+        ("attack_behavior", SCRIPTS["atk_unknown"])]
 
 
 def test_state_without_the_boss_state_script_is_rejected(tmp_path):
@@ -463,24 +493,117 @@ def test_state_without_the_boss_state_script_is_rejected(tmp_path):
         '[node name="MovementBehavior" type="Node2D" parent="States/State1" index="0"]\n'
         'script = ExtResource( 2 )\n'
     ) % SCRIPTS["mov_follow"]
-    campaign = build_project(tmp_path, {"badstate.tscn": scene})
+    game = build_project(tmp_path, {"badstate.tscn": scene})
     with pytest.raises(ExtractError):
-        extract(campaign, "res://badstate.tscn", is_boss=True, speed_rand=0)
+        extract(game, "res://badstate.tscn", is_boss=True, speed_rand=0)
+
+
+# --------------------------------------------------------------------------
+# zone registry (singletons/zone_service.tscn + per-zone elite/boss arrays)
+# --------------------------------------------------------------------------
+ZONE_ARRAYS = ("elites", "meca_elites", "mutant_elites", "bosses")
+
+
+def _registry_entry(my_id: str, scene: str) -> str:
+    return (
+        '[gd_resource type="Resource" load_steps=2 format=2]\n'
+        '\n'
+        '[ext_resource path="%s" type="PackedScene" id=1]\n'
+        '\n'
+        '[resource]\n'
+        'my_id = "%s"\n'
+        'scene = ExtResource( 1 )\n'
+    ) % (scene, my_id)
+
+
+def _zone(my_id: int, arrays: dict) -> str:
+    paths = [p for key in ZONE_ARRAYS for p in arrays.get(key, [])]
+    ids = {p: i for i, p in enumerate(paths, start=1)}
+    ext = "".join('[ext_resource path="%s" type="Resource" id=%d]\n' % (p, ids[p])
+                  for p in paths)
+    body = "".join("%s = [ %s ]\n" % (key, ", ".join("ExtResource( %d )" % ids[p]
+                                                    for p in arrays.get(key, [])))
+                   for key in ZONE_ARRAYS)
+    return ('[gd_resource type="Resource" format=2]\n\n' + ext
+            + "\n[resource]\nmy_id = %d\n" % my_id + body)
+
+
+def _zone_service(zone_paths) -> str:
+    ext = "".join('[ext_resource path="%s" type="Resource" id=%d]\n' % (p, i)
+                  for i, p in enumerate(zone_paths, start=1))
+    refs = ", ".join("ExtResource( %d )" % i for i in range(1, len(zone_paths) + 1))
+    return ('[gd_scene format=2]\n\n' + ext
+            + '\n[node name="ZoneService" type="Node"]\nzones = [ %s ]\n' % refs)
+
+
+def build_zone_project(tmp_path: Path, zone_ids) -> Path:
+    game = tmp_path / "game"
+    for my_id, scene in (("e_a", "res://a.tscn"), ("e_m", "res://m.tscn"),
+                         ("e_u", "res://u.tscn"), ("b_x", "res://x.tscn")):
+        write_text(game / ("%s.tres" % my_id), _registry_entry(my_id, scene))
+    paths = []
+    for zone_id in zone_ids:
+        path = "res://zone_%d.tres" % zone_id
+        write_text(game / path[len("res://"):], _zone(zone_id, {
+            "elites": ["res://e_a.tres"], "meca_elites": ["res://e_m.tres"],
+            "mutant_elites": ["res://e_u.tres"], "bosses": ["res://b_x.tres"]}))
+        paths.append(path)
+    write_text(game / "singletons" / "zone_service.tscn", _zone_service(paths))
+    return game
+
+
+def test_zone_paths_follow_my_id_not_array_order(tmp_path):
+    game = build_zone_project(tmp_path, (2, 0, 1))
+    assert G.zone_paths(physics.Resolver([str(game)])) == [
+        "res://zone_0.tres", "res://zone_1.tres", "res://zone_2.tres"]
+
+
+def test_zone_paths_reject_non_contiguous_ids(tmp_path):
+    game = build_zone_project(tmp_path, (0, 2))
+    with pytest.raises(ExtractError):
+        G.zone_paths(physics.Resolver([str(game)]))
+
+
+def test_zone_registry_concatenates_elite_camps_in_source_order(tmp_path):
+    game = build_zone_project(tmp_path, (0,))
+    elites, camps, bosses = G.zone_registry(physics.Resolver([str(game)]),
+                                            "res://zone_0.tres")
+    assert [(my_id, scene) for my_id, scene, _p in elites] == [
+        ("e_a", "res://a.tscn"), ("e_m", "res://m.tscn"), ("e_u", "res://u.tscn")]
+    assert camps == ["neutral", "meca", "mutant"]
+    assert [(my_id, scene) for my_id, scene, _p in bosses] == [("b_x", "res://x.tscn")]
 
 
 # --------------------------------------------------------------------------
 # real-source test (opt-in, like test_brotato_item_extract.py)
 # --------------------------------------------------------------------------
-CAMPAIGN = os.environ.get("BROTATO_CAMPAIGN_ROOT")
-DLC = os.environ.get("BROTATO_DLC_ROOT")
-needs_source = pytest.mark.skipif(
-    not (CAMPAIGN and DLC and Path(CAMPAIGN).is_dir() and Path(DLC).is_dir()),
-    reason="set BROTATO_CAMPAIGN_ROOT / BROTATO_DLC_ROOT to the recovered trees")
+ZONE_WAVES = [20, 20, 20]
+ZONE_ELITES = [8, 9, 13]
+ZONE_MECA_ELITES = [0, 0, 4]
+ZONE_MUTANT_ELITES = [0, 0, 4]
+ZONE_BOSSES = [2, 2, 2]
 
 
-@needs_source
+@needs_game_root
+def test_real_zone_registry_matches_the_zone_resources():
+    data = extract_gameplay.build(extract_gameplay.argparse.Namespace(game_root=GAME_ROOT))
+    assert [z["res_path"] for z in data["zones"]] == [
+        "res://zones/zone_1_crash/zone_crash_data.tres",
+        "res://zones/zone_2_abyss/zone_abyss_data.tres",
+        "res://zones/zone_3_jungle/zone_jungle_data.tres"]
+    assert [len(z["waves"]) for z in data["zones"]] == ZONE_WAVES
+    assert [len(data["elites"][z]) for z in range(3)] == ZONE_ELITES
+    assert [data["elite_camps"][z].count("meca") for z in range(3)] == ZONE_MECA_ELITES
+    assert [data["elite_camps"][z].count("mutant") for z in range(3)] == ZONE_MUTANT_ELITES
+    assert [len(data["bosses"][z]) for z in range(3)] == ZONE_BOSSES
+    assert len(data["enemy_kinds"]) == 128
+    assert sum(1 for s in data["enemy_kinds"] if data["kind_class"][s]) == 36
+    assert len(data["neutral_kinds"]) == 3
+
+
+@needs_game_root
 def test_real_kind_init_spans_are_consistent():
-    args = extract_gameplay.argparse.Namespace(campaign_root=CAMPAIGN, dlc_root=DLC)
+    args = extract_gameplay.argparse.Namespace(game_root=GAME_ROOT)
     data = extract_gameplay.build(args)
     for scene in data["enemy_kinds"]:
         init = data["kind_init"][scene]

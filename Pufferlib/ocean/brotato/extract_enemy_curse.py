@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Emit the DLC cursed-enemy tables + tuning constants for brotato_enemy_curse.h.
 
-SOURCE (brotato_recovered v1.1.14.6 + brotato_abyss dlc_1)
+SOURCE (recovered single-pack v1.2)
 
-  * dlcs/dlc_1/effect_behaviors/scene/curse_scene_effect_behavior.gd:50-65
+  * effect_behaviors/scenes/curse_scene_effect_behavior.gd:50-65
         _on_EntitySpawner_enemy_respawned(enemy) is the ONLY curse producer.
         It returns early (and therefore draws nothing) for `enemy is Boss`
         (the core's BT_KIND_CLASS != 0) and for `enemy.stats in
@@ -16,12 +16,12 @@ SOURCE (brotato_recovered v1.1.14.6 + brotato_abyss dlc_1)
   * entities/units/enemies/enemy.gd:11 + enemy.tscn:52  can_be_cursed (default
     true); the DLC scenes evil_mob / evil_mob_swimmer / looter / looting_pig /
     iron_lung / sea_pig export false.
-  * dlcs/dlc_1/effect_behaviors/scene/curse_scene_effect_behavior.tscn
+  * effect_behaviors/scenes/curse_scene_effect_behavior.tscn
         hp_boost = 150 / damage_boost = 25 / speed_boost = 15 (they override
         the .gd defaults 200 / 50 / 75).
-  * dlcs/dlc_1/effect_behaviors/scene/curse_scene_effect_behavior.gd:8
+  * effect_behaviors/scenes/curse_scene_effect_behavior.gd:8
         MAX_CURSE_HP_BOOST = 300
-  * dlcs/dlc_1/effect_behaviors/enemy/curse_enemy_effect_behavior.gd:4
+  * effect_behaviors/enemies/curse_enemy_effect_behavior.gd:4
         CURSED_ENEMIES_BONUS_GOLD = 0.33
 
 Rows follow the exact BT_KINDS order (brotato_waves.h / brotato_geometry.h /
@@ -30,8 +30,7 @@ brotato_enemy_motion.h), re-derived from extract_gameplay.build().
 Usage::
 
     python3 ocean/brotato/extract_enemy_curse.py \
-        --campaign-root /Users/me/brotato_recovered \
-        --dlc-root      /Users/me/brotato_abyss \
+        --game-root /path/brotato_v1.2_recovered \
         [--write ocean/brotato/brotato_enemy_curse.h]
 
 Without --write the generated block is printed to stdout.
@@ -63,8 +62,6 @@ def extract(args):
     data = G.build(args)
     resolver = data["resolver"]
     enemy_kinds = data["enemy_kinds"]
-    if len(enemy_kinds) != 66:
-        raise G.ExtractError("expected 66 enemy kinds, got %d" % len(enemy_kinds))
     order = sorted(enemy_kinds, key=lambda s: data["kind_index"][s])
 
     can_be_cursed = []
@@ -80,10 +77,10 @@ def extract(args):
         # roll gate: NOT a Boss/elite (class 0) and NOT a loot alien
         rolls.append((1 if (cls == 0 and not is_loot) else 0, stem))
 
-    eb = os.path.join(args.dlc_root, "dlcs", "dlc_1", "effect_behaviors")
-    scene_gd = os.path.join(eb, "scene", "curse_scene_effect_behavior.gd")
-    scene_tscn = os.path.join(eb, "scene", "curse_scene_effect_behavior.tscn")
-    enemy_gd = os.path.join(eb, "enemy", "curse_enemy_effect_behavior.gd")
+    eb = os.path.join(args.game_root, "effect_behaviors")
+    scene_gd = os.path.join(eb, "scenes", "curse_scene_effect_behavior.gd")
+    scene_tscn = os.path.join(eb, "scenes", "curse_scene_effect_behavior.tscn")
+    enemy_gd = os.path.join(eb, "enemies", "curse_enemy_effect_behavior.gd")
     gd_text = _read(scene_gd)
     ts_text = _read(scene_tscn)
     eg_text = _read(enemy_gd)
@@ -104,7 +101,7 @@ def render(data):
     L.append("/* ===================== BEGIN GENERATED =====================")
     L.append(" * extract_enemy_curse.py -- DO NOT EDIT below; regenerate with")
     L.append(" *   python3 ocean/brotato/extract_enemy_curse.py \\")
-    L.append(" *       --campaign-root <recovered> --dlc-root <abyss> --write <this file>")
+    L.append(" *       --game-root <recovered> --write <this file>")
     L.append(" * =========================================================== */")
     L.append("")
     L.append("/* curse_scene_effect_behavior.tscn (the .gd defaults 200/50/75 are")
@@ -136,8 +133,7 @@ def render(data):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--campaign-root", required=True)
-    ap.add_argument("--dlc-root", required=True)
+    ap.add_argument("--game-root", required=True)
     ap.add_argument("--write", default=None)
     ap.add_argument("--header", default=os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "brotato_enemy_curse.h"))
@@ -146,8 +142,7 @@ def main():
     class A:
         pass
     a = A()
-    a.campaign_root = args.campaign_root
-    a.dlc_root = args.dlc_root
+    a.game_root = args.game_root
     block = render(extract(a))
 
     if args.write:
@@ -155,10 +150,11 @@ def main():
         begin = src.index("/* ===================== BEGIN GENERATED =====================")
         end = src.index("/* ====================== END GENERATED ====================== */")
         end = src.index("\n", end) + 1
-        open(args.write, "w").write(src[:begin] + block + src[end:])
+        open(args.write, "w", encoding="utf-8", newline="\n").write(src[:begin] + block + src[end:])
     else:
         sys.stdout.write(block)
+    return physics.report_gaps("extract_enemy_curse")
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Extract the Brotato level-up upgrade pool into ``brotato_upgrades.h``.
 
-Ground truth is the recovered Godot 3.x project (campaign root
-``brotato_recovered`` + ``brotato_abyss`` DLC root).  Every row is resolved from
+Ground truth is the recovered single-pack v1.2 Godot 3.x project
+(``--game-root``).  Every row is resolved from
 the real ``UpgradeData`` / ``Effect`` resources; nothing is hand-authored and no
 value is invented.  Re-running reproduces a byte-identical header (stable
 ordering, no RNG).
@@ -14,8 +14,7 @@ Discovery is the *source graph*, not a directory glob:
     ``_tiers_data[tier][TierData.UPGRADES]``;
   * that bucket is filled at item_service.gd:128-130 from ``ItemService.upgrades``;
   * ``ItemService.upgrades`` is the ``upgrades`` array of
-    ``singletons/item_service.tscn`` plus the ``upgrades`` array of
-    ``dlcs/dlc_1/dlc_data.tres`` (the DLC registers none).
+    ``singletons/item_service.tscn`` (v1.2 DLC data carries no upgrades).
 
 So ``BT_UPGRADES`` is exactly the set of offers the game can produce, in the
 order ``bt_rng_bounded(&s->rng, BT_NUPGRADES)`` indexes it.
@@ -38,8 +37,7 @@ renderer and the GDScript bridge read one table instead of hardcoding names.
 Usage::
 
     python3 ocean/brotato/extract_upgrades.py \\
-        --campaign-root /path/brotato_recovered \\
-        --dlc-root      /path/brotato_abyss \\
+        --game-root     /path/brotato_v1.2_recovered \\
         --header-out    ocean/brotato/brotato_upgrades.h \\
         --provenance-out <external>/brotato_upgrades.json
 """
@@ -54,6 +52,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import extract_physics as physics  # noqa: E402
+import extract_item_sets as item_sets  # noqa: E402
 import extract_gameplay as gameplay  # noqa: E402
 
 ExtractError = physics.ExtractError
@@ -127,17 +126,9 @@ def _array_refs(pf, props, key):
     return [pf.ext_path(i) for i in _ANY_REF_RE.findall(props.get(key, "") or "")]
 
 
-def read_pool(campaign_root, dlc_root):
-    """The ``upgrades`` arrays backing ItemService.upgrades."""
-    svc = physics.parse_file(os.path.join(campaign_root, "singletons", "item_service.tscn"))
-    roots = [n for n in svc.nodes if n["parent"] is None]
-    if len(roots) != 1:
-        raise ExtractError("item_service.tscn: expected one root node")
-    campaign = _array_refs(svc, roots[0]["props"], "upgrades")
-    dlc_path = os.path.join(dlc_root, "dlcs", "dlc_1", "dlc_data.tres")
-    dpf = physics.parse_file(dlc_path)
-    dlc = _array_refs(dpf, dpf.root_props, "upgrades")
-    return campaign, dlc
+def read_pool(game_root):
+    svc, props = item_sets.item_service_props(game_root)
+    return _array_refs(svc, props, "upgrades")
 
 
 def _script_ref(pf, where):
@@ -160,23 +151,9 @@ def is_upgrade_resource(pf):
     return pf.ext_path(match.group(1)).endswith(UPGRADE_SCRIPT)
 
 
-def scan_tree(resolver, root, subdir):
-    """Every UpgradeData resource under ``root/subdir`` -> {res:// path: parsed}."""
-    base = os.path.join(root, subdir)
-    found = {}
-    if not os.path.isdir(base):
-        return found
-    for dirpath, _dirs, files in os.walk(base):
-        for name in sorted(files):
-            if not name.endswith(".tres"):
-                continue
-            path = os.path.join(dirpath, name)
-            pf = physics.parse_file(path)
-            if not is_upgrade_resource(pf):
-                continue
-            rel = os.path.relpath(path, root).replace(os.sep, "/")
-            found["res://" + rel] = pf
-    return found
+def scan_tree(game_root):
+    return {path: physics.parse_file(absolute) for path, absolute
+            in item_sets.scan_script_resources(game_root, UPGRADE_SCRIPT).items()}
 
 
 def read_upgrade(resolver, pf, res_path, where):
@@ -226,12 +203,9 @@ def read_upgrade(resolver, pf, res_path, where):
 # Build
 # --------------------------------------------------------------------------
 def build(args):
-    resolver = physics.Resolver([args.campaign_root, args.dlc_root])
-    campaign_pool, dlc_pool = read_pool(args.campaign_root, args.dlc_root)
-    scan = scan_tree(resolver, args.campaign_root, "items/upgrades")
-    scan.update(scan_tree(resolver, args.dlc_root, "dlcs/dlc_1/upgrades"))
-
-    pool_paths = campaign_pool + dlc_pool
+    resolver = physics.Resolver([args.game_root])
+    pool_paths = read_pool(args.game_root)
+    scan = scan_tree(args.game_root)
     seen = {}
     for path in pool_paths:
         if path in seen:
@@ -306,15 +280,8 @@ def build(args):
         "rows": order,
         "unpooled": unpooled,
         "templates": templates,
-        "campaign_pool": campaign_pool,
-        "dlc_pool": dlc_pool,
+        "pool": pool_paths,
         "scan": scan,
-        "dir_stats": {
-            "campaign": {"resources": len([p for p in scan if p.startswith("res://items/")]),
-                         "pool": len(campaign_pool)},
-            "dlc": {"resources": len([p for p in scan if not p.startswith("res://items/")]),
-                    "pool": len(dlc_pool)},
-        },
     }
     validate(data)
     return data
@@ -364,7 +331,7 @@ def validate(data):
 # --------------------------------------------------------------------------
 # Emission
 # --------------------------------------------------------------------------
-def emit_header(data, out_path, campaign_root, dlc_root):
+def emit_header(data, out_path, game_root):
     rows = data["rows"]
     unpooled = data["unpooled"]
     stats = sorted({r["stat"] for r in rows})
@@ -373,19 +340,16 @@ def emit_header(data, out_path, campaign_root, dlc_root):
     lines.append("/* Generated by ocean/brotato/extract_upgrades.py -- DO NOT EDIT.")
     lines.append(" *")
     lines.append(" * The Brotato level-up upgrade table, resolved from the recovered Godot")
-    lines.append(" * 3.x sources (campaign + Abyssal Terrors DLC).  Regenerate with:")
+    lines.append(" * 3.x sources (v1.2 single pack).  Regenerate with:")
     lines.append(" *")
     lines.append(" *   python3 ocean/brotato/extract_upgrades.py \\")
-    lines.append(" *       --campaign-root %s \\" % campaign_root)
-    lines.append(" *       --dlc-root %s \\" % dlc_root)
+    lines.append(" *       --game-root %s \\" % game_root)
     lines.append(" *       --header-out ocean/brotato/brotato_upgrades.h \\")
     lines.append(" *       --provenance-out <external>/brotato_upgrades.json")
     lines.append(" *")
     lines.append(" * The pool is the `upgrades` array of singletons/item_service.tscn")
-    lines.append(" * (%d resources) plus the `upgrades` array of dlcs/dlc_1/dlc_data.tres"
-                 % len(data["campaign_pool"]))
     lines.append(" * (%d resources), which is what ItemService._tiers_data[tier][UPGRADES]"
-                 % len(data["dlc_pool"]))
+                 % len(data["pool"]))
     lines.append(" * is built from (item_service.gd:128-130) and therefore the exact set of")
     lines.append(" * offers ItemService.get_upgrades() can return: %d stats x tiers %s."
                  % (len(stats), "/".join(str(t) for t in tiers)))
@@ -503,16 +467,13 @@ def emit_provenance(data, out_path, args):
         })
     payload = {
         "generator": "ocean/brotato/extract_upgrades.py",
-        "campaign_root": os.path.abspath(args.campaign_root),
-        "dlc_root": os.path.abspath(args.dlc_root),
-        "rule": "BT_UPGRADES = singletons/item_service.tscn `upgrades` array "
-                "+ dlcs/dlc_1/dlc_data.tres `upgrades` array, ordered by "
-                "(core stat id, tier); everything else under items/upgrades is "
-                "recorded as unpooled or as a template.",
+        "game_root": os.path.abspath(args.game_root),
+        "rule": "BT_UPGRADES = singletons/item_service.tscn `upgrades` array, "
+                "ordered by (core stat id, tier); every other UpgradeData resource "
+                "is recorded as unpooled or as a template.",
         "stat_contract": stat_contract,
         "counts": {
-            "campaign_pool": len(data["campaign_pool"]),
-            "dlc_pool": len(data["dlc_pool"]),
+            "pool": len(data["pool"]),
             "pool_rows": len(data["rows"]),
             "pooled_stats": len({r["stat"] for r in data["rows"]}),
             "unpooled": len(data["unpooled"]),
@@ -553,7 +514,7 @@ def _write(text, path):
     directory = os.path.dirname(os.path.abspath(path))
     if directory and not os.path.isdir(directory):
         os.makedirs(directory)
-    with open(path, "w", encoding="utf-8") as handle:
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(text if text.endswith("\n") else text + "\n")
     return text
 
@@ -563,7 +524,7 @@ def _write(text, path):
 # --------------------------------------------------------------------------
 def emit_all(args):
     data = build(args)
-    emit_header(data, args.header_out, args.campaign_root, args.dlc_root)
+    emit_header(data, args.header_out, args.game_root)
     if args.provenance_out:
         emit_provenance(data, args.provenance_out, args)
     return data
@@ -573,8 +534,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Extract the Brotato level-up upgrade pool.",
         formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--campaign-root", required=True)
-    parser.add_argument("--dlc-root", required=True)
+    parser.add_argument("--game-root", required=True)
     parser.add_argument("--header-out", default="ocean/brotato/brotato_upgrades.h")
     parser.add_argument("--provenance-out", default=None,
                         help="external JSON provenance path (optional)")
@@ -585,13 +545,13 @@ def main(argv=None):
         sys.stderr.write("extract_upgrades: error: %s\n" % exc)
         return 1
     sys.stderr.write(
-        "extract_upgrades: %d pool rows (%d stats x %d tiers, campaign %d + DLC %d), "
+        "extract_upgrades: %d pool rows (%d stats x %d tiers, pool %d), "
         "%d unpooled resources, %d templates -> %s\n"
         % (len(data["rows"]), len({r["stat"] for r in data["rows"]}),
-           len({r["core_tier"] for r in data["rows"]}), len(data["campaign_pool"]),
-           len(data["dlc_pool"]), len(data["unpooled"]), len(data["templates"]),
+           len({r["core_tier"] for r in data["rows"]}), len(data["pool"]),
+           len(data["unpooled"]), len(data["templates"]),
            args.header_out))
-    return 0
+    return physics.report_gaps("extract_upgrades")
 
 
 if __name__ == "__main__":

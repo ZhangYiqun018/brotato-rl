@@ -7,9 +7,8 @@ Split in two halves:
   they exercise discovery, eligibility (pool vs unpooled), tier/value mapping,
   validation failures and byte-identical regeneration without needing the
   recovered game.
-* Real-source tests that run only when ``BROTATO_CAMPAIGN_ROOT`` /
-  ``BROTATO_DLC_ROOT`` point at the recovered campaign and Abyss DLC trees;
-  they pin the pool boundaries (64 rows / 16 stats / 13 unpooled resources) and
+* Real-source tests that run only when ``BROTATO_GAME_ROOT`` points at the
+  recovered single-pack v1.2 project; they pin the pool boundaries (64 rows / 16 stats / 13 unpooled resources) and
   the exact authored values, and check the checked-in header is not stale.
 """
 
@@ -17,10 +16,13 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import os
+import sys
 from pathlib import Path
 
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from brotato_v12_layout import GAME_ROOT, needs_game_root, write_item_service, write_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 _MODULE_PATH = ROOT / "ocean" / "brotato" / "extract_upgrades.py"
@@ -48,9 +50,7 @@ EFFECT_GD = "class_name Effect\nextends Resource\n"
 STAT_DATA_GD = "class_name StatData\nextends Resource\n"
 
 
-def _write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+_write = write_text
 
 
 def _effect_tres(key: str, value: float) -> str:
@@ -83,40 +83,6 @@ def _upgrade_tres(my_id, tier: int, effect_path, unlocked: bool = True,
     return "".join(lines)
 
 
-def _write_index_files(campaign: Path, dlc: Path,
-                       campaign_pool, campaign_unpooled=(), dlc_pool=()):
-    """Writes the two service arrays; the resources themselves must already exist."""
-    def ext_list(paths, start):
-        lines = []
-        refs = {}
-        n = start
-        for path in paths:
-            lines.append('[ext_resource path="%s" type="Resource" id=%d]\n' % (path, n))
-            refs[path] = n
-            n += 1
-        return lines, refs
-
-    lines, refs = ext_list(list(campaign_pool) + list(campaign_unpooled), 2)
-    _write(campaign / "singletons/item_service.tscn",
-           '[gd_scene load_steps=%d format=2]\n\n' % (len(lines) + 2)
-           + '[ext_resource path="res://singletons/item_service.gd" type="Script" id=1]\n'
-           + "".join(lines)
-           + '\n[node name="ItemService" type="Node"]\n'
-           + 'script = ExtResource( 1 )\n'
-           + 'items = [  ]\n'
-           + 'upgrades = [ %s ]\n'
-           % ", ".join("ExtResource( %d )" % refs[p] for p in campaign_pool))
-
-    dlc_dir = dlc / "dlcs/dlc_1"
-    dlc_dir.mkdir(parents=True, exist_ok=True)
-    dlc_lines, dlc_refs = ext_list(list(dlc_pool), 1)
-    body = ('upgrades = [ %s ]\n' % ", ".join("ExtResource( %d )" % dlc_refs[p] for p in dlc_pool)
-            if dlc_pool else 'my_id = "dlc_1"\n')
-    _write(dlc_dir / "dlc_data.tres",
-           '[gd_resource type="Resource" load_steps=%d format=2]\n\n' % (len(dlc_lines) + 1)
-           + "".join(dlc_lines) + '\n[resource]\n' + body)
-
-
 def _add_upgrade(root: Path, directory: str, name: str, my_id, tier: int,
                  key: str, value: float, unlocked: bool = True,
                  template: bool = False) -> str:
@@ -142,70 +108,64 @@ def _add_dlc_upgrade(root: Path, directory: str, name: str, my_id, tier: int,
     return "res://dlcs/dlc_1/upgrades/%s/%s_data.tres" % (directory, name)
 
 
-def _skeleton(campaign: Path) -> None:
-    _write(campaign / "items/global/effect.gd", EFFECT_GD)
-    _write(campaign / "items/upgrades/upgrade_data.gd", UPGRADE_DATA_GD)
-    _write(campaign / "items/all/item_data.gd", ITEM_DATA_GD)
-    _write(campaign / "items/upgrades/stat_data.gd", STAT_DATA_GD)
+def _skeleton(game: Path) -> None:
+    _write(game / "items/global/effect.gd", EFFECT_GD)
+    _write(game / "items/upgrades/upgrade_data.gd", UPGRADE_DATA_GD)
+    _write(game / "items/all/item_data.gd", ITEM_DATA_GD)
+    _write(game / "items/upgrades/stat_data.gd", STAT_DATA_GD)
     # a StatData resource in the same tree must not be mistaken for an upgrade
-    _write(campaign / "items/upgrades/misc/stat_speed.tres",
+    _write(game / "items/upgrades/misc/stat_speed.tres",
            '[gd_resource type="Resource" format=2]\n\n'
            '[ext_resource path="res://items/upgrades/stat_data.gd" type="Script" id=1]\n\n'
            '[resource]\nscript = ExtResource( 1 )\nstat_name = "stat_speed"\n')
 
 
-def run_extract(tmp_path: Path, campaign: Path, dlc: Path, tag: str = "a"):
+def run_extract(tmp_path: Path, game: Path, tag: str = "a"):
     args = extract_upgrades.argparse.Namespace(
-        campaign_root=str(campaign), dlc_root=str(dlc),
+        game_root=str(game),
         header_out=str(tmp_path / tag / "brotato_upgrades.h"),
         provenance_out=str(tmp_path / tag / "brotato_upgrades.json"))
     return extract_upgrades.emit_all(args)
 
 
 def simple_project(tmp_path: Path):
-    """One pooled stat (4 tiers), one pooled DLC stat, one unpooled stat and a
-    UI template."""
-    campaign = tmp_path / "campaign"
-    dlc = tmp_path / "dlc"
-    (campaign / "items/upgrades").mkdir(parents=True, exist_ok=True)
-    _skeleton(campaign)
+    """One pooled stat (4 tiers), one pooled stat living in the DLC tree, one
+    unpooled stat and a UI template."""
+    game = tmp_path / "game"
+    (game / "items/upgrades").mkdir(parents=True, exist_ok=True)
+    _skeleton(game)
     pool = []
     for tier, value in enumerate((3.0, 6.0, 9.0, 12.0)):
-        pool.append(_add_upgrade(campaign, "health",
+        pool.append(_add_upgrade(game, "health",
                                  "health" if tier == 0 else "health_%d" % (tier + 1),
                                  "upgrade_max_hp_%d" % (tier + 1), tier, "stat_max_hp", value))
-    dlc_pool = [_add_dlc_upgrade(dlc, "range", "range", "upgrade_range_1", 0, "stat_range", 15.0)]
-    _add_dlc_upgrade(dlc, "range", "range_2", "upgrade_range_2", 1, "stat_range", 30.0)
-    unpooled = []
+    pool.append(_add_dlc_upgrade(game, "range", "range", "upgrade_range_1", 0, "stat_range", 15.0))
+    _add_dlc_upgrade(game, "range", "range_2", "upgrade_range_2", 1, "stat_range", 30.0)
     for tier, value in enumerate((4.0, 8.0, 12.0, 16.0)):
-        unpooled.append(_add_upgrade(campaign, "accuracy",
-                                     "accuracy" if tier == 0 else "accuracy_%d" % (tier + 1),
-                                     "upgrade_accuracy_%d" % (tier + 1), tier,
-                                     "stat_accuracy", value))
-    unpooled.append(_add_upgrade(campaign, "damage", "damage", 16, 0, "stat_damage", 1.0,
-                                 unlocked=False))
-    template = _add_upgrade(campaign, "template", "upgrade_to_process", None, 0, "", 0.0,
-                            template=True)
-    _write_index_files(campaign, dlc, pool, unpooled + [template], dlc_pool)
-    return campaign, dlc
+        _add_upgrade(game, "accuracy", "accuracy" if tier == 0 else "accuracy_%d" % (tier + 1),
+                     "upgrade_accuracy_%d" % (tier + 1), tier, "stat_accuracy", value)
+    _add_upgrade(game, "damage", "damage", 16, 0, "stat_damage", 1.0, unlocked=False)
+    _add_upgrade(game, "template", "upgrade_to_process", None, 0, "", 0.0, template=True)
+    write_item_service(game, {}, node_arrays={"upgrades": pool})
+    return game
 
 
 # --------------------------------------------------------------------------
 # hermetic tests
 # --------------------------------------------------------------------------
 def test_pool_rows_use_core_ids_and_one_based_tiers(tmp_path):
-    campaign, dlc = simple_project(tmp_path)
-    data = run_extract(tmp_path, campaign, dlc)
+    game = simple_project(tmp_path)
+    data = run_extract(tmp_path, game)
     assert [(r["stat"], r["core_tier"], r["stat_value"]) for r in data["rows"]] == [
         (0, 1, 3.0), (0, 2, 6.0), (0, 3, 9.0), (0, 4, 12.0), (18, 1, 15.0)]
     assert data["rows"][0]["source"].startswith("res://items/upgrades/health/")
-    assert data["dir_stats"]["campaign"]["pool"] == 4
-    assert data["dir_stats"]["dlc"]["pool"] == 1
+    assert data["rows"][4]["source"].startswith("res://dlcs/dlc_1/upgrades/range/")
+    assert len(data["pool"]) == 5
 
 
 def test_unpooled_and_template_are_reported_not_dropped(tmp_path):
-    campaign, dlc = simple_project(tmp_path)
-    data = run_extract(tmp_path, campaign, dlc)
+    game = simple_project(tmp_path)
+    data = run_extract(tmp_path, game)
     unpooled = {r["label"]: r for r in data["unpooled"]}
     assert len(unpooled) == 6
     assert unpooled["upgrade_accuracy_4"]["stat"] == 14
@@ -227,12 +187,12 @@ def test_unpooled_and_template_are_reported_not_dropped(tmp_path):
 
 def test_pool_membership_is_the_eligibility_rule(tmp_path):
     """Moving a resource into the service array makes it pooled (and vice versa)."""
-    campaign, dlc = simple_project(tmp_path)
-    data = run_extract(tmp_path, campaign, dlc)
+    game = simple_project(tmp_path)
+    data = run_extract(tmp_path, game)
     assert 14 not in {r["stat"] for r in data["rows"]}
 
     # list accuracy tier 1 in the service array
-    svc = campaign / "singletons/item_service.tscn"
+    svc = game / "singletons/item_service.tscn"
     text = svc.read_text()
     extra = '[ext_resource path="res://items/upgrades/accuracy/accuracy_data.tres" ' \
             'type="Resource" id=99]\n'
@@ -240,7 +200,7 @@ def test_pool_membership_is_the_eligibility_rule(tmp_path):
     text = text.replace("upgrades = [ ", "upgrades = [ ExtResource( 99 ), ")
     _write(svc, text)
 
-    data = run_extract(tmp_path, campaign, dlc, "b")
+    data = run_extract(tmp_path, game, "b")
     rows = {(r["stat"], r["core_tier"]): r for r in data["rows"]}
     assert (14, 1) in rows
     assert rows[(14, 1)]["stat_value"] == 4.0
@@ -248,35 +208,35 @@ def test_pool_membership_is_the_eligibility_rule(tmp_path):
 
 
 def test_pooled_row_without_unlocked_by_default_is_rejected(tmp_path):
-    campaign, dlc = simple_project(tmp_path)
+    game = simple_project(tmp_path)
     # drop the "unlocked_by_default = true" line from a pooled resource
-    path = campaign / "items/upgrades/health/health_data.tres"
+    path = game / "items/upgrades/health/health_data.tres"
     _write(path, path.read_text().replace("unlocked_by_default = true\n", ""))
     with pytest.raises(extract_upgrades.ExtractError):
-        run_extract(tmp_path, campaign, dlc)
+        run_extract(tmp_path, game)
 
 
 def test_pooled_row_with_unmappable_key_is_rejected(tmp_path):
-    campaign, dlc = simple_project(tmp_path)
-    _write(campaign / "items/upgrades/health/health_effect.tres",
+    game = simple_project(tmp_path)
+    _write(game / "items/upgrades/health/health_effect.tres",
            _effect_tres("stat_not_a_core_stat", 3.0))
     with pytest.raises(extract_upgrades.ExtractError):
-        run_extract(tmp_path, campaign, dlc)
+        run_extract(tmp_path, game)
 
 
 def test_pooled_row_with_out_of_range_tier_is_rejected(tmp_path):
-    campaign, dlc = simple_project(tmp_path)
-    path = campaign / "items/upgrades/health/health_data.tres"
+    game = simple_project(tmp_path)
+    path = game / "items/upgrades/health/health_data.tres"
     _write(path, path.read_text().replace("tier = 0\n", "tier = 7\n"))
     with pytest.raises(extract_upgrades.ExtractError):
-        run_extract(tmp_path, campaign, dlc)
+        run_extract(tmp_path, game)
 
 
 def test_duplicate_pooled_stat_and_tier_is_rejected(tmp_path):
-    campaign, dlc = simple_project(tmp_path)
-    dup = _add_upgrade(campaign, "health", "health_extra", "upgrade_max_hp_extra", 0,
+    game = simple_project(tmp_path)
+    dup = _add_upgrade(game, "health", "health_extra", "upgrade_max_hp_extra", 0,
                        "stat_max_hp", 99.0)
-    svc = campaign / "singletons/item_service.tscn"
+    svc = game / "singletons/item_service.tscn"
     text = svc.read_text()
     text = text.replace('\n[node name="ItemService"',
                         '\n[ext_resource path="%s" type="Resource" id=98]\n\n[node name="ItemService"'
@@ -284,37 +244,37 @@ def test_duplicate_pooled_stat_and_tier_is_rejected(tmp_path):
     text = text.replace("upgrades = [ ", "upgrades = [ ExtResource( 98 ), ")
     _write(svc, text)
     with pytest.raises(extract_upgrades.ExtractError):
-        run_extract(tmp_path, campaign, dlc)
+        run_extract(tmp_path, game)
 
 
 def test_dropping_a_pool_row_moves_it_to_unpooled(tmp_path):
     """Pool membership follows the service array, so removing an entry demotes
     the (still present) resource to the unpooled report."""
-    campaign, dlc = simple_project(tmp_path)
-    svc = campaign / "singletons/item_service.tscn"
+    game = simple_project(tmp_path)
+    svc = game / "singletons/item_service.tscn"
     text = svc.read_text()
     list_start = text.index("upgrades = [ ")
     list_end = text.index(" ]", list_start)
     entries = [e.strip() for e in text[list_start + len("upgrades = [ "):list_end].split(",")]
     _write(svc, text[:list_start] + "upgrades = [ " + ", ".join(entries[:3]) + text[list_end:])
-    data = run_extract(tmp_path, campaign, dlc, "b")
+    data = run_extract(tmp_path, game, "b")
     assert sorted(r["core_tier"] for r in data["rows"] if r["stat"] == 0) == [1, 2, 3]
     assert (0, 4) in {(r["stat"], r["core_tier"]) for r in data["unpooled"]}
 
 
 def test_regeneration_is_byte_identical(tmp_path):
-    campaign, dlc = simple_project(tmp_path)
-    run_extract(tmp_path, campaign, dlc, "one")
+    game = simple_project(tmp_path)
+    run_extract(tmp_path, game, "one")
     names = ("brotato_upgrades.h", "brotato_upgrades.json")
     first = {name: (tmp_path / "one" / name).read_text() for name in names}
-    run_extract(tmp_path, campaign, dlc, "one")
+    run_extract(tmp_path, game, "one")
     for name in names:
         assert first[name] == (tmp_path / "one" / name).read_text(), name
 
 
 def test_header_shape(tmp_path):
-    campaign, dlc = simple_project(tmp_path)
-    run_extract(tmp_path, campaign, dlc)
+    game = simple_project(tmp_path)
+    run_extract(tmp_path, game)
     header = (tmp_path / "a" / "brotato_upgrades.h").read_text()
     assert "#define BT_NUPGRADES 5" in header
     assert "#define BT_NUPGRADES_UNPOOLED 6" in header
@@ -372,10 +332,10 @@ def test_checked_in_values_are_the_authored_effects():
 
 def test_owner_stat_count_matches_the_core():
     keys, names = gen_obs_tables.parse_stat_contract(UPGRADES_HEADER)
-    match = __import__("re").search(r"#define BT_NSTATS (\d+)", STATE_H.read_text())
+    match = __import__("re").search(r"#define BT_NSTATS (\d+)", STATE_H.read_text(encoding="utf-8"))
     assert match is not None
     assert int(match.group(1)) == len(names)
-    renderer = BROTATO_H.read_text()
+    renderer = BROTATO_H.read_text(encoding="utf-8")
     assert "BT_STAT_NAMES" in renderer          # renderer reads the emitted contract
     assert "BT_NUPGRADE_STAT_IDS != BT_NSTATS" in renderer   # compile-time drift guard
     assert "stat_names[" not in renderer        # the hand-copied lists are gone
@@ -400,22 +360,14 @@ def test_gen_obs_tables_payload_round_trip(tmp_path):
 # --------------------------------------------------------------------------
 # real-source tests (opt-in)
 # --------------------------------------------------------------------------
-CAMPAIGN = os.environ.get("BROTATO_CAMPAIGN_ROOT")
-DLC = os.environ.get("BROTATO_DLC_ROOT")
-needs_source = pytest.mark.skipif(
-    not (CAMPAIGN and DLC and Path(CAMPAIGN).is_dir() and Path(DLC).is_dir()),
-    reason="set BROTATO_CAMPAIGN_ROOT / BROTATO_DLC_ROOT to the recovered trees")
-
-
-@needs_source
+@needs_game_root
 def test_real_pool_matches_the_service_array(tmp_path):
     args = extract_upgrades.argparse.Namespace(
-        campaign_root=CAMPAIGN, dlc_root=DLC,
+        game_root=GAME_ROOT,
         header_out=str(tmp_path / "brotato_upgrades.h"),
         provenance_out=str(tmp_path / "prov.json"))
     data = extract_upgrades.emit_all(args)
-    assert len(data["campaign_pool"]) == 64
-    assert data["dlc_pool"] == []
+    assert len(data["pool"]) == 64
     assert len(data["rows"]) == 64
     assert len({r["stat"] for r in data["rows"]}) == 16
     assert len(data["unpooled"]) == 13
@@ -426,18 +378,17 @@ def test_real_pool_matches_the_service_array(tmp_path):
     for row in data["rows"]:
         tiers.setdefault(row["stat"], []).append(row["core_tier"])
     assert all(sorted(v) == [1, 2, 3, 4] for v in tiers.values())
-    # both DLC and campaign trees were searched
-    assert data["dir_stats"]["dlc"]["resources"] == 0
+    assert all(path.startswith("res://items/upgrades/") for path in data["scan"])
 
 
-@needs_source
+@needs_game_root
 def test_real_header_matches_checked_in(tmp_path):
     args = extract_upgrades.argparse.Namespace(
-        campaign_root=CAMPAIGN, dlc_root=DLC,
+        game_root=GAME_ROOT,
         header_out=str(tmp_path / "brotato_upgrades.h"), provenance_out=None)
     extract_upgrades.emit_all(args)
     fresh = (tmp_path / "brotato_upgrades.h").read_text()
-    checked_in = UPGRADES_HEADER.read_text()
+    checked_in = UPGRADES_HEADER.read_text(encoding="utf-8")
     # The leading comment records the source roots it was generated from; the
     # generated code/table body must be byte-identical.
     marker = "#pragma once"

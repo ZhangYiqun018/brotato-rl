@@ -2,18 +2,18 @@
 """Extract the complete Brotato item pool + structured item-effect graph into
 the portable headers ``brotato_items.h`` and ``brotato_item_effects.h``.
 
-Ground truth is the recovered Godot 3.x project (campaign root
-``brotato_recovered`` + ``brotato_abyss`` DLC root).  Every row is resolved
+Ground truth is the recovered single-pack v1.2 Godot 3.x project
+(``--game-root``).  Every row is resolved
 from the real ``.tres`` resources through the shared ``extract_physics``
 resolver (ExtResource / SubResource / scene inheritance); nothing is
 hand-authored and no value is invented.  Re-running reproduces byte-identical
 headers (no RNG, stable ordering).
 
 Discovery is the *source graph*, not a directory glob: the canonical item pool
-is the ``items`` array of ``singletons/item_service.tscn`` (campaign) plus the
-``items`` array of ``dlcs/dlc_1/dlc_data.tres`` (DLC).  The directory trees
-(``items/all/<dir>``, ``dlcs/dlc_1/items/<dir>``) are cross-checked against it
-and every mismatch is reported.
+is the concatenation of the item sets registered in
+``singletons/item_service.tscn`` (``extract_item_sets``).  Every ItemData
+resource in the tree is cross-checked against it and every mismatch is
+reported.
 
 What is emitted
 ---------------
@@ -36,8 +36,7 @@ What is emitted
 Usage::
 
     python3 ocean/brotato/extract_items.py \\
-        --campaign-root /path/brotato_recovered \\
-        --dlc-root      /path/brotato_abyss \\
+        --game-root     /path/brotato_v1.2_recovered \\
         --items-out     ocean/brotato/brotato_items.h \\
         --effects-out   ocean/brotato/brotato_item_effects.h \\
         --provenance-out /path/elsewhere/brotato_items.json
@@ -54,6 +53,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import extract_physics as physics  # noqa: E402
 import extract_gameplay as gameplay  # noqa: E402
+import extract_item_sets as item_sets  # noqa: E402
 
 ExtractError = physics.ExtractError
 get_str = gameplay.get_str
@@ -280,64 +280,12 @@ class Strings(object):
 # --------------------------------------------------------------------------
 # Item discovery
 # --------------------------------------------------------------------------
-def _array_refs(pf, props, key):
-    return [pf.ext_path(i) for i in _ANY_REF_RE.findall(props.get(key, "") or "")]
+def set_counts(sets, pool_of):
+    return [(item_set.set_id, len(pool_of([item_set]))) for item_set in sets]
 
 
-def read_pool(resolver, campaign_root, dlc_root):
-    svc = physics.parse_file(os.path.join(campaign_root, "singletons/item_service.tscn"))
-    roots = [n for n in svc.nodes if n["parent"] is None]
-    if len(roots) != 1:
-        raise ExtractError("item_service.tscn: expected one root node")
-    campaign = _array_refs(svc, roots[0]["props"], "items")
-    dlc_file = os.path.join(dlc_root, "dlcs", "dlc_1", "dlc_data.tres")
-    dpf = physics.parse_file(dlc_file)
-    dlc = _array_refs(dpf, dpf.root_props, "items")
-    return campaign, dlc
-
-
-def _scan_item_dirs(root, subdir):
-    """{res:// path -> top directory name} for every item_data.tres under subdir."""
-    base = os.path.join(root, subdir)
-    found = {}
-    if not os.path.isdir(base):
-        return found
-    for dirpath, _dirs, files in os.walk(base):
-        for name in sorted(files):
-            if not name.endswith(".tres"):
-                continue
-            path = os.path.join(dirpath, name)
-            pf = physics.parse_file(path)
-            script = pf.root_props.get("script")
-            if not script:
-                continue
-            match = physics._EXTREF_RE.match(script)
-            if not match or not pf.ext_path(match.group(1)).endswith("item_data.gd"):
-                continue
-            rel = os.path.relpath(path, root).replace(os.sep, "/")
-            top = os.path.relpath(dirpath, base).split(os.sep)[0]
-            found["res://" + rel] = top
-    return found
-
-
-def validate_dirs(root, subdir, pool, label):
-    scan = _scan_item_dirs(root, subdir)
-    dirs = sorted({d for d in os.listdir(os.path.join(root, subdir))
-                   if os.path.isdir(os.path.join(root, subdir, d))})
-    missing = [p for p in pool if p not in scan]
-    extra = [p for p in scan if p not in pool]
-    covered = {scan[p] for p in pool if p in scan}
-    uncovered = [d for d in dirs if d not in covered]
-    if missing:
-        raise ExtractError("%s: %d item resources absent from the tree (e.g. %s)"
-                           % (label, len(missing), ", ".join(sorted(missing)[:3])))
-    if extra:
-        raise ExtractError("%s: %d item resources in the tree but not in the service "
-                           "array (e.g. %s)" % (label, len(extra), ", ".join(sorted(extra)[:3])))
-    if uncovered:
-        raise ExtractError("%s: %d directories hold no registered item: %s"
-                           % (label, len(uncovered), ", ".join(uncovered)))
-    return {"dirs": len(dirs), "items": len(pool)}
+def format_set_counts(counts):
+    return ", ".join("%s %d" % (set_id, n) for set_id, n in counts)
 
 
 # --------------------------------------------------------------------------
@@ -574,6 +522,13 @@ class Builder(object):
         if cls is None:
             raise ExtractError("%s: script %s has no class_name" % (res_path, script[1]))
         stem = opcode_name[:-len("Effect")] if opcode_name.endswith("Effect") else opcode_name
+        if cls != stem and stem in ancestry(cls, self.class_parent):
+            # v1.2 pet subclasses (e.g. DinoEgg) override Pet behaviour that
+            # BT_PET_AI does not model yet; surface them instead of guessing.
+            self.unsupported.append({"class": cls, "source": res_path,
+                                     "reason": "pet scene subclass of %s" % stem})
+            physics.record_gap("pet_subclass", cls, res_path)
+            return None
         if cls != stem:
             raise ExtractError("%s: scene script %s is not the %s pet class"
                                % (res_path, script[1], stem))
@@ -693,7 +648,9 @@ class Builder(object):
             if not scene or scene in seen:
                 continue
             seen.add(scene)
-            self.pets.append(self.pet_ai(scene, opcode))
+            row = self.pet_ai(scene, opcode)
+            if row is not None:
+                self.pets.append(row)
 
     # -- custom args -------------------------------------------------------
     def custom_args(self, pf, props):
@@ -1048,8 +1005,8 @@ def _recursive_rows(children, rows, eff_index):
 # --------------------------------------------------------------------------
 # Item groups / bans
 # --------------------------------------------------------------------------
-def read_item_groups(campaign_root):
-    text = open(os.path.join(campaign_root, "singletons/item_service.gd"),
+def read_item_groups(game_root):
+    text = open(os.path.join(game_root, "singletons/item_service.gd"),
                 "r", encoding="utf-8").read()
     start = text.index("var item_groups: Dictionary = {")
     end = text.index("\n}", start)
@@ -1063,8 +1020,8 @@ def read_item_groups(campaign_root):
     return groups, endless
 
 
-def read_bull_bans(campaign_root):
-    path = os.path.join(campaign_root, "items/characters/bull/bull_data.tres")
+def read_bull_bans(game_root):
+    path = os.path.join(game_root, "items/characters/bull/bull_data.tres")
     pf = physics.parse_file(path)
     props = pf.root_props
     return (_STR_RE.findall(props.get("wanted_tags", "") or ""),
@@ -1072,7 +1029,7 @@ def read_bull_bans(campaign_root):
             _STR_RE.findall(props.get("banned_items", "") or ""))
 
 
-def read_curse(dlc_root):
+def read_curse(game_root, dlc_data):
     """DLC 1 curse tuning: the script's export defaults overridden by the SHIPPED
     ``dlcs/dlc_1/dlc_data.tres`` instance (a stored property wins over the script
     default it shadows).  The three chance exports ARE overridden in the shipped
@@ -1081,12 +1038,12 @@ def read_curse(dlc_root):
     on every generated offer even with 0 curse, shifting the whole shop roll) and
     max_curse_item_chance is 0.15.  Names absent from the instance keep the
     script default."""
-    path = os.path.join(dlc_root, "dlcs/dlc_1/dlc_1_data.gd")
+    path = os.path.join(game_root, "dlcs/dlc_1/dlc_1_data.gd")
     text = open(path, "r", encoding="utf-8").read()
     out = {}
     for match in re.finditer(r"^export[^\n]*var[ \t]+([a-z_0-9]+)[ \t]*:?[^\n=]*=[ \t]*(-?[ \t]*\d+(?:\.\d+)?)", text, re.M):
         out[match.group(1)] = float(match.group(2).replace(' ',''))
-    instance = os.path.join(dlc_root, "dlcs/dlc_1/dlc_data.tres")
+    instance = os.path.join(game_root, dlc_data[len("res://"):])
     if os.path.isfile(instance):
         props = physics.parse_file(instance).root_props
         for name in out:
@@ -1233,19 +1190,17 @@ ITEM_FIELDS = [
 # Build
 # --------------------------------------------------------------------------
 def build(args):
-    resolver = physics.Resolver([args.campaign_root, args.dlc_root])
+    resolver = physics.Resolver([args.game_root])
     class_by_path, class_parent = build_class_index(resolver.roots)
-    campaign, dlc = read_pool(resolver, args.campaign_root, args.dlc_root)
-    dir_stats = {
-        "campaign": validate_dirs(args.campaign_root, "items/all", campaign, "campaign items"),
-        "dlc": validate_dirs(args.dlc_root, "dlcs/dlc_1/items", dlc, "dlc items"),
-    }
+    sets = item_sets.read_item_sets(resolver, args.game_root)
+    pool = item_sets.pool_items(sets)
+    item_sets.validate_pool(args.game_root, "/item_data.gd", pool, "items")
     builder = Builder(resolver, class_by_path, class_parent,
                       gameplay.item_extra_group_ordinals(resolver))
-    for path in campaign + dlc:
+    for path in pool:
         builder.item(path)
     id_to_index = {row["id"]: row["index"] for row in builder.items}
-    groups, endless = read_item_groups(args.campaign_root)
+    groups, endless = read_item_groups(args.game_root)
     group_names = list(groups.keys())
     group_membership = {}
     for bit, name in enumerate(group_names):
@@ -1263,7 +1218,7 @@ def build(args):
     # Unit.init reads both burn timer modifiers even when the item pool has no
     # producer for the positive-increase key (unit.gd:67-71).
     builder.strings.intern("burning_cooldown_increase")
-    wanted, banned_groups, banned_items = read_bull_bans(args.campaign_root)
+    wanted, banned_groups, banned_items = read_bull_bans(args.game_root)
     wanted_ids = [builder.strings.intern(t) for t in wanted]
     tag_first = {}
     tag_list = []
@@ -1295,39 +1250,36 @@ def build(args):
                  "banned_groups": banned_groups, "banned_items": banned_items},
         "tag_first": tag_first,
         "tags": tag_list,
-        "curse": read_curse(args.dlc_root),
+        "curse": read_curse(args.game_root, item_sets.dlc_data_path(sets, "abyssal_terrors")),
         "id_to_index": id_to_index,
-        "dir_stats": dir_stats,
-        "campaign": campaign,
-        "dlc": dlc,
+        "item_sets": sets,
+        "set_counts": set_counts(sets, item_sets.pool_items),
     }
 
 
 # --------------------------------------------------------------------------
 # Emit brotato_items.h
 # --------------------------------------------------------------------------
-def emit_items(data, out_path, campaign_root, dlc_root):
+def emit_items(data, out_path, game_root):
     builder = data["builder"]
     items = data["items"]
     lines = []
     lines.append("/* Generated by ocean/brotato/extract_items.py -- DO NOT EDIT.")
     lines.append(" *")
-    lines.append(" * Complete Brotato item pool (campaign + Abyss DLC), resolved from the")
+    lines.append(" * Complete Brotato item pool (every registered item set), resolved from the")
     lines.append(" * recovered Godot 3.x sources.  Regenerate with:")
     lines.append(" *")
     lines.append(" *   python3 ocean/brotato/extract_items.py \\")
-    lines.append(" *       --campaign-root %s \\" % campaign_root)
-    lines.append(" *       --dlc-root %s \\" % dlc_root)
+    lines.append(" *       --game-root %s \\" % game_root)
     lines.append(" *       --items-out %s \\" % out_path)
     lines.append(" *       --effects-out ocean/brotato/brotato_item_effects.h \\")
     lines.append(" *       --provenance-out <external>/brotato_items.json")
     lines.append(" *")
-    lines.append(" * The pool is the `items` array of singletons/item_service.tscn plus the")
-    lines.append(" * `items` array of dlcs/dlc_1/dlc_data.tres; the directory trees are")
-    lines.append(" * cross-checked against it (%d campaign items in %d dirs, %d DLC items in %d"
-                 % (data["dir_stats"]["campaign"]["items"], data["dir_stats"]["campaign"]["dirs"],
-                    data["dir_stats"]["dlc"]["items"], data["dir_stats"]["dlc"]["dirs"]))
-    lines.append(" * dirs).  Nothing is dropped and no value is invented.")
+    lines.append(" * The pool concatenates the item sets registered in")
+    lines.append(" * singletons/item_service.tscn (%s); every ItemData resource"
+                 % format_set_counts(data["set_counts"]))
+    lines.append(" * in the tree is cross-checked against it.  Nothing is dropped and no")
+    lines.append(" * value is invented.")
     lines.append(" *")
     lines.append(" * BtItem keeps the legacy field set the current core reads")
     lines.append(" * (name/price/tier/first/count/special/proc_c/proc_d/cap_stat/cap_val),")
@@ -1441,7 +1393,7 @@ def _append_bans(lines, data):
 # --------------------------------------------------------------------------
 # Emit brotato_item_effects.h
 # --------------------------------------------------------------------------
-def emit_effects(data, out_path, campaign_root, dlc_root, extra_opcodes=()):
+def emit_effects(data, out_path, game_root, extra_opcodes=()):
     builder = data["builder"]
     strings = builder.strings
     lines = []
@@ -1453,8 +1405,8 @@ def emit_effects(data, out_path, campaign_root, dlc_root, extra_opcodes=()):
     lines.append(" * geometry.  Every value is resolved from the recovered sources.")
     lines.append(" *")
     lines.append(" * Regenerate with the sibling brotato_items.h:")
-    lines.append(" *   python3 ocean/brotato/extract_items.py --campaign-root %s \\" % campaign_root)
-    lines.append(" *       --dlc-root %s --items-out ocean/brotato/brotato_items.h \\" % dlc_root)
+    lines.append(" *   python3 ocean/brotato/extract_items.py --game-root %s \\" % game_root)
+    lines.append(" *       --items-out ocean/brotato/brotato_items.h \\")
     lines.append(" *       --effects-out %s --provenance-out <external>/brotato_items.json" % out_path)
     lines.append(" *")
     lines.append(" * Device portability: every table is BT_TABLE (host static const, MSL")
@@ -1830,7 +1782,7 @@ def emit_contract(data, out_path, extra_opcodes=()):
     lines.append("Generated by `ocean/brotato/extract_items.py`.  Companion headers:")
     lines.append("`ocean/brotato/brotato_items.h` (`BtItem`, `BT_ITEMS`, `BT_ITEM_EFFECTS`)")
     lines.append("and `ocean/brotato/brotato_item_effects.h` (structured graph).  Every")
-    lines.append("value is resolved from the recovered campaign + Abyss DLC resources.")
+    lines.append("value is resolved from the recovered v1.2 item-set resources.")
     lines.append("")
     lines.append("## Counts")
     lines.append("")
@@ -1908,8 +1860,8 @@ def emit_contract(data, out_path, extra_opcodes=()):
     lines.append("")
     lines.append("`BT_ITEM_STAT_LINKS` / `BT_NITEM_STAT_LINKS` replace the hand-maintained")
     lines.append("`BtStatLink` indices in `brotato_state.h` (75/96/117), which no longer")
-    lines.append("match this pool's item order (the pool is the complete 247-item campaign +")
-    lines.append("DLC set, not the former 147-item subset).  Fields:")
+    lines.append("match this pool's item order (the pool is every registered item set,")
+    lines.append("not the former 147-item subset).  Fields:")
     lines.append("")
     lines.append("| field | semantics |")
     lines.append("|---|---|")
@@ -1987,14 +1939,10 @@ def emit_provenance(data, out_path, args):
         })
     payload = {
         "generator": "ocean/brotato/extract_items.py",
-        "campaign_root": args.campaign_root,
-        "dlc_root": args.dlc_root,
+        "game_root": args.game_root,
         "counts": {
             "items": len(data["items"]),
-            "campaign_items": len(data["campaign"]),
-            "campaign_dirs": data["dir_stats"]["campaign"]["dirs"],
-            "dlc_items": len(data["dlc"]),
-            "dlc_dirs": data["dir_stats"]["dlc"]["dirs"],
+            "item_sets": dict(data["set_counts"]),
             "legacy_effects": len(data["legacy"]),
             "effect_rows": len(builder.rows),
             "weapon_stats": len(builder.wstats_rows),
@@ -2017,7 +1965,7 @@ def _write(text, path):
     directory = os.path.dirname(os.path.abspath(path))
     if directory and not os.path.isdir(directory):
         os.makedirs(directory)
-    with open(path, "w", encoding="utf-8") as handle:
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(text if text.endswith("\n") else text + "\n")
     return text
 
@@ -2031,8 +1979,8 @@ def emit_all(args):
     if getattr(args, "weapons_out", None):
         import extract_weapons as weapons  # lazy import avoids an import cycle
         wdata = weapons.build_weapons(data, args)
-    emit_effects(data, args.effects_out, args.campaign_root, args.dlc_root)
-    emit_items(data, args.items_out, args.campaign_root, args.dlc_root)
+    emit_effects(data, args.effects_out, args.game_root)
+    emit_items(data, args.items_out, args.game_root)
     emit_contract(data, args.contract_out)
     if wdata is not None:
         import extract_weapons as weapons
@@ -2052,8 +2000,7 @@ def emit_all(args):
 def main(argv):
     parser = argparse.ArgumentParser(description="Extract the Brotato item pool.",
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--campaign-root", required=True)
-    parser.add_argument("--dlc-root", required=True)
+    parser.add_argument("--game-root", required=True)
     parser.add_argument("--items-out", default="ocean/brotato/brotato_items.h")
     parser.add_argument("--effects-out", default="ocean/brotato/brotato_item_effects.h")
     parser.add_argument("--weapons-out", default="ocean/brotato/brotato_weapons.h")
@@ -2072,18 +2019,16 @@ def main(argv):
         sys.stderr.write("extract_items: error: %s\n" % exc)
         return 1
     sys.stderr.write(
-        "extract_items: %d items (%d campaign in %d dirs + %d DLC in %d dirs), "
+        "extract_items: %d items (%s), "
         "%d legacy effects, %d effect rows, %d weapon-stat rows, %d stat links, "
         "%d burning, %d scenes, %d interned strings -> %s, %s\n"
-        % (len(data["items"]), data["dir_stats"]["campaign"]["items"],
-           data["dir_stats"]["campaign"]["dirs"], len(data["dlc"]),
-           data["dir_stats"]["dlc"]["dirs"], len(data["legacy"]),
+        % (len(data["items"]), format_set_counts(data["set_counts"]), len(data["legacy"]),
            len(data["builder"].rows), len(data["builder"].wstats_rows),
            data["counts"]["stat_links"] if "counts" in data else
            sum(1 for r in data["builder"].rows if r["opcode"] == "GainStatForEveryStatEffect"),
            len(data["builder"].burning_rows), len(data["builder"].scene_rows),
            len(data["builder"].strings.values), args.items_out, args.effects_out))
-    return 0
+    return physics.report_gaps("extract_items")
 
 
 if __name__ == "__main__":

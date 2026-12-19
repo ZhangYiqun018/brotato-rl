@@ -34,9 +34,9 @@
 #     CRASH with the hint rather than as an assertion failure.
 #   * stdout is block-buffered when the runner captures it, so a crashing test can
 #     lose its already-printed checks; tests that can crash should setbuf(stdout, NULL).
-#   BROTATO_CAMPAIGN_ROOT / BROTATO_DLC_ROOT
-#                          recovered game sources; default to the in-tree
-#                          migration/game/... copies when present
+#   BROTATO_GAME_ROOT      recovered single-pack v1.2 game sources; defaults
+#                          to the in-tree migration/game/brotato_recovered
+#                          copy when present
 #   BROTATO_RL_OBS_TABLES  generated observation tables; default to
 #                          migration/game/external/brotato_obs_tables.json
 #   BROTATO_TEST_ENGINE    pinned Godot 3.7-dev1; auto-detected from
@@ -94,14 +94,10 @@ fi
 # ---------------------------------------------------------------- source roots
 # bridge scripts still default to the original macOS paths; point the tests at
 # the in-tree recovered copies unless the caller already set the variables.
-if [ -z "${BROTATO_CAMPAIGN_ROOT:-}" ] && [ -d "$REPO/migration/game/brotato_recovered" ]; then
-    BROTATO_CAMPAIGN_ROOT="$REPO/migration/game/brotato_recovered"
+if [ -z "${BROTATO_GAME_ROOT:-}" ] && [ -d "$REPO/migration/game/brotato_recovered" ]; then
+    BROTATO_GAME_ROOT="$REPO/migration/game/brotato_recovered"
 fi
-if [ -z "${BROTATO_DLC_ROOT:-}" ] && [ -d "$REPO/migration/game/brotato_abyss" ]; then
-    BROTATO_DLC_ROOT="$REPO/migration/game/brotato_abyss"
-fi
-[ -n "${BROTATO_CAMPAIGN_ROOT:-}" ] && export BROTATO_CAMPAIGN_ROOT
-[ -n "${BROTATO_DLC_ROOT:-}" ] && export BROTATO_DLC_ROOT
+[ -n "${BROTATO_GAME_ROOT:-}" ] && export BROTATO_GAME_ROOT
 if [ -z "${BROTATO_RL_OBS_TABLES:-}" ] && [ -z "${BROTATO_OBS_TABLES:-}" ]; then
     _tables="$REPO/migration/game/external/brotato_obs_tables.json"
     [ -f "$_tables" ] && export BROTATO_RL_OBS_TABLES="$_tables"

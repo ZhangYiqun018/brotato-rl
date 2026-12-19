@@ -6,7 +6,7 @@ sees is MODELLED, NEUTRALISED, or explicitly documented as ignored".  This scrip
 is the machine-checkable half of that:
 
   1. re-derives the inventory of RNG call sites from the recovered game sources
-     (migration/game/brotato_recovered/**/*.gd) -- the same grep the audit used;
+     ($BROTATO_GAME_ROOT/**/*.gd, default migration/game/brotato_recovered) -- the same grep the audit used;
   2. requires every file in that inventory to be covered by a row in
      rng_site_coverage.json;
   3. requires every row to carry a valid status and non-empty evidence, a MODELLED
@@ -23,12 +23,13 @@ wired into the test suite.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-SOURCES = ROOT / "migration" / "game" / "brotato_recovered"
+SOURCES = Path(os.environ.get("BROTATO_GAME_ROOT", ROOT / "migration" / "game" / "brotato_recovered"))
 CORE = ROOT / "ocean" / "brotato"
 MOD_DIR = ROOT / "ocean" / "brotato" / "bridge" / "mod" / "res" / "mods-unpacked" / "rlbridge-headlessrl"
 COVERAGE = Path(__file__).resolve().parent / "rng_site_coverage.json"

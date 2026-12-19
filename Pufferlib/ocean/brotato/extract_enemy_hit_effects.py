@@ -3,8 +3,8 @@
 ``enemy_percent_damage_taken`` effect rows into the portable header
 ``brotato_enemy_hit_effect_data.h``.
 
-Ground truth is the recovered Godot 3.x project (campaign root
-``brotato_recovered`` + ``brotato_abyss`` DLC root).  This generator publishes
+Ground truth is the recovered single-pack v1.2 Godot 3.x project
+(``--game-root``).  This generator publishes
 DATA ONLY: the runtime consumer (``brotato_enemy_hit_effects.h``,
 WeaponInteractionRuntime) owns the state machine.
 
@@ -38,8 +38,7 @@ Everything else the behaviour reads (``key`` / ``value`` / ``duration_secs`` /
 Usage::
 
     python3 ocean/brotato/extract_enemy_hit_effects.py \\
-        --campaign-root /path/brotato_recovered \\
-        --dlc-root      /path/brotato_abyss \\
+        --game-root     /path/brotato_v1.2_recovered \\
         --out           ocean/brotato/brotato_enemy_hit_effect_data.h \\
         --provenance-out /path/elsewhere/brotato_enemy_hit_effects.json
 """
@@ -271,7 +270,7 @@ def build_sources(rows):
 
 
 def extract(args):
-    resolver = physics.Resolver([args.campaign_root, args.dlc_root])
+    resolver = physics.Resolver([args.game_root])
     data = items.build(args)
     wdata = weapons.build_weapons(data, args)
     builder = data["builder"]
@@ -290,7 +289,7 @@ def extract(args):
 # --------------------------------------------------------------------------
 # Emission
 # --------------------------------------------------------------------------
-def emit_header(data, out_path, campaign_root, dlc_root):
+def emit_header(data, out_path, game_root):
     builder = data["builder"]
     sources = data["sources"]
     n_rows = len(builder.rows)
@@ -313,8 +312,7 @@ def emit_header(data, out_path, campaign_root, dlc_root):
     lines.append(" * Regenerate with:")
     lines.append(" *")
     lines.append(" *   python3 ocean/brotato/extract_enemy_hit_effects.py \\")
-    lines.append(" *       --campaign-root %s \\" % campaign_root)
-    lines.append(" *       --dlc-root %s \\" % dlc_root)
+    lines.append(" *       --game-root %s \\" % game_root)
     lines.append(" *       --out %s \\" % out_path)
     lines.append(" *       --provenance-out <external>/brotato_enemy_hit_effects.json")
     lines.append(" */")
@@ -348,8 +346,7 @@ def emit_header(data, out_path, campaign_root, dlc_root):
 def emit_provenance(data, out_path, args):
     payload = {
         "generator": "ocean/brotato/extract_enemy_hit_effects.py",
-        "campaign_root": args.campaign_root,
-        "dlc_root": args.dlc_root,
+        "game_root": args.game_root,
         "custom_key": CUSTOM_KEY,
         "identity": "BtItemEff.aux_key (interned PercentDamageEffect.source_id)",
         "counts": {
@@ -394,14 +391,13 @@ def emit_provenance(data, out_path, args):
 def main(argv):
     parser = argparse.ArgumentParser(
         description="Extract Brotato enemy_percent_damage_taken source-identity metadata.")
-    parser.add_argument("--campaign-root", required=True)
-    parser.add_argument("--dlc-root", required=True)
+    parser.add_argument("--game-root", required=True)
     parser.add_argument("--out", default="ocean/brotato/brotato_enemy_hit_effect_data.h")
     parser.add_argument("--provenance-out", default="")
     args = parser.parse_args(argv)
     try:
         data = extract(args)
-        emit_header(data, args.out, args.campaign_root, args.dlc_root)
+        emit_header(data, args.out, args.game_root)
     except ExtractError as exc:
         sys.stderr.write("extract_enemy_hit_effects: error: %s\n" % exc)
         return 1
@@ -418,7 +414,7 @@ def main(argv):
             "extract_enemy_hit_effects:   source %-14s aux_key=%d rows=%s max_stacks=%d\n"
             % (source["source_id"], source["interned"],
                ",".join(str(r) for r in source["rows"]), source["max_stacks"]))
-    return 0
+    return physics.report_gaps("extract_enemy_hit_effects")
 
 
 if __name__ == "__main__":

@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""Extract the complete Brotato player-weapon pool (campaign + Abyss DLC) into
+"""Extract the complete Brotato player-weapon pool (every item set) into
 the portable headers ``brotato_weapons.h`` and ``brotato_weapon_types.h``.
 
-Ground truth is the recovered Godot 3.x project (campaign root
-``brotato_recovered`` + ``brotato_abyss`` DLC root).  Every row is resolved
+Ground truth is the recovered single-pack v1.2 Godot 3.x project
+(``--game-root``).  Every row is resolved
 from the real ``.tres`` / ``.tscn`` resources; nothing is hand-authored and no
 value is invented.  Re-running reproduces byte-identical headers.
 
-Discovery is the *source graph*: the canonical weapon pool is the ``weapons``
-array of ``singletons/item_service.tscn`` (campaign) plus the ``weapons`` array
-of ``dlcs/dlc_1/dlc_data.tres`` (DLC).  The directory trees
-(``weapons/**/*_data.tres``, ``dlcs/dlc_1/weapons/**/*_data.tres``) are
-cross-checked against it; an unregistered template resource carrying an empty
+Discovery is the *source graph*: the canonical weapon pool concatenates the
+``weapons`` arrays of the item sets registered in
+``singletons/item_service.tscn`` (``extract_item_sets``).  Every WeaponData
+resource in the tree is cross-checked against it; an unregistered template resource carrying an empty
 ``weapon_id`` (a leftover of the removed ``weapon_classes`` schema) is reported
 and excluded.
 
@@ -68,8 +67,7 @@ Identical ordered clip sequences share one span.
 Usage::
 
     python3 ocean/brotato/extract_weapons.py \\
-        --campaign-root /path/brotato_recovered \\
-        --dlc-root      /path/brotato_abyss \\
+        --game-root /path/brotato_v1.2_recovered \\
         --provenance-out /path/elsewhere/brotato_items.json
 """
 
@@ -86,6 +84,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import extract_physics as physics  # noqa: E402
 import extract_gameplay as gameplay  # noqa: E402
 import extract_items as items  # noqa: E402
+import extract_item_sets as item_sets  # noqa: E402
 
 ExtractError = physics.ExtractError
 get_str = gameplay.get_str
@@ -414,69 +413,18 @@ WEAPON_ONHIT_FIELDS = (
 # --------------------------------------------------------------------------
 # Discovery / validation
 # --------------------------------------------------------------------------
-def _array_refs(pf, props, key):
-    return [pf.ext_path(i) for i in _ANY_REF_RE.findall(props.get(key, "") or "")]
+def _has_weapon_id(abs_path):
+    return get_str(physics.parse_file(abs_path).root_props, "weapon_id", "") != ""
 
 
-def read_weapon_pool(campaign_root, dlc_root):
-    svc = physics.parse_file(os.path.join(campaign_root, "singletons/item_service.tscn"))
-    roots = [n for n in svc.nodes if n["parent"] is None]
-    if len(roots) != 1:
-        raise ExtractError("item_service.tscn: expected one root node")
-    campaign = _array_refs(svc, roots[0]["props"], "weapons")
-    dlc_file = os.path.join(dlc_root, "dlcs", "dlc_1", "dlc_data.tres")
-    dpf = physics.parse_file(dlc_file)
-    dlc = _array_refs(dpf, dpf.root_props, "weapons")
-    return campaign, dlc
+def validate_weapon_pool(game_root, pool):
+    return item_sets.validate_pool(game_root, "/weapon_data.gd", pool, "weapons",
+                                   keep=_has_weapon_id)
 
 
-def _scan_weapon_dirs(root, subdir):
-    base = os.path.join(root, subdir)
-    found = {}
-    if not os.path.isdir(base):
-        return found
-    for dirpath, _dirs, files in os.walk(base):
-        for name in sorted(files):
-            if not name.endswith(".tres"):
-                continue
-            path = os.path.join(dirpath, name)
-            pf = physics.parse_file(path)
-            script = pf.root_props.get("script")
-            if not script:
-                continue
-            match = physics._EXTREF_RE.match(script)
-            if not match or not pf.ext_path(match.group(1)).endswith("weapon_data.gd"):
-                continue
-            rel = os.path.relpath(path, root).replace(os.sep, "/")
-            found["res://" + rel] = path
-    return found
-
-
-def validate_weapon_dirs(root, subdir, pool, label):
-    scan = _scan_weapon_dirs(root, subdir)
-    templates, registered = [], {}
-    for res_path, abs_path in scan.items():
-        props = physics.parse_file(abs_path).root_props
-        if get_str(props, "weapon_id", "") == "":
-            templates.append(res_path)
-        else:
-            registered[res_path] = abs_path
-    pool_set = set(pool)
-    missing = [p for p in pool if p not in registered]
-    extra = [p for p in registered if p not in pool_set]
-    if missing:
-        raise ExtractError("%s: %d weapon resources absent from the tree (e.g. %s)"
-                           % (label, len(missing), ", ".join(sorted(missing)[:3])))
-    if extra:
-        raise ExtractError("%s: %d weapon resources in the tree but not in the "
-                           "service array (e.g. %s)"
-                           % (label, len(extra), ", ".join(sorted(extra)[:3])))
-    return {"resources": len(pool), "templates": sorted(templates)}
-
-
-def read_attach_table(campaign_root):
+def read_attach_table(game_root):
     """Player weapon container attachment positions (player.tscn Weapons/*)."""
-    path = os.path.join(campaign_root, "entities/units/player/player.tscn")
+    path = os.path.join(game_root, "entities/units/player/player.tscn")
     pf = physics.parse_file(path)
     names = ("One", "Two", "Three", "Four", "Five", "Six")
     table = [[(0.0, 0.0)] * BT_WEAPON_SLOTS for _ in range(BT_WEAPON_SLOTS + 1)]
@@ -537,11 +485,10 @@ def read_shape(resolver, ref, where):
 class WeaponBuilder(object):
     """Weapon metadata builder sharing the canonical item Builder + interner."""
 
-    def __init__(self, builder, campaign_root, dlc_root):
+    def __init__(self, builder, game_root):
         self.builder = builder
         self.strings = builder.strings
-        self.campaign_root = campaign_root
-        self.dlc_root = dlc_root
+        self.game_root = game_root
         self.weapons = []
         self.geom = {}
         self.geom_rows = []
@@ -559,7 +506,7 @@ class WeaponBuilder(object):
         self.proj_index = {}
         self.proj_rows = []
         self.attach = None
-        self.dir_stats = None
+        self.templates = None
         self.audio_durations = []
         self.audio_spans = {}
         self.hit_clip_cache = {}
@@ -883,7 +830,7 @@ class WeaponBuilder(object):
         return row["index"]
 
     # -- post-processing ---------------------------------------------------
-    def finish(self, campaign_pool, dlc_pool, dir_stats):
+    def finish(self, templates):
         path_to_index = {row["source"]: row["index"] for row in self.weapons}
         for row in self.weapons:
             if row["upgrades_path"]:
@@ -908,7 +855,7 @@ class WeaponBuilder(object):
                 if cid not in self.start_index:
                     self.start_index[cid] = self.strings.intern(cid)
                     self.start.append(self.start_index[cid])
-        self.attach = read_attach_table(self.campaign_root)
+        self.attach = read_attach_table(self.game_root)
         # Per-projectile-scene runtime spec: the default bullet plus every
         # projectile scene a weapon base stats row or a weapon ProjectilesOnHit
         # stats row points at.
@@ -932,24 +879,22 @@ class WeaponBuilder(object):
         for i, p in enumerate(ordered):
             self.proj_index[p] = i
             self.proj_rows.append(self.proj_spec(p))
-        self.dir_stats = dir_stats
+        self.templates = templates
 
 
 def build_weapons(data, args):
     """Append the weapon graph to the shared item builder; returns wdata (or
     None when the source has no weapon pool, e.g. the synthetic item test)."""
     builder = data["builder"]
-    campaign, dlc = read_weapon_pool(args.campaign_root, args.dlc_root)
-    if not campaign and not dlc:
+    sets = data["item_sets"]
+    pool = item_sets.pool_weapons(sets)
+    if not pool:
         return None
-    dir_stats = {
-        "campaign": validate_weapon_dirs(args.campaign_root, "weapons", campaign, "campaign weapons"),
-        "dlc": validate_weapon_dirs(args.dlc_root, "dlcs/dlc_1/weapons", dlc, "dlc weapons"),
-    }
-    wb = WeaponBuilder(builder, args.campaign_root, args.dlc_root)
-    for path in campaign + dlc:
+    templates = validate_weapon_pool(args.game_root, pool)
+    wb = WeaponBuilder(builder, args.game_root)
+    for path in pool:
         wb.weapon(path)
-    wb.finish(campaign, dlc, dir_stats)
+    wb.finish(templates)
     seen = set()
     for text in REQUESTED_KEYS:
         if text not in seen:
@@ -971,7 +916,8 @@ def build_weapons(data, args):
         "base_stats_rows": wb.base_stats_rows, "base_scaling": wb.base_scaling,
         "weapon_eff_index": wb.weapon_eff_index, "proj_rows": wb.proj_rows,
         "audio_durations": wb.audio_durations, "audio_report": report,
-        "dir_stats": dir_stats, "campaign": campaign, "dlc": dlc,
+        "templates": templates,
+        "set_counts": items.set_counts(sets, item_sets.pool_weapons),
     }
 
 
@@ -1103,7 +1049,7 @@ def emit_weapons(wdata, out_path):
     lines = []
     lines.append("/* Generated by ocean/brotato/extract_weapons.py -- DO NOT EDIT.")
     lines.append(" *")
-    lines.append(" * Complete Brotato weapon pool (campaign + Abyss DLC), one BtWeaponDef")
+    lines.append(" * Complete Brotato weapon pool (every item set), one BtWeaponDef")
     lines.append(" * per tier variant, plus the weapon-scoped effect index and the melee /")
     lines.append(" * ranged scene geometry.  Every value is resolved from the recovered")
     lines.append(" * Godot 3.x sources; nothing is invented.")
@@ -1114,9 +1060,9 @@ def emit_weapons(wdata, out_path):
     lines.append(" * index BT_WEAPON_EFF_INDEX; nested child/sub/stats/burning refs are")
     lines.append(" * canonical BT_ITEM_* indices.")
     lines.append(" *")
-    lines.append(" * Pool: %d campaign + %d DLC weapons = %d tier variants."
-                 % (len(wdata["campaign"]), len(wdata["dlc"]), len(weapons)))
-    tmpl = wdata["dir_stats"]["campaign"]["templates"] + wdata["dir_stats"]["dlc"]["templates"]
+    lines.append(" * Pool: %s = %d tier variants."
+                 % (items.format_set_counts(wdata["set_counts"]), len(weapons)))
+    tmpl = wdata["templates"]
     lines.append(" * Unregistered template resources without a weapon_id: %s."
                  % (", ".join(tmpl) if tmpl else "none"))
     lines.append(" */")
@@ -1395,11 +1341,10 @@ def emit_weapon_provenance(wdata, out_path, args):
         })
     payload = {
         "generator": "ocean/brotato/extract_weapons.py",
-        "campaign_root": args.campaign_root,
-        "dlc_root": args.dlc_root,
+        "game_root": args.game_root,
         "counts": {
             "weapons": len(weapons),
-            "campaign": len(wdata["campaign"]), "dlc": len(wdata["dlc"]),
+            "item_sets": dict(wdata["set_counts"]),
             "base_stats": len(wdata["base_stats_rows"]),
             "scaling": len(wdata["base_scaling"]),
             "geom": len(wdata["geom_rows"]),
@@ -1410,8 +1355,7 @@ def emit_weapon_provenance(wdata, out_path, args):
             "hit_audio_weapons": wdata["audio_report"]["hit_audio_weapons"],
             "interned_strings": len(strings.values),
         },
-        "templates": wdata["dir_stats"]["campaign"]["templates"]
-        + wdata["dir_stats"]["dlc"]["templates"],
+        "templates": wdata["templates"],
         "audio_durations": [
             {"row": i, "path": row["path"], "seconds": row["seconds"]}
             for i, row in enumerate(wdata["audio_durations"])
@@ -1426,8 +1370,7 @@ def emit_weapon_provenance(wdata, out_path, args):
 # --------------------------------------------------------------------------
 def main(argv):
     parser = argparse.ArgumentParser(description="Extract the Brotato weapon pool.")
-    parser.add_argument("--campaign-root", required=True)
-    parser.add_argument("--dlc-root", required=True)
+    parser.add_argument("--game-root", required=True)
     parser.add_argument("--items-out", default="ocean/brotato/brotato_items.h")
     parser.add_argument("--effects-out", default="ocean/brotato/brotato_item_effects.h")
     parser.add_argument("--weapons-out", default="ocean/brotato/brotato_weapons.h")
@@ -1457,7 +1400,7 @@ def main(argv):
             "(empty => the size() > 0 guard skips SoundManager2D.play entirely, no draw)\n"
             % (report["audio_durations"], report["shoot_audio_weapons"], report["weapons"],
                report["hit_audio_weapons"], report["weapons"]))
-    return 0
+    return physics.report_gaps("extract_weapons")
 
 
 if __name__ == "__main__":

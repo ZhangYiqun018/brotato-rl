@@ -2,8 +2,8 @@
 """Extract the selectable Brotato character profiles (Bull, Knight, Demon) into
 the portable header ``brotato_characters.h``.
 
-Ground truth is the recovered Godot 3.x project (campaign root
-``brotato_recovered`` + ``brotato_abyss`` DLC root).  Every field is resolved
+Ground truth is the recovered single-pack v1.2 Godot 3.x project
+(``--game-root``).  Every field is resolved
 from the real ``.tres`` resources; nothing is hand-authored and no value is
 invented.
 
@@ -26,8 +26,8 @@ What is emitted
     ``my_id`` strings) and ``BT_CHARACTER_START_TYPE``.
 
 The item pool indices and the interned tag ids come from the SAME canonical
-interner/table ``extract_items.py`` emits (the ``items`` array of
-``singletons/item_service.tscn`` + ``dlcs/dlc_1/dlc_data.tres``), so a
+interner/table ``extract_items.py`` emits (the registered item sets of
+``singletons/item_service.tscn``), so a
 character ban/tag can never disagree with ``brotato_items.h``.  This module
 imports ``extract_items`` and reuses ``build()``; it never regenerates the
 item headers.
@@ -35,8 +35,7 @@ item headers.
 Usage::
 
     python3 ocean/brotato/extract_characters.py \\
-        --campaign-root /path/brotato_recovered \\
-        --dlc-root      /path/brotato_abyss \\
+        --game-root     /path/brotato_v1.2_recovered \\
         --characters-out ocean/brotato/brotato_characters.h
 """
 
@@ -50,6 +49,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import extract_physics as physics  # noqa: E402
 import extract_items as items  # noqa: E402
+import extract_item_sets as item_sets  # noqa: E402
 import extract_gameplay as gameplay  # noqa: E402
 
 ExtractError = physics.ExtractError
@@ -133,34 +133,18 @@ def _script_class(resolver, pf, class_by_path):
     return cls
 
 
-def scan_characters(roots):
-    """{source my_id -> res:// path} for every CharacterData in the campaign."""
-    base = roots[0]
+def scan_characters(resolver, game_root):
+    """{source my_id -> res:// path} for every character in the item sets."""
+    pool = item_sets.pool_characters(item_sets.read_item_sets(resolver, game_root))
+    item_sets.validate_pool(game_root, "/character_data.gd", pool, "characters")
     found = {}
-    cdir = os.path.join(base, "items", "characters")
-    if not os.path.isdir(cdir):
-        raise ExtractError("%s: no items/characters directory" % base)
-    for dirpath, _dirs, files in os.walk(cdir):
-        for name in sorted(files):
-            if not name.endswith(".tres"):
-                continue
-            absolute = os.path.join(dirpath, name)
-            pf = physics.parse_file(absolute)
-            script = pf.root_props.get("script")
-            if not script or not physics._EXTREF_RE.match(script):
-                continue
-            if not pf.ext_path(physics._EXTREF_RE.match(script).group(1)).endswith(
-                    "character_data.gd"):
-                continue
-            my_id = get_str(pf.root_props, "my_id", "")
-            if not my_id.startswith("character_"):
-                raise ExtractError("%s: my_id %r is not a character id"
-                                   % (absolute, my_id))
-            if my_id in found:
-                raise ExtractError("duplicate character %s (%s and %s)"
-                                   % (my_id, found[my_id], absolute))
-            rel = os.path.relpath(absolute, base).replace(os.sep, "/")
-            found[my_id] = "res://" + rel
+    for path in pool:
+        my_id = get_str(resolver.parse(path).root_props, "my_id", "")
+        if not my_id.startswith("character_"):
+            raise ExtractError("%s: my_id %r is not a character id" % (path, my_id))
+        if my_id in found:
+            raise ExtractError("duplicate character %s (%s and %s)" % (my_id, found[my_id], path))
+        found[my_id] = path
     return found
 
 
@@ -332,14 +316,13 @@ def _char_stat_id(path, stat_key, allow_materials=False):
 # Build
 # --------------------------------------------------------------------------
 def build(args):
-    resolver = physics.Resolver([args.campaign_root, args.dlc_root])
+    resolver = physics.Resolver([args.game_root])
     class_by_path, _class_parent = items.build_class_index(resolver.roots)
 
     # The canonical item pool (indices + interned tag ids) is owned by
     # extract_items; reusing its build() keeps every character ban/tag in the
-    # same index space as brotato_items.h.  build() only reads the two roots.
-    item_args = argparse.Namespace(campaign_root=args.campaign_root,
-                                   dlc_root=args.dlc_root)
+    # same index space as brotato_items.h.  build() only reads the game root.
+    item_args = argparse.Namespace(game_root=args.game_root)
     item_data = items.build(item_args)
     if not all(k in item_data for k in ("id_to_index", "group_names", "builder")):
         raise ExtractError("extract_items.build() no longer exposes the canonical "
@@ -348,7 +331,7 @@ def build(args):
     group_names = item_data["group_names"]
     strings = item_data["builder"].strings
 
-    scanned = scan_characters(resolver.roots)
+    scanned = scan_characters(resolver, args.game_root)
 
     characters = []
     for canon_id, token, rel in CANONICAL_CHARACTERS:
@@ -427,7 +410,7 @@ def _stat_rows(characters):
     return rows, spans
 
 
-def emit_characters(data, out_path, campaign_root, dlc_root):
+def emit_characters(data, out_path, game_root):
     characters = data["characters"]
     rows, spans = _stat_rows(characters)
 
@@ -449,8 +432,7 @@ def emit_characters(data, out_path, campaign_root, dlc_root):
     lines.append(" * recovered Godot 3.x sources.  Regenerate with:")
     lines.append(" *")
     lines.append(" *   python3 ocean/brotato/extract_characters.py \\")
-    lines.append(" *       --campaign-root %s \\" % campaign_root)
-    lines.append(" *       --dlc-root %s \\" % dlc_root)
+    lines.append(" *       --game-root %s \\" % game_root)
     lines.append(" *       --characters-out %s" % out_path)
     lines.append(" *")
     lines.append(" * Canonical ids are stable: Bull 0 (default, zero-slot), Knight 1, Demon 2.")
@@ -623,15 +605,14 @@ def emit_characters(data, out_path, campaign_root, dlc_root):
 
 def emit_all(args):
     data = build(args)
-    emit_characters(data, args.characters_out, args.campaign_root, args.dlc_root)
+    emit_characters(data, args.characters_out, args.game_root)
     return data
 
 
 def main(argv):
     parser = argparse.ArgumentParser(description="Extract Brotato character profiles.",
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--campaign-root", required=True)
-    parser.add_argument("--dlc-root", required=True)
+    parser.add_argument("--game-root", required=True)
     parser.add_argument("--characters-out", default="ocean/brotato/brotato_characters.h")
     args = parser.parse_args(argv)
     try:
@@ -644,7 +625,7 @@ def main(argv):
     sys.stderr.write("extract_characters: %d characters (%s), %d item pool, -> %s\n"
                      % (len(data["characters"]), counts, data["item_count"],
                         args.characters_out))
-    return 0
+    return physics.report_gaps("extract_characters")
 
 
 if __name__ == "__main__":

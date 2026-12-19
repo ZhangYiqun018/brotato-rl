@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Extract the Brotato gameplay-audio event graph (campaign + Abyss DLC) into
+"""Extract the Brotato gameplay-audio event graph (every item set) into
 the portable header ``brotato_audio_data.h``.
 
-Ground truth is the recovered Godot 3.x project (campaign root
-``brotato_recovered`` + ``brotato_abyss`` DLC root).  Sound playback is not
+Ground truth is the recovered single-pack v1.2 Godot 3.x project
+(``--game-root``).  Sound playback is not
 rendered in this simulation, but the *selection* of which clip plays is not
 optional: every call site below draws the global RNG through
 ``Utils.get_rand_element`` (``Array.pick_random``, ``singletons/utils.gd:391``),
@@ -65,8 +65,7 @@ one-shot clips this generator refuses to emit a single span and fails instead.
 Usage::
 
     python3 ocean/brotato/extract_audio.py \\
-        --campaign-root /path/brotato_recovered \\
-        --dlc-root      /path/brotato_abyss \\
+        --game-root     /path/brotato_v1.2_recovered \\
         --out           ocean/brotato/brotato_audio_data.h \\
         --provenance-out /path/elsewhere/brotato_audio.json
 """
@@ -297,7 +296,7 @@ class ClipTable(object):
 # Extraction
 # --------------------------------------------------------------------------
 def extract(args):
-    resolver = physics.Resolver([args.campaign_root, args.dlc_root])
+    resolver = physics.Resolver([args.game_root])
 
     # The canonical item/weapon graph, built exactly like extract_items.emit_all
     # but WITHOUT writing any header: it freezes the BT_ITEM_WSTATS row order and
@@ -687,8 +686,7 @@ def emit_provenance(data, out_path, args):
     report = data["report"]
     payload = {
         "generator": "ocean/brotato/extract_audio.py",
-        "campaign_root": args.campaign_root,
-        "dlc_root": args.dlc_root,
+        "game_root": args.game_root,
         "counts": {
             "clips": len(table.paths),
             "events": len(EVENTS),
@@ -721,8 +719,7 @@ def emit_provenance(data, out_path, args):
 # --------------------------------------------------------------------------
 def main(argv):
     parser = argparse.ArgumentParser(description="Extract Brotato gameplay-audio metadata.")
-    parser.add_argument("--campaign-root", required=True)
-    parser.add_argument("--dlc-root", required=True)
+    parser.add_argument("--game-root", required=True)
     parser.add_argument("--out", default="ocean/brotato/brotato_audio_data.h")
     parser.add_argument("--provenance-out", default="")
     args = parser.parse_args(argv)
@@ -745,7 +742,7 @@ def main(argv):
             "extract_audio:   %-28s first=%d count=%d%s\n"
             % (event["name"], event["first"], event["count"],
                " (DIRECT, no draw)" if event["direct"] else ""))
-    return 0
+    return physics.report_gaps("extract_audio")
 
 
 if __name__ == "__main__":

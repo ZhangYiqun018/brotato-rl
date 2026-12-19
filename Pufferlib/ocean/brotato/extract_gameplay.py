@@ -2,17 +2,17 @@
 """Extract Brotato wave spawn groups, unit kinds, stats and attack behavior
 into the portable headers ``brotato_waves.h`` and ``brotato_attacks.h``.
 
-Ground truth is the recovered Godot 3.x project (campaign root
-``brotato_recovered`` + ``brotato_abyss`` DLC root).  Every emitted row is
+Ground truth is the recovered single-pack v1.2 Godot 3.x project
+(``--game-root``).  Every emitted row is
 derived from the real ``.tres`` resources and ``.tscn`` scenes -- nothing is
 hand-authored and no value is invented.  The generator is fully deterministic
 (no RNG, stable sorting): rerunning it reproduces byte-identical headers.
 
 What is resolved from source
 ----------------------------
-* Zone definitions (``zone_1_data.tres`` / ``zone_abyss_data.tres``): per-wave
-  resources, global all-wave groups, horde groups, loot groups, and the DLC
-  ``groups_in_all_zones``.
+* Zone definitions (the ``zones`` array of ``singletons/zone_service.tscn``,
+  indexed by ``my_id``): per-wave resources, global all-wave groups, horde
+  groups, loot groups, and every DLC's ``groups_in_all_zones``.
 * Wave resources (``wave_N.tres``): duration, ``max_enemies`` and the group
   list (including *every* ``min_difficulty`` row -- D1/D2/D4 groups are the D5
   spawn streams and must not be dropped).
@@ -33,10 +33,9 @@ What is resolved from source
   ``speed_randomization``), damage / growth, attack cooldown, material value,
   gold spread, knockback resistance, consumable drop chances and tier bounds,
   armor / growth.
-* Elite and boss registries (``elites``/``bosses`` data resources, in the
-  SOURCE ARRAY order -- the campaign ``ItemService`` export followed by the DLC
-  ``dlc_data`` array -- filtered by ``zone_id``) as *explicit index lists* so
-  bosses can never be selected as elites.
+* Elite and boss registries (each zone's ``elites`` + ``meca_elites`` +
+  ``mutant_elites`` and ``bosses`` arrays, in SOURCE ARRAY order) as *explicit
+  index lists* so bosses can never be selected as elites.
 * Elite/horde schedule constants from ``run_data.gd:init_elites_spawn``.
 * Attack behaviors from each unit scene (``AttackBehavior`` node plus the
   ``States/StateN`` escalation states) -- behavior kind, projectile scene and
@@ -60,8 +59,7 @@ instead of silently emitting a default.
 Usage::
 
     python3 ocean/brotato/extract_gameplay.py \\
-        --campaign-root /Users/me/brotato_recovered \\
-        --dlc-root      /Users/me/brotato_abyss \\
+        --game-root     /path/brotato_v1.2_recovered \\
         --waves-out     ocean/brotato/brotato_waves.h \\
         --attacks-out   ocean/brotato/brotato_attacks.h
 """
@@ -75,6 +73,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import extract_physics as physics  # noqa: E402  (reuse the .tscn/.tres parser)
+import extract_item_sets as item_sets  # noqa: E402
 
 ExtractError = physics.ExtractError
 Refs = physics._EXTREF_RE  # noqa: F841  (kept for readability)
@@ -1070,6 +1069,7 @@ def parse_zone(resolver, res_path, zone_id):
         return [parse_group(resolver, r) for r in _refs(parsed, rp.get(key, ""))]
     return {
         "zone_id": zone_id,
+        "res_path": res_path,
         "waves": waves,
         "all_waves": groups_of("groups_data_in_all_waves"),
         "hordes": groups_of("horde_groups"),
@@ -1079,44 +1079,47 @@ def parse_zone(resolver, res_path, zone_id):
     }
 
 
-# The registry roster order is the SOURCE ARRAY order, not a directory listing:
-#   ItemService.elites / .bosses   (singletons/item_service.tscn exports)
-#   + dlc_data.elites / .bosses    (dlc_data.gd:63 add_resources appends them)
-# then get_elites_from_zone / get_bosses_from_zone filter by zone_id
-# (item_service.gd:841-848).  get_random_elite_id_hash_from_zone picks with
-# Array.pick_random over that filtered array, so the array order is observable
-# through the RNG stream.
-_REGISTRY_ARRAYS = (
-    "res://singletons/item_service.tscn",
-    "res://dlcs/dlc_1/dlc_data.tres",
-)
+# v1.2 moved the elite/boss registries into each zone resource:
+# get_elites_from_zone returns elites + meca_elites + mutant_elites and
+# get_bosses_from_zone returns bosses (zone_service.gd:337-377).
+# get_random_elite_id_hash_from_zone picks with Array.pick_random over that
+# concatenation, so the array order is observable through the RNG stream.
+ZONE_SERVICE_SCENE = "res://singletons/zone_service.tscn"
+ELITE_CAMP_ARRAYS = (("elites", "neutral"), ("meca_elites", "meca"),
+                     ("mutant_elites", "mutant"))
 
 
-def _registry_array(resolver, res_path, prop):
-    """Ordered res:// paths of a registry array exported by a .tres or .tscn."""
-    parsed = resolver.parse(res_path)
-    if parsed.kind == "resource":
-        raw = parsed.root_props.get(prop, "")
-    else:
-        table = physics.flatten_scene(resolver, res_path, {})
-        raw = table.get(".", {}).get(prop, "")
-    if isinstance(raw, tuple):          # a single normalized ExtResource
-        return [raw[1]]
-    return _refs(parsed, raw)
+def zone_paths(resolver):
+    table = physics.flatten_scene(resolver, ZONE_SERVICE_SCENE, {})
+    raw = table.get(".", {}).get("zones", "")
+    paths = _refs(resolver.parse(ZONE_SERVICE_SCENE), raw)
+    by_id = {}
+    for path in paths:
+        zone_id = get_int(resolver.parse(path).root_props, "my_id", -1)
+        if zone_id in by_id:
+            raise ExtractError("zone my_id %d listed twice (%s, %s)" % (zone_id, by_id[zone_id], path))
+        by_id[zone_id] = path
+    if sorted(by_id) != list(range(len(by_id))):
+        raise ExtractError("zone ids %s are not contiguous from 0" % sorted(by_id))
+    return [by_id[z] for z in range(len(by_id))]
 
 
-def registry_rows(resolver, prop):
-    """Ordered ``(my_id, scene, path, zone_id)`` rows of a registry array."""
-    rows = []
-    for res_path in _REGISTRY_ARRAYS:
-        for ref in _registry_array(resolver, res_path, prop):
-            entry = resolver.parse(ref)
-            rp = entry.root_props
-            rows.append((get_str(rp, "my_id"),
-                         _one_ref(entry, rp.get("scene"), ref),
-                         ref,
-                         get_int(rp, "zone_id", 0)))
-    return rows
+def _registry_entry(resolver, ref):
+    entry = resolver.parse(ref)
+    rp = entry.root_props
+    return (get_str(rp, "my_id"), _one_ref(entry, rp.get("scene"), ref), ref)
+
+
+def zone_registry(resolver, zone_res):
+    parsed = resolver.parse(zone_res)
+    rp = parsed.root_props
+    elites, camps = [], []
+    for prop, camp in ELITE_CAMP_ARRAYS:
+        for ref in _refs(parsed, rp.get(prop, "")):
+            elites.append(_registry_entry(resolver, ref))
+            camps.append(camp)
+    bosses = [_registry_entry(resolver, ref) for ref in _refs(parsed, rp.get("bosses", ""))]
+    return elites, camps, bosses
 
 
 # --------------------------------------------------------------------------
@@ -1531,6 +1534,15 @@ def _init_op(phase, site, dest, behavior, state, src, lo=0.0, hi=0.0, add=0.0,
             "lo_ref": lo_ref, "hi_ref": hi_ref, "src": src}
 
 
+GAPS = physics.GAPS
+record_gap = physics.record_gap
+
+
+def _is_movement_node(node):
+    script = node.get("script")
+    return movement_stem(script[1] if isinstance(script, tuple) else script) is not None
+
+
 def _movement_spec(node, where):
     """The MovementBehavior spec of a node, or None when the node is not one."""
     script = node.get("script")
@@ -1540,7 +1552,7 @@ def _movement_spec(node, where):
         return None
     spec = _MOVEMENT_SPECS.get(stem)
     if spec is None:
-        raise ExtractError("%s: unmodeled movement behavior script %s" % (where, text))
+        record_gap("movement_behavior", text, where)
     return spec
 
 
@@ -1583,9 +1595,10 @@ def _movement_draws(table, path, spec, site, state, ops):
         for name in spec.get("init_recursive", []):
             child = path + "/" + name
             child_spec = _movement_spec(table.get(child, {}), child)
-            if child_spec is None:
+            if child_spec is None and not _is_movement_node(table.get(child, {})):
                 raise ExtractError("%s: missing nested movement behavior" % child)
-            _movement_draws(table, child, child_spec, site, state, ops)
+            if child_spec is not None:
+                _movement_draws(table, child, child_spec, site, state, ops)
     props = _load(table.get(path, {}), spec.get("defaults", {}))
     for draw in spec.get(_SITE_KEY[site], []):
         ops.append(_init_op(
@@ -1644,7 +1657,8 @@ def extract_kind_init(resolver, scene, table, is_boss, speed_rand):
         if beh is None:
             continue
         if beh == BEH_UNKNOWN:
-            raise ExtractError("%s: unmodeled attack behavior script %s" % (path, text))
+            record_gap("attack_behavior", text, path)
+            continue
         if beh not in _ATTACK_INIT_CODE:
             continue
         lo, hi, _every = _attack_cd_bounds(node, beh, fresh=True)
@@ -1660,11 +1674,13 @@ def extract_kind_init(resolver, scene, table, is_boss, speed_rand):
     #    scales both bounds by RunData.current_run_accessibility_settings.speed
     #    (a runtime accessibility setting, 1.0 in the oracle); the row stores the
     #    unscaled +/-stats.speed_randomization, matching the `as int` destination.
-    root_spec = _movement_spec(table.get("MovementBehavior", {}), "MovementBehavior")
-    if root_spec is None:
+    root_node = table.get("MovementBehavior", {})
+    root_spec = _movement_spec(root_node, "MovementBehavior")
+    if root_spec is None and not _is_movement_node(root_node):
         raise ExtractError("%s: no MovementBehavior node" % scene)
-    _movement_draws(table, "MovementBehavior", root_spec, BT_INITSITE_MOV_INIT,
-                    BT_INIT_ROOT_STATE, fresh)
+    if root_spec is not None:
+        _movement_draws(table, "MovementBehavior", root_spec, BT_INITSITE_MOV_INIT,
+                        BT_INIT_ROOT_STATE, fresh)
     fresh.append(_init_op(
         BT_INIT_PHASE_BOTH, BT_INITSITE_SPEED, BT_INITDEST_SPEED_RAND,
         BT_INITBEH_UNIT, BT_INIT_ROOT_STATE, "entities/units/unit/unit.gd:77",
@@ -1675,9 +1691,10 @@ def extract_kind_init(resolver, scene, table, is_boss, speed_rand):
     for ordinal, spath in enumerate(state_paths):
         mv = spath + "/MovementBehavior"
         spec = _movement_spec(table.get(mv, {}), mv)
-        if spec is None:
+        if spec is None and not _is_movement_node(table.get(mv, {})):
             raise ExtractError("%s: %s has no MovementBehavior" % (scene, spath))
-        _movement_draws(table, mv, spec, BT_INITSITE_MOV_INIT, ordinal, fresh)
+        if spec is not None:
+            _movement_draws(table, mv, spec, BT_INITSITE_MOV_INIT, ordinal, fresh)
 
     # Reuse: Unit.respawn's jitter (unit.gd:88) then the root AttackBehavior's
     # reset() (enemy.gd:73).  Bosses/elites never pool, so they have no reuse.
@@ -1719,7 +1736,7 @@ _ATTACK_INT_FIELDS = [
     ("shoot_towards_unit", "unsigned char"), ("shoot_in_unit_dir", "unsigned char"),
     ("shoot_away_from_unit", "unsigned char"), ("shoot_from_proj_pos", "unsigned char"),
     ("delete_on_death", "unsigned char"), ("long_cd_every", "unsigned char"),
-    ("long_cooldown", "unsigned short"), ("max_cd_rand", "unsigned char"),
+    ("long_cooldown", "unsigned int"), ("max_cd_rand", "unsigned char"),
     ("min_range", "unsigned int"), ("max_range", "unsigned int"),
     ("spawn_at_random_pos", "unsigned char"), ("spawn_radius", "short"),
     ("max_nb_spawns", "short"), ("n_degrees", "unsigned char"),
@@ -1817,7 +1834,7 @@ def _validate_attack(a, where):
     _check(a["proj_speed_rand"], "u16", where + ".proj_speed_rand")
     _check(a["speed_change_each"], "s16", where + ".speed_change_each")
     _check(a["rand_target_size"], "s16", where + ".rand_target_size")
-    _check(a["long_cooldown"], "u16", where + ".long_cooldown")
+    _check(a["long_cooldown"], "u32", where + ".long_cooldown")
     _check(a["max_cd_rand"], "u8", where + ".max_cd_rand")
     _check(a["long_cd_every"], "u8", where + ".long_cd_every")
     _check(a["min_range"], "u32", where + ".min_range")
@@ -1914,24 +1931,26 @@ def validate(data):
 
 
 def build(args):
-    resolver = physics.Resolver([args.campaign_root, args.dlc_root])
-    camp = resolver.roots[0]
-    dlc = resolver.roots[1]
-
-    zone1 = parse_zone(resolver, "res://zones/zone_1/zone_1_data.tres", 0)
-    zone2 = parse_zone(resolver,
-                       "res://dlcs/dlc_1/zones/abyss/zone_abyss_data.tres", 1)
+    resolver = physics.Resolver([args.game_root])
+    sets = item_sets.read_item_sets(resolver, args.game_root)
+    zone_res = zone_paths(resolver)
+    zones = [parse_zone(resolver, path, z) for z, path in enumerate(zone_res)]
+    zone_ids = range(len(zones))
 
     # Endless wave templates (zone_service.tscn: endless_groups /
     # endless_unit_groups are single-element arrays).
     endless_group = parse_group(resolver, "res://zones/common/endless/group_endless.tres")
     endless_unit = parse_unit_template(resolver, "res://zones/common/endless/unit_endless.tres")
 
-    # DLC-wide groups that appear in every zone (wave_manager.gd:151-154).
-    dlc_parsed = resolver.parse("res://dlcs/dlc_1/dlc_data.tres")
-    all_zone_groups = [parse_group(resolver, r)
-                       for r in _refs(dlc_parsed,
-                                      dlc_parsed.root_props.get("groups_in_all_zones", ""))]
+    # DLC-wide groups that appear in every zone (wave_manager.gd:152-160).
+    all_zone_groups = []
+    for item_set in sets:
+        if item_set.update_type != item_sets.UPDATE_TYPE_DLC:
+            continue
+        dlc_parsed = resolver.parse(item_set.dlc_data)
+        all_zone_groups += [parse_group(resolver, r)
+                            for r in _refs(dlc_parsed,
+                                           dlc_parsed.root_props.get("groups_in_all_zones", ""))]
 
     # Item-granted extra groups (ExtraEnemyEffect.extra_group_data).  They are
     # emitted as a zone-paired tail block of BT_GROUPS so BtItemEff.extra_group
@@ -1940,16 +1959,10 @@ def build(args):
     extra_groups = [parse_group(resolver, spec["path"])
                     for spec in extra_group_specs]
 
-    # Elite / boss registries in the SOURCE ARRAY order (the campaign
-    # ItemService.* exports followed by the DLC dlc_data.* arrays appended by
-    # dlc_data.gd:63 add_resources), filtered by zone_id
-    # (item_service.gd:841-848).  get_random_elite_id_hash_from_zone uses
-    # Array.pick_random over this order, so it must be preserved exactly.
-    elite_rows = registry_rows(resolver, "elites")
-    boss_rows = registry_rows(resolver, "bosses")
-    elites = {z: [(i, s, p) for i, s, p, zd in elite_rows if zd == z] for z in (0, 1)}
-    bosses = {z: [(i, s, p) for i, s, p, zd in boss_rows if zd == z] for z in (0, 1)}
-    for z in (0, 1):
+    elites, elite_camps, bosses = {}, {}, {}
+    for z in zone_ids:
+        elites[z], elite_camps[z], bosses[z] = zone_registry(resolver, zone_res[z])
+    for z in zone_ids:
         if not elites[z]:
             raise ExtractError("zone %d: no elites found" % z)
         if not bosses[z]:
@@ -1959,7 +1972,7 @@ def build(args):
     # Enemies: every scene spawned by any wave/global/horde/loot group, plus
     # every spawner's enemy_to_spawn target.  Elites/bosses: registry scenes.
     scene_units = {}   # res:// path -> unit type (1 enemy / 2 neutral)
-    for zone in (zone1, zone2):
+    for zone in zones:
         for wave in zone["waves"]:
             for grp in wave["groups"] + wave["conditional"]:
                 for u in grp["units"]:
@@ -1976,7 +1989,7 @@ def build(args):
 
     elite_scenes = {}   # scene -> (zone, my_id)
     boss_scenes = {}
-    for z in (0, 1):
+    for z in zone_ids:
         for my_id, scene, _p in elites[z]:
             elite_scenes.setdefault(scene, (z, my_id))
         for my_id, scene, _p in bosses[z]:
@@ -2013,6 +2026,12 @@ def build(args):
                         if target not in scene_units:
                             scene_units[target] = UNIT_TYPE_ENEMY
                             added = True
+            # v1.2 death spawners (bloated_spawner -> dire_junkie) reach kinds
+            # no wave group lists directly.
+            for d in (parse_death_spawn(resolver, table, scene) or []):
+                if d["scene"] not in scene_units:
+                    scene_units[d["scene"]] = UNIT_TYPE_ENEMY
+                    added = True
         if not added:
             break
 
@@ -2194,7 +2213,9 @@ def build(args):
 
     return {
         "resolver": resolver,
-        "zones": [zone1, zone2],
+        "zones": zones,
+        "elite_camps": elite_camps,
+        "gaps": list(GAPS),
         "all_zone_groups": all_zone_groups,
         "extra_groups": extra_groups,
         "extra_group_specs": extra_group_specs,
@@ -2254,14 +2275,15 @@ def emit_waves(data, out_path):
     neutrals = data["neutral_kinds"]
     nwaves = max(len(z["waves"]) for z in data["zones"])
 
-    groups = []                      # flat BtSpawnGroup rows (dicts)
-    zone_units = {0: [], 1: []}      # per-zone flat BtSpawnUnit C lines
-    zone_unit_count = {0: 0, 1: 0}
-    zone_wave_rows = {0: [], 1: []}
-    all_wave_idx = {0: [], 1: []}
-    horde_idx = {0: [], 1: []}
-    loot_idx = {0: [], 1: []}
-    allzone_idx = {0: [], 1: []}
+    zone_ids = range(len(data["zones"]))
+    groups = []                                  # flat BtSpawnGroup rows (dicts)
+    zone_units = {z: [] for z in zone_ids}       # per-zone flat BtSpawnUnit C lines
+    zone_unit_count = {z: 0 for z in zone_ids}
+    zone_wave_rows = {z: [] for z in zone_ids}
+    all_wave_idx = {z: [] for z in zone_ids}
+    horde_idx = {z: [] for z in zone_ids}
+    loot_idx = {z: [] for z in zone_ids}
+    allzone_idx = {z: [] for z in zone_ids}
 
     def add_group(zone, g):
         gid = len(groups)
@@ -2301,15 +2323,19 @@ def emit_waves(data, out_path):
     # that zone's BtSpawnUnit slice.
     item_extra_idx = {}
     for ordinal, g in enumerate(data["extra_groups"]):
-        item_extra_idx[ordinal] = {z: add_group(z, g) for z in (0, 1)}
+        item_extra_idx[ordinal] = {z: add_group(z, g) for z in zone_ids}
 
-    unit_lines = zone_units[0] + zone_units[1]
-    unit_off = [0, len(zone_units[0])]
+    unit_lines = []
+    unit_off = []
+    for z in zone_ids:
+        unit_off.append(len(unit_lines))
+        unit_lines += zone_units[z]
 
     L = []
     L.append("/* Generated by ocean/brotato/extract_gameplay.py from the decompiled")
-    L.append(" * Brotato project (v1.1.14.6).  Campaign zone 0 = zones/zone_1,")
-    L.append(" * DLC zone 1 = dlcs/dlc_1/zones/abyss.  Every row is source-derived;")
+    L.append(" * Brotato project (v1.2).  Zones follow zone_service.tscn my_id order")
+    L.append(" * (%s).  Every row is source-derived;"
+             % ", ".join("%d = %s" % (z["zone_id"], z["res_path"]) for z in data["zones"]))
     L.append(" * rerunning the generator reproduces this file byte-for-byte.")
     L.append(" *")
     L.append(" * DEVICE PORTABILITY: numeric tables use BT_TABLE (static const on the")
@@ -2325,7 +2351,7 @@ def emit_waves(data, out_path):
     L.append("#define BROTATO_WAVES_H")
     L.append("#include \"brotato_rng.h\"   /* BT_TABLE / BT_HOST_ONLY */")
     L.append("")
-    L.append("#define BT_ZONES 2")
+    L.append("#define BT_ZONES %d" % len(data["zones"]))
     L.append("#define BT_WAVES_MAX %d" % nwaves)
     L.append("")
 
@@ -2752,30 +2778,30 @@ def emit_waves(data, out_path):
     def idx_list(reg, zone):
         return [data["kind_index"][scene] for _id, scene, _p in reg[zone]]
 
-    max_elites = max(len(idx_list(data["elites"], z)) for z in (0, 1))
-    max_bosses = max(len(idx_list(data["bosses"], z)) for z in (0, 1))
+    max_elites = max(len(idx_list(data["elites"], z)) for z in zone_ids)
+    max_bosses = max(len(idx_list(data["bosses"], z)) for z in zone_ids)
     L.append("/* Explicit per-zone elite/boss rosters (indices into BT_KINDS).")
     L.append(" * Bosses live in a SEPARATE list so they can never be chosen as elites. */")
     L.append("#define BT_MAX_ELITES %d" % max_elites)
     L.append("#define BT_MAX_BOSSES %d" % max_bosses)
     L.append("BT_TABLE unsigned short BT_ZONE_ELITES[BT_ZONES][BT_MAX_ELITES] = {")
-    for z in (0, 1):
+    for z in zone_ids:
         row = idx_list(data["elites"], z)
         row += [0] * (max_elites - len(row))
         L.append("    { %s },  /* %s */" % (", ".join(str(i) for i in row),
                                             ", ".join(stem(s) for _i, s, _p in data["elites"][z])))
     L.append("};")
     L.append("BT_TABLE unsigned char BT_ZONE_NELITES[BT_ZONES] = { %s };"
-             % ", ".join(str(len(idx_list(data["elites"], z))) for z in (0, 1)))
+             % ", ".join(str(len(idx_list(data["elites"], z))) for z in zone_ids))
     L.append("BT_TABLE unsigned short BT_ZONE_BOSSES[BT_ZONES][BT_MAX_BOSSES] = {")
-    for z in (0, 1):
+    for z in zone_ids:
         row = idx_list(data["bosses"], z)
         row += [0] * (max_bosses - len(row))
         L.append("    { %s },  /* %s */" % (", ".join(str(i) for i in row),
                                             ", ".join(stem(s) for _i, s, _p in data["bosses"][z])))
     L.append("};")
     L.append("BT_TABLE unsigned char BT_ZONE_NBOSSES[BT_ZONES] = { %s };"
-             % ", ".join(str(len(idx_list(data["bosses"], z))) for z in (0, 1)))
+             % ", ".join(str(len(idx_list(data["bosses"], z))) for z in zone_ids))
     L.append("")
     L.append("/* Elite/horde schedule (run_data.gd:init_elites_spawn, base_wave=10).")
     L.append(" * Elite i spawns at wave base_wave + [lo..hi]; events 0/1 are HORDES")
@@ -2858,11 +2884,11 @@ def emit_waves(data, out_path):
     L.append("BT_TABLE BtSpawnUnit BT_ZONE_UNITS_ALL[BT_NUNITS] = {")
     L.extend(unit_lines if unit_lines else ["    { 0, 0, 0, 0, 0, 0.0f, 0.0f }"])
     L.append("};")
-    L.append("BT_TABLE unsigned int BT_ZONE_UNITS_OFF[BT_ZONES + 1] = { %d, %d, %d };"
-             % (unit_off[0], unit_off[1], len(unit_lines)))
+    L.append("BT_TABLE unsigned int BT_ZONE_UNITS_OFF[BT_ZONES + 1] = { %s };"
+             % ", ".join(str(off) for off in unit_off + [len(unit_lines)]))
     L.append("/* Legacy host pointer view (dropped on device; use BT_ZONE_UNIT there). */")
     L.append("BT_HOST_ONLY(static const BtSpawnUnit* const BT_ZONE_UNITS[BT_ZONES] = {")
-    L.append("    BT_ZONE_UNITS_ALL, BT_ZONE_UNITS_ALL + %d };)" % unit_off[1])
+    L.append("    %s };)" % ", ".join("BT_ZONE_UNITS_ALL + %d" % off for off in unit_off))
     L.append("")
     L.append("BT_TABLE BtWave BT_ZONE_WAVES[BT_ZONES][BT_WAVES_MAX] = {")
     for zi, zone in enumerate(data["zones"]):
@@ -2878,7 +2904,7 @@ def emit_waves(data, out_path):
     L.append("};")
     L.append("")
     cond_list = []
-    for z in (0, 1):
+    for z in zone_ids:
         for r in zone_wave_rows[z]:
             if r[5]:
                 cond_list.extend(range(r[4], r[4] + r[5]))
@@ -2890,12 +2916,12 @@ def emit_waves(data, out_path):
     def emit_idx(name, mapping):
         width = max(len(v) for v in mapping.values())
         L.append("BT_TABLE unsigned short %s[BT_ZONES][%d] = {" % (name, max(1, width)))
-        for z in (0, 1):
+        for z in zone_ids:
             row = mapping[z] + [0] * (width - len(mapping[z]))
             L.append("    { %s }," % ", ".join(str(i) for i in row))
         L.append("};")
         L.append("BT_TABLE unsigned char %s_N[BT_ZONES] = { %s };"
-                 % (name, ", ".join(str(len(mapping[z])) for z in (0, 1))))
+                 % (name, ", ".join(str(len(mapping[z])) for z in zone_ids)))
     L.append("/* Global groups applied to every wave (zone_data.groups_data_in_all_waves). */")
     emit_idx("BT_ZONE_ALLWAVE_GROUPS", all_wave_idx)
     L.append("/* Horde group sets (used when an elite event rolls a HORDE). */")
@@ -2916,12 +2942,12 @@ def emit_waves(data, out_path):
     L.append("#define BT_NITEM_EXTRA_GROUPS %d" % max(1, len(data["extra_groups"])))
     L.append("BT_TABLE unsigned short BT_ITEM_EXTRA_GROUPS[BT_NITEM_EXTRA_GROUPS][BT_ZONES] = {")
     for ordinal in range(len(data["extra_groups"])):
-        L.append("    { %d, %d },  /* [%d] %s  <- %s */"
-                 % (item_extra_idx[ordinal][0], item_extra_idx[ordinal][1],
+        L.append("    { %s },  /* [%d] %s  <- %s */"
+                 % (", ".join(str(item_extra_idx[ordinal][z]) for z in zone_ids),
                     ordinal, data["extra_group_specs"][ordinal]["path"],
                     ", ".join(data["extra_group_specs"][ordinal]["sources"])))
     if not data["extra_groups"]:
-        L.append("    { 0, 0 },  /* no item extra groups */")
+        L.append("    { %s },  /* no item extra groups */" % ", ".join("0" for _z in zone_ids))
     L.append("};")
     L.append("BT_HOST_ONLY(static const char* const BT_ITEM_EXTRA_GROUP_PATH[BT_NITEM_EXTRA_GROUPS] = {")
     for ordinal in range(len(data["extra_groups"])):
@@ -3035,7 +3061,7 @@ def emit_waves(data, out_path):
     L.append("")
     L.append("#endif /* BROTATO_WAVES_H */")
     L.append("")
-    with open(out_path, "w", encoding="utf-8") as handle:
+    with open(out_path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write("\n".join(L))
 
 
@@ -3163,7 +3189,7 @@ def emit_attacks(data, out_path):
     L.append("")
     L.append("#endif /* BROTATO_ATTACKS_H */")
     L.append("")
-    with open(out_path, "w", encoding="utf-8") as handle:
+    with open(out_path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write("\n".join(L))
 
 
@@ -3200,8 +3226,7 @@ def _attack_row(a, label, inline=False):
 
 def main(argv):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--campaign-root", required=True)
-    ap.add_argument("--dlc-root", required=True)
+    ap.add_argument("--game-root", required=True)
     ap.add_argument("--waves-out", default="ocean/brotato/brotato_waves.h")
     ap.add_argument("--attacks-out", default="ocean/brotato/brotato_attacks.h")
     ap.add_argument("--report", action="store_true")
@@ -3220,7 +3245,7 @@ def main(argv):
                         args.waves_out, args.attacks_out))
     if args.report:
         report(data)
-    return 0
+    return physics.report_gaps("extract_gameplay")
 
 
 def report(data):
@@ -3255,7 +3280,7 @@ def report(data):
         if init["reuse"]:
             print("  %-18s reuse[%d]: %s" % ("", len(init["reuse"]),
                                              order(init["reuse"])))
-    for z in (0, 1):
+    for z in range(len(data["zones"])):
         print("zone %d elites: %s" % (z, [i for i, _s, _p in data["elites"][z]]))
         print("zone %d bosses: %s" % (z, [i for i, _s, _p in data["bosses"][z]]))
     for ordinal, spec in enumerate(data["extra_group_specs"]):

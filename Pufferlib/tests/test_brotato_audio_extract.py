@@ -7,18 +7,21 @@ Two halves, mirroring tests/test_brotato_weapon_extract.py:
   sound array (a base scene's ExtResource ids must resolve against the BASE
   file, not the derived one), the empty-array / direct-Resource property forms,
   the clip-span interning and the fail-loud behaviour on a missing clip.
-* A real-source test that runs only when ``BROTATO_CAMPAIGN_ROOT`` /
-  ``BROTATO_DLC_ROOT`` point at the recovered campaign and Abyss DLC trees.
+* A real-source test that runs only when ``BROTATO_GAME_ROOT`` points at the
+  recovered single-pack v1.2 project.
 """
 
 from __future__ import annotations
 
 import importlib.util
-import os
 import struct
+import sys
 from pathlib import Path
 
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from brotato_v12_layout import GAME_ROOT, needs_game_root, write_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 _MODULE_PATH = ROOT / "ocean" / "brotato" / "extract_audio.py"
@@ -29,9 +32,7 @@ _spec.loader.exec_module(extract_audio)
 ExtractError = extract_audio.ExtractError
 
 
-def _write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+_write = write_text
 
 
 def _wav_bytes(rate: int, channels: int, frames: int) -> bytes:
@@ -140,16 +141,15 @@ var breaking_sounds: Array = [
 
 
 def _minor_project(tmp_path: Path):
-    campaign = tmp_path / "campaign"
-    dlc = tmp_path / "dlc"
-    _write(campaign / "entities/units/unit/unit.tscn", UNIT_TSCN)
-    _write(campaign / "entities/units/enemies/enemy.tscn", ENEMY_TSCN)
-    _write(campaign / "entities/units/enemies/boss/boss.tscn", BOSS_TSCN)
-    _write(campaign / "main.tscn", MAIN_TSCN)
-    _write(campaign / "weapons/weapon_stats/small_stats.tres", STATS_TRES)
-    _write(campaign / "weapons/weapon_stats/empty_stats.tres", EMPTY_STATS_TRES)
-    _write(campaign / "singletons/weapon_service.gd", WEAPON_SERVICE_GD)
-    _write(campaign / "projectiles/explosion.tscn", EXPLOSION_TSCN)
+    game = tmp_path / "game"
+    _write(game / "entities/units/unit/unit.tscn", UNIT_TSCN)
+    _write(game / "entities/units/enemies/enemy.tscn", ENEMY_TSCN)
+    _write(game / "entities/units/enemies/boss/boss.tscn", BOSS_TSCN)
+    _write(game / "main.tscn", MAIN_TSCN)
+    _write(game / "weapons/weapon_stats/small_stats.tres", STATS_TRES)
+    _write(game / "weapons/weapon_stats/empty_stats.tres", EMPTY_STATS_TRES)
+    _write(game / "singletons/weapon_service.gd", WEAPON_SERVICE_GD)
+    _write(game / "projectiles/explosion.tscn", EXPLOSION_TSCN)
     for res_path, rate, channels, frames in (
             (HURT_A, 44100, 1, 44100),
             (HURT_B, 48000, 2, 4800),
@@ -164,9 +164,9 @@ def _minor_project(tmp_path: Path):
             ("res://weapons/melee_sounds/break_02.wav", 44100, 1, 8820),
             ("res://projectiles/rocket/boom_01.wav", 44100, 1, 4410),
             ("res://projectiles/rocket/boom_02.wav", 44100, 1, 8820)):
-        _write_bytes(campaign / res_path[len("res://"):],
+        _write_bytes(game / res_path[len("res://"):],
                      _wav_bytes(rate, channels, frames))
-    resolver = extract_audio.physics.Resolver([str(campaign), str(dlc)])
+    resolver = extract_audio.physics.Resolver([str(game)])
     return resolver
 
 
@@ -224,7 +224,7 @@ def test_resource_and_script_arrays(tmp_path):
 
 def test_missing_clip_file_fails_loudly(tmp_path):
     resolver = _minor_project(tmp_path)
-    _write(tmp_path / "campaign/entities/units/unit/unit.tscn",
+    _write(tmp_path / "game/entities/units/unit/unit.tscn",
            UNIT_TSCN.replace('path="%s" type="AudioStream" id=3' % DODGE,
                              'path="res://entities/units/unit/dodge_sounds/gone.wav"'
                              ' type="AudioStream" id=3'))
@@ -295,26 +295,19 @@ def test_event_enum_is_dense_and_named():
 # --------------------------------------------------------------------------
 # real-source test (opt-in)
 # --------------------------------------------------------------------------
-CAMPAIGN = os.environ.get("BROTATO_CAMPAIGN_ROOT")
-DLC = os.environ.get("BROTATO_DLC_ROOT")
-needs_source = pytest.mark.skipif(
-    not (CAMPAIGN and DLC and Path(CAMPAIGN).is_dir() and Path(DLC).is_dir()),
-    reason="set BROTATO_CAMPAIGN_ROOT / BROTATO_DLC_ROOT to the recovered trees")
-
-
-@needs_source
+@needs_game_root
 def test_real_audio_events_and_spans(tmp_path):
     out = tmp_path / "brotato_audio_data.h"
     prov = tmp_path / "audio.json"
     args = extract_audio.argparse.Namespace(
-        campaign_root=CAMPAIGN, dlc_root=DLC, out=str(out), provenance_out=str(prov))
+        game_root=GAME_ROOT, out=str(out), provenance_out=str(prov))
     data = extract_audio.extract(args)
     extract_audio.emit_audio_data(data, str(out))
     extract_audio.emit_provenance(data, str(prov), args)
 
     resolver = data["resolver"]
     events = {e["name"]: e for e in data["report"]["events"]}
-    # source array sizes (campaign + DLC), straight off the .tscn / .gd sources.
+    # source array sizes, straight off the .tscn / .gd sources.
     assert events["BT_AUDIO_EV_PLAYER_HURT"]["count"] == 4
     assert events["BT_AUDIO_EV_PLAYER_DODGE"]["count"] == 2
     assert events["BT_AUDIO_EV_HP_REGEN"]["count"] == 2
@@ -346,7 +339,7 @@ def test_real_audio_events_and_spans(tmp_path):
     # only the two PlayerExplosion scenes non-zero, matching the named events.
     paths = data["scene_row_paths"]
     spans = data["explnode_spans"]
-    assert len(spans) == 50 == len(paths)
+    assert len(spans) == 63 == len(paths)
     nonzero = {paths[i]: spans[i] for i in range(len(spans)) if spans[i][1]}
     assert nonzero == {
         "res://projectiles/explosion.tscn": data["events"]["BT_AUDIO_EV_EXPLOSION_NODE"],
@@ -366,19 +359,28 @@ def test_real_audio_events_and_spans(tmp_path):
     assert not events["BT_AUDIO_EV_RUN_WON"]["direct"]
 
     # every enemy kind + neutral resolves the unit.tscn arrays through scene
-    # inheritance; no shipped scene overrides them.
-    assert len(data["kind_spans"]) == 66
-    assert len({(k["hurt"][0], k["crit"][0], k["burn"][0]) for k in data["report"]["kinds"]}) == 1
-    for kind in data["report"]["kinds"]:
+    # inheritance, except the two diplodocus elites whose scenes override all
+    # three arrays with empty literals.
+    silent = {"res://entities/units/enemies/jungle/elites/diplodocus/diplodocus.tscn",
+              "res://entities/units/enemies/jungle/elites/diplodocus/diplodocus_mutant.tscn"}
+    assert len(data["kind_spans"]) == 128
+    kinds = [k for k in data["report"]["kinds"] if k["scene"] not in silent]
+    assert len(kinds) == 126
+    assert len({(k["hurt"][0], k["crit"][0], k["burn"][0]) for k in kinds}) == 1
+    for kind in kinds:
         assert len(kind["hurt"]) == 8 and len(kind["crit"]) == 4 and len(kind["burn"]) == 4
+    for kind in data["report"]["kinds"]:
+        if kind["scene"] in silent:
+            assert kind["hurt"] == kind["crit"] == kind["burn"] == []
     for neutral in data["report"]["neutrals"]:
         assert len(neutral["hurt"]) == 8 and len(neutral["crit"]) == 4 and len(neutral["burn"]) == 4
 
     # BT_ITEM_WSTATS index space: the sunken bell explosion ships one clip.
     wstats = {w["index"]: w for w in data["report"]["wstats"]}
-    assert len(data["wstats_spans"]) == 39
-    assert wstats[21]["resource"].endswith("sunken_bell_explosion_stats.tres")
-    assert wstats[21]["clips"] == ["res://dlcs/dlc_1/items/sunken_bell/bell_large_ringing_01.wav"]
+    assert len(data["wstats_spans"]) == 47
+    assert wstats[14]["resource"].endswith("sunken_bell_explosion_stats.tres")
+    assert wstats[14]["clips"] == ["res://dlcs/dlc_1/items/sunken_bell/bell_large_ringing_01.wav"]
+    assert wstats[38]["resource"].endswith("thunder_sword_projectile_stats.tres")
     assert wstats[38]["clips"] == ["res://weapons/ranged/taser/taser.wav"]
 
     # every published clip exists and has a positive true length.

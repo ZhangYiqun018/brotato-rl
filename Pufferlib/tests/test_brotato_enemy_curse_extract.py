@@ -2,17 +2,20 @@
 
 The generator emits the DLC cursed-enemy per-kind flags + tuning constants that
 brotato_enemy_curse.h consumes.  These tests pin the source-derived expectations
-(curse_scene_effect_behavior.gd:50-65 roll gate, enemy.gd:11 can_be_cursed,
+(curse_scene_effect_behavior.gd roll gate, enemy.gd can_be_cursed,
 the scene/gd tuning numbers) without re-deriving them from the C header.
 """
 
 from __future__ import annotations
 
 import importlib.util
-import os
+import sys
 from pathlib import Path
 
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from brotato_v12_layout import GAME_ROOT, needs_game_root  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 _MODULE_PATH = ROOT / "ocean" / "brotato" / "extract_enemy_curse.py"
@@ -60,46 +63,40 @@ def test_render_is_stable_and_contains_the_constants():
 # --------------------------------------------------------------------------
 # real-source test (opt-in)
 # --------------------------------------------------------------------------
-CAMPAIGN = os.environ.get("BROTATO_CAMPAIGN_ROOT")
-DLC = os.environ.get("BROTATO_DLC_ROOT")
-needs_source = pytest.mark.skipif(
-    not (CAMPAIGN and DLC and Path(CAMPAIGN).is_dir() and Path(DLC).is_dir()),
-    reason="set BROTATO_CAMPAIGN_ROOT / BROTATO_DLC_ROOT to the recovered trees")
-
-
 class _Args(object):
-    def __init__(self, campaign_root, dlc_root):
-        self.campaign_root = campaign_root
-        self.dlc_root = dlc_root
+    def __init__(self, game_root):
+        self.game_root = game_root
 
 
 def _args():
-    return _Args(CAMPAIGN, DLC)
+    return _Args(GAME_ROOT)
 
 
-@needs_source
+NOT_CURSABLE = ("carnivorus_plant", "evil_mob", "evil_mob_jungle", "evil_mob_swimmer",
+                "harpymimus_looter", "iron_lung", "looter", "looting_pig", "sea_pig",
+                "spiky_lung")
+LOOT_ALIENS = ("evil_mob", "evil_mob_jungle", "evil_mob_swimmer", "harpymimus_looter",
+               "looter", "looting_pig")
+
+
+@needs_game_root
 def test_real_curse_tables_match_the_scenes():
     data = extract_ece.extract(_args())
     cursed = dict((stem, v) for v, stem in data["can_be_cursed"])
     rolls = dict((stem, v) for v, stem in data["rolls"])
-    assert len(cursed) == 66 and len(rolls) == 66
+    assert len(cursed) == 128 and len(rolls) == 128
 
-    # enemy.gd:11 + the six overriding scenes
-    for stem in ("evil_mob", "evil_mob_swimmer", "looter", "looting_pig",
-                 "iron_lung", "sea_pig"):
-        assert cursed[stem] == 0, stem
-    assert cursed["anemone"] == 1 and cursed["sea_pig"] == 0
+    assert sorted(stem for stem, v in cursed.items() if v == 0) == list(NOT_CURSABLE)
+    assert cursed["anemone"] == 1
 
-    # sea_pig rolls but refuses the curse (the two gates are independent)
     assert rolls["sea_pig"] == 1
-    # every loot alien is excluded from the roll
-    for stem in ("evil_mob", "evil_mob_swimmer", "looter", "looting_pig"):
+    for stem in LOOT_ALIENS:
         assert rolls[stem] == 0, stem
-    # plain enemies roll
+    assert sum(1 for v in rolls.values() if v == 0) == 36 + len(LOOT_ALIENS)
     assert rolls["anemone"] == 1
 
 
-@needs_source
+@needs_game_root
 def test_real_curse_constants_match_the_scenes():
     data = extract_ece.extract(_args())
     assert data["hp_boost"] == 150          # curse_scene_effect_behavior.tscn
@@ -109,7 +106,7 @@ def test_real_curse_constants_match_the_scenes():
     assert data["gold_bonus"] == pytest.approx(0.33)  # curse_enemy_effect_behavior.gd:4
 
 
-@needs_source
+@needs_game_root
 def test_real_header_generated_block_is_current():
     data = extract_ece.extract(_args())
     header = (ROOT / "ocean" / "brotato" / "brotato_enemy_curse.h").read_text()

@@ -27,7 +27,8 @@ build:
 When the pinned engine or the recovered tree is absent the tests skip: they
 never invent a stand-in for the game's own behaviour.
 
-Overrides: ``BROTATO_GODOT``, ``BROTATO_RECOVERED``, ``CXX``.
+Inputs: ``BROTATO_GAME_ROOT`` (the recovered single-pack v1.2 project).
+Overrides: ``BROTATO_GODOT``, ``CXX``.
 """
 
 from __future__ import annotations
@@ -36,11 +37,15 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from brotato_v12_layout import GAME_ROOT  # noqa: E402
+
 ORACLE_SCRIPT = ROOT / "tests" / "brotato_weapon_oracle_project" / "weapon_oracle.gd"
 DUMP_SRC = ROOT / "tests" / "brotato_weapon_oracle_project" / "weapon_parity_dump.cpp"
 REPORT = ROOT / "tests" / "weapon_parity_report.md"
@@ -51,7 +56,6 @@ DEFAULT_GODOT_CANDIDATES = [
     Path.home() / "tools" / "bin" / "godot-3.7-dev1",
     Path("/Users/leelachebiyyam/tools/Godot.app/Contents/MacOS/Godot"),
 ]
-DEFAULT_RECOVERED = ROOT / "migration" / "game" / "brotato_recovered"
 
 FLOAT_ATOL = 1e-3
 # weapon_service.gd drops attack_type / deal_dmg_on_return when it rebuilds the
@@ -73,7 +77,7 @@ def _godot_binary() -> Path:
 
 
 def _recovered_root() -> Path:
-    return Path(os.environ.get("BROTATO_RECOVERED", str(DEFAULT_RECOVERED)))
+    return Path(GAME_ROOT)
 
 
 def _godot_argv() -> list[str]:
@@ -95,9 +99,8 @@ def _require_environment() -> None:
     godot = _godot_binary()
     if not godot.exists():
         pytest.skip(f"pinned Godot binary not found: {godot}")
-    recovered = _recovered_root()
-    if not (recovered / "project.godot").exists():
-        pytest.skip(f"recovered Brotato project not found: {recovered}")
+    if not GAME_ROOT or not (_recovered_root() / "project.godot").exists():
+        pytest.skip(f"recovered Brotato project not found: BROTATO_GAME_ROOT={GAME_ROOT}")
     if not ORACLE_SCRIPT.exists():
         pytest.fail(f"oracle fixture missing: {ORACLE_SCRIPT}")
 
@@ -663,43 +666,11 @@ def _owner_for(eng, sections) -> str:
     return OWNER_RANGED
 
 
-def _dlc_root() -> Path:
-    return Path(os.environ.get("BROTATO_DLC_ROOT", str(ROOT / "migration" / "game" / "brotato_abyss")))
-
-
-def _merged_project(dst: Path) -> Path:
-    """Overlay the campaign tree with the DLC ``dlcs/`` directory.
-
-    The recovered campaign sources are the base game; the Abyss DLC ships as a
-    ``dlcs/dlc_1/...`` overlay.  Godot loads one ``res://`` root, so build a
-    merged project with per-entry symlinks (plus the union of both ``.import``
-    payload directories, which is what makes the recovered textures load).  When
-    no DLC tree is present the campaign root is used unchanged.
-    """
-    recovered = _recovered_root()
-    dlc = _dlc_root()
-    if not (dlc / "dlcs").is_dir():
-        return recovered
-    dst.mkdir(parents=True, exist_ok=True)
-    for entry in sorted(recovered.iterdir()):
-        if entry.name in (".import", "dlcs"):
-            continue
-        (dst / entry.name).symlink_to(entry)
-    imp = dst / ".import"
-    imp.mkdir(exist_ok=True)
-    for src in (recovered / ".import", dlc / ".import"):
-        if src.is_dir():
-            for f in src.iterdir():
-                (imp / f.name).symlink_to(f)
-    (dst / "dlcs").symlink_to(dlc / "dlcs")
-    return dst
-
-
 @pytest.fixture(scope="session")
 def engine_catalogue(tmp_path_factory: pytest.TempPathFactory) -> dict:
     """Every recovered weapon tier, read by the real engine."""
     _require_environment()
-    root = _merged_project(tmp_path_factory.mktemp("weapon-catalogue") / "project")
+    root = _recovered_root()
     trace = tmp_path_factory.mktemp("weapon-catalogue") / "catalogue.jsonl"
     env = dict(
         os.environ,
@@ -757,7 +728,7 @@ def parity_matrix(engine_catalogue, sim_catalogue) -> dict:
         sim = sim_catalogue.get(my_id)
         if eng is None:
             results.append((my_id, sim, None, "SKIP",
-                            [("coverage", "in-engine", None, "absent (DLC tree / not catalogued)")]))
+                            [("coverage", "in-engine", None, "absent (not catalogued)")]))
             continue
         if sim is None:
             results.append((my_id, eng, None, "SKIP",
@@ -798,8 +769,8 @@ def _write_report(results) -> None:
     lines.append(f"Totals: {len(results)} rows ({n_weapon} weapon tiers + {n_item} item rows), "
                  f"{n_pass} PASS, {n_fail} FAIL, {n_skip} SKIP.")
     lines.append("")
-    lines.append("Coverage: the engine pass runs against a merged project (campaign tree + "
-                 "`dlcs/dlc_1` overlay) so every shipped tier, campaign and DLC, is read; "
+    lines.append("Coverage: the engine pass runs against the single-pack v1.2 project, "
+                 "so every shipped tier of every item set is read; "
                  "the sim pass dumps all `BT_WEAPONS` rows. `weapon_knuckles` is an "
                  "unregistered template resource with no `weapon_id` (see the "
                  "`brotato_weapons.h` header) and is not part of the weapon pool, hence SKIP.")

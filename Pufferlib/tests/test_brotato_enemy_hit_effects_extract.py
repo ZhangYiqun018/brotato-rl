@@ -7,17 +7,19 @@ the active-effect / proc identity.
 
 Hermetic tests cover the inherited exported-default resolution and the row
 collector against a tiny synthetic Godot project.  Real-source tests run only
-when ``BROTATO_CAMPAIGN_ROOT`` / ``BROTATO_DLC_ROOT`` point at the recovered
-campaign and Abyss DLC trees.
+when ``BROTATO_GAME_ROOT`` points at the recovered single-pack v1.2 project.
 """
 
 from __future__ import annotations
 
 import importlib.util
-import os
+import sys
 from pathlib import Path
 
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from brotato_v12_layout import GAME_ROOT, needs_game_root, write_text  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 _MODULE_PATH = ROOT / "ocean" / "brotato" / "extract_enemy_hit_effects.py"
@@ -83,18 +85,11 @@ custom_key = "enemy_percent_damage_taken"
 """
 
 
-def _write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
-
-
 def _resolver(tmp_path: Path):
-    campaign = tmp_path / "campaign"
-    dlc = tmp_path / "dlc"
-    dlc.mkdir(parents=True, exist_ok=True)
-    _write(campaign / "effects/items/percent_damage_effect.gd", GD_PERCENT)
-    _write(campaign / "effects/weapons/weapon_percent_damage_effect.gd", GD_WEAPON)
-    return physics.Resolver([str(campaign), str(dlc)])
+    game = tmp_path / "game"
+    write_text(game / "effects/items/percent_damage_effect.gd", GD_PERCENT)
+    write_text(game / "effects/weapons/weapon_percent_damage_effect.gd", GD_WEAPON)
+    return physics.Resolver([str(game)])
 
 
 def _fake_builder():
@@ -192,7 +187,7 @@ def test_resolve_effect_rejects_non_ascii_source_id():
 # --------------------------------------------------------------------------
 def test_collect_effects_publishes_the_aux_key_identity(tmp_path):
     resolver = _resolver(tmp_path)
-    _write(tmp_path / "campaign/weapons/lute_effect.tres", TRES_WEAPON)
+    write_text(tmp_path / "game/weapons/lute_effect.tres", TRES_WEAPON)
     builder = _fake_builder()
     builder.rows = [_row(builder, "res://weapons/lute_effect.tres")]
     rows = _collect(resolver, builder)
@@ -206,7 +201,7 @@ def test_collect_effects_publishes_the_aux_key_identity(tmp_path):
 
 def test_collect_effects_skips_other_custom_keys(tmp_path):
     resolver = _resolver(tmp_path)
-    _write(tmp_path / "campaign/weapons/lute_effect.tres", TRES_WEAPON)
+    write_text(tmp_path / "game/weapons/lute_effect.tres", TRES_WEAPON)
     builder = _fake_builder()
     other = _row(builder, "res://weapons/lute_effect.tres")
     other["custom_key"] = builder.strings.intern("burning")
@@ -217,7 +212,7 @@ def test_collect_effects_skips_other_custom_keys(tmp_path):
 
 def test_collect_effects_fails_on_canonical_divergence(tmp_path):
     resolver = _resolver(tmp_path)
-    _write(tmp_path / "campaign/weapons/lute_effect.tres", TRES_WEAPON)
+    write_text(tmp_path / "game/weapons/lute_effect.tres", TRES_WEAPON)
     builder = _fake_builder()
     builder.rows = [_row(builder, "res://weapons/lute_effect.tres", max_stacks=9)]
     with pytest.raises(ExtractError):
@@ -226,7 +221,7 @@ def test_collect_effects_fails_on_canonical_divergence(tmp_path):
 
 def test_collect_effects_fails_on_missing_source_id(tmp_path):
     resolver = _resolver(tmp_path)
-    _write(tmp_path / "campaign/weapons/bare.tres", TRES_BARE)
+    write_text(tmp_path / "game/weapons/bare.tres", TRES_BARE)
     builder = _fake_builder()
     bare = _row(builder, "res://weapons/bare.tres", value=7, duration_secs=3,
                 max_stacks=1, max_procs=-1)
@@ -282,40 +277,37 @@ def test_build_sources_rejects_hash_collisions(monkeypatch):
 # --------------------------------------------------------------------------
 # real-source test (opt-in)
 # --------------------------------------------------------------------------
-CAMPAIGN = os.environ.get("BROTATO_CAMPAIGN_ROOT")
-DLC = os.environ.get("BROTATO_DLC_ROOT")
-needs_source = pytest.mark.skipif(
-    not (CAMPAIGN and DLC and Path(CAMPAIGN).is_dir() and Path(DLC).is_dir()),
-    reason="set BROTATO_CAMPAIGN_ROOT / BROTATO_DLC_ROOT to the recovered trees")
-
-
 class _Args(object):
-    def __init__(self, campaign_root, dlc_root):
-        self.campaign_root = campaign_root
-        self.dlc_root = dlc_root
+    def __init__(self, game_root):
+        self.game_root = game_root
 
 
-@needs_source
+@needs_game_root
 def test_real_enemy_percent_damage_source_inventory(tmp_path):
-    data = extract_ehe.extract(_Args(CAMPAIGN, DLC))
+    data = extract_ehe.extract(_Args(GAME_ROOT))
     builder = data["builder"]
 
     rows = {effect["row"]: effect for effect in data["rows"]}
-    # canonical item + weapon enemy_percent_damage_taken effect rows
-    assert sorted(rows) == [461, 857, 863, 864, 865]
+    lute_rows = (966, 972, 973, 974)
+    blowgun_rows = (1031, 1032, 1033, 1034)
+    turret_rows = (643, 1047, 1050, 1053, 1056)
+    assert sorted(rows) == sorted((233, 663) + lute_rows + blowgun_rows + turret_rows)
 
-    lute = builder.strings.ids["weapon_lute"]
-    ice = builder.strings.ids["item_ice_cube"]
-    # the four lute tiers are distinct rows carrying one shared identity
-    assert {rows[r]["interned_source_id"] for r in (857, 863, 864, 865)} == {lute}
-    assert sorted(rows[r]["max_stacks"] for r in (857, 863, 864, 865)) == [3, 5, 7, 10]
-    assert rows[461]["interned_source_id"] == ice
-    assert rows[461]["owned_item"] is True
-    assert all(rows[r]["owned_item"] is False for r in (857, 863, 864, 865))
+    ids = builder.strings.ids
+    assert {rows[r]["interned_source_id"] for r in lute_rows} == {ids["weapon_lute"]}
+    assert sorted(rows[r]["max_stacks"] for r in lute_rows) == [3, 4, 4, 4]
+    assert {rows[r]["interned_source_id"] for r in blowgun_rows} == {ids["weapon_blowgun"]}
+    assert {rows[r]["interned_source_id"] for r in turret_rows} == {ids["item_bleeding_turret"]}
+    assert rows[233]["interned_source_id"] == ids["item_ice_cube"]
+    assert rows[663]["interned_source_id"] == ids["item_smelly_rafflesia"]
+    assert all(rows[r]["owned_item"] is True for r in (233, 643, 663))
+    assert all(rows[r]["owned_item"] is False
+               for r in lute_rows + blowgun_rows + turret_rows[1:])
 
-    # two distinct identities, and each row's aux_key IS the resolved source_id
-    assert [source["interned"] for source in data["sources"]] == [ice, lute]
     assert [source["source_id"] for source in data["sources"]] == [
-        "item_ice_cube", "weapon_lute"]
+        "item_ice_cube", "item_bleeding_turret", "item_smelly_rafflesia",
+        "weapon_lute", "weapon_blowgun"]
+    assert [source["interned"] for source in data["sources"]] == [
+        ids[source["source_id"]] for source in data["sources"]]
     for effect in data["rows"]:
         assert effect["interned_source_id"] == builder.strings.ids[effect["source_id"]]

@@ -6,7 +6,7 @@ sources (``*.tscn`` / ``*.tres``) recovered from the retail packs -- no rows are
 hand-authored.  The generator resolves:
 
   * PackedScene inheritance (``[node ... instance=ExtResource(n)]``) across the
-    campaign root and the Abyss DLC root, following every ``ExtResource`` /
+    recovered single-pack v1.2 project, following every ``ExtResource`` /
     ``SubResource`` reference and every node property override;
   * ``CollisionShape2D`` -> ``CircleShape2D`` radii, including the engine
     constructor default (10.0) when ``radius`` is not stored in the scene;
@@ -26,8 +26,7 @@ limitations in the generated header.
 Usage::
 
     python3 ocean/brotato/extract_physics.py \\
-        --campaign-root /Users/me/brotato_recovered \\
-        --dlc-root      /Users/me/brotato_abyss \\
+        --game-root     /path/brotato_v1.2_recovered \\
         --waves         ocean/brotato/brotato_waves.h \\
         --out           ocean/brotato/brotato_geometry.h
 """
@@ -48,6 +47,25 @@ RIGIDBODY_DEFAULT_MASS = 1.0
 
 class ExtractError(Exception):
     """Raised for any unresolved / unsupported source condition."""
+
+
+# v1.2 adds content the generated tables do not model yet (behaviour scripts,
+# shape types, pet subclasses).  Extractors record such sources here, still
+# write their headers, and exit non-zero, so one run lists every gap instead of
+# stopping at the first.
+GAPS = []
+
+
+def record_gap(kind, subject, where):
+    if not any(g["kind"] == kind and g["subject"] == subject for g in GAPS):
+        GAPS.append({"kind": kind, "subject": subject, "where": where})
+
+
+def report_gaps(tool):
+    for gap in GAPS:
+        sys.stderr.write("%s: gap: unmodeled %s %s (%s)\n"
+                         % (tool, gap["kind"], gap["subject"], gap["where"]))
+    return 2 if GAPS else 0
 
 
 # --------------------------------------------------------------------------
@@ -151,7 +169,7 @@ def _read_props(lines, i, out):
 
 
 class Resolver(object):
-    """Resolves ``res://`` paths against the campaign and DLC roots."""
+    """Resolves ``res://`` paths against the recovered project roots."""
 
     def __init__(self, roots):
         self.roots = [os.path.abspath(r) for r in roots]
@@ -162,7 +180,7 @@ class Resolver(object):
             raise ExtractError("cannot resolve non-res:// path %r" % res_path)
         rel = res_path[len("res://"):]
         for root in self.roots:
-            candidate = os.path.join(root, rel)
+            candidate = os.path.join(root, *rel.split("/"))
             if os.path.isfile(candidate):
                 return candidate
         raise ExtractError("resource %s not found under roots %s"
@@ -274,8 +292,11 @@ def shape_circle(resolver, shape_ref, where):
         if block is None:
             raise ExtractError("%s: missing SubResource( %d )" % (file_path, sub_id))
         if block["type"] != "CircleShape2D":
-            raise ExtractError("%s: shape SubResource( %d ) is %s, expected CircleShape2D"
-                               % (file_path, sub_id, block["type"]))
+            if block["type"] != "CapsuleShape2D":
+                raise ExtractError("%s: shape SubResource( %d ) is %s, expected CircleShape2D"
+                                   % (file_path, sub_id, block["type"]))
+            record_gap("shape", "CapsuleShape2D (radius used as circle radius)",
+                       "%s SubResource( %d )" % (file_path, sub_id))
         radius = block["props"].get("radius")
         return CIRCLE_DEFAULT_RADIUS if radius is None else as_float(radius, file_path)
     # tag == "ext": an external shape resource
@@ -295,24 +316,19 @@ def _require_upright(props, path, where):
     """Circles are only composed for rotation-free transforms."""
     if props is None:
         return
-    rotation = props.get("rotation")
-    if rotation is not None and as_float(rotation, where) != 0.0:
-        raise ExtractError("%s: node %r has non-zero rotation (=%s); "
-                           "rotated circles are not supported" % (where, path, rotation))
-    rot_deg = props.get("rotation_degrees")
-    if rot_deg is not None and as_float(rot_deg, where) != 0.0:
-        raise ExtractError("%s: node %r has non-zero rotation_degrees (=%s); "
-                           "rotated circles are not supported" % (where, path, rot_deg))
+    for key in ("rotation", "rotation_degrees"):
+        value = props.get(key)
+        if value is not None and as_float(value, where) != 0.0:
+            record_gap("rotated_shape_path", "%s %s=%s" % (path, key, value), where)
 
 
 def compose_circle(resolver, table, node_paths, where):
-    """Compose the root-local centre of a shape node.
+    """Compose the root-local centre and radius scale of a shape node.
 
-    Godot transforms a chain as ``root_scale * (p_1 + p_2 + ... + p_n)``: a
-    scale on an intermediate node only affects that node's own subtree, so it
-    cannot be folded into a single root-local circle.  Only a uniform, upright
-    root scale is therefore accepted; any other scale on the path aborts rather
-    than being approximated.
+    Each node's position is expressed in its parent's (already scaled) frame,
+    and the shape lives inside every node's subtree on the path, so uniform
+    upright scales compose exactly: centre = sum(scale_before_i * p_i),
+    radius scale = product of all scales.  Non-uniform scales abort.
     """
     root = table.get(".")
     _require_upright(root, ".", where)
@@ -321,22 +337,23 @@ def compose_circle(resolver, table, node_paths, where):
     if abs(rx - ry) > 1e-6:
         raise ExtractError("%s: root has non-uniform scale (%g, %g)" % (where, rx, ry))
 
+    scale = rx
     cx = cy = 0.0
     for path in node_paths:
         props = table.get(path)
         if props is None:
             raise ExtractError("%s: node %r not present in flattened scene" % (where, path))
         px, py = parse_vec2(props.get("position"), "%s %s.position" % (where, path))
-        cx += px
-        cy += py
+        cx += scale * px
+        cy += scale * py
         _require_upright(props, path, where)
         sx, sy = parse_vec2(props.get("scale"), "%s %s.scale" % (where, path),
                             default=(1.0, 1.0))
-        if abs(sx - 1.0) > 1e-9 or abs(sy - 1.0) > 1e-9:
-            raise ExtractError("%s: node %r has scale (%g, %g) on the shape path; "
-                               "only a uniform scene-root scale can be composed"
+        if abs(sx - sy) > 1e-6:
+            raise ExtractError("%s: node %r has non-uniform scale (%g, %g) on the shape path"
                                % (where, path, sx, sy))
-    return (cx * rx, cy * ry, rx)
+        scale *= sx
+    return (cx, cy, scale)
 
 
 def circle_from_path(resolver, table, root_node, shape_node, where):
@@ -592,7 +609,7 @@ def body_init(row):
                row["mode"], 1 if row["hit"] else 0, 1 if row["hurt"] else 0))
 
 
-def emit(rows, player, neutrals, kinds, out_path, campaign_root, dlc_root, waves_path):
+def emit(rows, player, neutrals, kinds, out_path, game_root, waves_path):
     lines = []
     lines.append("/* Generated by ocean/brotato/extract_physics.py -- DO NOT EDIT.")
     lines.append(" *")
@@ -600,8 +617,7 @@ def emit(rows, player, neutrals, kinds, out_path, campaign_root, dlc_root, waves
     lines.append(" * from the recovered Godot 3.x scene sources.  Regenerate with:")
     lines.append(" *")
     lines.append(" *   python3 ocean/brotato/extract_physics.py \\")
-    lines.append(" *       --campaign-root %s \\" % campaign_root)
-    lines.append(" *       --dlc-root %s \\" % dlc_root)
+    lines.append(" *       --game-root %s \\" % game_root)
     lines.append(" *       --waves %s \\" % waves_path)
     lines.append(" *       --out %s" % out_path)
     lines.append(" *")
@@ -691,7 +707,7 @@ def emit(rows, player, neutrals, kinds, out_path, campaign_root, dlc_root, waves
     lines.append("")
 
     rendered = "\n".join(lines)
-    with open(out_path, "w", encoding="utf-8") as handle:
+    with open(out_path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(rendered)
     return rendered
 
@@ -702,10 +718,7 @@ def emit(rows, player, neutrals, kinds, out_path, campaign_root, dlc_root, waves
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--campaign-root", required=True,
-                        help="root of the recovered campaign project (contains entities/)")
-    parser.add_argument("--dlc-root", required=True,
-                        help="root of the recovered Abyss DLC project (contains dlcs/dlc_1/)")
+    parser.add_argument("--game-root", required=True)
     parser.add_argument("--waves", required=True,
                         help="brotato_waves.h providing BT_KINDS order")
     parser.add_argument("--out", required=True, help="output brotato_geometry.h path")
@@ -737,7 +750,7 @@ def _row(label, scene_res, extracted):
 def run(args):
     kinds = read_kinds(args.waves)
     neutrals = read_neutrals(args.waves)
-    resolver = Resolver([args.campaign_root, args.dlc_root])
+    resolver = Resolver([args.game_root])
     index = build_scene_index(resolver)
     cache = {}
 
@@ -772,10 +785,10 @@ def run(args):
         raise ExtractError("player: expected RigidBody2D mode 3, got %d" % player["mode"])
 
     emit(rows, player, neutral_rows, kinds, args.out,
-         args.campaign_root, args.dlc_root, args.waves)
+         args.game_root, args.waves)
     sys.stderr.write("extract_physics: wrote %d kinds + %d neutrals + player to %s\n"
                      % (len(rows), len(neutral_rows), args.out))
-    return 0
+    return report_gaps("extract_physics")
 
 
 if __name__ == "__main__":

@@ -30,8 +30,7 @@ Only the fields the *movement* runtime needs are carried:
 Usage::
 
     python3 ocean/brotato/extract_movement.py \
-        --campaign-root /Users/me/brotato_recovered \
-        --dlc-root      /Users/me/brotato_abyss \
+        --game-root /path/brotato_v1.2_recovered \
         [--write ocean/brotato/brotato_enemy_motion.h]
 
 Without --write the generated block is printed to stdout.
@@ -69,6 +68,7 @@ BY_STEM = {
 
 BASE = G.BT_INITBEH_MOV_BASE
 UNUSED = 0xFF   # slot above BT_NKIND_STATES[kind]: never selected (estate<ns guard)
+UNMODELED = 0xFE  # v1.2 behaviour script without a BtMovSpec model (listed as a gap)
 
 _FLAG_ALLOW_WITHIN = 1
 
@@ -98,11 +98,20 @@ def script_stem(node):
     return None
 
 
-def spec_of(node, where):
+def behavior_code(node, where):
     stem = script_stem(node)
-    if stem is None or stem not in BY_STEM:
-        raise G.ExtractError("%s: unmodelled MovementBehavior script %r" % (where, stem))
-    beh = BY_STEM[stem]
+    if stem is None:
+        raise G.ExtractError("%s: node has no MovementBehavior script" % where)
+    if stem not in BY_STEM:
+        script = node.get("script")
+        G.record_gap("movement_behavior", script[1] if isinstance(script, tuple) else script, where)
+        return UNMODELED
+    return BY_STEM[stem]
+
+
+def spec_of(node, where):
+    beh = behavior_code(node, where)
+    stem = script_stem(node)
     flags = 0
     p0 = 0.0
     p1 = 0.0
@@ -129,8 +138,8 @@ def resolve_spec(table, path, where):
         after = table.get(path + "/MovementBehaviorAfterTargetDetection")
         if before is None or after is None:
             raise G.ExtractError("%s: detect_target without both children" % where)
-        pre = BY_STEM[script_stem(before)]
-        sub = BY_STEM[script_stem(after)]
+        pre = behavior_code(before, where + " " + path + "/MovementBehaviorBeforeTargetDetection")
+        sub = behavior_code(after, where + " " + path + "/MovementBehaviorAfterTargetDetection")
     return (beh, pre, sub, flags, p0, p1)
 
 
@@ -176,8 +185,7 @@ HEALER_DEFAULTS = (100.0, 10.0, 1.0, 0.5)
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--campaign-root", required=True)
-    ap.add_argument("--dlc-root", required=True)
+    ap.add_argument("--game-root", required=True)
     ap.add_argument("--write", default=None)
     ap.add_argument("--header", default=os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "brotato_enemy_motion.h"))
@@ -186,15 +194,12 @@ def main():
     class A:
         pass
     a = A()
-    a.campaign_root = args.campaign_root
-    a.dlc_root = args.dlc_root
+    a.game_root = args.game_root
     data = G.build(a)
     resolver = data["resolver"]
     roots = resolver.roots
 
     enemy_kinds = data["enemy_kinds"]
-    if len(enemy_kinds) != 66:
-        raise G.ExtractError("expected 66 enemy kinds, got %d" % len(enemy_kinds))
 
     order = sorted(enemy_kinds, key=lambda s: data["kind_index"][s])
     per_kind_root = []
@@ -272,13 +277,12 @@ def main():
             used.add(spec[0])
             if spec[0] == G.BT_INITBEH_MOV_DETECT_TARGET:
                 if spec[1] not in PARAM_FREE_CHILD or spec[2] not in PARAM_FREE_CHILD:
-                    raise G.ExtractError(
-                        "%s: detect_target child %r/%r carries params the runtime "
-                        "does not model" % (stem, spec[1], spec[2]))
+                    G.record_gap("detect_target_children", "%d/%d" % (spec[1], spec[2]), stem)
         if root_spec[0] == G.BT_INITBEH_MOV_DETECT_TARGET:
             if root_spec[1] != G.BT_INITBEH_MOV_TARGET_RAND_POS or \
                root_spec[2] != G.BT_INITBEH_MOV_FOLLOW_TARGET:
-                raise G.ExtractError("%s: unexpected detect_target children" % stem)
+                G.record_gap("detect_target_children",
+                             "%d/%d" % (root_spec[1], root_spec[2]), stem)
         spr = table.get("Animation/Sprite")
         if spr is None or not isinstance(spr.get("texture"), tuple):
             raise G.ExtractError("%s: no Animation/Sprite texture" % stem)
@@ -300,7 +304,7 @@ def main():
 
     # Every behaviour a kind reaches must be dispatched; the zero-only codes
     # must stay unreachable (they are the runtime's `default:` arm).
-    missing = used - DISPATCHED
+    missing = used - DISPATCHED - {UNMODELED}
     if missing:
         raise G.ExtractError("movement behaviours not dispatched: %s"
                              % sorted(missing))
@@ -311,14 +315,14 @@ def main():
 
     # Charm constants: the DLC charm behavior scene + Utils.CHARM_DURATION.
     charm = {}
-    utils_gd = os.path.join(args.campaign_root, "singletons", "utils.gd")
+    utils_gd = os.path.join(args.game_root, "singletons", "utils.gd")
     with open(utils_gd) as fh:
         m = re.search(r"const CHARM_DURATION\s*:?\s*=\s*([0-9.]+)", fh.read())
     if not m:
         raise G.ExtractError("%s: CHARM_DURATION not found" % utils_gd)
     charm["duration"] = float(m.group(1))
-    charm_tscn = os.path.join(args.dlc_root, "dlcs", "dlc_1", "effect_behaviors",
-                              "enemy", "charm_enemy_effect_behavior.tscn")
+    charm_tscn = os.path.join(args.game_root, "effect_behaviors",
+                              "enemies", "charm_enemy_effect_behavior.tscn")
     with open(charm_tscn) as fh:
         ct = fh.read()
     for key, pat in (("max_count", r"max_charm_count\s*=\s*(\d+)"),
@@ -332,7 +336,7 @@ def main():
     L.append("/* ===================== BEGIN GENERATED =====================")
     L.append(" * extract_movement.py -- DO NOT EDIT below; regenerate with")
     L.append(" *   python3 ocean/brotato/extract_movement.py \\")
-    L.append(" *       --campaign-root <recovered> --dlc-root <abyss> --write <this file>")
+    L.append(" *       --game-root <recovered> --write <this file>")
     L.append(" *")
     L.append(" * BT_MOV_ROOT / BT_MOV_STATE carry only the movement-runtime fields of")
     L.append(" * each scene's MovementBehavior chain; the init draws those behaviours")
@@ -438,10 +442,11 @@ def main():
         begin = src.index("/* ===================== BEGIN GENERATED =====================")
         end = src.index("/* ====================== END GENERATED ====================== */")
         end = src.index("\n", end) + 1
-        open(args.write, "w").write(src[:begin] + block + src[end:])
+        open(args.write, "w", encoding="utf-8", newline="\n").write(src[:begin] + block + src[end:])
     else:
         sys.stdout.write(block)
+    return physics.report_gaps("extract_movement")
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

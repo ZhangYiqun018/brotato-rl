@@ -7,21 +7,24 @@ Split in two halves:
   upgrade chains, the shared effect namespace, scene geometry, base stats /
   scaling, class sets, starting weapons and the attachment ring, without
   needing the recovered game.
-* Real-source tests that run only when ``BROTATO_CAMPAIGN_ROOT`` /
-  ``BROTATO_DLC_ROOT`` point at the recovered campaign and Abyss DLC trees.
+* Real-source tests that run only when ``BROTATO_GAME_ROOT`` points at the
+  recovered single-pack v1.2 project.
 """
 
 from __future__ import annotations
 
 import importlib.util
-import os
 import re
 import struct
+import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from brotato_v12_layout import GAME_ROOT, needs_game_root, write_item_service, write_text  # noqa: E402
+
 _MODULE_PATH = ROOT / "ocean" / "brotato" / "extract_weapons.py"
 _spec = importlib.util.spec_from_file_location("extract_weapons_under_test", _MODULE_PATH)
 extract_weapons = importlib.util.module_from_spec(_spec)
@@ -53,9 +56,7 @@ SET_DATA_GD = "class_name SetData\nextends Resource\n"
 MELEE_WEAPON_GD = "class_name MeleeWeapon\nextends Node2D\n"
 
 
-def _write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
+_write = write_text
 
 
 def _write_bytes(path: Path, blob: bytes) -> None:
@@ -209,20 +210,19 @@ def _player_tscn() -> str:
     return "".join(out)
 
 
-def build_project(tmp_path: Path):
-    campaign = tmp_path / "campaign"
-    dlc = tmp_path / "dlc"
-    _write(campaign / "singletons" / "item_service.gd", ITEM_SERVICE_GD)
-    _write(campaign / "items" / "global" / "effect.gd", EFFECT_GD)
-    _write(campaign / "items" / "global" / "item_data.gd", ITEM_DATA_GD)
-    _write(campaign / "items" / "global" / "weapon_data.gd", WEAPON_DATA_GD)
-    _write(campaign / "items" / "sets" / "set_data.gd", SET_DATA_GD)
-    _write(campaign / "weapons" / "weapon_stats" / "weapon_stats.gd", WEAPON_STATS_GD)
-    _write(campaign / "weapons" / "weapon_stats" / "melee_weapon_stats.gd", MELEE_STATS_GD)
-    _write(campaign / "weapons" / "weapon_stats" / "ranged_weapon_stats.gd", RANGED_STATS_GD)
-    _write(campaign / "weapons" / "melee" / "melee_weapon.gd", MELEE_WEAPON_GD)
-    _write(campaign / "items" / "all" / "alpha" / "alpha_data.tres", _item_tres("item_alpha"))
-    _write(campaign / "items" / "characters" / "bull" / "bull_data.tres",
+def build_project(tmp_path: Path) -> Path:
+    game = tmp_path / "game"
+    _write(game / "singletons" / "item_service.gd", ITEM_SERVICE_GD)
+    _write(game / "items" / "global" / "effect.gd", EFFECT_GD)
+    _write(game / "items" / "global" / "item_data.gd", ITEM_DATA_GD)
+    _write(game / "items" / "global" / "weapon_data.gd", WEAPON_DATA_GD)
+    _write(game / "items" / "sets" / "set_data.gd", SET_DATA_GD)
+    _write(game / "weapons" / "weapon_stats" / "weapon_stats.gd", WEAPON_STATS_GD)
+    _write(game / "weapons" / "weapon_stats" / "melee_weapon_stats.gd", MELEE_STATS_GD)
+    _write(game / "weapons" / "weapon_stats" / "ranged_weapon_stats.gd", RANGED_STATS_GD)
+    _write(game / "weapons" / "melee" / "melee_weapon.gd", MELEE_WEAPON_GD)
+    _write(game / "items" / "all" / "alpha" / "alpha_data.tres", _item_tres("item_alpha"))
+    _write(game / "items" / "characters" / "bull" / "bull_data.tres",
            '[gd_resource type="Resource" format=2]\n\n[resource]\n'
            'wanted_tags = [ ]\nbanned_item_groups = [ ]\nbanned_items = [ ]\n')
     # axes: two melee tiers of the same family (weapon_axe), tier 0 upgrades -> 1.
@@ -231,55 +231,55 @@ def build_project(tmp_path: Path):
     axe_swings = ["res://weapons/audio/axe_swing_01.wav",
                   "res://weapons/audio/axe_swing_02.wav"]
     axe_impact = "res://weapons/audio/axe_impact.wav"
-    _write_bytes(campaign / "weapons" / "audio" / "axe_swing_01.wav",
+    _write_bytes(game / "weapons" / "audio" / "axe_swing_01.wav",
                  _wav_bytes(48000, 1, 480))      # 0.01 s
-    _write_bytes(campaign / "weapons" / "audio" / "axe_swing_02.wav",
+    _write_bytes(game / "weapons" / "audio" / "axe_swing_02.wav",
                  _wav_bytes(48000, 1, 960))      # 0.02 s
-    _write_bytes(campaign / "weapons" / "audio" / "axe_impact.wav",
+    _write_bytes(game / "weapons" / "audio" / "axe_impact.wav",
                  _wav_bytes(44100, 2, 1323))     # 0.03 s
-    _write(campaign / "weapons" / "melee" / "axe" / "axe.tscn",
+    _write(game / "weapons" / "melee" / "axe" / "axe.tscn",
            _weapon_scene("Axe", "res://weapons/melee/melee_weapon.gd",
                          (10, 4), (5, 1), (2, 0), (-1, 0), (9, 0),
                          hit_sounds=[axe_impact]))
-    _write(campaign / "weapons" / "melee" / "axe" / "1" / "axe_stats.tres",
+    _write(game / "weapons" / "melee" / "axe" / "1" / "axe_stats.tres",
            _stats_tres("res://weapons/weapon_stats/melee_weapon_stats.gd", 10, 4, 100,
                        shoot_sounds=axe_swings))
-    _write(campaign / "weapons" / "melee" / "axe" / "2" / "axe_2_stats.tres",
+    _write(game / "weapons" / "melee" / "axe" / "2" / "axe_2_stats.tres",
            _stats_tres("res://weapons/weapon_stats/melee_weapon_stats.gd", 8, 8, 140,
                        shoot_sounds=axe_swings))
-    _write(campaign / "weapons" / "melee" / "axe" / "1" / "axe_data.tres",
+    _write(game / "weapons" / "melee" / "axe" / "1" / "axe_data.tres",
            _weapon_tres("weapon_axe_1", "weapon_axe", 0, 30, 0,
                         "res://weapons/melee/axe/axe.tscn",
                         "res://weapons/melee/axe/1/axe_stats.tres",
                         "res://weapons/melee/axe/2/axe_2_data.tres",
                         ["res://items/sets/primitive/primitive_set_data.tres"],
                         ["character_knight"]))
-    _write(campaign / "weapons" / "melee" / "axe" / "2" / "axe_2_data.tres",
+    _write(game / "weapons" / "melee" / "axe" / "2" / "axe_2_data.tres",
            _weapon_tres("weapon_axe_2", "weapon_axe", 1, 60, 0,
                         "res://weapons/melee/axe/axe.tscn",
                         "res://weapons/melee/axe/2/axe_2_stats.tres",
                         None, [], []))
     # a second family (weapon_club) on a different scene.
-    _write(campaign / "weapons" / "melee" / "club" / "club.tscn",
+    _write(game / "weapons" / "melee" / "club" / "club.tscn",
            _weapon_scene("Club", "res://weapons/melee/melee_weapon.gd",
                          (20, 6), (0, 0), (3, 0), (0, 0), (30, 0)))
-    _write(campaign / "weapons" / "melee" / "club" / "1" / "club_stats.tres",
+    _write(game / "weapons" / "melee" / "club" / "1" / "club_stats.tres",
            _stats_tres("res://weapons/weapon_stats/melee_weapon_stats.gd", 20, 6, 90))
-    _write(campaign / "weapons" / "melee" / "club" / "1" / "club_data.tres",
+    _write(game / "weapons" / "melee" / "club" / "1" / "club_data.tres",
            _weapon_tres("weapon_club_1", "weapon_club", 0, 25, 0,
                         "res://weapons/melee/club/club.tscn",
                         "res://weapons/melee/club/1/club_stats.tres", None, [], []))
     # set + its tier-1 bonus effect.
-    _write(campaign / "items" / "sets" / "primitive" / "2" / "set_2_effect_1.tres",
+    _write(game / "items" / "sets" / "primitive" / "2" / "set_2_effect_1.tres",
            '[gd_resource type="Resource" load_steps=2 format=2]\n\n'
            '[ext_resource path="res://items/global/effect.gd" type="Script" id=1]\n\n'
            "[resource]\nscript = ExtResource( 1 )\n"
            'key = "stat_max_hp"\nvalue = 3\ncustom_args = [  ]\n')
-    _write(campaign / "items" / "sets" / "primitive" / "primitive_set_data.tres",
+    _write(game / "items" / "sets" / "primitive" / "primitive_set_data.tres",
            _set_tres("set_primitive", "WEAPON_CLASS_PRIMITIVE",
                      ["res://items/sets/primitive/2/set_2_effect_1.tres"]))
-    _write(campaign / "entities" / "units" / "player" / "player.tscn", _player_tscn())
-    _write(campaign / "projectiles" / "bullet" / "bullet_projectile.tscn",
+    _write(game / "entities" / "units" / "player" / "player.tscn", _player_tscn())
+    _write(game / "projectiles" / "bullet" / "bullet_projectile.tscn",
            '[gd_scene load_steps=2 format=2]\n\n'
            '[sub_resource type="CircleShape2D" id=1]\nradius = 44.0\n\n'
            '[node name="BulletProjectile" type="Node2D"]\n'
@@ -288,49 +288,42 @@ def build_project(tmp_path: Path):
            '[node name="Collision" type="CollisionShape2D" parent="Hitbox"]\n'
            "shape = SubResource( 1 )\n")
     # unregistered template (empty weapon_id) that must be reported, not registered.
-    _write(campaign / "weapons" / "melee" / "template" / "template_data.tres",
+    _write(game / "weapons" / "melee" / "template" / "template_data.tres",
            _weapon_tres("weapon_template", "", 0, 1, 0,
                         "res://weapons/melee/axe/axe.tscn",
                         "res://weapons/melee/axe/1/axe_stats.tres", None, [], []))
-    _write(campaign / "singletons" / "item_service.tscn",
-           '[gd_scene load_steps=6 format=2]\n\n'
-           '[ext_resource path="res://singletons/item_service.gd" type="Script" id=1]\n'
-           '[ext_resource path="res://items/all/alpha/alpha_data.tres" type="Resource" id=2]\n'
-           '[ext_resource path="res://weapons/melee/axe/1/axe_data.tres" type="Resource" id=3]\n'
-           '[ext_resource path="res://weapons/melee/axe/2/axe_2_data.tres" type="Resource" id=4]\n'
-           '[ext_resource path="res://weapons/melee/club/1/club_data.tres" type="Resource" id=5]\n\n'
-           '[node name="ItemService" type="Node"]\n'
-           "script = ExtResource( 1 )\n"
-           "items = [ ExtResource( 2 ) ]\n"
-           "weapons = [ ExtResource( 3 ), ExtResource( 4 ), ExtResource( 5 ) ]\n")
     # DLC: one ranged weapon.
-    _write(dlc / "dlcs" / "dlc_1" / "dlc_1_data.gd",
+    _write(game / "dlcs" / "dlc_1" / "dlc_1_data.gd",
            "extends DLCData\n\nexport (float) var base_item_curse_chance: = 0.03\n")
-    _write(dlc / "dlcs" / "dlc_1" / "items" / "gamma" / "gamma_data.tres",
+    _write(game / "dlcs" / "dlc_1" / "items" / "gamma" / "gamma_data.tres",
            _item_tres("item_gamma"))
-    _write(dlc / "dlcs" / "dlc_1" / "weapons" / "ranged" / "gun" / "gun.tscn",
+    _write(game / "dlcs" / "dlc_1" / "weapons" / "ranged" / "gun" / "gun.tscn",
            _weapon_scene("Gun", "res://weapons/ranged/ranged_weapon.gd",
                          (14, 5), (6, 0), (2, 1), (0, 0), (12, 0)))
-    _write(dlc / "dlcs" / "dlc_1" / "weapons" / "ranged" / "gun" / "1" / "gun_stats.tres",
+    _write(game / "dlcs" / "dlc_1" / "weapons" / "ranged" / "gun" / "1" / "gun_stats.tres",
            _stats_tres("res://weapons/weapon_stats/ranged_weapon_stats.gd", 30, 7, 260))
-    _write(dlc / "dlcs" / "dlc_1" / "weapons" / "ranged" / "gun" / "1" / "gun_data.tres",
+    _write(game / "dlcs" / "dlc_1" / "weapons" / "ranged" / "gun" / "1" / "gun_data.tres",
            _weapon_tres("weapon_gun_1", "weapon_gun", 0, 40, 1,
                         "res://dlcs/dlc_1/weapons/ranged/gun/gun.tscn",
                         "res://dlcs/dlc_1/weapons/ranged/gun/1/gun_stats.tres", None, [], []))
-    _write(dlc / "dlcs" / "dlc_1" / "dlc_data.tres",
-           '[gd_resource type="Resource" format=2]\n\n'
-           '[ext_resource path="res://dlcs/dlc_1/items/gamma/gamma_data.tres" '
-           'type="Resource" id=1]\n'
-           '[ext_resource path="res://dlcs/dlc_1/weapons/ranged/gun/1/gun_data.tres" '
-           'type="Resource" id=2]\n\n[resource]\n'
-           "items = [ ExtResource( 1 ) ]\n"
-           "weapons = [ ExtResource( 2 ) ]\n")
-    return campaign, dlc
+    _write(game / "dlcs" / "dlc_1" / "dlc_data.tres",
+           '[gd_resource type="Resource" format=2]\n\n[resource]\n')
+    write_item_service(
+        game,
+        {"items": ["res://items/all/alpha/alpha_data.tres"],
+         "weapons": ["res://weapons/melee/axe/1/axe_data.tres",
+                     "res://weapons/melee/axe/2/axe_2_data.tres",
+                     "res://weapons/melee/club/1/club_data.tres"]},
+        [{"update_id": "abyssal_terrors", "update_type": 0,
+          "arrays": {"items": ["res://dlcs/dlc_1/items/gamma/gamma_data.tres"],
+                     "weapons": ["res://dlcs/dlc_1/weapons/ranged/gun/1/gun_data.tres"]},
+          "dlc_data": "res://dlcs/dlc_1/dlc_data.tres"}])
+    return game
 
 
-def run_extract(tmp_path: Path, campaign: Path, dlc: Path, tag: str = "a"):
+def run_extract(tmp_path: Path, game: Path, tag: str = "a"):
     args = extract_weapons.argparse.Namespace(
-        campaign_root=str(campaign), dlc_root=str(dlc),
+        game_root=str(game),
         items_out=str(tmp_path / tag / "brotato_items.h"),
         effects_out=str(tmp_path / tag / "brotato_item_effects.h"),
         weapons_out=str(tmp_path / tag / "brotato_weapons.h"),
@@ -346,8 +339,8 @@ def run_extract(tmp_path: Path, campaign: Path, dlc: Path, tag: str = "a"):
 # hermetic tests
 # --------------------------------------------------------------------------
 def test_pool_order_family_and_upgrades(tmp_path):
-    campaign, dlc = build_project(tmp_path)
-    data = run_extract(tmp_path, campaign, dlc)
+    game = build_project(tmp_path)
+    data = run_extract(tmp_path, game)
     wdata = data["weapons"]
     assert [w["my_id"] for w in wdata["weapons"]] == [
         "weapon_axe_1", "weapon_axe_2", "weapon_club_1", "weapon_gun_1"]
@@ -357,14 +350,15 @@ def test_pool_order_family_and_upgrades(tmp_path):
     assert axe1["upgrades_into"] == 1
     assert axe2["upgrades_into"] == 0xFFFF
     assert (gun["kind"], gun["tier"]) == (1, 0)
-    assert wdata["dir_stats"]["campaign"]["templates"] == [
+    assert wdata["set_counts"] == [("base_game_set", 3), ("abyssal_terrors_set", 1)]
+    assert wdata["templates"] == [
         "res://weapons/melee/template/template_data.tres"]
     assert data["builder"].strings.values[data["builder"].strings.ids[gun["weapon_id"]]] == "weapon_gun"
 
 
 def test_effect_namespace_is_shared_with_no_item_sentinel(tmp_path):
-    campaign, dlc = build_project(tmp_path)
-    data = run_extract(tmp_path, campaign, dlc)
+    game = build_project(tmp_path)
+    data = run_extract(tmp_path, game)
     builder = data["builder"]
     wdata = data["weapons"]
     item_rows = [r for r in builder.rows if r["item"] != items.BT_ITEM_NONE]
@@ -382,8 +376,8 @@ def test_effect_namespace_is_shared_with_no_item_sentinel(tmp_path):
 
 
 def test_geometry_and_stats(tmp_path):
-    campaign, dlc = build_project(tmp_path)
-    data = run_extract(tmp_path, campaign, dlc)
+    game = build_project(tmp_path)
+    data = run_extract(tmp_path, game)
     wdata = data["weapons"]
     geom = wdata["geom_rows"][wdata["weapons"][0]["geom"]]
     assert (geom["shape"], geom["is_melee"]) == (1, 1)
@@ -399,8 +393,8 @@ def test_geometry_and_stats(tmp_path):
 
 
 def test_weapon_audio_spans_and_durations(tmp_path):
-    campaign, dlc = build_project(tmp_path)
-    data = run_extract(tmp_path, campaign, dlc)
+    game = build_project(tmp_path)
+    data = run_extract(tmp_path, game)
     wdata = data["weapons"]
     by_id = {w["my_id"]: w for w in wdata["weapons"]}
     axe1, axe2 = by_id["weapon_axe_1"], by_id["weapon_axe_2"]
@@ -437,8 +431,8 @@ def test_weapon_audio_spans_and_durations(tmp_path):
 
 
 def test_sets_and_starting(tmp_path):
-    campaign, dlc = build_project(tmp_path)
-    data = run_extract(tmp_path, campaign, dlc)
+    game = build_project(tmp_path)
+    data = run_extract(tmp_path, game)
     wdata = data["weapons"]
     assert len(wdata["set_rows"]) == 1
     assert wdata["set_rows"][0]["my_id"] == data["builder"].strings.ids["set_primitive"]
@@ -450,8 +444,8 @@ def test_sets_and_starting(tmp_path):
 
 
 def test_proj_spec_default_row(tmp_path):
-    campaign, dlc = build_project(tmp_path)
-    data = run_extract(tmp_path, campaign, dlc)
+    game = build_project(tmp_path)
+    data = run_extract(tmp_path, game)
     proj = data["weapons"]["proj_rows"]
     assert proj[0]["scene"] == 0        # BT_ISTR_NONE == default bullet
     assert proj[0]["hit_radius"] == 44.0
@@ -462,8 +456,8 @@ def test_proj_spec_default_row(tmp_path):
 
 
 def test_headers_declare_tables_and_macros(tmp_path):
-    campaign, dlc = build_project(tmp_path)
-    run_extract(tmp_path, campaign, dlc)
+    game = build_project(tmp_path)
+    run_extract(tmp_path, game)
     weapons_h = (tmp_path / "a" / "brotato_weapons.h").read_text()
     types_h = (tmp_path / "a" / "brotato_weapon_types.h").read_text()
     assert "#define BT_NWEAPONS 4" in weapons_h
@@ -483,19 +477,19 @@ def test_headers_declare_tables_and_macros(tmp_path):
 
 
 def test_regeneration_is_byte_identical(tmp_path):
-    campaign, dlc = build_project(tmp_path)
-    run_extract(tmp_path, campaign, dlc, "one")
+    game = build_project(tmp_path)
+    run_extract(tmp_path, game, "one")
     names = ("brotato_items.h", "brotato_item_effects.h", "brotato_weapons.h",
              "brotato_weapon_types.h", "weapons_contract.md", "wprov.json")
     first = {name: (tmp_path / "one" / name).read_text() for name in names}
-    run_extract(tmp_path, campaign, dlc, "one")
+    run_extract(tmp_path, game, "one")
     for name in names:
         assert first[name] == (tmp_path / "one" / name).read_text(), name
 
 
 def test_weapon_only_opcodes_are_appended(tmp_path):
-    campaign, dlc = build_project(tmp_path)
-    data = run_extract(tmp_path, campaign, dlc)
+    game = build_project(tmp_path)
+    data = run_extract(tmp_path, game)
     opcodes = [r["opcode"] for r in data["builder"].rows if r["item"] == items.BT_ITEM_NONE]
     assert "Effect" in opcodes  # the set-bonus effect
     header = (tmp_path / "a" / "brotato_item_effects.h").read_text()
@@ -505,24 +499,17 @@ def test_weapon_only_opcodes_are_appended(tmp_path):
 
 
 def test_unregistered_template_is_excluded_not_registered(tmp_path):
-    campaign, dlc = build_project(tmp_path)
-    data = run_extract(tmp_path, campaign, dlc)
+    game = build_project(tmp_path)
+    data = run_extract(tmp_path, game)
     assert all(w["my_id"] != "weapon_template" for w in data["weapons"]["weapons"])
 
 
 # --------------------------------------------------------------------------
 # real-source tests (opt-in)
 # --------------------------------------------------------------------------
-CAMPAIGN = os.environ.get("BROTATO_CAMPAIGN_ROOT")
-DLC = os.environ.get("BROTATO_DLC_ROOT")
-needs_source = pytest.mark.skipif(
-    not (CAMPAIGN and DLC and Path(CAMPAIGN).is_dir() and Path(DLC).is_dir()),
-    reason="set BROTATO_CAMPAIGN_ROOT / BROTATO_DLC_ROOT to the recovered trees")
-
-
 def _real_args(tmp_path):
     return extract_weapons.argparse.Namespace(
-        campaign_root=CAMPAIGN, dlc_root=DLC,
+        game_root=GAME_ROOT,
         items_out=str(tmp_path / "brotato_items.h"),
         effects_out=str(tmp_path / "brotato_item_effects.h"),
         weapons_out=str(tmp_path / "brotato_weapons.h"),
@@ -533,21 +520,23 @@ def _real_args(tmp_path):
         weapon_provenance_out=str(tmp_path / "wprov.json"))
 
 
-@needs_source
+@needs_game_root
 def test_real_pool_is_complete(tmp_path):
     data = items.emit_all(_real_args(tmp_path))
     wdata = data["weapons"]
     assert wdata is not None
-    assert len(wdata["campaign"]) == 201
-    assert len(wdata["dlc"]) == 52
-    assert len(wdata["weapons"]) == 253
-    assert len({w["my_id"] for w in wdata["weapons"]}) == 253
+    assert wdata["set_counts"] == [("base_game_set", 202), ("abyssal_terrors_set", 52),
+                                   ("new_dawn_set", 3), ("paws_n_claws_set", 0),
+                                   ("primal_dread_set", 63)]
+    assert len(wdata["weapons"]) == 320
+    assert len({w["my_id"] for w in wdata["weapons"]}) == 320
+    assert wdata["templates"] == ["res://weapons/melee/knuckles/knuckles_data.tres"]
     resolver = data["builder"].R
     for w in wdata["weapons"]:
         assert Path(resolver.find(w["source"])).is_file()
 
 
-@needs_source
+@needs_game_root
 def test_real_upgrade_chains_and_families(tmp_path):
     data = items.emit_all(_real_args(tmp_path))
     weapons = data["weapons"]["weapons"]
@@ -562,20 +551,22 @@ def test_real_upgrade_chains_and_families(tmp_path):
             assert nxt["tier"] == w["tier"] + 1
 
 
-@needs_source
+@needs_game_root
 def test_real_effect_namespace_preserved(tmp_path):
     data = items.emit_all(_real_args(tmp_path))
     header = (tmp_path / "brotato_item_effects.h").read_text()
     assert "#define BT_ITEMEFF_BURNING 7" in header
-    assert "#define BT_ITEMEFF_EXPLODING 15" in header
+    assert "#define BT_ITEMEFF_EXPLODING 16" in header
     # weapon-only opcodes come after the item opcodes.
-    assert "#define BT_ITEMEFF_WEAPON_STACK 4" in header
+    assert "#define BT_ITEMEFF_WEAPON_TIMED_SLOW_ON_HIT 61" in header
+    assert "#define BT_ITEMEFF_WEAPON_STACK 60" in header
+    assert "#define BT_ITEMEFF_CARBON_BOW_STAT 42" in header
     wdata = data["weapons"]
     nrows = len(data["builder"].rows)
     assert all(0 <= v < nrows for v in wdata["weapon_eff_index"])
 
 
-@needs_source
+@needs_game_root
 def test_real_spawns_structure_and_geometry(tmp_path):
     data = items.emit_all(_real_args(tmp_path))
     weapons = data["weapons"]["weapons"]
@@ -585,7 +576,7 @@ def test_real_spawns_structure_and_geometry(tmp_path):
         assert g["shape"] in (0, 1, 2)
 
 
-@needs_source
+@needs_game_root
 def test_real_proj_spec(tmp_path):
     data = items.emit_all(_real_args(tmp_path))
     proj = {r["path"]: r for r in data["weapons"]["proj_rows"]}
@@ -594,21 +585,21 @@ def test_real_proj_spec(tmp_path):
     assert proj["res://projectiles/fireball_projectile/fireball_projectile.tscn"]["stop_delay"] == 20.0
     taser = proj["res://projectiles/bullet_taser/taser_projectile.tscn"]
     assert taser["slow_rad"] > 0.0 and taser["slow_amt"] == -200.0
-    harpoon = proj["res://dlcs/dlc_1/projectiles/bullet_harpoon/bullet_harpoon.tscn"]
+    harpoon = proj["res://projectiles/bullet_harpoon/bullet_harpoon.tscn"]
     assert harpoon["slow_amt"] == -400.0
 
 
-@needs_source
+@needs_game_root
 def test_real_fx_curse_max_and_keys(tmp_path):
     data = items.emit_all(_real_args(tmp_path))
     weapons_h = (tmp_path / "brotato_weapons.h").read_text()
     effects_h = (tmp_path / "brotato_item_effects.h").read_text()
-    assert "#define BT_WEAPON_FX_CURSE_MAX 2" in weapons_h
+    assert "#define BT_WEAPON_FX_CURSE_MAX 5" in weapons_h
     assert "BT_ISTR_CAN_BURN_ENEMIES" in effects_h
     assert "BT_ISTR_CAN_ATTACK_WHILE_MOVING" in effects_h
 
 
-@needs_source
+@needs_game_root
 def test_real_class_and_type_bonus_are_not_in_the_pool(tmp_path):
     # ClassBonusEffect / WeaponTypeBonusEffect are reachable only from character
     # effect resources (extract_characters.py), never from items/weapons/set
@@ -619,7 +610,7 @@ def test_real_class_and_type_bonus_are_not_in_the_pool(tmp_path):
     assert "WeaponTypeBonusEffect" not in classes
 
 
-@needs_source
+@needs_game_root
 def test_real_geometry_matches_oracle(tmp_path):
     data = items.emit_all(_real_args(tmp_path))
     by_my = {w["my_id"]: w for w in data["weapons"]["weapons"]}
@@ -639,7 +630,7 @@ def test_real_geometry_matches_oracle(tmp_path):
             sword["hit_rect_hx"], sword["hit_rect_hy"]) == (1, -8.0, 0.0, 112.0, 32.0)
 
 
-@needs_source
+@needs_game_root
 def test_real_weapon_audio_clips_and_durations(tmp_path):
     data = items.emit_all(_real_args(tmp_path))
     wdata = data["weapons"]
@@ -648,24 +639,26 @@ def test_real_weapon_audio_clips_and_durations(tmp_path):
 
     # Every clip length is a real, positive source length (WAV data size / MPEG
     # frames), and every tier variant resolves a non-empty shooting_sounds row.
-    assert len(durations) == 80
+    assert len(durations) == 116
     assert all(d["seconds"] > 0.0 for d in durations)
     assert all(w["shoot_audio_count"] > 0 for w in weapons)
     for w in weapons:
         assert w["shoot_audio_first"] + w["shoot_audio_count"] <= len(durations)
         assert w["hit_audio_first"] + w["hit_audio_count"] <= len(durations)
-    # Identical ordered clip sequences share a span: 253 variants -> 21 spans.
+    # Identical ordered clip sequences share a span: 320 variants -> 27 spans.
     assert len({(w["shoot_audio_first"], w["shoot_audio_count"])
-                for w in weapons}) == 21
-    # Single-clip arrays still draw once; 16 variants carry exactly one clip.
-    assert sum(1 for w in weapons if w["shoot_audio_count"] == 1) == 16
+                for w in weapons}) == 27
+    # Single-clip arrays still draw once; 27 variants carry exactly one clip.
+    assert sum(1 for w in weapons if w["shoot_audio_count"] == 1) == 27
 
-    # The scene custom_hit_sounds export exists only on the lute (6 clips).
+    # The scene custom_hit_sounds export exists on the lute and whip (6 clips)
+    # and the flail (4 clips).
     hit = [w for w in weapons if w["hit_audio_count"]]
-    assert {w["id"] for w in hit} == {"weapon_lute"}
-    assert all(w["hit_audio_count"] == 6 for w in hit)
-    assert sum(1 for w in weapons if w["hit_audio_count"] == 0) == 249
-    lute = hit[0]
+    assert {w["id"] for w in hit} == {"weapon_lute", "weapon_whip", "weapon_flail"}
+    assert {(w["id"], w["hit_audio_count"]) for w in hit} == {
+        ("weapon_lute", 6), ("weapon_whip", 6), ("weapon_flail", 4)}
+    assert sum(1 for w in weapons if w["hit_audio_count"] == 0) == 308
+    lute = next(w for w in hit if w["id"] == "weapon_lute")
     assert [durations[lute["hit_audio_first"] + i]["path"] for i in range(6)] == [
         "res://dlcs/dlc_1/weapons/melee/lute/Lute_3.wav",
         "res://dlcs/dlc_1/weapons/melee/lute/Lute_4.wav",
@@ -697,7 +690,7 @@ def test_real_weapon_audio_clips_and_durations(tmp_path):
         assert "bt_weapon_onhit_audio" not in text
 
 
-@needs_source
+@needs_game_root
 def test_real_regeneration_is_byte_identical(tmp_path):
     out = tmp_path / "one"
     out.mkdir()

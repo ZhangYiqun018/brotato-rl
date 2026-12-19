@@ -146,7 +146,7 @@ def _tokens(blob: str) -> list[str]:
 
 def parse_weapons(path: Path) -> list[dict]:
     """BT_WEAPONS rows in table order (index == canonical weapon id)."""
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     table = _slice(text, "BT_WEAPONS[", "};")
     out = []
     for match in WEAPON_ROW.finditer(table):
@@ -182,7 +182,7 @@ def parse_weapons(path: Path) -> list[dict]:
 
 def parse_characters(path: Path) -> list[dict]:
     """BT_CHARACTERS rows in table order (index == canonical character id)."""
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     table = _slice(text, "BT_CHARACTERS[", "};")
     out = []
     for match in CHARACTER_ROW.finditer(table):
@@ -213,7 +213,7 @@ def parse_obs_constants(*paths: Path) -> dict:
     for path in paths:
         if not path.is_file():
             continue
-        for match in CONST_DEF.finditer(path.read_text()):
+        for match in CONST_DEF.finditer(path.read_text(encoding="utf-8")):
             if match.group("name") in wanted and match.group("name") not in found:
                 found[match.group("name")] = float(match.group("value"))
     return found
@@ -221,7 +221,7 @@ def parse_obs_constants(*paths: Path) -> dict:
 
 def parse_stat_contract(path: Path) -> tuple[list[str], list[str]]:
     """The emitted core stat contract (index == core stat id)."""
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     keys = []
     names = []
     for pattern, out in ((STAT_KEYS, keys), (STAT_NAMES, names)):
@@ -243,7 +243,7 @@ def _slice(text: str, start_marker: str, end_marker: str) -> str:
 
 
 def parse_items(path: Path) -> tuple[list[dict], list[dict]]:
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     table = _slice(text, "BT_ITEMS[", "BT_ITEM_EFFECTS[")
     effects = _slice(text, "BT_ITEM_EFFECTS[", "};")
     rows = [m.groupdict() for m in ITEM_ROW.finditer(table)]
@@ -274,7 +274,7 @@ def parse_items(path: Path) -> tuple[list[dict], list[dict]]:
 
 
 def parse_upgrades(path: Path) -> list[dict]:
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     table = _slice(text, "BT_UPGRADES[", "};")
     rows = [m.groupdict() for m in UPGRADE_ROW.finditer(table)]
     if not rows:
@@ -285,7 +285,7 @@ def parse_upgrades(path: Path) -> list[dict]:
 
 def parse_unpooled(path: Path) -> list[dict]:
     """BT_UPGRADE_UNPOOLED rows: real resources the picker can never return."""
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     table = _slice(text, "BT_UPGRADE_UNPOOLED[", "};")
     rows = [m.groupdict() for m in UNPOOLED_ROW.finditer(table)]
     if not rows:
@@ -420,7 +420,7 @@ def main(argv=None) -> int:
         return EXIT_OK
 
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(blob)
+    output.write_text(blob, encoding="utf-8", newline="\n")
     print(f"wrote {output} sha256={digest}")
     print(f"  items={payload['counts']['items']} effects={payload['counts']['item_effects']} "
           f"upgrades={payload['counts']['upgrades']} "
