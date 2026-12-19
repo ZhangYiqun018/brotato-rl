@@ -213,7 +213,7 @@ __global__ void btfw_init_kernel(BtState* __restrict__ base, size_t stride, int 
     if (i >= n) return;
     unsigned int rng = (unsigned int)i;
     if (rng == 0u) rng = 1u;
-    bt_core_init(BTF_AT(base, stride, i), (bt_u64)rng, zone, shop_steps, character, weapon,
+    bt_core_init_rng(BTF_AT(base, stride, i), (bt_u64)rng, zone, shop_steps, character, weapon,
                  audio_rng);
     BTF_AT(base, stride, i)->particles_rng = particles_rng;
 }

@@ -51,9 +51,9 @@ static BtState A;   /* audio_rng = 1 (legacy source draws) */
 static BtState B;   /* audio_rng = 0 (bridge-neutralized) */
 
 static void init_states(void) {
-    bt_core_init(&A, 1u, 0, 1, (unsigned short)BT_CHARACTER_DEMON,
+    bt_core_init_rng(&A, 1u, 0, 1, (unsigned short)BT_CHARACTER_DEMON,
                  AUDIO_RNG_TEST_WEAPON, 1);
-    bt_core_init(&B, 1u, 0, 1, (unsigned short)BT_CHARACTER_DEMON,
+    bt_core_init_rng(&B, 1u, 0, 1, (unsigned short)BT_CHARACTER_DEMON,
                  AUDIO_RNG_TEST_WEAPON, 0);
 }
 
@@ -172,9 +172,9 @@ int main(void) {
      * the same pick words under both models (the pick is never gated). */
     {
         static BtState C, D;
-        bt_core_init(&C, 7u, 0, 1, (unsigned short)BT_CHARACTER_DEMON,
+        bt_core_init_rng(&C, 7u, 0, 1, (unsigned short)BT_CHARACTER_DEMON,
                      AUDIO_RNG_TEST_WEAPON, 1);
-        bt_core_init(&D, 7u, 0, 1, (unsigned short)BT_CHARACTER_DEMON,
+        bt_core_init_rng(&D, 7u, 0, 1, (unsigned short)BT_CHARACTER_DEMON,
                      AUDIO_RNG_TEST_WEAPON, 0);
         BtRng d_rng = D.rng;
         bt_weapon_audio_shoot(&C, AUDIO_RNG_TEST_WEAPON);
@@ -193,7 +193,7 @@ int main(void) {
      * models diverge once a sound event has happened (the flag is effective). */
     {
         static BtState C;
-        bt_core_init(&C, 1u, 0, 1, (unsigned short)BT_CHARACTER_DEMON,
+        bt_core_init_rng(&C, 1u, 0, 1, (unsigned short)BT_CHARACTER_DEMON,
                      AUDIO_RNG_TEST_WEAPON, 0);
         bool same_as_b = C.rng.state == B0.state && C.hp == B.hp;
         bool both_neutral = C.audio_rng == 0 && B.audio_rng == 0;

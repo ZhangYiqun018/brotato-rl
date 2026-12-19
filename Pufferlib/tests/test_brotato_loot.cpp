@@ -694,7 +694,7 @@ int main(void) {
     /* main.tscn: Materials precedes Entities. Homing runs before the Player
      * walks, even though the core schedules its material loop afterward. */
     {
-        bt_core_init(&st, 34, 0, 0, BT_CHARACTER_BULL, BT_WEAPON_NONE, 0);
+        bt_core_init_rng(&st, 34, 0, 0, BT_CHARACTER_BULL, BT_WEAPON_NONE, 0);
         st.n_live_groups = 0;
         float x = st.px + 100.0f, y = st.py + 100.0f;
         bt_spawn_material(&st, x, y, 1);

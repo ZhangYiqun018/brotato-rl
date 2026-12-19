@@ -276,7 +276,7 @@ __global__ void bt_gpu_init_kernel(Env* __restrict__ envs, int num_envs,
     e->agents[0].action_mask = NULL;
     e->agents[0].policy = 0;
     if (e->rng == 0) e->rng = 1u + (unsigned int)e->tag;
-    bt_core_init(&e->state, (bt_u64)e->rng, zone, shop_steps, character, starting_weapon,
+    bt_core_init_rng(&e->state, (bt_u64)e->rng, zone, shop_steps, character, starting_weapon,
                  (unsigned char)(audio_rng ? 1 : 0));
     /* Set after bt_core_init; bt_core_reset preserves it. */
     e->state.particles_rng = (unsigned char)(particles_rng ? 1 : 0);

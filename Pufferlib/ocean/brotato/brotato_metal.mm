@@ -207,7 +207,7 @@ static const char *BROTATO_METAL_KERNEL_SOURCE =
     "     * takes the seed + index form. */\n"
     "    bt_u64 raw = (bt_u64)cfg.seed + (bt_u64)idx;\n"
     "    bt_u64 effective = (raw == (bt_u64)0) ? ((bt_u64)1 + (bt_u64)idx) : raw;\n"
-    "    bt_core_init(s, effective, cfg.zone, cfg.shop_steps,\n"
+    "    bt_core_init_rng(s, effective, cfg.zone, cfg.shop_steps,\n"
     "                 (unsigned short)cfg.character, (unsigned short)cfg.starting_weapon,\n"
     "                 (unsigned char)(cfg.audio_rng ? 1 : 0));\n"
     "    s->particles_rng = (unsigned char)(cfg.particles_rng ? 1 : 0);\n"

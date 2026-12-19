@@ -79,7 +79,7 @@ static float step_action(BtState *s, int action) {
 static void boot_and_open_shop(BtState *s, unsigned int seed, int start_wave) {
     const unsigned short wpn =
         (unsigned short)bt_weapon_index_from_id("weapon_ghost_scepter_1");
-    bt_core_init(s, (bt_u64)seed, 0, 1, (unsigned short)BT_CHARACTER_DEMON, wpn, 0);
+    bt_core_init_rng(s, (bt_u64)seed, 0, 1, (unsigned short)BT_CHARACTER_DEMON, wpn, 0);
     s->particles_rng = 1;
     s->invulnerable = 1;
     s->endless = 1;

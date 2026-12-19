@@ -73,7 +73,7 @@ static int action_for(int step, int env) {
 // The scenario the tiny bound cannot serve: a dense wave-20 endless arena with a
 // projectile-firing weapon.  Same one the CPU probe used to pick the bound.
 static void init_dense(BtState *s) {
-    bt_core_init(s, 1ull, 0, 1, BT_CHARACTER_DEMON,
+    bt_core_init_rng(s, 1ull, 0, 1, BT_CHARACTER_DEMON,
                  (unsigned short)bt_weapon_id_from_name("weapon_ghost_scepter_1"), 1);
     s->endless = 1;
     s->start_wave = 20;
@@ -181,7 +181,7 @@ int main(void) {
     {
         static BtState s;
         float obs[BT_OBS_SIZE], rew, term;
-        bt_core_init(&s, 7ull, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE, 1);
+        bt_core_init_rng(&s, 7ull, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE, 1);
         for (int t = 0; t < 1000; t++) bt_core_step(&s, action_for(t, 0), obs, &rew, &term);
         unsigned long long m = bt_capacity_mask(&s);
         char buf[192];

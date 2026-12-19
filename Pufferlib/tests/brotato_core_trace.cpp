@@ -95,7 +95,7 @@ int main(int argc, char **argv) {
     const int out_size = obs_size > 0 ? (int)obs_size : (int)BT_OBS_SIZE;
     /* shop_steps 0: the SOURCE's post-purchase buy delay (0.05 s = 4 frames,
      * shop_items_container.gd:27-28 / bt_timer_frames), not a short one. */
-    bt_core_init(&state,seed,zone,0, (unsigned short)character, (unsigned short)weapon,
+    bt_core_init_rng(&state,seed,zone,0, (unsigned short)character, (unsigned short)weapon,
                  (unsigned char)(audio_rng ? 1 : 0));
     /* Set after init and before the wave reset below: bt_core_reset preserves
      * the option, and nothing in the run prologue draws a particle. */

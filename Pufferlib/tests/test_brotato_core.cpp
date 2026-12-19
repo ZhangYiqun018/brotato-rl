@@ -2975,7 +2975,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
          * group baby_alien is born on tick 123 and must carry the source's
          * unit.gd:81 jitter (-47 -> get_final_enemy_speed 203), not the word a
          * 40-words-early stream read (-10 -> 240). */
-        bt_core_init(&A, 1u, 0, 1, BT_CHARACTER_DEMON, (unsigned short)118, 0);
+        bt_core_init_rng(&A, 1u, 0, 1, BT_CHARACTER_DEMON, (unsigned short)118, 0);
         A.particles_rng = 0; A.invulnerable = 1; A.endless = 1;
         A.wave_ovr = 4.0f; A.start_wave = 20; A.rng_ready = 0;
         bt_core_reset(&A);

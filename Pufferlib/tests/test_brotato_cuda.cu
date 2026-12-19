@@ -507,7 +507,7 @@ struct Ref {
         Dict *rw_kwargs = make_kwargs(zone, shop_steps, ch_name, wp_name, endless, audio_rng, start_wave,
                                       particles_rng, 0, unlock_all, invulnerable);
         for (int i = 0; i < n; i++) {
-            bt_core_init(&s[i], seed_for(i), zone, shop_steps, ch, wp, (unsigned char)audio_rng);
+            bt_core_init_rng(&s[i], seed_for(i), zone, shop_steps, ch, wp, (unsigned char)audio_rng);
             // Mirrors brotato.h puf_init: the endless flag lives on the state and
             // persists across bt_core_reset (RunData.is_endless_run), so it is set
             // once here, after init, and never re-set by the reference's reset().

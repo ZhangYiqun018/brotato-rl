@@ -107,7 +107,7 @@ int main(void) {
     printf("[1] Demon Ghost-Scepter wave-1 capture: flushed enemy reads the\n"
            "    post-drain words (speed 262, not 272)\n");
     {
-        bt_core_init(&A, 1u, 0, 1, (unsigned short)BT_CHARACTER_DEMON,
+        bt_core_init_rng(&A, 1u, 0, 1, (unsigned short)BT_CHARACTER_DEMON,
                      (unsigned short)BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1, 0u);
         A.particles_rng = 0;
         A.wave_ovr = 20.0f;                 /* the capture's recorded duration */
@@ -168,7 +168,7 @@ int main(void) {
         check(ch >= 0, "a plain kind with a speed jitter exists");
         if (ch >= 0) {
             int rbound = (int)BT_KINDS[ch].speed_rand;
-            bt_core_init(&A, 4242u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE, 0u);
+            bt_core_init_rng(&A, 4242u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE, 0u);
             A.particles_rng = 0;
             A.n_live_groups = 0;
             A.n_pend_enemy = 0; A.n_births = 0; A.cur_spawn_delay = 0;
