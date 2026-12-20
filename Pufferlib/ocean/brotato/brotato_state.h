@@ -1162,6 +1162,10 @@ typedef struct BtState {
      * combines with _boosted_args).  Cleared on every spawn (Enemy.respawn ->
      * init_current_stats -> reset_*_stat(0)). */
     float eboost_hp[BT_MAX], eboost_dmg[BT_MAX], eboost_spd[BT_MAX];
+    /* Unit._damage_percent_modifier: the percent of the last reset_damage_stat,
+     * which set_attack_behavior_damage also applies to every shooting
+     * behaviour's projectile_damage (enemy.gd:193-219). */
+    float e_dmg_pct[BT_MAX];
     /* Deferred stargazer-death -> linked-lung death queue (iron_lung.gd:47-50);
      * drained once per frame by the lifecycle tick, never recursively. */
     unsigned short lk_q[BT_MAX];

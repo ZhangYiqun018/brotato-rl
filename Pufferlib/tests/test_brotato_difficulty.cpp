@@ -11,6 +11,7 @@
 #include "../ocean/brotato/brotato_core.h"
 
 #include <stdio.h>
+#include <string.h>
 
 static int g_failures = 0;
 static int g_checks = 0;
@@ -187,6 +188,40 @@ int main(void) {
         A.constant_projectile = 1;
         bt_nightmare_wave_start(&A);
         check(!A.wave_bullet_hell && !A.wave_fog, "no nightmare events below Danger 6");
+    }
+
+    printf("[6] boss.gd:44-54 low-wave discounts and _damage_percent_modifier\n");
+    {
+        int garg = -1;
+        for (int i = 0; i < BT_NKINDS; i++)
+            if (BT_KIND_NAME[i] && !strcmp(BT_KIND_NAME[i], "gargoyle")) garg = i;
+        int waves[3] = { 8, 12, 13 };
+        float hp_f[3] = { 0.5f, 0.75f, 1.0f };
+        float pct[3] = { 0.0f, -25.0f, 0.0f };
+        for (int c = 0; c < 3; c++) {
+            run_at(6);
+            A.wave = waves[c];
+            for (int i = 0; i < BT_MAX; i++) bt_enemy_set_alive(&A, i, 0);
+            bt_spawn_kind_at(&A, 0, garg, 600.0f, 600.0f, 0);
+            BT_CONST_PTR(BtUnitKind) K = &BT_KINDS[garg];
+            float w1 = (float)(waves[c] - 1);
+            float hp = bt_enemy_final_health(&A, bt_floorf(K->hp + K->hp_grow * w1), 0.0f);
+            if (hp_f[c] != 1.0f) hp = bt_roundf(hp * hp_f[c]);
+            check_near(A.emax[0], hp, 0.5f, "elite hp factor by wave");
+            check_near(A.e_dmg_pct[0], pct[c], 0.0f, "reset_damage_stat(-25) only for waves 9-12");
+            check_near(A.edmg[0], bt_enemy_final_damage(&A, K->dmg + K->dmg_grow * w1, pct[c]), 0.0f,
+                       "contact damage follows the percent");
+        }
+        run_at(6);
+        A.wave = 10;
+        for (int i = 0; i < BT_MAX; i++) bt_enemy_set_alive(&A, i, 0);
+        bt_spawn_kind_at(&A, 0, garg, 600.0f, 600.0f, 0);
+        BtAttack S = BT_ATTACKS[garg];
+        int before = A.pr_used;
+        bt_fire_shot(&A, 0, S, 1.0f, 0.0f);
+        float want = bt_maxf(1.0f, bt_enemy_final_damage(&A, S.damage + S.damage_grow * 9.0f, -25.0f));
+        check(S.beh == BT_BEH_SHOOT && A.pr_used > before && A.prdmg[before] == want,
+              "set_attack_behavior_damage: projectile_damage uses _damage_percent_modifier");
     }
 
     printf("\n%d checks, %d failures\n", g_checks, g_failures);

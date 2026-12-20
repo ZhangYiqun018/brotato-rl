@@ -87,6 +87,7 @@ BT_HD static void bt_enemy_lifecycle_angry(BT_DEVICE BtState* s, int slot) {
     s->emax[slot] = bt_enemy_final_health(s, bt_floorf(K->hp + K->hp_grow * w1), hp_pct);
     s->ehp[slot] = s->emax[slot];
     s->edmg[slot] = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1, dmg_pct);
+    s->e_dmg_pct[slot] = dmg_pct;
     s->espd[slot] = bt_enemy_final_speed(s, (float)K->speed + s->espeed_rand[slot], spd_pct);
 }
 
@@ -180,6 +181,7 @@ BT_HD static void bt_enemy_lifecycle_charm(BT_DEVICE BtState* s, int slot, int p
      * base, exactly like Enemy.boost (enemy.gd:311-317) */
     s->edmg[slot] = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1,
                                           (float)BT_CHARM_DAMAGE_INCREASE);
+    s->e_dmg_pct[slot] = (float)BT_CHARM_DAMAGE_INCREASE;
     if (s->espd[slot] > 0.0f) s->ebonus[slot] += 100.0f;   /* charm:127-128 */
     unsigned short inst = s->e_instance[slot];
     if (inst != (unsigned short)BT_POOL_NO_INST) {

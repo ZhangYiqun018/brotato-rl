@@ -807,6 +807,7 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
      * is a float and does not. */
     float hp = bt_enemy_final_health(s, bt_floorf(K->hp + K->hp_grow * w1), 0.0f);
     float dmg = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1, 0.0f);
+    float dmg_pct = 0.0f;
     int cls = neutral ? 0 : bt_kind_class(kind);
     if (cls != 0) {
         /* boss.gd:38-49 hp factors, in source order:
@@ -822,8 +823,14 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
          * the third clause applies in a DLC zone. */
         if (s->wave <= 8) hp = bt_roundf(hp * 0.5f);
         else if ((BT_DIFFICULTIES[s->difficulty].double_boss && s->wave == BT_WAVES) ||
-                 s->wave <= 12)
+                 s->wave <= 12) {
             hp = bt_roundf(hp * 0.75f);
+            /* boss.gd:49-50 reset_damage_stat(-25) */
+            if (s->wave <= 12) {
+                dmg_pct = -25.0f;
+                dmg = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1, dmg_pct);
+            }
+        }
         else if (s->wave == BT_WAVES && s->difficulty <= 0 && s->zone != 0)
             hp = bt_roundf(hp * 0.9f);
     }
@@ -831,6 +838,7 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     if (dmg < 1.0f) dmg = 1.0f;
     s->emax[slot] = hp; s->ehp[slot] = hp;
     s->edmg[slot] = dmg;
+    s->e_dmg_pct[slot] = dmg_pct;
     s->ex[slot] = x; s->ey[slot] = y;
     s->ehx[slot] = x; s->ehy[slot] = y; /* newly placed Node/Area2D transform */
     int fresh = 0;
@@ -5606,7 +5614,7 @@ BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mv
     /* enemy.gd:148-151 set_attack_behavior_damage: a ShootingAttackBehavior's
      * projectile_damage = get_final_enemy_damage(base_damage(wave), percent)
      * (brotato_enemy_modifiers.h -- the same path the contact hitbox uses). */
-    float dmg = bt_enemy_final_damage(s, A.damage + A.damage_grow * (float)(s->wave - 1), 0.0f);
+    float dmg = bt_enemy_final_damage(s, A.damage + A.damage_grow * (float)(s->wave - 1), s->e_dmg_pct[i]);
     if (dmg < 1.0f) dmg = 1.0f;
 
     /* shooting_attack_behavior.gd:111-307 shoot(), in source order.  target_pos
@@ -5921,6 +5929,7 @@ BT_HD static void bt_buffer_boost(BT_DEVICE BtState* s, int i, int kind) {
         s->emax[j] = bt_enemy_final_health(s, bt_floorf(K->hp + K->hp_grow * w1), (float)B->hp_pct);
         s->ehp[j] = s->emax[j];
         s->edmg[j] = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1, (float)B->dmg_pct);
+        s->e_dmg_pct[j] = (float)B->dmg_pct;
         s->espd[j] = bt_enemy_final_speed(s, (float)K->speed + s->espeed_rand[j],
                                           (float)B->speed_pct);
         /* retained so a later get_angry can ADD its own percentages onto the
@@ -5960,8 +5969,8 @@ BT_HD static void bt_enemy_self_boost(BT_DEVICE BtState* s, int i, int kind) {
     if (B->dmg_pct > 0) {
         BT_CONST_PTR(BtUnitKind) K = bt_kunit(s, i);
         float w1 = (float)(s->wave - 1);
-        s->edmg[i] = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1,
-                                           (float)((int)B->dmg_pct * (int)s->enboost[i]));
+        s->e_dmg_pct[i] = (float)((int)B->dmg_pct * (int)s->enboost[i]);
+        s->edmg[i] = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1, s->e_dmg_pct[i]);
     }
 }
 

@@ -437,6 +437,7 @@ BT_HD static void bt_enemy_curse_apply(BT_DEVICE BtState* s, int slot, int kind)
     if (hp < 1.0f) hp = 1.0f;
     float dmg = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1, (float)BT_CURSE_DAMAGE_BOOST);
     if (dmg < 1.0f) dmg = 1.0f;
+    s->e_dmg_pct[slot] = (float)BT_CURSE_DAMAGE_BOOST;
     s->emax[slot] = hp; s->ehp[slot] = hp;
     s->edmg[slot] = dmg;
     s->espd[slot] = bt_enemy_final_speed(s, (float)K->speed + s->espeed_rand[slot],
