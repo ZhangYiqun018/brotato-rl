@@ -1087,6 +1087,7 @@ typedef struct BtState {
      * both reset by respawn (crab.gd:9-11, narwhal.gd:14-16). */
     float e_lockshot_cd[BT_MAX];
     unsigned char e_lockshot_done[BT_MAX];
+    unsigned char e_lockshot_phase[BT_MAX]; /* root script phase flag such as dead_whale.is_in_last_phase */
     /* carnotaurus.gd _should_start_nextState */
     unsigned char e_state_req[BT_MAX];
     /* Unit._move_locked / not Unit._can_move as the move_locked

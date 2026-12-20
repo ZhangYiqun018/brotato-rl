@@ -510,10 +510,6 @@ int main(void) {
         check(BT_KIND_LOCKSHOT[crab].cd[0] == 60.0f, "crab: the behaviour's default cooldown 60");
         check(BT_KIND_LOCKSHOT[narw].mode == BT_LOCKSHOT_ONCE, "narwhal: once per lock");
         check(BT_KIND_LOCKSHOT[find_kind("walrus")].mode == 0, "walrus never fires its node");
-        check(BT_KIND_LOCKSHOT[whale].mode == BT_LOCKSHOT_PERIODIC &&
-              BT_KIND_LOCKSHOT[whale].switch_state == 0 &&
-              BT_KIND_LOCKSHOT[whale].cd[0] == 45.0f && BT_KIND_LOCKSHOT[whale].cd[1] == 75.0f,
-              "dead_whale: lock or last phase selects 45/75 frame volleys (dead_whale.gd:27-29,35-40)");
 
         float obs[BT_OBS_SIZE], rew, term;
         struct { int kind; int state; float lock; int want; const char* msg; } cases[] = {
@@ -554,6 +550,47 @@ int main(void) {
         A.eatk[0] = 1.0e6f;
         for (int f = 0; f < 5; f++) { bt_core_step(&A, 0, obs, &rew, &term); A.eatk[0] = 1.0e6f; }
         check(A.e_lockshot_done[0] == 0, "narwhal: `shot` clears once the lock ends");
+
+        reset_arena(145u);
+        A.invulnerable = 1;
+        bt_spawn_kind_at(&A, 0, whale, 600.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        A.px = 1500.0f; A.py = 700.0f;
+        A.eatk[0] = 1.0e6f;
+        A.echarge[0] = 45.0f;
+        A.echarge_dx[0] = 1.0f; A.echarge_dy[0] = 0.0f;
+        int locked_fired = 0;
+        for (int f = 0; f < 46; f++) {
+            int before = 0;
+            for (int q = 0; q < (int)A.pr_used; q++) before += A.pralive[q] && !A.prfriendly[q];
+            bt_core_step(&A, 0, obs, &rew, &term);
+            A.eatk[0] = 1.0e6f;
+            int after = 0;
+            for (int q = 0; q < (int)A.pr_used; q++) after += A.pralive[q] && !A.prfriendly[q];
+            locked_fired += after - before;
+        }
+        check(locked_fired == 24, "dead_whale: locked volley repeats at 45 frames (dead_whale.gd:27-29)");
+
+        reset_arena(146u);
+        A.invulnerable = 1;
+        bt_spawn_kind_at(&A, 0, whale, 600.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        A.px = 1500.0f; A.py = 700.0f;
+        A.eatk[0] = 1.0e6f;
+        bt_enemy_enter_state(&A, 0, whale, 1);
+        check_near(A.e_lockshot_cd[0], 30.0f, 1e-5f,
+                   "dead_whale: last phase resets cooldown to 30 (dead_whale.gd:35-40)");
+        int phase_fired = 0;
+        for (int f = 0; f < 30; f++) {
+            int before = 0;
+            for (int q = 0; q < (int)A.pr_used; q++) before += A.pralive[q] && !A.prfriendly[q];
+            bt_core_step(&A, 0, obs, &rew, &term);
+            A.eatk[0] = 1.0e6f;
+            int after = 0;
+            for (int q = 0; q < (int)A.pr_used; q++) after += A.pralive[q] && !A.prfriendly[q];
+            phase_fired += after - before;
+        }
+        check(phase_fired == 24, "dead_whale: last phase fires while unlocked at 75 frames (dead_whale.gd:27,35-40)");
     }
 
     printf("[10] on_state_changed -> reset_speed_stat(percent)\n");

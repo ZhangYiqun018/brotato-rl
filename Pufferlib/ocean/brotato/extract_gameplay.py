@@ -1154,6 +1154,12 @@ _LOCKSHOT_SWITCH_RE = re.compile(
     r"(?:\t.*\n)*?"
     r"\t\tcurrent_charging_projectile_behavior = _charging_shoot_projectiles_behavior_2\n")
 _LOCKSHOT_CURRENT_INIT = "current_charging_projectile_behavior = _charging_shoot_projectiles_behavior\n"
+_LOCKSHOT_PHASE_RE = re.compile(
+    r"\t(?:if|elif) new_state == (\d+):\n"
+    r"(?:\t.*\n)*?"
+    r"\t\tis_in_last_phase = true\n"
+    r"(?:\t.*\n)*?"
+    r"\t\tcurrent_projectiles_cooldown = ([\w.]+)\n")
 LOCKSHOT_PERIODIC = 1
 LOCKSHOT_ONCE = 2
 
@@ -1187,6 +1193,7 @@ def extract_lockshot(resolver, table, scene, attacks):
     else:
         record_gap("lockshot", script[1], scene)
         return None
+    phase = _LOCKSHOT_PHASE_RE.search(text)
     switch = -1
     names = ["_charging_shoot_projectiles_behavior"]
     if shooter == "current_charging_projectile_behavior":
@@ -1222,7 +1229,10 @@ def extract_lockshot(resolver, table, scene, attacks):
             cds.append(float(first.get("cooldown", _SHOOT_DEFAULTS["cooldown"])))
         else:
             raise ExtractError("%s: lock volley cooldown %s" % (scene, cd_expr))
-    return {"mode": mode, "switch": switch, "rows": rows, "cds": cds}
+    phase_state = int(phase.group(1)) if phase else -1
+    phase_cd = float(phase.group(2)) if phase else 0.0
+    return {"mode": mode, "switch": switch, "rows": rows, "cds": cds,
+            "phase_state": phase_state, "phase_cd": phase_cd}
 
 
 def death_shoot_node(resolver, table):
@@ -4684,18 +4694,20 @@ def emit_attacks(data, out_path):
     L.append("    signed char switch_state;   /* -1: one behaviour */")
     L.append("    short row[2];")
     L.append("    float cd[2];            /* frames */")
+    L.append("    signed char phase_state; /* state that sets is_in_last_phase */")
+    L.append("    float phase_cd;         /* current_projectiles_cooldown on phase entry */")
     L.append("} BtLockShot;")
     L.append("BT_TABLE BtLockShot BT_KIND_LOCKSHOT[BT_NATTACKS] = {")
     for scene, spec in zip(kinds, lock_specs):
         if spec is None:
-            L.append("    { 0, -1, { -1, -1 }, { 0.0f, 0.0f } },  /* %s */" % stem(scene))
+            L.append("    { 0, -1, { -1, -1 }, { 0.0f, 0.0f }, -1, 0.0f },  /* %s */" % stem(scene))
             continue
         lk, first = spec
         r1 = first + 1 if len(lk["rows"]) > 1 else -1
         c1 = lk["cds"][1] if len(lk["cds"]) > 1 else 0.0
-        L.append("    { %d, %d, { %d, %d }, { %sf, %sf } },  /* %s */"
+        L.append("    { %d, %d, { %d, %d }, { %sf, %sf }, %d, %sf },  /* %s */"
                  % (lk["mode"], lk["switch"], first, r1, fmt_float(lk["cds"][0]), fmt_float(c1),
-                    stem(scene)))
+                    lk["phase_state"], fmt_float(lk["phase_cd"]), stem(scene)))
     L.append("};")
     L.append("")
     L.append("BT_TABLE unsigned char BT_NKIND_STATES[BT_NATTACKS] = {")

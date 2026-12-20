@@ -981,6 +981,7 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     s->e_deflect[slot] = 0;   /* pachycephalosaurus.gd:26-28 respawn */
     s->e_death_shot[slot] = 1;   /* dimetrodon.gd:9,21 / pufferfish.gd:8,16 */
     s->e_lockshot_cd[slot] = 0.0f; s->e_lockshot_done[slot] = 0;
+    s->e_lockshot_phase[slot] = 0;
     s->e_state_req[slot] = 0; s->e_move_locked[slot] = 0; s->e_cant_move[slot] = 0;
     s->e_box[slot] = 0;
     s->e_chg_frames[slot] = 0;
@@ -6359,6 +6360,11 @@ BT_HD static void bt_enemy_bank_switch(BT_DEVICE BtState* s, int i, int to) {
 
 BT_HD static void bt_enemy_enter_state(BT_DEVICE BtState* s, int i, int kind, int st) {
     BT_CONST_PTR(BtAtkState) ss = &BT_ATTACK_STATES[kind][st];
+    BT_CONST_PTR(BtLockShot) lock = &BT_KIND_LOCKSHOT[kind];
+    if (lock->phase_state >= 0 && st >= (int)lock->phase_state) {
+        s->e_lockshot_phase[i] = 1;
+        s->e_lockshot_cd[i] = lock->phase_cd;
+    }
     if (BT_KIND_TREX[kind] >= 0) {
         bt_enemy_bank_switch(s, i, BT_TREX_STATE);
         /* tyranosaurus.gd:85-87 on_state_changed(0) */
@@ -6456,6 +6462,7 @@ BT_HD static void bt_enemy_lockshot(BT_DEVICE BtState* s, int i) {
     BT_CONST_PTR(BtLockShot) L = &BT_KIND_LOCKSHOT[s->ekind[i]];
     if (L->mode == 0 || s->eneutral[i]) return;
     int locked = s->echarge[i] > 0.0f;
+    int phase = L->phase_state >= 0 && s->e_lockshot_phase[i];
     int sel = (L->switch_state >= 0 && s->estate[i] != 0xFF &&
                (int)s->estate[i] >= (int)L->switch_state) ? 1 : 0;
     if (L->mode == BT_LOCKSHOT_ONCE) {
@@ -6464,7 +6471,7 @@ BT_HD static void bt_enemy_lockshot(BT_DEVICE BtState* s, int i) {
         s->e_lockshot_done[i] = 1;
     } else {
         s->e_lockshot_cd[i] = bt_maxf(0.0f, s->e_lockshot_cd[i] - 1.0f);
-        if (!locked || s->e_lockshot_cd[i] > 0.0f) return;
+        if ((!locked && !phase) || s->e_lockshot_cd[i] > 0.0f) return;
         s->e_lockshot_cd[i] = L->cd[sel];
     }
     unsigned char shots = s->eshots[i];
