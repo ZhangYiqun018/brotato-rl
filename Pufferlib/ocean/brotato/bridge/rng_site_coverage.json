@@ -199,8 +199,8 @@
       "id": "background-generation",
       "mechanism": "background structure and sprite parameter randomisation",
       "status": "DOCUMENTED_IGNORED",
-      "sites": ["zones/generation_elements/random_generation_parent.gd", "zones/generation_elements/sprite_with_random_parameters.gd"],
-      "evidence": "generation_zone_manager.gd:39,77,81,88,95,102,131-132 and random_generation_parent.gd:28 only choose background node positions, spacing and shuffle order. sprite_with_random_parameters.gd:15-26 changes texture, flip, shader parameters and other Sprite presentation. These values do not enter player or enemy positions, hit points, damage, drops, generation tables or shop state in the headless bridge, whose visual effects are disabled."
+      "sites": ["singletons/generation_zone_manager.gd", "zones/generation_elements/random_generation_parent.gd", "zones/generation_elements/sprite_with_random_parameters.gd"],
+      "evidence": "generation_zone_manager.gd:39,77,81,88,95,102,131-132 and random_generation_parent.gd:28 only place background nodes, spacing and shuffle order. The jungle structures are Sprite/Area presentation nodes, and fern.tscn plus fern_alien.tscn set collision_layer=0. sprite_with_random_parameters.gd:15-26 changes texture, flip and shader parameters. No generated background node contributes to player or enemy movement, hit points, damage, drops, generation tables or shop state."
     },
     {
       "id": "projectile-deflect",
@@ -266,6 +266,14 @@
       "sites": ["singletons/debug_service.gd", "ui/menus/debug/debug_menu.gd"],
       "core": "none",
       "evidence": "the debug menu is never opened in a headless RL run; DebugService is used only as a flag setter from the bridge (full_unlock, always_crates), which draws nothing"
+    },
+    {
+      "id": "jungle-generation",
+      "mechanism": "jungle terrain holes, generated dig sites, poacher zones and their placement draws",
+      "status": "MODELLED",
+      "sites": ["global/gpe_spawner.gd", "singletons/generation_zone_manager.gd", "effect_behaviors/scenes/dig_site_scene_effect_behavior.gd", "effect_behaviors/scenes/poacher_zone_scene_effect_behavior.gd", "entities/gpe/dig_site/dig_site.gd"],
+      "core": "brotato_terrain.h bt_generation_wave_start( bt_generation_step( bt_generation_poacher_material_factor(",
+      "evidence": "gpe_spawner.gd:151-163 selects the map-size hole scene with one pick_random, while generation_zone_manager.gd:39,77-132 emits background-only nodes. The core consumes one hole-layout draw per spawn_holes wave, samples each dig_site/poacher position with the source placement retry budget and draws dig_site.gd:29 rand_range(5.0, 6.0) per instance. dig_site_scene_effect_behavior.gd:20-42 count and placement are stored in BtState, dig progress advances by BT_DT while the player overlaps the source Area extents, completion creates the item-box consumable. poacher_zone_scene_effect_behavior.gd:30-55 stores owner zones and entities inside the 350 px CollisionShape receive the configured material modifier during enemy loot."
     }
   ]
 }
