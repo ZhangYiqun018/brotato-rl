@@ -328,6 +328,55 @@ static void test_lifecycle(void) {
               "elemental does not match an empty view");
 }
 
+/* --- 6. v1.2 chance: Utils.get_chance_success(chance / 100.0) before the proc
+ * gate, only for sources whose array carries the chance (chance < 100), and
+ * owned copies of such a source merge into one entry with summed chance
+ * (percent_damage_effect.gd:29-39,58-73). --- */
+static int one_chance_hit(int j, int expect_draw, double threshold, const char* what) {
+    BtRng before = A.rng;
+    BtRng probe = A.rng;
+    float r = bt_math_randf(&probe);
+    bt_enemy_hit_bucket_apply(&A, j, elem_mask());
+    if (expect_draw) {
+        check(memcmp(&A.rng, &probe, sizeof(BtRng)) == 0, what);
+        return (double)r <= threshold;
+    }
+    check(memcmp(&A.rng, &before, sizeof(BtRng)) == 0, what);
+    return 1;
+}
+static void test_chance_roll(void) {
+    printf("chance roll\n");
+    int row = ehe_row_of_item(BT_ITEM_IDX_SMELLY_RAFFLESIA);
+    check(row >= 0, "smelly_rafflesia percent row resolves by id");
+    if (row < 0) return;
+    const BtItemEff* E = &BT_ITEM_EFF_ROWS[row];
+    check(E->pct_chance > 0 && E->pct_chance < 100, "smelly_rafflesia carries a sub-100 chance");
+    check_int((long)BT_ITEM_EFF_ROWS[ROW_ICE].pct_chance, 100, "ice_cube has no chance roll");
+
+    reset_world();
+    own_ice_cube();
+    one_chance_hit(0, 0, 1.0, "a 100% source consumes no global draw");
+
+    for (int copies = 1; copies <= 2; copies++) {
+        reset_world();
+        for (int c = 0; c < copies; c++) bt_apply_item(&A, BT_ITEM_IDX_SMELLY_RAFFLESIA);
+        int applied = 0, expected = 0;
+        for (int j = 0; j < BT_MAX; j++) {
+            int want = one_chance_hit(j, 1, (double)(E->pct_chance * copies) / 100.0,
+                                      "a sub-100 source consumes exactly one global draw per hit");
+            int got = A.ehitfx.n_rec[j] > 0 && A.ehitfx.active[j][0];
+            check_int(got, want, copies == 1 ? "one copy applies iff randf() <= chance"
+                                             : "two copies apply iff randf() <= summed chance");
+            if (got) check_int(bt_enemy_hit_percent_taken(&A, j), E->value,
+                               "merged copies push one entry with the first copy's value");
+            applied += got;
+            expected += want;
+        }
+        check(applied > 0 && applied < BT_MAX, "the chance gate both passes and rejects across every slot");
+        check_int(applied, expected, "applied count matches the reference rolls");
+    }
+}
+
 int main(void) {
     memset(&A, 0, sizeof(A));
     resolve_rows();
@@ -336,6 +385,7 @@ int main(void) {
     test_proc_gate_before_refresh();
     test_engine_expiry();
     test_lifecycle();
+    test_chance_roll();
 
     printf("test_brotato_enemy_hit_effects: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

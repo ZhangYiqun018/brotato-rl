@@ -727,6 +727,7 @@ class Builder(object):
             "duration_secs": get_int(props, "duration_secs", 0),
             "max_stacks": get_int(props, "max_stacks", 0),
             "max_procs": get_int(props, "max_procs", -1),
+            "pct_chance": (get_int(props, "chance", 100) if "PercentDamageEffect" in chain else 100),
             "hp_threshold": get_int(props, "hp_threshold", 0),
             "sound_db_mod": get_int(props, "sound_db_mod", 0),
             "interval": get_float(props, "interval", 0.0),
@@ -1124,6 +1125,7 @@ ITEEM_FIELDS = [
     ("duration_secs", "int", "PercentDamageEffect.duration_secs"),
     ("max_stacks", "int", "PercentDamageEffect.max_stacks"),
     ("max_procs", "int", "PercentDamageEffect.max_procs"),
+    ("pct_chance", "int", "PercentDamageEffect.chance (percent, 100 = no roll)"),
     ("hp_threshold", "int", "ItemExplodingWhenBelowHPEffect.hp_threshold"),
     ("sound_db_mod", "int", "ExplodingEffect.sound_db_mod"),
     ("interval", "float", "TempStatsPerIntervalEffect.interval (seconds)"),
@@ -1540,12 +1542,12 @@ def emit_effects(data, out_path, game_root, extra_opcodes=()):
                         row["explosion_scene"], row["extra_group"], row["sub_first"],
                         row["sub_count"] if row["sub_count"] else BT_ITEM_NONE,
                         row["stats"], row["stats2"], row["burning"]))
-        lines.append("      %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d,"
+        lines.append("      %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d,"
                      % (row["child"], row["item"], row["ca_first"], row["ca_count"],
                         row["value"], row["value2"], row["value3"], row["nb_stat_scaled"],
                         row["spawn_cooldown"], row["spawn_in_center"], row["spawn_around_player"],
                         row["projectile_cooldown"], row["duration_secs"], row["max_stacks"],
-                        row["max_procs"], row["hp_threshold"]))
+                        row["max_procs"], row["pct_chance"], row["hp_threshold"]))
         lines.append("      %d, %s, %s, %s, %s, %s, %s, %s, %s, %s },"
                      % (row["sound_db_mod"], cfloat(row["interval"]),
                         cfloat(row["boost_zone_scale"]), cfloat(row["double_chance"]),

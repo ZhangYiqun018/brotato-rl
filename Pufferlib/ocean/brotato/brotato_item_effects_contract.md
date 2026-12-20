@@ -109,6 +109,7 @@ structured graph with its interned key for exact handling.
 | `duration_secs` | `int` | PercentDamageEffect.duration_secs |
 | `max_stacks` | `int` | PercentDamageEffect.max_stacks |
 | `max_procs` | `int` | PercentDamageEffect.max_procs |
+| `pct_chance` | `int` | PercentDamageEffect.chance (percent, 100 = no roll) |
 | `hp_threshold` | `int` | ItemExplodingWhenBelowHPEffect.hp_threshold |
 | `sound_db_mod` | `int` | ExplodingEffect.sound_db_mod |
 | `interval` | `float` | TempStatsPerIntervalEffect.interval (seconds) |

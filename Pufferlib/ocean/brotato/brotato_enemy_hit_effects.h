@@ -230,8 +230,14 @@ BT_HD static void bt_enemy_hit_add_one(BT_DEVICE BtEnemyHitFx* d, int j, unsigne
         d->maxstacks[j][rec] = (unsigned char)(max_stacks > 255 ? 255 : max_stacks);
     if (frames > (int)d->dur[j][rec])
         d->dur[j][rec] = (unsigned short)(frames > 65535 ? 65535 : frames);
-    if (pct > (int)d->pct[j][rec])
+    if (pct > (int)d->pct[j][rec]) {
+        /* v1.2 (percent_damage_taken_enemy_effect_behavior.gd:133-138): a
+         * stronger hit lifts every existing stack to the new percent. */
+        int lifted = (pct - (int)d->pct[j][rec]) * (int)d->stacks[j][rec];
+        d->total[j] = (short)(d->total[j] + lifted);
+        d->added[j][rec] = (short)(d->added[j][rec] + lifted);
         d->pct[j][rec] = (short)(pct > 32767 ? 32767 : (pct < -32768 ? -32768 : pct));
+    }
     d->timer[j][rec] = d->dur[j][rec];
     if ((int)d->stacks[j][rec] >= (int)d->maxstacks[j][rec]) return;
     d->stacks[j][rec] = (unsigned char)((int)d->stacks[j][rec] + 1);
@@ -254,6 +260,9 @@ BT_HD static int bt_enemy_hit_apply_row(BT_DEVICE BtState* s, int j, int row,
     if (!bt_enemy_hit_row_ok(E->key, mask)) return 0;
     int pct = E->value;
     if (curse_mod != 0.0f) pct = (int)bt_wfx_curse_boost_good((float)E->value, curse_mod);
+    /* add_active_effect rolls the chance before the proc gate; the array only
+     * carries it when chance < 100 (percent_damage_effect.gd:70-73). */
+    if (E->pct_chance < 100 && !bt_chance_pct(s, E->pct_chance)) return 1;
     bt_enemy_hit_add_one(&s->ehitfx, j, E->aux_key, pct,
                          (E->duration_secs > 0 ? E->duration_secs : 3) * BT_NEH_FRAMES_PER_SEC,
                          E->max_stacks > 0 ? E->max_stacks : 1, E->max_procs);
@@ -273,8 +282,18 @@ BT_HD static void bt_enemy_hit_bucket_apply(BT_DEVICE BtState* s, int j, unsigne
         if (!bt_enemy_hit_row_ok(E->key, mask)) continue;
         int frames = (E->duration_secs > 0 ? E->duration_secs : 3) * BT_NEH_FRAMES_PER_SEC;
         int maxs = E->max_stacks > 0 ? E->max_stacks : 1;
+        int owned = bt_row_owned(s, row);
+        if (E->pct_chance < 100) {
+            /* percent_damage_effect.gd:29-39,58-66: copies of a sub-100% source
+             * merge into the first copy's entry and only its chance adds up. */
+            int bv = 0, bv2 = 0;
+            if (owned <= 0 || !bt_row_get(s, row, E, 0, &bv, &bv2)) continue;
+            if (!bt_chance_pct(s, E->pct_chance * owned)) continue;
+            bt_enemy_hit_add_one(&s->ehitfx, j, E->aux_key, bv, frames, maxs, E->max_procs);
+            continue;
+        }
         /* each OWNED copy of the row is one push into the source's effect Array */
-        for (int c = 0, n = bt_row_owned(s, row); c < n; c++) {
+        for (int c = 0; c < owned; c++) {
             int bv = 0, bv2 = 0;
             if (!bt_row_get(s, row, E, c, &bv, &bv2)) break;
             bt_enemy_hit_add_one(&s->ehitfx, j, E->aux_key, bv, frames, maxs, E->max_procs);
