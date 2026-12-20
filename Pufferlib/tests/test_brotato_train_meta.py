@@ -209,6 +209,7 @@ class TestBrotatoTrainInfra(unittest.TestCase):
         joined = "\n".join(all_code)
         self.assertIn('GIT_REF = "feat/v1.2-core"', joined)
         self.assertIn('RUN_MODE = "smoke"', joined)
+        self.assertIn('PTXAS_FAST_COMPILE = "mid"', joined)
         self.assertIn('"sm_80"', joined)
         self.assertIn('"sm_89"', joined)
         self.assertIn('"sm_90"', joined)
@@ -216,6 +217,10 @@ class TestBrotatoTrainInfra(unittest.TestCase):
         self.assertIn("runtime.unassign()", joined)
         self.assertNotIn("ghp_", joined)
         self.assertNotIn("AIza", joined)
+
+        build_sh = (PUFFER_DIR / "build.sh").read_text(encoding="utf-8")
+        self.assertIn('if [ -n "${PTXAS_FAST_COMPILE:-}" ]', build_sh)
+        self.assertNotIn("PTXAS_FAST_COMPILE:-mid", build_sh)
 
         d6_text = D6_CONFIG_PATH.read_text(encoding="utf-8")
         self.assertIn("difficulty = 6", d6_text)

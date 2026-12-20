@@ -562,10 +562,10 @@ if [ "$ENV" = "brotato" ]; then
     # FMAs glibc itself emitted), and the host pass would fuse under
     # -ffp-contract=fast. tests/test_brotato_cuda.cu documents the same flags.
     NVCC_NARROW+=(--fmad=false -Xcompiler=-ffp-contract=off)
-    # ptxas -O3/-O1 on CUDA 13.0 peaks above 54 GB RAM on bt_gpu_step_kernel (OOM on 53 GB Colab L4).
-    # --Ofast-compile=mid keeps --fmad=false/-ffp-contract=off parity while capping compile RAM to ~3.1 GB.
-    if [ "${PTXAS_FAST_COMPILE:-mid}" != "0" ] && "$CUDA_HOME/bin/ptxas" --help 2>&1 | grep -q -- '--Ofast-compile'; then
-        NVCC_NARROW+=("-Xptxas=--Ofast-compile=${PTXAS_FAST_COMPILE:-mid},--allow-expensive-optimizations=false")
+    # Opt-in ptxas fast-compile for memory-constrained environments (e.g. Colab L4 53 GB without swap).
+    # Default stays off so local CUDA gate SPS and parity measurements use unaltered ptxas codegen.
+    if [ -n "${PTXAS_FAST_COMPILE:-}" ] && [ "${PTXAS_FAST_COMPILE}" != "0" ] && "$CUDA_HOME/bin/ptxas" --help 2>&1 | grep -q -- '--Ofast-compile'; then
+        NVCC_NARROW+=("-Xptxas=--Ofast-compile=${PTXAS_FAST_COMPILE},--allow-expensive-optimizations=false")
     fi
     # The CPU-side builds (--cpu, and clang's -mavx2 -mfma SIMD_FLAGS) must not
     # contract either, or the CPU binary stops matching the CUDA/Metal backends.
