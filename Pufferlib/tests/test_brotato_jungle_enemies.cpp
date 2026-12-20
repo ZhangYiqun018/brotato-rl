@@ -631,6 +631,30 @@ int main(void) {
         check(A.e_lock_hold[0] == 0 && shots == 1, "the first State1 volley's recovery releases it");
     }
 
+    printf("[12] v1.2 SpawningAttackBehavior: spawn_random_pos_area, Boss number_of_enemies scaling\n");
+    {
+        int alamo = find_kind("alamosaurus"), dip = find_kind("diplodocus");
+        check(BT_ATTACKS[alamo].spawn_area == 100 && BT_ATTACKS[alamo].boss_scale_spawns == 1,
+              "alamosaurus: spawn_random_pos_area 100");
+        float obs[BT_OBS_SIZE], rew, term;
+        int kinds[2] = { dip, alamo };
+        for (int c = 0; c < 2; c++) {
+            int k = kinds[c];
+            BT_CONST_PTR(BtAttack) S = &BT_ATTACKS[k];
+            reset_arena(170u + (bt_u64)c);
+            A.invulnerable = 1;
+            A.scalar_effect[BT_ISTR_NUMBER_OF_ENEMIES] = 50.0f;
+            bt_spawn_kind_at(&A, 0, k, 900.0f, 700.0f, 0);
+            A.e_hold_tick[0] = -1;
+            A.eatk[0] = 0.0f;
+            int frames = 0;
+            while (A.espawn_n[0] == 0 && frames++ < 400) bt_core_step(&A, 0, obs, &rew, &term);
+            int want = c == 0 ? (int)bt_maxf(1.0f, bt_roundf((float)S->nproj * 1.5f)) : (int)S->nproj;
+            check(S->beh == BT_BEH_SPAWN && (int)A.espawn_n[0] == want,
+                  c == 0 ? "a Boss spawns round(nb * 1.5) at +50% enemies" : "a plain spawner keeps nb_to_spawn");
+        }
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

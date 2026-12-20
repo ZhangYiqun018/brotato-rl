@@ -7589,10 +7589,26 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                     if (s->ewind[i] == 1) {
                         BtAttack A = *atk;
                         int nb = (int)A.nproj;
+                        /* spawning_attack_behavior.gd:41-46: a Boss parent
+                         * scales nb_to_spawn by number_of_enemies */
+                        if (A.boss_scale_spawns && bt_kind_class(kind) != 0)
+                            nb = (int)bt_maxf(1.0f, bt_roundf((float)nb *
+                                (1.0f + bt_neutral_enemy_count_modifier(s))));
                         short sk = A.spawn_kind;
                         for (int k2 = 0; k2 < nb; k2++) {
                             float sx = s->ex[i], sy = s->ey[i];
+                            /* :49-63, in this precedence */
                             if (A.spawn_at_random_pos) bt_rand_pos(s, BT_EDGE_MAP_DIST, &sx, &sy);
+                            else if ((int)A.spawn_area != -1)
+                                bt_pos_in_area(s, s->ex[i], s->ey[i], (float)A.spawn_area, 0.0f, 0, &sx, &sy);
+                            else if (A.spawn_at_player) {
+                                float tgx = s->px, tgy = s->py;
+                                if (s->e_charmed[i]) bt_enemy_charm_target(s, i, &tgx, &tgy);
+                                float ang = bt_rand_range(s, 0.0f, 2.0f * BT_PI);
+                                float dist = bt_rand_range(s, 0.0f, (float)A.spawn_player_radius);
+                                sx = tgx + bt_cosf(ang) * dist;
+                                sy = tgy + bt_sinf(ang) * dist;
+                            }
                             else if ((int)A.spawn_radius != -1)
                                 bt_pos_in_area(s, s->ex[i], s->ey[i], (float)A.spawn_radius, 0.0f, 0, &sx, &sy);
                             if (sk >= 0 && sk < BT_NKINDS) {

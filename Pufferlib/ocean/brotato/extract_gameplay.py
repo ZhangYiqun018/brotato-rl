@@ -348,6 +348,8 @@ _SPAWN_DEFAULTS = {
     "cooldown": 60.0, "max_cd_randomization": 10, "attack_anim_speed": 1.0,
     "nb_to_spawn": 1, "spawn_at_random_pos": False,
     "spawn_in_radius_around_unit": -1, "max_nb_of_spawns": -1,
+    "spawn_random_pos_area": -1, "spawn_at_player_range": False,
+    "spawn_at_player_radius": 250, "max_unit_to_spawn": -1,
 }
 
 
@@ -561,6 +563,7 @@ def extract_attack(resolver, node, kind_scene, where):
         "min_range": 0, "max_range": 0, "degrees": [],
         "rand_target_size": 0, "scale_charge_with_range": 0,
         "spawn_at_random_pos": 0, "spawn_radius": 0, "max_nb_spawns": 0,
+        "spawn_area": -1, "spawn_at_player": 0, "spawn_player_radius": 0, "boss_scale_spawns": 0,
         "spawn_kind": -1, "proj_scene": "",
         "n_degrees": 0, "degree_first": 0,
         "use_specific_angle": 0, "parallel": 0, "scale_with_count": 0, "use_transform_offset": 0, "move_locked": 0, "aim_from_unit": 0, "recovery_cd": 0, "par_spacing": 0.0, "par_angle_off": 0.0, "fwd_off": 0.0, "min_scale": 0.0, "node_x": 0.0, "node_y": 0.0,
@@ -669,6 +672,15 @@ def extract_attack(resolver, node, kind_scene, where):
         out["spawn_at_random_pos"] = int(p["spawn_at_random_pos"])
         out["spawn_radius"] = p["spawn_in_radius_around_unit"]
         out["max_nb_spawns"] = p["max_nb_of_spawns"]
+        out["spawn_area"] = p["spawn_random_pos_area"]
+        out["spawn_at_player"] = int(p["spawn_at_player_range"])
+        out["spawn_player_radius"] = p["spawn_at_player_radius"]
+        # spawning_attack_behavior.gd:43-46: a Boss parent scales nb_to_spawn by
+        # number_of_enemies unless max_unit_to_spawn == 1.  Any other cap would
+        # call RunData.get_number_of_enemies(), which v1.2 does not define.
+        if p["max_unit_to_spawn"] not in (-1, 1):
+            raise ExtractError("%s: max_unit_to_spawn %s" % (where, p["max_unit_to_spawn"]))
+        out["boss_scale_spawns"] = 1 if p["max_unit_to_spawn"] == -1 else 0
         enemy = node.get("enemy_to_spawn")
         if isinstance(enemy, tuple):
             out["proj_scene"] = enemy[1]
@@ -2187,6 +2199,8 @@ _ATTACK_INT_FIELDS = [
     ("min_range", "unsigned int"), ("max_range", "unsigned int"),
     ("spawn_at_random_pos", "unsigned char"), ("spawn_radius", "short"),
     ("max_nb_spawns", "short"), ("n_degrees", "unsigned char"),
+    ("spawn_area", "short"), ("spawn_at_player", "unsigned char"),
+    ("spawn_player_radius", "short"), ("boss_scale_spawns", "unsigned char"),
     ("degree_first", "unsigned short"),
     # shoot-animation timing + spawn-handler death (see _animation_method /
     # _spawn_self_die): frames at 60 fps after attack_anim_speed.
@@ -2297,6 +2311,10 @@ def _validate_attack(a, where):
     _check(a["max_range"], "u32", where + ".max_range")
     _check(a["spawn_radius"], "s16", where + ".spawn_radius")
     _check(a["max_nb_spawns"], "s16", where + ".max_nb_spawns")
+    _check(a["spawn_area"], "s16", where + ".spawn_area")
+    _check(a["spawn_player_radius"], "s16", where + ".spawn_player_radius")
+    _check(a["spawn_at_player"], "u8", where + ".spawn_at_player")
+    _check(a["boss_scale_spawns"], "u8", where + ".boss_scale_spawns")
     _check(a["shoot_at_f"], "u16", where + ".shoot_at_f")
     _check(a["anim_len_f"], "u16", where + ".anim_len_f")
     _check(a["kill_self_on_spawn"], "u8", where + ".kill_self_on_spawn")
@@ -3981,6 +3999,7 @@ _ZERO_ATTACK = {
     "min_range": 0, "max_range": 0, "rand_target_size": 0,
     "scale_charge_with_range": 0, "spawn_at_random_pos": 0, "spawn_radius": 0,
     "max_nb_spawns": 0, "proj_radius": 0.0, "proj_half_x": 0.0, "proj_half_y": 0.0,
+    "spawn_area": -1, "spawn_at_player": 0, "spawn_player_radius": 0, "boss_scale_spawns": 0,
     "n_degrees": 0, "degree_first": 0,
     "shoot_at_f": 0, "anim_len_f": 0, "kill_self_on_spawn": 0,
     "range_x": -1, "range_y": -1, "recovery_duration": 0.0, "deflect_stop": 0.0,
