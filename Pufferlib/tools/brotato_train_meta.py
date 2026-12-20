@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import math
+import random
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+
+def _puffer_root(explicit: str | None) -> Path:
+    if explicit:
+        return Path(explicit).resolve()
+    return Path(__file__).resolve().parents[1]
+
+
+def _canonical_sha256(obj: Any) -> str:
+    raw = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _git_commit(repo_dir: Path) -> str:
+    res = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=str(repo_dir),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return "unknown"
+    return res.stdout.strip()
+
+
+def read_supported_characters(core_dir: Path) -> list[dict[str, Any]]:
+    header = (core_dir / "brotato_characters.h").read_text(encoding="utf-8", errors="replace")
+
+    wpn_match = re.search(
+        r"BT_CHARACTER_START_WEAPONS\s*\[\s*\d+\s*\]\s*=\s*\{([^}]*)\}",
+        header,
+        re.DOTALL,
+    )
+    start_weapons = re.findall(r'"([^"]+)"', wpn_match.group(1)) if wpn_match else []
+
+    tbl_match = re.search(
+        r"BT_CHARACTERS\s*\[[^\]]+\]\s*=\s*\{(.*?)\n\};",
+        header,
+        re.DOTALL,
+    )
+    if tbl_match is None:
+        raise RuntimeError(f"cannot parse BT_CHARACTERS from {core_dir / 'brotato_characters.h'}")
+
+    # Each BtCharacterDef row starts with BT_HOST_ONLY("id", "token",) followed by numeric fields;
+    # start_first and start_count are at indices 21 and 22 of the numeric sequence after the strings.
+    entry_re = re.compile(
+        r'\{\s*BT_HOST_ONLY\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*\)(.*?)\}',
+        re.DOTALL,
+    )
+    characters: list[dict[str, Any]] = []
+    for idx, match in enumerate(entry_re.finditer(tbl_match.group(1))):
+        char_id, token, body = match.group(1), match.group(2), match.group(3)
+        body_clean = re.sub(r"/\*.*?\*/", "", body, flags=re.DOTALL)
+        nums = [t.strip() for t in body_clean.split(",") if t.strip()]
+        weapon_slots = int(nums[0], 0) if len(nums) > 0 else 6
+        start_first = int(nums[21], 0) if len(nums) > 22 else 0
+        start_count = int(nums[22], 0) if len(nums) > 22 else 0
+        weapons = start_weapons[start_first : start_first + start_count] if start_count > 0 else []
+        characters.append(
+            {
+                "index": idx,
+                "id": char_id,
+                "name": token,
+                "weapon_slots": weapon_slots,
+                "starting_weapons": weapons,
+            }
+        )
+    if not characters:
+        raise RuntimeError("no character rows parsed from brotato_characters.h")
+    return characters
+
+
+def read_layout(puffer_dir: Path) -> dict[str, Any]:
+    core_dir = puffer_dir / "ocean" / "brotato"
+    policy_dir = core_dir / "policy"
+    if str(policy_dir) not in sys.path:
+        sys.path.insert(0, str(policy_dir))
+    import export_policy  # type: ignore
+
+    schema = export_policy.read_core_schema(core_dir=core_dir)
+    actions = int(schema.constants["actions"])
+    slots = int(schema.constants["slots"])
+    action_map = export_policy.build_action_map(actions, slots, schema.constants["action_bounds"])
+
+    contract_path = core_dir / "bridge" / "state_contract.json"
+    contract_bytes = contract_path.read_bytes()
+    contract_json = json.loads(contract_bytes.decode("utf-8"))
+    contract_sha256 = hashlib.sha256(contract_bytes).hexdigest()
+    contract_version = contract_json.get("contract_version")
+
+    obs_desc = {
+        "obs_size": schema.obs_size,
+        "fields": schema.fields,
+    }
+    action_desc = {
+        "actions": actions,
+        "action_bounds": schema.constants["action_bounds"],
+        "action_map": action_map,
+    }
+    obs_layout_sha256 = _canonical_sha256(obs_desc)
+    action_layout_sha256 = _canonical_sha256(action_desc)
+    layout_hash = _canonical_sha256(
+        {
+            "obs_size": schema.obs_size,
+            "actions": actions,
+            "obs_layout_sha256": obs_layout_sha256,
+            "action_layout_sha256": action_layout_sha256,
+            "state_contract_version": contract_version,
+        }
+    )
+
+    characters = read_supported_characters(core_dir)
+    return {
+        "base_commit": _git_commit(puffer_dir),
+        "obs_size": schema.obs_size,
+        "actions": actions,
+        "num_atns": 1,
+        "characters_count": len(characters),
+        "characters": [c["name"] for c in characters],
+        "character_profiles": characters,
+        "layout_hash": layout_hash,
+        "obs_layout_sha256": obs_layout_sha256,
+        "action_layout_sha256": action_layout_sha256,
+        "core_revision": schema.revision,
+        "state_contract_version": contract_version,
+        "state_contract_sha256": contract_sha256,
+    }
+
+
+def select_character(
+    puffer_dir: Path,
+    mode: str,
+    character: str,
+    pool: list[str] | None,
+    rotation_index: int,
+    seed: int,
+    weapon: str,
+) -> dict[str, Any]:
+    profiles = read_supported_characters(puffer_dir / "ocean" / "brotato")
+    by_name = {c["name"]: c for c in profiles}
+    supported = [c["name"] for c in profiles]
+
+    active_pool = list(pool) if pool else list(supported)
+    invalid = [name for name in active_pool if name not in by_name]
+    if invalid:
+        raise ValueError(f"unsupported character(s) {invalid}; supported={supported}")
+    if not active_pool:
+        raise ValueError("character pool is empty")
+
+    if mode == "fixed":
+        if character not in by_name:
+            raise ValueError(f"unsupported character '{character}'; supported={supported}")
+        chosen_name = character
+    elif mode == "rotate":
+        chosen_name = active_pool[rotation_index % len(active_pool)]
+    elif mode == "random":
+        rng = random.Random(seed)
+        chosen_name = rng.choice(active_pool)
+    else:
+        raise ValueError(f"invalid character mode '{mode}'; expected fixed|rotate|random")
+
+    profile = by_name[chosen_name]
+    if weapon != "auto":
+        chosen_weapon = weapon
+    elif profile["weapon_slots"] == 0 or not profile["starting_weapons"]:
+        chosen_weapon = "none"
+    elif chosen_name == "demon" and "weapon_ghost_scepter_1" in profile["starting_weapons"]:
+        chosen_weapon = "weapon_ghost_scepter"
+    else:
+        chosen_weapon = profile["starting_weapons"][0]
+
+    return {
+        "mode": mode,
+        "character": chosen_name,
+        "starting_weapon": chosen_weapon,
+        "pool": active_pool,
+        "supported_characters": supported,
+        "rotation_index": rotation_index,
+        "seed": seed,
+    }
+
+
+def verify_checkpoint(puffer_dir: Path, ckpt_path: Path) -> dict[str, Any]:
+    layout = read_layout(puffer_dir)
+    meta_path = Path(str(ckpt_path) + ".meta.json")
+    if not meta_path.is_file():
+        raise RuntimeError(
+            f"checkpoint metadata missing: {meta_path}; cannot verify layout_hash={layout['layout_hash']}"
+        )
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    errors: list[str] = []
+    if int(meta.get("obs_size", -1)) != int(layout["obs_size"]):
+        errors.append(f"obs_size ckpt={meta.get('obs_size')} != current={layout['obs_size']}")
+    if int(meta.get("actions", -1)) != int(layout["actions"]):
+        errors.append(f"actions ckpt={meta.get('actions')} != current={layout['actions']}")
+    if meta.get("layout_hash") != layout["layout_hash"]:
+        errors.append(
+            f"layout_hash ckpt={meta.get('layout_hash')} (commit={meta.get('base_commit')}) "
+            f"!= current={layout['layout_hash']} (commit={layout['base_commit']})"
+        )
+    if errors:
+        raise RuntimeError("checkpoint layout mismatch: " + "; ".join(errors))
+    return {"ok": True, "checkpoint": str(ckpt_path), "meta": meta, "current_layout_hash": layout["layout_hash"]}
+
+
+def _sample_points(points: list[dict[str, float]], max_points: int) -> list[dict[str, float]]:
+    if len(points) <= max_points:
+        return points
+    if max_points <= 1:
+        return [points[-1]]
+    out: list[dict[str, float]] = []
+    last_idx = len(points) - 1
+    for i in range(max_points):
+        idx = round(i * last_idx / (max_points - 1))
+        out.append(points[idx])
+    return out
+
+
+def build_smoke_report(
+    puffer_dir: Path,
+    csv_path: Path,
+    run_id: str,
+    gpu_name: str,
+    cuda_arch: str,
+    config_path: str,
+    character: str,
+    starting_weapon: str,
+    difficulty: int,
+    endless: int,
+    max_curve_points: int,
+    prev_report_path: Path | None,
+) -> dict[str, Any]:
+    layout = read_layout(puffer_dir)
+    with csv_path.open("r", encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    if not rows:
+        raise RuntimeError(f"metrics csv is empty: {csv_path}")
+
+    non_finite_records: list[dict[str, Any]] = []
+    reward_anomalies: list[dict[str, Any]] = []
+    steps: list[float] = []
+    sps_vals: list[float] = []
+    vram_vals: list[float] = []
+    perf_curve: list[dict[str, float]] = []
+    ret_vals: list[float] = []
+
+    for idx, r in enumerate(rows):
+        for k, v in r.items():
+            val = float(v)
+            if not math.isfinite(val):
+                non_finite_records.append({"row": idx, "step": r.get("agent_steps"), "field": k, "value": v})
+        step = float(r["agent_steps"])
+        sps = float(r["sps"])
+        vram = float(r["vram_used_gb"])
+        env_n = float(r.get("env_n", 0))
+        perf = float(r["perf"])
+        ep_ret = float(r["episode_return"])
+        steps.append(step)
+        if sps > 0:
+            sps_vals.append(sps)
+        vram_vals.append(vram)
+        if env_n > 0:
+            perf_curve.append({"step": step, "perf": round(perf, 4), "episode_return": round(ep_ret, 4)})
+            ret_vals.append(ep_ret)
+            if abs(ep_ret) > 1e6 or perf < 0 or perf > 10000:
+                reward_anomalies.append(
+                    {"row": idx, "step": step, "perf": perf, "episode_return": ep_ret, "reason": "out_of_range"}
+                )
+
+    step_drops = sum(1 for i in range(1, len(steps)) if steps[i] < steps[i - 1])
+    perf_first = perf_curve[0]["perf"] if perf_curve else None
+    perf_last = perf_curve[-1]["perf"] if perf_curve else None
+    perf_max = max((p["perf"] for p in perf_curve), default=None)
+
+    report: dict[str, Any] = {
+        "schema_version": 1,
+        "run_id": run_id,
+        "base_commit": layout["base_commit"],
+        "obs_size": layout["obs_size"],
+        "actions": layout["actions"],
+        "layout_hash": layout["layout_hash"],
+        "state_contract_version": layout["state_contract_version"],
+        "state_contract_sha256": layout["state_contract_sha256"],
+        "gpu_name": gpu_name,
+        "cuda_arch": cuda_arch,
+        "config_path": config_path,
+        "character": character,
+        "starting_weapon": starting_weapon,
+        "difficulty": difficulty,
+        "endless": endless,
+        "rows": len(rows),
+        "start_step": int(steps[0]),
+        "end_step": int(steps[-1]),
+        "step_monotonic": step_drops == 0,
+        "uptime_sec": round(float(rows[-1]["uptime"]), 2),
+        "sps_mean": round(sum(sps_vals) / len(sps_vals), 2) if sps_vals else 0.0,
+        "sps_max": round(max(sps_vals), 2) if sps_vals else 0.0,
+        "vram_peak_gb": round(max(vram_vals), 3) if vram_vals else 0.0,
+        "vram_total_gb": round(float(rows[-1]["vram_total_gb"]), 3),
+        "perf_first": perf_first,
+        "perf_last": perf_last,
+        "perf_max": perf_max,
+        "perf_curve": _sample_points(perf_curve, max_curve_points),
+        "has_nan_or_inf": len(non_finite_records) > 0,
+        "nan_or_inf_count": len(non_finite_records),
+        "nan_or_inf_samples": non_finite_records[:10],
+        "has_reward_anomaly": len(reward_anomalies) > 0,
+        "reward_anomaly_samples": reward_anomalies[:10],
+    }
+
+    if prev_report_path and prev_report_path.is_file():
+        prev = json.loads(prev_report_path.read_text(encoding="utf-8"))
+        report["comparison_vs_prev"] = {
+            "prev_commit": prev.get("base_commit"),
+            "prev_run_id": prev.get("run_id"),
+            "layout_hash_changed": prev.get("layout_hash") != report["layout_hash"],
+            "sps_mean_delta": round(report["sps_mean"] - float(prev.get("sps_mean", 0.0)), 2),
+            "vram_peak_gb_delta": round(report["vram_peak_gb"] - float(prev.get("vram_peak_gb", 0.0)), 3),
+            "perf_last_delta": (
+                round(report["perf_last"] - float(prev["perf_last"]), 4)
+                if report["perf_last"] is not None and prev.get("perf_last") is not None
+                else None
+            ),
+        }
+    return report
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Brotato training layout, character, and smoke report utility")
+    parser.add_argument("--puffer-dir", default=None)
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("layout", help="Print live obs/action layout metadata and supported characters")
+
+    p_char = sub.add_parser("select-character", help="Select character and starting weapon from supported list")
+    p_char.add_argument("--mode", choices=("fixed", "rotate", "random"), required=True)
+    p_char.add_argument("--character", required=True)
+    p_char.add_argument("--pool", default="")
+    p_char.add_argument("--rotation-index", type=int, required=True)
+    p_char.add_argument("--seed", type=int, required=True)
+    p_char.add_argument("--weapon", required=True)
+
+    p_ver = sub.add_parser("verify-checkpoint", help="Verify checkpoint metadata against live layout")
+    p_ver.add_argument("--checkpoint", required=True)
+
+    p_smoke = sub.add_parser("smoke-report", help="Generate smoke JSON report from metrics CSV")
+    p_smoke.add_argument("--csv", required=True)
+    p_smoke.add_argument("--out", required=True)
+    p_smoke.add_argument("--run-id", required=True)
+    p_smoke.add_argument("--gpu-name", required=True)
+    p_smoke.add_argument("--cuda-arch", required=True)
+    p_smoke.add_argument("--config-path", required=True)
+    p_smoke.add_argument("--character", required=True)
+    p_smoke.add_argument("--starting-weapon", required=True)
+    p_smoke.add_argument("--difficulty", type=int, required=True)
+    p_smoke.add_argument("--endless", type=int, required=True)
+    p_smoke.add_argument("--max-curve-points", type=int, default=20)
+    p_smoke.add_argument("--prev", default="")
+
+    args = parser.parse_args()
+    puffer_dir = _puffer_root(args.puffer_dir)
+
+    if args.cmd == "layout":
+        print(json.dumps(read_layout(puffer_dir), indent=2, ensure_ascii=False))
+        return 0
+
+    if args.cmd == "select-character":
+        pool = [x.strip() for x in args.pool.split(",") if x.strip()] if args.pool else None
+        out = select_character(
+            puffer_dir,
+            args.mode,
+            args.character,
+            pool,
+            args.rotation_index,
+            args.seed,
+            args.weapon,
+        )
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return 0
+
+    if args.cmd == "verify-checkpoint":
+        out = verify_checkpoint(puffer_dir, Path(args.checkpoint))
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return 0
+
+    if args.cmd == "smoke-report":
+        prev = Path(args.prev) if args.prev else None
+        report = build_smoke_report(
+            puffer_dir=puffer_dir,
+            csv_path=Path(args.csv),
+            run_id=args.run_id,
+            gpu_name=args.gpu_name,
+            cuda_arch=args.cuda_arch,
+            config_path=args.config_path,
+            character=args.character,
+            starting_weapon=args.starting_weapon,
+            difficulty=args.difficulty,
+            endless=args.endless,
+            max_curve_points=args.max_curve_points,
+            prev_report_path=prev,
+        )
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+        return 0
+
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
