@@ -394,8 +394,11 @@ BT_HD static void bt_egeom_refresh(BT_DEVICE BtState* s, int slot) {
     BtBodyPhysics R = *K;
     if (scale != 1.0f) {
         R.body_radius = K->body_radius * scale;
+        R.body_height = K->body_height * scale;
         R.hurt_radius = K->hurt_radius * scale;
+        R.hurt_height = K->hurt_height * scale;
         R.hit_radius = K->hit_radius * scale;
+        R.hit_height = K->hit_height * scale;
     }
     s->egeom[slot] = R;
     s->egeom_kind[slot] = s->ekind[slot];
@@ -1100,8 +1103,9 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     bt_egeom_refresh(s, slot);
     BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, slot);
     s->emass[slot] = G->mass > 0.0f ? G->mass : 1.0f;
-    s->phys.bodies[slot] = bt_phys_body_circle(bt_v2(x, y), bt_v2(G->body_x, G->body_y),
-                          G->body_radius, s->emass[slot],
+    s->phys.bodies[slot] = bt_phys_body_geometry(bt_v2(x, y), bt_v2(G->body_x, G->body_y),
+                          G->body_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE,
+                          G->body_radius, G->body_height, G->body_rotation, s->emass[slot],
                           neutral ? 1u : bt_enemy_body_layer(s, slot),
                           neutral ? 2177u : bt_enemy_body_mask(s, slot), /* neutral.tscn root filters */
                           BT_PHYS_MODE_CHARACTER);
@@ -6140,9 +6144,11 @@ BT_HD static int bt_proj_hits_enemy_at(BT_DEVICE BtState* s, int p, int j, float
     }
     float ox = (sh == BT_SHAPE_PILLAR) ? BT_PILLAR_OFF_X : 0.0f;
     float oy = (sh == BT_SHAPE_PILLAR) ? BT_PILLAR_OFF_Y : 0.0f;
-    float dx = (cx + ox) - px, dy = (cy + oy) - py;
-    float rr = s->prrad[p] + G->hurt_radius;
-    return (dx * dx + dy * dy) <= rr * rr ? 1 : 0;
+    return bt_phys_shape_overlap(bt_v2(cx + ox, cy + oy), s->prrad[p], 0.0f, 0.0f,
+                                BT_PHYS_SHAPE_CIRCLE,
+                                bt_v2(px, py), G->hurt_radius, G->hurt_height, G->hurt_rotation,
+                                G->hurt_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE,
+                                0);
 }
 
 BT_HD static int bt_proj_hits_enemy(BT_DEVICE BtState* s, int p, int j) {
@@ -7717,9 +7723,11 @@ BT_HD static int bt_player_contact_probe(BT_DEVICE BtState* s, int i) {
     if (!G->has_hitbox) return 0;
     float hurt_x = s->px, hurt_y = s->py + BT_PLAYER_HURT_Y;
     float hx = s->ehx[i] + G->hit_x, hy = s->ehy[i] + G->hit_y;
-    float dx = hx - hurt_x, dy = hy - hurt_y;
-    float rr = G->hit_radius + BT_PLAYER_HURT_R;
-    return (dx * dx + dy * dy <= rr * rr);
+    return bt_phys_shape_overlap(bt_v2(hurt_x, hurt_y), BT_PLAYER_HURT_R, 0.0f, 0.0f,
+                                 BT_PHYS_SHAPE_CIRCLE,
+                                 bt_v2(hx, hy), G->hit_radius, G->hit_height, G->hit_rotation,
+                                 G->hit_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE,
+                                 0);
 }
 
 BT_HD static void bt_player_contact_phase(BT_DEVICE BtState* s, BT_THREAD float* r) {
@@ -8919,10 +8927,13 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             if (j == i || !s->ealive[j] || s->eneutral[j]) continue;
             BT_CONST_PTR(BtBodyPhysics) H = bt_kgeom(s, j);
             if (!H->has_hurtbox) continue;
-            if (!bt_circle_overlap_offset(bt_v2(s->ex[i], s->ey[i]), bt_v2(G->hit_x, G->hit_y),
-                                          G->hit_radius,
-                                          bt_v2(s->ex[j], s->ey[j]), bt_v2(H->hurt_x, H->hurt_y),
-                                          H->hurt_radius)) continue;
+            if (!bt_phys_shape_overlap(bt_v2(s->ex[i] + G->hit_x, s->ey[i] + G->hit_y),
+                                       G->hit_radius, G->hit_height, G->hit_rotation,
+                                       G->hit_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE,
+                                       bt_v2(s->ex[j] + H->hurt_x, s->ey[j] + H->hurt_y),
+                                       H->hurt_radius, H->hurt_height, H->hurt_rotation,
+                                       H->hurt_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE,
+                                       0)) continue;
             int k = 0;
             /* unit.gd:348: the enemy contact Hitbox leaves knockback_direction
              * (0,0) and amount 0, so a killed target still drifts on the

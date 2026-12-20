@@ -9,7 +9,3 @@ extract_gameplay: gap: unmodeled on_state_changed res://entities/units/enemies/a
 extract_gameplay: gap: unmodeled on_state_changed res://entities/units/enemies/abyss/bosses/eel/eel.gd (res://entities/units/enemies/abyss/bosses/eel/eel.tscn)
 extract_movement: gap: unmodeled on_state_changed res://entities/units/enemies/abyss/bosses/dead_whale/dead_whale.gd (res://entities/units/enemies/abyss/bosses/dead_whale/dead_whale.tscn)
 extract_movement: gap: unmodeled on_state_changed res://entities/units/enemies/abyss/bosses/eel/eel.gd (res://entities/units/enemies/abyss/bosses/eel/eel.tscn)
-extract_physics: gap: unmodeled rotated_shape_path Collision rotation=1.5708 (brachiosaurus)
-extract_physics: gap: unmodeled rotated_shape_path Hitbox/Collision rotation=1.5708 (brachiosaurus)
-extract_physics: gap: unmodeled rotated_shape_path Hurtbox/Collision rotation=1.5708 (brachiosaurus)
-extract_physics: gap: unmodeled shape CapsuleShape2D (radius used as circle radius) (<game_root>/entities/units/enemies/jungle/bosses/brachiosaurus/brachiosaurus.tscn SubResource( 3 ))

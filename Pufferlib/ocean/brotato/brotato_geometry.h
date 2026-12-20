@@ -37,9 +37,12 @@
 
 
 typedef struct {
-    float body_radius, body_x, body_y; /* RigidBody2D body CollisionShape2D (CircleShape2D), root-local */
-    float hurt_radius, hurt_x, hurt_y; /* damage Hurtbox Area2D circle, root-local */
-    float hit_radius, hit_x, hit_y;    /* contact Hitbox Area2D circle, root-local (0 if !has_hitbox) */
+    float body_radius, body_x, body_y, body_height, body_rotation;
+    unsigned char body_shape;          /* 0 CircleShape2D, 1 CapsuleShape2D */
+    float hurt_radius, hurt_x, hurt_y, hurt_height, hurt_rotation;
+    unsigned char hurt_shape;
+    float hit_radius, hit_x, hit_y, hit_height, hit_rotation;
+    unsigned char hit_shape;            /* 0 if !has_hitbox */
     float mass;                        /* RigidBody2D.mass (engine default 1) */
     float knockback_resistance;        /* Stats.knockback_resistance (Stats.gd default 0.0) */
     unsigned char body_mode;           /* RigidBody2D.mode: 2 character, 3 kinematic */
@@ -52,522 +55,522 @@ BT_TABLE BtBodyPhysics BT_PHYSICS[BT_PHYSICS_NKINDS] = {
     /* anemone
      * scene: res://entities/units/enemies/abyss/basic/anemone/anemone.tscn
      */
-    { 29.0689f, 0.0f, -11.0f, 37.0135f, 0.0f, -18.0f, 30.0666f, 0.0f, -13.0f, 1.0f, 0.6f, 2, 1, 1 },
+    { 29.0689f, 0.0f, -11.0f, 0.0f, 0.0f, 0, 37.0135f, 0.0f, -18.0f, 0.0f, 0.0f, 0, 30.0666f, 0.0f, -13.0f, 0.0f, 0.0f, 0, 1.0f, 0.6f, 2, 1, 1 },
     /* anglerfish
      * scene: res://entities/units/enemies/abyss/basic/anglerfish/anglerfish.tscn
      * LIMITATION runtime: boost adds size_on_boost=0.02 per boost to body/Hurtbox/Hitbox scales (script: *attack_behaviors/charging_attack_behavior.gd)
      */
-    { 29.0689f, 0.0f, -5.0f, 35.0f, 0.0f, -12.0f, 29.0172f, 0.0f, -5.0f, 1.0f, 0.2f, 2, 1, 1 },
+    { 29.0689f, 0.0f, -5.0f, 0.0f, 0.0f, 0, 35.0f, 0.0f, -12.0f, 0.0f, 0.0f, 0, 29.0172f, 0.0f, -5.0f, 0.0f, 0.0f, 0, 1.0f, 0.2f, 2, 1, 1 },
     /* bloated_pufferfish
      * scene: res://entities/units/enemies/abyss/basic/bloated_pufferfish/bloated_pufferfish.tscn
      */
-    { 22.0f, 0.0f, -8.0f, 40.0f, 0.0f, -24.0f, 24.0f, 0.0f, -8.0f, 1.0f, 0.7f, 2, 1, 1 },
+    { 22.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -24.0f, 0.0f, 0.0f, 0, 24.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 1.0f, 0.7f, 2, 1, 1 },
     /* blobfish
      * scene: res://entities/units/enemies/abyss/basic/blobfish/blobfish.tscn
      */
-    { 36.0139f, 0.0f, -12.0f, 40.0125f, 0.0f, -16.0f, 36.0139f, 0.0f, -12.0f, 1.0f, 0.5f, 2, 1, 1 },
+    { 36.0139f, 0.0f, -12.0f, 0.0f, 0.0f, 0, 40.0125f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 36.0139f, 0.0f, -12.0f, 0.0f, 0.0f, 0, 1.0f, 0.5f, 2, 1, 1 },
     /* brainy_squid
      * scene: res://entities/units/enemies/abyss/basic/brainy_squid/brainy_squid.tscn
      */
-    { 27.0185f, 1.0f, -6.0f, 36.0139f, 0.0f, -15.0f, 27.0185f, 1.0f, -6.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 27.0185f, 1.0f, -6.0f, 0.0f, 0.0f, 0, 36.0139f, 0.0f, -15.0f, 0.0f, 0.0f, 0, 27.0185f, 1.0f, -6.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* clam
      * scene: res://entities/units/enemies/abyss/basic/clam/clam.tscn
      */
-    { 29.0172f, 0.0f, -3.0f, 39.0128f, 0.0f, -10.0f, 33.0151f, 0.0f, -4.0f, 1.0f, 0.75f, 2, 1, 1 },
+    { 29.0172f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 39.0128f, 0.0f, -10.0f, 0.0f, 0.0f, 0, 33.0151f, 0.0f, -4.0f, 0.0f, 0.0f, 0, 1.0f, 0.75f, 2, 1, 1 },
     /* colossal_squid
      * scene: res://entities/units/enemies/abyss/basic/colossal_squid/colossal_squid.tscn
      */
-    { 24.0208f, 0.0f, -6.0f, 40.0125f, 0.0f, -21.0f, 25.0f, 0.0f, -6.0f, 1.0f, 0.75f, 2, 1, 1 },
+    { 24.0208f, 0.0f, -6.0f, 0.0f, 0.0f, 0, 40.0125f, 0.0f, -21.0f, 0.0f, 0.0f, 0, 25.0f, 0.0f, -6.0f, 0.0f, 0.0f, 0, 1.0f, 0.75f, 2, 1, 1 },
     /* cool_walrus
      * scene: res://entities/units/enemies/abyss/basic/cool_walrus/cool_walrus.tscn
      */
-    { 38.0f, 3.0f, -17.0f, 45.0444f, 2.0f, -23.0f, 39.0512f, 3.0f, -17.0f, 1.0f, 0.9f, 2, 1, 1 },
+    { 38.0f, 3.0f, -17.0f, 0.0f, 0.0f, 0, 45.0444f, 2.0f, -23.0f, 0.0f, 0.0f, 0, 39.0512f, 3.0f, -17.0f, 0.0f, 0.0f, 0, 1.0f, 0.9f, 2, 1, 1 },
     /* crab
      * scene: res://entities/units/enemies/abyss/basic/crab/crab.tscn
      */
-    { 22.0f, 0.0f, -3.0f, 32.0f, 0.0f, -9.0f, 22.0227f, 0.0f, -3.0f, 1.0f, 0.5f, 2, 1, 1 },
+    { 22.0f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 22.0227f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 1.0f, 0.5f, 2, 1, 1 },
     /* diplocaulus
      * scene: res://entities/units/enemies/abyss/basic/diplocaulus/diplocaulus.tscn
      */
-    { 35.0f, -1.0f, -9.0f, 50.0f, 0.0f, -24.0f, 37.0135f, 0.0f, -11.0f, 1.0f, 0.8f, 2, 1, 1 },
+    { 35.0f, -1.0f, -9.0f, 0.0f, 0.0f, 0, 50.0f, 0.0f, -24.0f, 0.0f, 0.0f, 0, 37.0135f, 0.0f, -11.0f, 0.0f, 0.0f, 0, 1.0f, 0.8f, 2, 1, 1 },
     /* dragonfish
      * scene: res://entities/units/enemies/abyss/basic/dragonfish/dragonfish.tscn
      */
-    { 33.0606f, 0.0f, -6.0f, 43.1856f, -1.0f, -17.0f, 41.0488f, 0.0f, -14.0f, 1.0f, 0.9f, 2, 1, 1 },
+    { 33.0606f, 0.0f, -6.0f, 0.0f, 0.0f, 0, 43.1856f, -1.0f, -17.0f, 0.0f, 0.0f, 0, 41.0488f, 0.0f, -14.0f, 0.0f, 0.0f, 0, 1.0f, 0.9f, 2, 1, 1 },
     /* evil_mob_swimmer
      * scene: res://entities/units/enemies/abyss/basic/evil_mob_swimmer/evil_mob_swimmer.tscn
      */
-    { 16.2788f, 0.0f, 0.0f, 32.0f, 0.0f, -9.0f, 21.0238f, 0.0f, -1.0f, 1.0f, 0.5f, 2, 1, 1 },
+    { 16.2788f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 21.0238f, 0.0f, -1.0f, 0.0f, 0.0f, 0, 1.0f, 0.5f, 2, 1, 1 },
     /* firemane_anemone
      * scene: res://entities/units/enemies/abyss/basic/firemane_anemone/firemane_anemone.tscn
      */
-    { 29.0689f, 0.0f, -11.0f, 37.0135f, 0.0f, -18.0f, 30.0666f, 0.0f, -13.0f, 1.0f, 0.6f, 2, 1, 1 },
+    { 29.0689f, 0.0f, -11.0f, 0.0f, 0.0f, 0, 37.0135f, 0.0f, -18.0f, 0.0f, 0.0f, 0, 30.0666f, 0.0f, -13.0f, 0.0f, 0.0f, 0, 1.0f, 0.6f, 2, 1, 1 },
     /* goblin_shark
      * scene: res://entities/units/enemies/abyss/basic/goblin_shark/goblin_shark.tscn
      */
-    { 30.0167f, 0.0f, -13.0f, 37.0f, 0.0f, -19.0f, 31.0161f, 0.0f, -13.0f, 1.0f, 0.7f, 2, 1, 1 },
+    { 30.0167f, 0.0f, -13.0f, 0.0f, 0.0f, 0, 37.0f, 0.0f, -19.0f, 0.0f, 0.0f, 0, 31.0161f, 0.0f, -13.0f, 0.0f, 0.0f, 0, 1.0f, 0.7f, 2, 1, 1 },
     /* hermit
      * scene: res://entities/units/enemies/abyss/basic/hermit/hermit.tscn
      */
-    { 22.0f, 0.0f, -8.0f, 32.0f, 0.0f, -16.0f, 24.0f, 0.0f, -8.0f, 1.0f, 0.5f, 2, 1, 1 },
+    { 22.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 24.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 1.0f, 0.5f, 2, 1, 1 },
     /* infected_blobfish
      * scene: res://entities/units/enemies/abyss/basic/infected_blobfish/infected_blobfish.tscn
      */
-    { 36.0139f, 0.0f, -12.0f, 40.0125f, 0.0f, -16.0f, 36.0139f, 0.0f, -12.0f, 1.0f, 0.5f, 2, 1, 1 },
+    { 36.0139f, 0.0f, -12.0f, 0.0f, 0.0f, 0, 40.0125f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 36.0139f, 0.0f, -12.0f, 0.0f, 0.0f, 0, 1.0f, 0.5f, 2, 1, 1 },
     /* iron_lung
      * scene: res://entities/units/enemies/abyss/basic/iron_lung/iron_lung.tscn
      */
-    { 24.5153f, 0.0f, -12.0f, 32.0f, 1.0f, -27.0f, 19.0f, 0.0f, -10.0f, 50.0f, 1.0f, 2, 1, 1 },
+    { 24.5153f, 0.0f, -12.0f, 0.0f, 0.0f, 0, 32.0f, 1.0f, -27.0f, 0.0f, 0.0f, 0, 19.0f, 0.0f, -10.0f, 0.0f, 0.0f, 0, 50.0f, 1.0f, 2, 1, 1 },
     /* lobster
      * scene: res://entities/units/enemies/abyss/basic/lobster/lobster.tscn
      */
-    { 24.1868f, 0.0f, -3.0f, 40.0125f, 0.0f, -16.0f, 24.0f, 0.0f, -3.0f, 1.0f, 0.25f, 2, 1, 1 },
+    { 24.1868f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 40.0125f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 24.0f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 1.0f, 0.25f, 2, 1, 1 },
     /* looting_pig
      * scene: res://entities/units/enemies/abyss/basic/looting_pig/looting_pig.tscn
      */
-    { 28.0f, 0.0f, -7.0f, 39.0512f, 0.0f, -14.0f, 25.0799f, 0.0f, -3.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 28.0f, 0.0f, -7.0f, 0.0f, 0.0f, 0, 39.0512f, 0.0f, -14.0f, 0.0f, 0.0f, 0, 25.0799f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* mad_dragonfish
      * scene: res://entities/units/enemies/abyss/basic/mad_dragonfish/mad_dragonfish.tscn
      */
-    { 33.0606f, 0.0f, -6.0f, 43.1856f, -1.0f, -17.0f, 41.0488f, 0.0f, -14.0f, 1.0f, 0.9f, 2, 1, 1 },
+    { 33.0606f, 0.0f, -6.0f, 0.0f, 0.0f, 0, 43.1856f, -1.0f, -17.0f, 0.0f, 0.0f, 0, 41.0488f, 0.0f, -14.0f, 0.0f, 0.0f, 0, 1.0f, 0.9f, 2, 1, 1 },
     /* narwhal
      * scene: res://entities/units/enemies/abyss/basic/narwhal/narwhal.tscn
      */
-    { 29.0f, 1.0f, -8.0f, 38.0132f, 0.0f, -16.0f, 29.0172f, 0.0f, -9.0f, 1.0f, 0.9f, 2, 1, 1 },
+    { 29.0f, 1.0f, -8.0f, 0.0f, 0.0f, 0, 38.0132f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 29.0172f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 1.0f, 0.9f, 2, 1, 1 },
     /* plankton
      * scene: res://entities/units/enemies/abyss/basic/plankton/plankton.tscn
      */
-    { 16.0312f, 0.0f, 0.0f, 32.0f, 0.0f, -9.0f, 16.0312f, 0.0f, 0.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 16.0312f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 16.0312f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* pufferfish
      * scene: res://entities/units/enemies/abyss/basic/pufferfish/pufferfish.tscn
      */
-    { 22.0f, 0.0f, -8.0f, 40.0f, 0.0f, -24.0f, 24.0f, 0.0f, -8.0f, 1.0f, 0.7f, 2, 1, 1 },
+    { 22.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -24.0f, 0.0f, 0.0f, 0, 24.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 1.0f, 0.7f, 2, 1, 1 },
     /* scaled_goblin_shark
      * scene: res://entities/units/enemies/abyss/basic/scaled_goblin_shark/scaled_goblin_shark.tscn
      */
-    { 30.0167f, 0.0f, -13.0f, 37.0f, 0.0f, -19.0f, 31.0161f, 0.0f, -13.0f, 1.0f, 0.7f, 2, 1, 1 },
+    { 30.0167f, 0.0f, -13.0f, 0.0f, 0.0f, 0, 37.0f, 0.0f, -19.0f, 0.0f, 0.0f, 0, 31.0161f, 0.0f, -13.0f, 0.0f, 0.0f, 0, 1.0f, 0.7f, 2, 1, 1 },
     /* scaled_stargazer
      * scene: res://entities/units/enemies/abyss/basic/scaled_stargazer/scaled_stargazer.tscn
      */
-    { 26.0f, 0.0f, -2.0f, 39.0128f, 0.0f, -15.0f, 32.0156f, 1.0f, -8.0f, 1.0f, 0.5f, 2, 1, 1 },
+    { 26.0f, 0.0f, -2.0f, 0.0f, 0.0f, 0, 39.0128f, 0.0f, -15.0f, 0.0f, 0.0f, 0, 32.0156f, 1.0f, -8.0f, 0.0f, 0.0f, 0, 1.0f, 0.5f, 2, 1, 1 },
     /* sea_pig
      * scene: res://entities/units/enemies/abyss/basic/sea_pig/sea_pig.tscn
      */
-    { 28.0f, 0.0f, -5.0f, 46.0f, 0.0f, -24.0f, 28.0f, 0.0f, -5.0f, 1.0f, 0.6f, 2, 1, 1 },
+    { 28.0f, 0.0f, -5.0f, 0.0f, 0.0f, 0, 46.0f, 0.0f, -24.0f, 0.0f, 0.0f, 0, 28.0f, 0.0f, -5.0f, 0.0f, 0.0f, 0, 1.0f, 0.6f, 2, 1, 1 },
     /* shielded_diplocaulus
      * scene: res://entities/units/enemies/abyss/basic/shielded_diplocaulus/shielded_diplocaulus.tscn
      */
-    { 35.0f, -1.0f, -9.0f, 50.0f, 0.0f, -24.0f, 37.0135f, 0.0f, -11.0f, 1.0f, 0.8f, 2, 1, 1 },
+    { 35.0f, -1.0f, -9.0f, 0.0f, 0.0f, 0, 50.0f, 0.0f, -24.0f, 0.0f, 0.0f, 0, 37.0135f, 0.0f, -11.0f, 0.0f, 0.0f, 0, 1.0f, 0.8f, 2, 1, 1 },
     /* shrimp
      * scene: res://entities/units/enemies/abyss/basic/shrimp/shrimp.tscn
      */
-    { 22.0f, 0.0f, -3.0f, 32.0f, 0.0f, -12.0f, 23.0f, 0.0f, -3.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 22.0f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -12.0f, 0.0f, 0.0f, 0, 23.0f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* spiky_lung
      * scene: res://entities/units/enemies/abyss/basic/spiky_lung/spiky_lung.tscn
      */
-    { 24.5153f, 0.0f, -12.0f, 32.0f, 1.0f, -27.0f, 19.0f, 0.0f, -10.0f, 50.0f, 1.0f, 2, 1, 1 },
+    { 24.5153f, 0.0f, -12.0f, 0.0f, 0.0f, 0, 32.0f, 1.0f, -27.0f, 0.0f, 0.0f, 0, 19.0f, 0.0f, -10.0f, 0.0f, 0.0f, 0, 50.0f, 1.0f, 2, 1, 1 },
     /* stargazer
      * scene: res://entities/units/enemies/abyss/basic/stargazer/stargazer.tscn
      */
-    { 26.0f, 0.0f, -2.0f, 39.0128f, 0.0f, -15.0f, 32.0156f, 1.0f, -8.0f, 1.0f, 0.5f, 2, 1, 1 },
+    { 26.0f, 0.0f, -2.0f, 0.0f, 0.0f, 0, 39.0128f, 0.0f, -15.0f, 0.0f, 0.0f, 0, 32.0156f, 1.0f, -8.0f, 0.0f, 0.0f, 0, 1.0f, 0.5f, 2, 1, 1 },
     /* stonefish
      * scene: res://entities/units/enemies/abyss/basic/stonefish/stonefish.tscn
      */
-    { 23.0217f, 0.0f, -9.0f, 29.0172f, 0.0f, -14.0f, 24.0832f, 0.0f, -10.0f, 1.0f, 0.7f, 2, 1, 1 },
+    { 23.0217f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 29.0172f, 0.0f, -14.0f, 0.0f, 0.0f, 0, 24.0832f, 0.0f, -10.0f, 0.0f, 0.0f, 0, 1.0f, 0.7f, 2, 1, 1 },
     /* vampire_squid
      * scene: res://entities/units/enemies/abyss/basic/vampire_squid/vampire_squid.tscn
      */
-    { 27.0185f, 1.0f, -6.0f, 36.0139f, 0.0f, -15.0f, 27.0185f, 1.0f, -6.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 27.0185f, 1.0f, -6.0f, 0.0f, 0.0f, 0, 36.0139f, 0.0f, -15.0f, 0.0f, 0.0f, 0, 27.0185f, 1.0f, -6.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* viperfish
      * scene: res://entities/units/enemies/abyss/basic/viperfish/viperfish.tscn
      * LIMITATION runtime: boost adds size_on_boost=0.08 per boost to body/Hurtbox/Hitbox scales (script: *attack_behaviors/charging_attack_behavior.gd)
      */
-    { 19.4165f, 0.0f, -3.0f, 35.0143f, 0.0f, -16.0f, 25.02f, 0.0f, -8.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 19.4165f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 35.0143f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 25.02f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* walrus
      * scene: res://entities/units/enemies/abyss/basic/walrus/walrus.tscn
      */
-    { 38.0f, 3.0f, -17.0f, 45.0444f, 2.0f, -23.0f, 39.0512f, 3.0f, -17.0f, 1.0f, 0.9f, 2, 1, 1 },
+    { 38.0f, 3.0f, -17.0f, 0.0f, 0.0f, 0, 45.0444f, 2.0f, -23.0f, 0.0f, 0.0f, 0, 39.0512f, 3.0f, -17.0f, 0.0f, 0.0f, 0, 1.0f, 0.9f, 2, 1, 1 },
     /* baby_alien
      * scene: res://entities/units/enemies/crash_zone/basic/baby_alien/baby_alien.tscn
      */
-    { 22.0f, 0.0f, -3.0f, 32.0f, 0.0f, -9.0f, 16.0312f, 0.0f, 0.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 22.0f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 16.0312f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* bloated_spawner
      * scene: res://entities/units/enemies/crash_zone/basic/bloated_spawner/bloated_spawner.tscn
      */
-    { 32.3883f, 0.0f, 0.0f, 48.5077f, 0.0f, -8.0f, 34.0f, 3.0f, 6.0f, 1.0f, 0.7f, 2, 1, 1 },
+    { 32.3883f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 48.5077f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 34.0f, 3.0f, 6.0f, 0.0f, 0.0f, 0, 1.0f, 0.7f, 2, 1, 1 },
     /* bruiser
      * scene: res://entities/units/enemies/crash_zone/basic/bruiser/bruiser.tscn
      */
-    { 16.2788f, 0.0f, -1.0f, 40.0125f, 0.0f, -9.0f, 27.0185f, -1.0f, -10.0f, 1.0f, 0.9f, 2, 1, 1 },
+    { 16.2788f, 0.0f, -1.0f, 0.0f, 0.0f, 0, 40.0125f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 27.0185f, -1.0f, -10.0f, 0.0f, 0.0f, 0, 1.0f, 0.9f, 2, 1, 1 },
     /* buffer
      * scene: res://entities/units/enemies/crash_zone/basic/buffer/buffer.tscn
      */
-    { 8.544f, 0.0f, 8.0f, 32.0f, 0.0f, -9.0f, 22.0f, 1.0f, -3.0f, 1.0f, 0.95f, 2, 1, 1 },
+    { 8.544f, 0.0f, 8.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 22.0f, 1.0f, -3.0f, 0.0f, 0.0f, 0, 1.0f, 0.95f, 2, 1, 1 },
     /* charger
      * scene: res://entities/units/enemies/crash_zone/basic/charger/charger.tscn
      */
-    { 24.3311f, 0.0f, -3.0f, 48.0104f, 0.0f, -12.0f, 25.0f, 1.0f, -9.0f, 1.0f, 0.8f, 2, 1, 1 },
+    { 24.3311f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 48.0104f, 0.0f, -12.0f, 0.0f, 0.0f, 0, 25.0f, 1.0f, -9.0f, 0.0f, 0.0f, 0, 1.0f, 0.8f, 2, 1, 1 },
     /* chaser
      * scene: res://entities/units/enemies/crash_zone/basic/chaser/chaser.tscn
      */
-    { 19.0263f, 0.0f, 1.0f, 32.0f, 0.0f, -9.0f, 16.0f, 5.0f, 0.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 19.0263f, 0.0f, 1.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 16.0f, 5.0f, 0.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* corrupted_buffer
      * scene: res://entities/units/enemies/crash_zone/basic/corrupted_buffer/corrupted_buffer.tscn
      */
-    { 8.544f, 0.0f, 8.0f, 32.0f, 0.0f, -9.0f, 22.0f, 1.0f, -3.0f, 1.0f, 0.95f, 2, 1, 1 },
+    { 8.544f, 0.0f, 8.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 22.0f, 1.0f, -3.0f, 0.0f, 0.0f, 0, 1.0f, 0.95f, 2, 1, 1 },
     /* dire_junkie
      * scene: res://entities/units/enemies/crash_zone/basic/dire_junkie/dire_junkie.tscn
      */
-    { 13.0f, 0.0f, -1.0f, 32.0f, 0.0f, -8.0f, 20.0f, 6.0f, -2.0f, 1.0f, 0.5f, 2, 1, 1 },
+    { 13.0f, 0.0f, -1.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 20.0f, 6.0f, -2.0f, 0.0f, 0.0f, 0, 1.0f, 0.5f, 2, 1, 1 },
     /* evil_mob
      * scene: res://entities/units/enemies/crash_zone/basic/evil_mob/evil_mob.tscn
      */
-    { 16.2788f, 0.0f, 0.0f, 32.0f, 0.0f, -9.0f, 21.0238f, 0.0f, -1.0f, 1.0f, 0.5f, 2, 1, 1 },
+    { 16.2788f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 21.0238f, 0.0f, -1.0f, 0.0f, 0.0f, 0, 1.0f, 0.5f, 2, 1, 1 },
     /* fin_alien
      * scene: res://entities/units/enemies/crash_zone/basic/fin_alien/fin_alien.tscn
      */
-    { 19.0263f, 0.0f, 1.0f, 32.0f, 0.0f, -9.0f, 16.0f, 5.0f, 0.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 19.0263f, 0.0f, 1.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 16.0f, 5.0f, 0.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* fly
      * scene: res://entities/units/enemies/crash_zone/basic/fly/fly.tscn
      */
-    { 10.0f, 0.0f, 12.0f, 70.0643f, 0.0f, -35.0f, 14.0f, 0.0f, -6.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 10.0f, 0.0f, 12.0f, 0.0f, 0.0f, 0, 70.0643f, 0.0f, -35.0f, 0.0f, 0.0f, 0, 14.0f, 0.0f, -6.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* healer
      * scene: res://entities/units/enemies/crash_zone/basic/healer/healer.tscn
      */
-    { 16.2788f, 0.0f, -3.0f, 32.0f, 0.0f, -9.0f, 20.025f, -1.0f, -6.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 16.2788f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 20.025f, -1.0f, -6.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* helmet_alien
      * scene: res://entities/units/enemies/crash_zone/basic/helmet_alien/helmet_alien.tscn
      */
-    { 22.0f, 0.0f, -3.0f, 32.0f, 0.0f, -9.0f, 21.0f, 3.0f, 2.0f, 1.0f, 0.5f, 2, 1, 1 },
+    { 22.0f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 21.0f, 3.0f, 2.0f, 0.0f, 0.0f, 0, 1.0f, 0.5f, 2, 1, 1 },
     /* horned_bruiser
      * scene: res://entities/units/enemies/crash_zone/basic/horned_bruiser/horned_bruiser.tscn
      */
-    { 16.2788f, 0.0f, -1.0f, 40.0125f, 0.0f, -9.0f, 27.0f, -1.0f, -10.0f, 1.0f, 0.9f, 2, 1, 1 },
+    { 16.2788f, 0.0f, -1.0f, 0.0f, 0.0f, 0, 40.0125f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 27.0f, -1.0f, -10.0f, 0.0f, 0.0f, 0, 1.0f, 0.9f, 2, 1, 1 },
     /* horned_charger
      * scene: res://entities/units/enemies/crash_zone/basic/horned_charger/horned_charger.tscn
      */
-    { 24.3311f, 0.0f, -3.0f, 48.0104f, 0.0f, -12.0f, 25.0f, 1.0f, -9.0f, 1.0f, 0.8f, 2, 1, 1 },
+    { 24.3311f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 48.0104f, 0.0f, -12.0f, 0.0f, 0.0f, 0, 25.0f, 1.0f, -9.0f, 0.0f, 0.0f, 0, 1.0f, 0.8f, 2, 1, 1 },
     /* horned_fly
      * scene: res://entities/units/enemies/crash_zone/basic/horned_fly/horned_fly.tscn
      */
-    { 10.0f, 0.0f, 12.0f, 70.0643f, 0.0f, -35.0f, 14.0f, 0.0f, -6.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 10.0f, 0.0f, 12.0f, 0.0f, 0.0f, 0, 70.0643f, 0.0f, -35.0f, 0.0f, 0.0f, 0, 14.0f, 0.0f, -6.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* horned_spitter
      * scene: res://entities/units/enemies/crash_zone/basic/horned_spitter/horned_spitter.tscn
      */
-    { 14.0f, 0.0f, -3.0f, 32.0f, 0.0f, -9.0f, 22.0f, 5.0f, -6.0f, 1.0f, 0.95f, 2, 1, 1 },
+    { 14.0f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 22.0f, 5.0f, -6.0f, 0.0f, 0.0f, 0, 1.0f, 0.95f, 2, 1, 1 },
     /* infected_slasher_egg
      * scene: res://entities/units/enemies/crash_zone/basic/infected_slasher_egg/infected_slasher_egg.tscn
      */
-    { 5.0f, 0.0f, 1.0f, 32.0f, 0.0f, -17.0f, 18.0f, 0.0f, -8.0f, 1.0f, 1.0f, 2, 1, 1 },
+    { 5.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -17.0f, 0.0f, 0.0f, 0, 18.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 1.0f, 1.0f, 2, 1, 1 },
     /* junkie
      * scene: res://entities/units/enemies/crash_zone/basic/junkie/junkie.tscn
      */
-    { 13.0f, 0.0f, -1.0f, 32.0f, 0.0f, -8.0f, 20.0f, 6.0f, -2.0f, 1.0f, 0.5f, 2, 1, 1 },
+    { 13.0f, 0.0f, -1.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 20.0f, 6.0f, -2.0f, 0.0f, 0.0f, 0, 1.0f, 0.5f, 2, 1, 1 },
     /* lamprey
      * scene: res://entities/units/enemies/crash_zone/basic/lamprey/lamprey.tscn
      */
-    { 19.0263f, 0.0f, 10.0f, 48.0104f, 0.0f, -12.0f, 29.0172f, 1.0f, 0.0f, 1.0f, 0.95f, 2, 1, 1 },
+    { 19.0263f, 0.0f, 10.0f, 0.0f, 0.0f, 0, 48.0104f, 0.0f, -12.0f, 0.0f, 0.0f, 0, 29.0172f, 1.0f, 0.0f, 0.0f, 0.0f, 0, 1.0f, 0.95f, 2, 1, 1 },
     /* looter
      * scene: res://entities/units/enemies/crash_zone/basic/looter/looter.tscn
      */
-    { 16.2788f, 0.0f, 0.0f, 32.0f, 0.0f, -9.0f, 21.0238f, 0.0f, -1.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 16.2788f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 21.0238f, 0.0f, -1.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* mad_slasher
      * scene: res://entities/units/enemies/crash_zone/basic/mad_slasher/mad_slasher.tscn
      */
-    { 16.2788f, 0.0f, -1.0f, 40.0125f, 0.0f, -9.0f, 31.0f, -1.0f, -10.0f, 1.0f, 0.9f, 2, 1, 1 },
+    { 16.2788f, 0.0f, -1.0f, 0.0f, 0.0f, 0, 40.0125f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 31.0f, -1.0f, -10.0f, 0.0f, 0.0f, 0, 1.0f, 0.9f, 2, 1, 1 },
     /* pursuer
      * scene: res://entities/units/enemies/crash_zone/basic/pursuer/pursuer.tscn
      */
-    { 14.0357f, -1.0f, 2.0f, 64.3817f, 0.0f, -9.0f, 26.0f, -1.0f, -8.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 14.0357f, -1.0f, 2.0f, 0.0f, 0.0f, 0, 64.3817f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 26.0f, -1.0f, -8.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* slasher
      * scene: res://entities/units/enemies/crash_zone/basic/slasher/slasher.tscn
      */
-    { 16.2788f, 0.0f, -1.0f, 40.0125f, 0.0f, -9.0f, 31.0f, -1.0f, -10.0f, 1.0f, 0.9f, 2, 1, 1 },
+    { 16.2788f, 0.0f, -1.0f, 0.0f, 0.0f, 0, 40.0125f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 31.0f, -1.0f, -10.0f, 0.0f, 0.0f, 0, 1.0f, 0.9f, 2, 1, 1 },
     /* slasher_egg
      * scene: res://entities/units/enemies/crash_zone/basic/slasher_egg/slasher_egg.tscn
      */
-    { 5.0f, 0.0f, 1.0f, 32.0f, 0.0f, -17.0f, 18.0f, 0.0f, -8.0f, 1.0f, 1.0f, 2, 1, 1 },
+    { 5.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -17.0f, 0.0f, 0.0f, 0, 18.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 1.0f, 1.0f, 2, 1, 1 },
     /* spawner
      * scene: res://entities/units/enemies/crash_zone/basic/spawner/spawner.tscn
      */
-    { 32.3883f, 0.0f, 0.0f, 48.5077f, 0.0f, -8.0f, 34.0f, 3.0f, 6.0f, 1.0f, 0.7f, 2, 1, 1 },
+    { 32.3883f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 48.5077f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 34.0f, 3.0f, 6.0f, 0.0f, 0.0f, 0, 1.0f, 0.7f, 2, 1, 1 },
     /* spitter
      * scene: res://entities/units/enemies/crash_zone/basic/spitter/spitter.tscn
      */
-    { 14.0f, 0.0f, -3.0f, 32.0f, 0.0f, -9.0f, 22.0f, 5.0f, -6.0f, 1.0f, 0.95f, 2, 1, 1 },
+    { 14.0f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 22.0f, 5.0f, -6.0f, 0.0f, 0.0f, 0, 1.0f, 0.95f, 2, 1, 1 },
     /* tentacle
      * scene: res://entities/units/enemies/crash_zone/basic/tentacle/tentacle.tscn
      */
-    { 13.0f, 0.0f, 3.0f, 24.0f, 0.0f, -5.0f, 21.0238f, 1.0f, -3.0f, 1.0f, 0.7f, 2, 1, 1 },
+    { 13.0f, 0.0f, 3.0f, 0.0f, 0.0f, 0, 24.0f, 0.0f, -5.0f, 0.0f, 0.0f, 0, 21.0238f, 1.0f, -3.0f, 0.0f, 0.0f, 0, 1.0f, 0.7f, 2, 1, 1 },
     /* alamosaurus
      * scene: res://entities/units/enemies/jungle/basic/alamosaurus/alamosaurus.tscn
      */
-    { 35.0f, -1.0f, -9.0f, 50.0f, 0.0f, -24.0f, 37.0135f, 0.0f, -11.0f, 50.0f, 1.0f, 2, 1, 1 },
+    { 35.0f, -1.0f, -9.0f, 0.0f, 0.0f, 0, 50.0f, 0.0f, -24.0f, 0.0f, 0.0f, 0, 37.0135f, 0.0f, -11.0f, 0.0f, 0.0f, 0, 50.0f, 1.0f, 2, 1, 1 },
     /* ankylosaurus
      * scene: res://entities/units/enemies/jungle/basic/ankylosaurus/ankylosaurus.tscn
      */
-    { 45.0f, 0.0f, -36.0f, 40.0f, 0.0f, -29.0f, 35.0571f, 0.0f, -17.0f, 1.0f, 0.7f, 2, 1, 1 },
+    { 45.0f, 0.0f, -36.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -29.0f, 0.0f, 0.0f, 0, 35.0571f, 0.0f, -17.0f, 0.0f, 0.0f, 0, 1.0f, 0.7f, 2, 1, 1 },
     /* baby_pterosaur
      * scene: res://entities/units/enemies/jungle/basic/baby_pterosaur/baby_pterosaur.tscn
      */
-    { 29.0689f, 0.0f, -27.0f, 35.0f, 0.0f, -34.0f, 29.0172f, 0.0f, -27.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 29.0689f, 0.0f, -27.0f, 0.0f, 0.0f, 0, 35.0f, 0.0f, -34.0f, 0.0f, 0.0f, 0, 29.0172f, 0.0f, -27.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* baby_trex
      * scene: res://entities/units/enemies/jungle/basic/baby_trex/baby_trex.tscn
      * LIMITATION runtime: boost adds size_on_boost=0.1 per boost to body/Hurtbox/Hitbox scales (script: *attack_behaviors/charging_attack_behavior.gd)
      */
-    { 25.0f, 0.0f, -3.0f, 32.0f, 0.0f, -9.0f, 16.0312f, 0.0f, 0.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 25.0f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 16.0312f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* baby_triceratops
      * scene: res://entities/units/enemies/jungle/basic/baby_triceratops/baby_triceratops.tscn
      */
-    { 22.0f, 0.0f, -3.0f, 32.0f, 0.0f, -9.0f, 16.0312f, 0.0f, 0.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 22.0f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 16.0312f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* carnivorus_plant_mother
      * scene: res://entities/units/enemies/jungle/basic/carnivorous_plant_mother/carnivorus_plant_mother.tscn
      */
-    { 66.483f, 0.0f, -20.0f, 64.0f, 1.0f, -27.0f, 54.0f, 0.0f, -10.0f, 50.0f, 1.0f, 2, 1, 1 },
+    { 66.483f, 0.0f, -20.0f, 0.0f, 0.0f, 0, 64.0f, 1.0f, -27.0f, 0.0f, 0.0f, 0, 54.0f, 0.0f, -10.0f, 0.0f, 0.0f, 0, 50.0f, 1.0f, 2, 1, 1 },
     /* carnivorus_plant
      * scene: res://entities/units/enemies/jungle/basic/carnivorus_plant/carnivorus_plant.tscn
      */
-    { 33.2415f, 0.0f, 0.0f, 32.0f, 1.0f, 1.0f, 30.0f, 0.0f, -3.0f, 50.0f, 1.0f, 2, 1, 1 },
+    { 33.2415f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 32.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0, 30.0f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 50.0f, 1.0f, 2, 1, 1 },
     /* dilophosaurus
      * scene: res://entities/units/enemies/jungle/basic/dilophosaurus/dilophosaurus.tscn
      */
-    { 36.0f, 0.0f, -12.0f, 57.0f, 0.0f, -31.0f, 32.0156f, 0.0f, -8.0f, 1.0f, 0.2f, 2, 1, 1 },
+    { 36.0f, 0.0f, -12.0f, 0.0f, 0.0f, 0, 57.0f, 0.0f, -31.0f, 0.0f, 0.0f, 0, 32.0156f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 1.0f, 0.2f, 2, 1, 1 },
     /* dimetrodon
      * scene: res://entities/units/enemies/jungle/basic/dimetrodon/dimetrodon.tscn
      */
-    { 22.0f, 0.0f, -8.0f, 40.0f, 0.0f, -24.0f, 24.0f, 0.0f, -8.0f, 1.0f, 0.7f, 2, 1, 1 },
+    { 22.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -24.0f, 0.0f, 0.0f, 0, 24.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 1.0f, 0.7f, 2, 1, 1 },
     /* dino_egg
      * scene: res://entities/units/enemies/jungle/basic/dino_egg/dino_egg.tscn
      */
-    { 22.0f, 0.0f, -8.0f, 32.0f, 0.0f, -19.0f, 31.0f, 0.0f, -14.0f, 1.0f, 1.0f, 2, 1, 1 },
+    { 22.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -19.0f, 0.0f, 0.0f, 0, 31.0f, 0.0f, -14.0f, 0.0f, 0.0f, 0, 1.0f, 1.0f, 2, 1, 1 },
     /* enigmacursor
      * scene: res://entities/units/enemies/jungle/basic/enigmacursor/enigmacursor.tscn
      */
-    { 19.0263f, 0.0f, 10.0f, 48.0104f, 0.0f, -12.0f, 29.0172f, 1.0f, 0.0f, 1.0f, 0.25f, 2, 1, 1 },
+    { 19.0263f, 0.0f, 10.0f, 0.0f, 0.0f, 0, 48.0104f, 0.0f, -12.0f, 0.0f, 0.0f, 0, 29.0172f, 1.0f, 0.0f, 0.0f, 0.0f, 0, 1.0f, 0.25f, 2, 1, 1 },
     /* evil_mob_jungle
      * scene: res://entities/units/enemies/jungle/basic/evil_mob_jungle/evil_mob_jungle.tscn
      */
-    { 16.2788f, 0.0f, 0.0f, 32.0f, 0.0f, -9.0f, 21.0238f, 0.0f, -1.0f, 1.0f, 0.5f, 2, 1, 1 },
+    { 16.2788f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 21.0238f, 0.0f, -1.0f, 0.0f, 0.0f, 0, 1.0f, 0.5f, 2, 1, 1 },
     /* gallimimus
      * scene: res://entities/units/enemies/jungle/basic/gallimimus/gallimimus.tscn
      */
-    { 22.0f, 0.0f, -3.0f, 32.0f, 0.0f, -9.0f, 16.0312f, 0.0f, 0.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 22.0f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 16.0312f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* giant_dragonfly
      * scene: res://entities/units/enemies/jungle/basic/giant_dragonfly/giant_dragonfly.tscn
      */
-    { 29.0689f, 0.0f, -27.0f, 35.0f, 0.0f, -34.0f, 29.0172f, 0.0f, -27.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 29.0689f, 0.0f, -27.0f, 0.0f, 0.0f, 0, 35.0f, 0.0f, -34.0f, 0.0f, 0.0f, 0, 29.0172f, 0.0f, -27.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* graciliceratops
      * scene: res://entities/units/enemies/jungle/basic/graciliceratops/graciliceratops.tscn
      */
-    { 22.0f, 0.0f, -3.0f, 32.0f, 0.0f, -9.0f, 16.0312f, 0.0f, 0.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 22.0f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 16.0312f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* harpymimus_looter
      * scene: res://entities/units/enemies/jungle/basic/harpymimus_looter/harpymimus_looter.tscn
      */
-    { 16.2788f, 0.0f, 0.0f, 32.0f, 0.0f, -9.0f, 21.0238f, 0.0f, -1.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 16.2788f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 21.0238f, 0.0f, -1.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* hesperosaurus
      * scene: res://entities/units/enemies/jungle/basic/hesperosaurus/hesperosaurus.tscn
      */
-    { 53.0f, 0.0f, -36.0f, 47.0106f, 0.0f, -29.0f, 35.0571f, 0.0f, -17.0f, 1.0f, 0.7f, 2, 1, 1 },
+    { 53.0f, 0.0f, -36.0f, 0.0f, 0.0f, 0, 47.0106f, 0.0f, -29.0f, 0.0f, 0.0f, 0, 35.0571f, 0.0f, -17.0f, 0.0f, 0.0f, 0, 1.0f, 0.7f, 2, 1, 1 },
     /* iguanodon
      * scene: res://entities/units/enemies/jungle/basic/iguanodon/iguanodon.tscn
      */
-    { 35.0f, 0.0f, 10.0f, 32.0f, 0.0f, 4.0f, 16.0312f, 0.0f, 10.0f, 1.0f, 0.35f, 2, 1, 1 },
+    { 35.0f, 0.0f, 10.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, 4.0f, 0.0f, 0.0f, 0, 16.0312f, 0.0f, 10.0f, 0.0f, 0.0f, 0, 1.0f, 0.35f, 2, 1, 1 },
     /* lystrosaurus
      * scene: res://entities/units/enemies/jungle/basic/lystrosaurus/lystrosaurus.tscn
      */
-    { 22.0f, 0.0f, -3.0f, 32.0f, 0.0f, -9.0f, 16.0312f, 0.0f, 0.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 22.0f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 16.0312f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* oviraptor
      * scene: res://entities/units/enemies/jungle/basic/oviraptor/oviraptor.tscn
      */
-    { 35.0f, 0.0f, -8.0f, 32.0f, 0.0f, -9.0f, 16.0312f, 0.0f, -10.0f, 1.0f, 0.25f, 2, 1, 1 },
+    { 35.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 16.0312f, 0.0f, -10.0f, 0.0f, 0.0f, 0, 1.0f, 0.25f, 2, 1, 1 },
     /* pachycephalosaurus
      * scene: res://entities/units/enemies/jungle/basic/pachycephalosaurus/pachycephalosaurus.tscn
      */
-    { 53.0f, 0.0f, -36.0f, 47.0106f, 0.0f, -29.0f, 35.0571f, 0.0f, -17.0f, 1.0f, 0.7f, 2, 1, 1 },
+    { 53.0f, 0.0f, -36.0f, 0.0f, 0.0f, 0, 47.0106f, 0.0f, -29.0f, 0.0f, 0.0f, 0, 35.0571f, 0.0f, -17.0f, 0.0f, 0.0f, 0, 1.0f, 0.7f, 2, 1, 1 },
     /* pachyrhinosaurus
      * scene: res://entities/units/enemies/jungle/basic/pachyrhinosaurus/pachyrhinosaurus.tscn
      */
-    { 40.0f, 0.0f, -36.0f, 35.0f, 0.0f, -29.0f, 30.0f, 0.0f, -23.0f, 1.0f, 0.7f, 2, 1, 1 },
+    { 40.0f, 0.0f, -36.0f, 0.0f, 0.0f, 0, 35.0f, 0.0f, -29.0f, 0.0f, 0.0f, 0, 30.0f, 0.0f, -23.0f, 0.0f, 0.0f, 0, 1.0f, 0.7f, 2, 1, 1 },
     /* parasaurolorus
      * scene: res://entities/units/enemies/jungle/basic/parasaurolus/parasaurolorus.tscn
      */
-    { 40.0f, 0.0f, -36.0f, 35.0f, 0.0f, -29.0f, 30.0f, 0.0f, -29.0f, 1.0f, 0.5f, 2, 1, 1 },
+    { 40.0f, 0.0f, -36.0f, 0.0f, 0.0f, 0, 35.0f, 0.0f, -29.0f, 0.0f, 0.0f, 0, 30.0f, 0.0f, -29.0f, 0.0f, 0.0f, 0, 1.0f, 0.5f, 2, 1, 1 },
     /* pterosaur
      * scene: res://entities/units/enemies/jungle/basic/pterosaur/pterosaur.tscn
      */
-    { 25.0f, 0.0f, -27.0f, 30.0f, 0.0f, -34.0f, 24.0f, 0.0f, -27.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 25.0f, 0.0f, -27.0f, 0.0f, 0.0f, 0, 30.0f, 0.0f, -34.0f, 0.0f, 0.0f, 0, 24.0f, 0.0f, -27.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* pyroraptor
      * scene: res://entities/units/enemies/jungle/basic/pyroraptor/pyroraptor.tscn
      */
-    { 15.0f, 0.0f, -3.0f, 32.0f, 0.0f, -9.0f, 16.0312f, 0.0f, 0.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 15.0f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 16.0312f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* stegosaurus
      * scene: res://entities/units/enemies/jungle/basic/stegosaurus/stegosaurus.tscn
      */
-    { 60.0f, 0.0f, -36.0f, 50.0f, 0.0f, -29.0f, 40.0f, 0.0f, -17.0f, 1.0f, 0.7f, 2, 1, 1 },
+    { 60.0f, 0.0f, -36.0f, 0.0f, 0.0f, 0, 50.0f, 0.0f, -29.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -17.0f, 0.0f, 0.0f, 0, 1.0f, 0.7f, 2, 1, 1 },
     /* stintaosaurus
      * scene: res://entities/units/enemies/jungle/basic/stintaosaurus/stintaosaurus.tscn
      */
-    { 16.2788f, 0.0f, 17.0f, 32.0f, 0.0f, -9.0f, 26.0192f, -1.0f, 8.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 16.2788f, 0.0f, 17.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 26.0192f, -1.0f, 8.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* triceratops
      * scene: res://entities/units/enemies/jungle/basic/triceratops/triceratops.tscn
      */
-    { 55.0f, 0.0f, -36.0f, 47.0106f, 0.0f, -29.0f, 40.0f, 0.0f, -20.0f, 1.0f, 0.7f, 2, 1, 1 },
+    { 55.0f, 0.0f, -36.0f, 0.0f, 0.0f, 0, 47.0106f, 0.0f, -29.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -20.0f, 0.0f, 0.0f, 0, 1.0f, 0.7f, 2, 1, 1 },
     /* velociraptor
      * scene: res://entities/units/enemies/jungle/basic/velociraptor/velociraptor.tscn
      */
-    { 29.0172f, 0.0f, 10.0f, 32.0f, 0.0f, 4.0f, 16.0312f, 0.0f, 5.0f, 1.0f, 0.0f, 2, 1, 1 },
+    { 29.0172f, 0.0f, 10.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, 4.0f, 0.0f, 0.0f, 0, 16.0312f, 0.0f, 5.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 2, 1, 1 },
     /* brachiosaurus_foot
      * scene: res://entities/units/enemies/jungle/bosses/brachiosaurus/brachiosaurus_foot/brachiosaurus_foot.tscn
      */
-    { 50.0f, 0.0f, -35.0f, 70.0643f, 0.0f, -66.0f, 70.0f, 0.0f, -51.0f, 200.0f, 1.0f, 2, 1, 1 },
+    { 50.0f, 0.0f, -35.0f, 0.0f, 0.0f, 0, 70.0643f, 0.0f, -66.0f, 0.0f, 0.0f, 0, 70.0f, 0.0f, -51.0f, 0.0f, 0.0f, 0, 200.0f, 1.0f, 2, 1, 1 },
     /* bat
      * scene: res://entities/units/enemies/abyss/elites/bat/bat.tscn
      */
-    { 56.5685f, 0.0f, -32.0f, 32.0f, 0.0f, -16.0f, 40.7922f, 0.0f, -16.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 56.5685f, 0.0f, -32.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.7922f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* giant
      * scene: res://entities/units/enemies/abyss/elites/giant/giant.tscn
      */
-    { 56.5685f, 0.0f, -32.0f, 32.0f, 0.0f, -16.0f, 40.7922f, 0.0f, -16.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 56.5685f, 0.0f, -32.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.7922f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* giant_isopod
      * scene: res://entities/units/enemies/abyss/elites/giant_isopod/giant_isopod.tscn
      */
-    { 56.5685f, 0.0f, -24.0f, 40.0f, 0.0f, -8.0f, 40.0f, 0.0f, -8.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 56.5685f, 0.0f, -24.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* impaled_worm
      * scene: res://entities/units/enemies/abyss/elites/impaled_worm/impaled_worm.tscn
      */
-    { 48.0937f, 0.0f, -16.0f, 40.0125f, 0.0f, -9.0f, 40.0f, 0.0f, -8.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 48.0937f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.0125f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* jellyfish
      * scene: res://entities/units/enemies/abyss/elites/jellyfish/jellyfish.tscn
      */
-    { 40.0f, 0.0f, -3.0f, 56.5685f, 0.0f, -16.0f, 32.9848f, 0.0f, 0.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 40.0f, 0.0f, -3.0f, 0.0f, 0.0f, 0, 56.5685f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 32.9848f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* megalodon
      * scene: res://entities/units/enemies/abyss/elites/megalodon/megalodon.tscn
      */
-    { 34.1321f, 2.0f, -10.0f, 48.0104f, 2.0f, -24.0f, 43.0116f, 2.0f, -19.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 34.1321f, 2.0f, -10.0f, 0.0f, 0.0f, 0, 48.0104f, 2.0f, -24.0f, 0.0f, 0.0f, 0, 43.0116f, 2.0f, -19.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* prisoner
      * scene: res://entities/units/enemies/abyss/elites/prisoner/prisoner.tscn
      */
-    { 64.0703f, 0.0f, -32.0f, 40.0125f, 0.0f, -9.0f, 40.7922f, 0.0f, -8.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 64.0703f, 0.0f, -32.0f, 0.0f, 0.0f, 0, 40.0125f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 40.7922f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* spider_crab
      * scene: res://entities/units/enemies/abyss/elites/spider_crab/spider_crab.tscn
      */
-    { 56.0f, 0.0f, -24.0f, 40.0125f, 0.0f, -9.0f, 40.0f, 0.0f, -8.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 56.0f, 0.0f, -24.0f, 0.0f, 0.0f, 0, 40.0125f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* turtle
      * scene: res://entities/units/enemies/abyss/elites/turtle/turtle.tscn
      */
-    { 80.0562f, 0.0f, -32.0f, 65.0308f, 1.0f, -24.0f, 48.0937f, -1.0f, -10.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 80.0562f, 0.0f, -32.0f, 0.0f, 0.0f, 0, 65.0308f, 1.0f, -24.0f, 0.0f, 0.0f, 0, 48.0937f, -1.0f, -10.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* butcher
      * scene: res://entities/units/enemies/crash_zone/elites/butcher/butcher.tscn
      */
-    { 24.0f, 0.0f, 0.0f, 40.0f, 0.0f, -16.0f, 40.0f, 0.0f, -16.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 24.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* colossus
      * scene: res://entities/units/enemies/crash_zone/elites/colossus/colossus.tscn
      */
-    { 40.0f, 0.0f, -16.0f, 48.0f, 0.0f, -24.0f, 48.0f, 0.0f, -24.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 48.0f, 0.0f, -24.0f, 0.0f, 0.0f, 0, 48.0f, 0.0f, -24.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* croc
      * scene: res://entities/units/enemies/crash_zone/elites/croc/croc.tscn
      */
-    { 24.0f, 0.0f, 0.0f, 40.0f, 0.0f, -16.0f, 40.0f, 0.0f, -16.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 24.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* gargoyle
      * scene: res://entities/units/enemies/crash_zone/elites/gargoyle/gargoyle.tscn
      */
-    { 40.0f, 0.0f, -16.0f, 40.0f, 0.0f, -16.0f, 40.0f, 0.0f, -16.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* mantis
      * scene: res://entities/units/enemies/crash_zone/elites/mantis/mantis.tscn
      */
-    { 24.0f, 0.0f, 0.0f, 40.0f, 0.0f, -16.0f, 40.0f, 0.0f, -16.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 24.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* mom
      * scene: res://entities/units/enemies/crash_zone/elites/mom/mom.tscn
      */
-    { 40.0f, 0.0f, -16.0f, 64.0f, 0.0f, -40.0f, 56.0f, 0.0f, -32.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 64.0f, 0.0f, -40.0f, 0.0f, 0.0f, 0, 56.0f, 0.0f, -32.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* monk
      * scene: res://entities/units/enemies/crash_zone/elites/monk/monk.tscn
      */
-    { 24.0f, 0.0f, 0.0f, 40.0f, 0.0f, -16.0f, 40.0f, 0.0f, -16.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 24.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* rhino
      * scene: res://entities/units/enemies/crash_zone/elites/rhino/rhino.tscn
      */
-    { 24.0f, 0.0f, 0.0f, 40.0f, 0.0f, -16.0f, 40.0f, 0.0f, -16.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 24.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* baryonyx_meca
      * scene: res://entities/units/enemies/jungle/elites/baryonyx/baryonyx_meca.tscn
      */
-    { 60.0f, 0.0f, -36.0f, 50.0f, 0.0f, -29.0f, 35.0571f, 0.0f, -17.0f, 200.0f, 1.0f, 2, 1, 1 },
+    { 60.0f, 0.0f, -36.0f, 0.0f, 0.0f, 0, 50.0f, 0.0f, -29.0f, 0.0f, 0.0f, 0, 35.0571f, 0.0f, -17.0f, 0.0f, 0.0f, 0, 200.0f, 1.0f, 2, 1, 1 },
     /* baryonyx_neutral
      * scene: res://entities/units/enemies/jungle/elites/baryonyx/baryonyx_neutral.tscn
      */
-    { 60.0f, 0.0f, -36.0f, 50.0f, 0.0f, -29.0f, 35.0571f, 0.0f, -17.0f, 200.0f, 1.0f, 2, 1, 1 },
+    { 60.0f, 0.0f, -36.0f, 0.0f, 0.0f, 0, 50.0f, 0.0f, -29.0f, 0.0f, 0.0f, 0, 35.0571f, 0.0f, -17.0f, 0.0f, 0.0f, 0, 200.0f, 1.0f, 2, 1, 1 },
     /* carnotaurus_meca
      * scene: res://entities/units/enemies/jungle/elites/carnotaurus/carnotaurus_meca.tscn
      */
-    { 56.5685f, 0.0f, -32.0f, 32.0f, 0.0f, -16.0f, 40.7922f, 0.0f, -16.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 56.5685f, 0.0f, -32.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.7922f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* carnotaurus_neutral
      * scene: res://entities/units/enemies/jungle/elites/carnotaurus/carnotaurus_neutral.tscn
      */
-    { 56.5685f, 0.0f, -32.0f, 32.0f, 0.0f, -16.0f, 40.7922f, 0.0f, -16.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 56.5685f, 0.0f, -32.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.7922f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* diplodocus
      * scene: res://entities/units/enemies/jungle/elites/diplodocus/diplodocus.tscn
      */
-    { 56.5685f, 0.0f, -32.0f, 32.0f, 0.0f, -16.0f, 40.7922f, 0.0f, -16.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 56.5685f, 0.0f, -32.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.7922f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* diplodocus_mutant
      * scene: res://entities/units/enemies/jungle/elites/diplodocus/diplodocus_mutant.tscn
      */
-    { 56.5685f, 0.0f, -32.0f, 32.0f, 0.0f, -16.0f, 40.7922f, 0.0f, -16.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 56.5685f, 0.0f, -32.0f, 0.0f, 0.0f, 0, 32.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.7922f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* quetzalcoatlus
      * scene: res://entities/units/enemies/jungle/elites/quetzalcoatlus/quetzalcoatlus.tscn
      */
-    { 45.0f, 0.0f, -15.0f, 40.0f, 0.0f, -16.0f, 40.0f, 0.0f, -16.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 45.0f, 0.0f, -15.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* silesaurus
      * scene: res://entities/units/enemies/jungle/elites/silesaurus/silesaurus.tscn
      */
-    { 59.0762f, 0.0f, -44.0f, 48.0f, 0.0f, -30.0f, 44.0f, 0.0f, -29.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 59.0762f, 0.0f, -44.0f, 0.0f, 0.0f, 0, 48.0f, 0.0f, -30.0f, 0.0f, 0.0f, 0, 44.0f, 0.0f, -29.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* silesaurus_meca
      * scene: res://entities/units/enemies/jungle/elites/silesaurus/silesaurus_meca.tscn
      */
-    { 50.0f, 0.0f, -15.0f, 40.0125f, 0.0f, -9.0f, 40.0f, 0.0f, -8.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 50.0f, 0.0f, -15.0f, 0.0f, 0.0f, 0, 40.0125f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* silesaurus_mutant
      * scene: res://entities/units/enemies/jungle/elites/silesaurus/silesaurus_mutant.tscn
      */
-    { 50.0f, 0.0f, -15.0f, 40.0125f, 0.0f, -9.0f, 40.0f, 0.0f, -8.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 50.0f, 0.0f, -15.0f, 0.0f, 0.0f, 0, 40.0125f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -8.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* spinosaurus
      * scene: res://entities/units/enemies/jungle/elites/spinosaurus/spinosaurus.tscn
      */
-    { 34.1321f, 2.0f, -10.0f, 48.0104f, 2.0f, -24.0f, 43.0116f, 2.0f, -19.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 34.1321f, 2.0f, -10.0f, 0.0f, 0.0f, 0, 48.0104f, 2.0f, -24.0f, 0.0f, 0.0f, 0, 43.0116f, 2.0f, -19.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* spinosaurus_mutant
      * scene: res://entities/units/enemies/jungle/elites/spinosaurus/spinosaurus_mutant.tscn
      */
-    { 34.1321f, 2.0f, -10.0f, 48.0104f, 2.0f, -24.0f, 43.0116f, 2.0f, -19.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 34.1321f, 2.0f, -10.0f, 0.0f, 0.0f, 0, 48.0104f, 2.0f, -24.0f, 0.0f, 0.0f, 0, 43.0116f, 2.0f, -19.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* therizinosaurus
      * scene: res://entities/units/enemies/jungle/elites/therizinosaurus/therizinosaurus.tscn
      */
-    { 66.0076f, 0.0f, -55.0f, 45.0f, 0.0f, -35.0f, 40.7922f, 0.0f, -35.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 66.0076f, 0.0f, -55.0f, 0.0f, 0.0f, 0, 45.0f, 0.0f, -35.0f, 0.0f, 0.0f, 0, 40.7922f, 0.0f, -35.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* dead_whale
      * scene: res://entities/units/enemies/abyss/bosses/dead_whale/dead_whale.tscn
      */
-    { 56.0803f, 0.0f, -16.0f, 40.0125f, 0.0f, -9.0f, 48.0f, 0.0f, -16.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 56.0803f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.0125f, 0.0f, -9.0f, 0.0f, 0.0f, 0, 48.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* eel
      * scene: res://entities/units/enemies/abyss/bosses/eel/eel.tscn
      */
-    { 72.1734f, 0.0f, -32.0f, 51.0098f, 0.0f, -16.0f, 50.0899f, 0.0f, -16.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 72.1734f, 0.0f, -32.0f, 0.0f, 0.0f, 0, 51.0098f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 50.0899f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* invoker
      * scene: res://entities/units/enemies/crash_zone/bosses/invoker/invoker.tscn
      */
-    { 40.0f, 0.0f, -16.0f, 40.0f, 0.0f, -16.0f, 40.0f, 0.0f, -16.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* predator
      * scene: res://entities/units/enemies/crash_zone/bosses/predator/predator.tscn
      */
-    { 40.0f, 0.0f, -16.0f, 40.0f, 0.0f, -16.0f, 40.0f, 0.0f, -16.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 40.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
     /* brachiosaurus
      * scene: res://entities/units/enemies/jungle/bosses/brachiosaurus/brachiosaurus.tscn
      */
-    { 60.0f, 0.0f, 65.0f, 60.0f, 0.0f, 65.0f, 50.0f, 0.0f, 65.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 60.0f, 0.0f, 65.0f, 440.0f, 1.5708f, 1, 60.0f, 0.0f, 65.0f, 440.0f, 1.5708f, 1, 50.0f, 0.0f, 65.0f, 337.44f, 1.5708f, 1, 100.0f, 1.0f, 2, 1, 1 },
     /* tyranosaurus
      * scene: res://entities/units/enemies/jungle/bosses/tyrannosaurus/tyranosaurus.tscn
      */
-    { 104.389f, 0.0f, -77.0f, 76.0592f, 0.0f, -60.0f, 75.1066f, 0.0f, -60.0f, 100.0f, 1.0f, 2, 1, 1 },
+    { 104.389f, 0.0f, -77.0f, 0.0f, 0.0f, 0, 76.0592f, 0.0f, -60.0f, 0.0f, 0.0f, 0, 75.1066f, 0.0f, -60.0f, 0.0f, 0.0f, 0, 100.0f, 1.0f, 2, 1, 1 },
 };
 
 /* Player body (res://entities/units/player/player.tscn), RigidBody2D kinematic mode 3. */
-BT_TABLE BtBodyPhysics BT_PLAYER_PHYSICS = { 24.0f, 0.0f, -12.0f, 21.0f, 0.0f, -12.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 3, 0, 1 };
+BT_TABLE BtBodyPhysics BT_PLAYER_PHYSICS = { 24.0f, 0.0f, -12.0f, 0.0f, 0.0f, 0, 21.0f, 0.0f, -12.0f, 0.0f, 0.0f, 0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 1.0f, 0.0f, 3, 0, 1 };
 
 /* Neutral unit bodies (zone trees).  Ordered exactly like BT_NEUTRALS in
  * brotato_waves.h and carrying the matching BT_NEUTRAL_NAME /
@@ -580,15 +583,15 @@ BT_TABLE BtBodyPhysics BT_NEUTRAL_PHYSICS[BT_NEUTRAL_PHYSICS_NKINDS] = {
     /* tree
      * scene: res://dlcs/dlc_1/neutrals/tree/tree.tscn
      */
-    { 24.0f, 0.0f, -16.0f, 48.6621f, 0.0f, -38.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 2, 0, 1 },
+    { 24.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 48.6621f, 0.0f, -38.0f, 0.0f, 0.0f, 0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 1.0f, 1.0f, 2, 0, 1 },
     /* tree
      * scene: res://entities/units/neutral/tree.tscn
      */
-    { 24.0f, 0.0f, -16.0f, 48.6621f, 0.0f, -38.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 2, 0, 1 },
+    { 24.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 48.6621f, 0.0f, -38.0f, 0.0f, 0.0f, 0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 1.0f, 1.0f, 2, 0, 1 },
     /* tree_jungle
      * scene: res://entities/units/neutral/tree_jungle.tscn
      */
-    { 24.0f, 0.0f, -16.0f, 48.6621f, 0.0f, -38.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 2, 0, 1 },
+    { 24.0f, 0.0f, -16.0f, 0.0f, 0.0f, 0, 48.6621f, 0.0f, -38.0f, 0.0f, 0.0f, 0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 1.0f, 1.0f, 2, 0, 1 },
 };
 
 /* Known limitations of this extraction:

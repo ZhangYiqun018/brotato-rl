@@ -177,7 +177,8 @@ int main(void) {
             BtPhysPointPair pts[BT_PHYS_MAX_CONTACTS];
             int col = 0;
             int n = bt_phys_narrowphase(BT_PHYS_SHAPE_CIRCLE, bt_v2(probes[k].x, probes[k].y), 20.0f, 0.0f, 0.0f,
-                                        BT_PHYS_SHAPE_CAPSULE, c, BT_HOLE_RADIUS, BT_HOLE_HEIGHT, 0.0f,
+                                        BT_PHYS_SHAPE_CAPSULE, c, BT_HOLE_RADIUS, BT_HOLE_HEIGHT,
+                                        BT_PHYS_CAPSULE_ROTATION,
                                         bt_v2zero(), 0, 1, 0, 0.0f, 0.0f, 0, &col, pts);
             check(col == probes[k].hit && n == probes[k].hit, probes[k].msg);
             if (n == 1)

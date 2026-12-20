@@ -273,11 +273,13 @@ BT_HD static int bt_pet_pick_enemy(BT_DEVICE BtState* s, BT_CONST_PTR(BtPetAI) A
         if (A->exclude_elite_boss && s->eelite[j]) continue;   /* Boss == elite+boss */
         BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, j);
         if (r > 0.0f &&
-            !bt_circle_overlap_offset(bt_v2(px + A->zone_x[BT_PET_Z_TARGET],
-                                            py + A->zone_y[BT_PET_Z_TARGET]),
-                                      bt_v2zero(), r,
-                                      bt_v2(s->ex[j], s->ey[j]), bt_v2(G->body_x, G->body_y),
-                                      G->body_radius)) continue;
+            !bt_phys_shape_overlap(bt_v2(px + A->zone_x[BT_PET_Z_TARGET],
+                                         py + A->zone_y[BT_PET_Z_TARGET]), r, 0.0f, 0.0f,
+                                   BT_PHYS_SHAPE_CIRCLE,
+                                   bt_v2(s->ex[j] + G->body_x, s->ey[j] + G->body_y),
+                                   G->body_radius, G->body_height, G->body_rotation,
+                                   G->body_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE,
+                                   0)) continue;
         float dx = s->ex[j] - px, dy = s->ey[j] - py;
         float d2 = dx * dx + dy * dy;
         if (r > 0.0f) {
@@ -360,9 +362,11 @@ BT_HD static void bt_pet_scapegoat(BT_DEVICE BtState* s, int p, BT_CONST_PTR(BtP
             if (!s->ealive[i] || s->esup[i] || s->eneutral[i]) continue;
             BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, i);
             if (!G->has_hitbox) continue;
-            if (!bt_circle_overlap_offset(bt_v2(s->ex[i], s->ey[i]), bt_v2(G->hit_x, G->hit_y),
-                                          G->hit_radius,
-                                          bt_v2(s->pet_x[p], s->pet_y[p]), bt_v2(hx, hy), hr))
+            if (!bt_phys_shape_overlap(bt_v2(s->ex[i] + G->hit_x, s->ey[i] + G->hit_y),
+                                       G->hit_radius, G->hit_height, G->hit_rotation,
+                                       G->hit_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE,
+                                       bt_v2(s->pet_x[p] + hx, s->pet_y[p] + hy), hr, 0.0f, 0.0f,
+                                       BT_PHYS_SHAPE_CIRCLE, 0))
                 continue;
             hit = 1;
         }
@@ -479,9 +483,12 @@ BT_HD static void bt_pet_lootworm(BT_DEVICE BtState* s, int p, BT_CONST_PTR(BtPe
                 for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
                     if (!s->ealive[j] || !s->eneutral[j]) continue;
                     BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, j);
-                    if (!bt_circle_overlap_offset(bt_v2(px + bx, py + by), bt_v2zero(), br,
-                                                  bt_v2(s->ex[j], s->ey[j]),
-                                                  bt_v2(G->hurt_x, G->hurt_y), G->hurt_radius))
+                    if (!bt_phys_shape_overlap(bt_v2(px + bx, py + by), br, 0.0f, 0.0f,
+                                               BT_PHYS_SHAPE_CIRCLE,
+                                               bt_v2(s->ex[j] + G->hurt_x, s->ey[j] + G->hurt_y),
+                                               G->hurt_radius, G->hurt_height, G->hurt_rotation,
+                                               G->hurt_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE,
+                                               0))
                         continue;
                     /* arm the deferred hit (delivered next frame); the source
                      * clears ignored_objects and disables the hitbox next frame,
