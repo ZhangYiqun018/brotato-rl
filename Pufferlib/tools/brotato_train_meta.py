@@ -244,6 +244,7 @@ def build_smoke_report(
     endless: int,
     max_curve_points: int,
     prev_report_path: Path | None,
+    resumed_from: str = "",
 ) -> dict[str, Any]:
     layout = read_layout(puffer_dir)
     with csv_path.open("r", encoding="utf-8", newline="") as f:
@@ -303,6 +304,7 @@ def build_smoke_report(
         "starting_weapon": starting_weapon,
         "difficulty": difficulty,
         "endless": endless,
+        "resumed_from_checkpoint": resumed_from if resumed_from else None,
         "rows": len(rows),
         "start_step": int(steps[0]),
         "end_step": int(steps[-1]),
@@ -371,6 +373,7 @@ def main() -> int:
     p_smoke.add_argument("--endless", type=int, required=True)
     p_smoke.add_argument("--max-curve-points", type=int, default=20)
     p_smoke.add_argument("--prev", default="")
+    p_smoke.add_argument("--resumed-from", default="")
 
     args = parser.parse_args()
     puffer_dir = _puffer_root(args.puffer_dir)
@@ -413,6 +416,7 @@ def main() -> int:
             endless=args.endless,
             max_curve_points=args.max_curve_points,
             prev_report_path=prev,
+            resumed_from=args.resumed_from,
         )
         out_path = Path(args.out)
         out_path.parent.mkdir(parents=True, exist_ok=True)
