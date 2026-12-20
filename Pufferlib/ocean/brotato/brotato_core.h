@@ -901,6 +901,7 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     s->eatk[slot] = neutral ? 0.0f : (float)BT_ATTACKS[kind].initial_cd_f;   /* frames */
     s->echarge[slot] = 0.0f;
     s->erecover[slot] = 0;
+    s->e_stuck_t[slot] = 0.0; s->e_stuck_ax[slot] = 0.0f; s->e_stuck_ay[slot] = 0.0f;
     s->echarge_dx[slot] = 0.0f; s->echarge_dy[slot] = 0.0f;
     s->echarge_spd[slot] = 0.0f;
     s->estate[slot] = !neutral && BT_NKIND_STATES[kind] > 0 ? BT_INIT_ROOT_STATE : 0;
@@ -7481,6 +7482,8 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * (bt_next_velocity below receives s->edecay[i]); passing 0.0f here
          * dropped the term and let a decaying-slowed unit keep its hitbox
          * ENABLED (enemy.gd:102-105) exactly while the slow was at its largest. */
+        /* enemy.gd:153-154: the stuck check closes Enemy._physics_process */
+        bt_enemy_check_stuck(s, i, can_move && !(s->echarge[i] > 0.0f));
         BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, i);
         float base_spd = s->espd[i];
         if (BT_KIND_SPEED_CAP[kind] > 0.0f) {

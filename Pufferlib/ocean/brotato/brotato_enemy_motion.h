@@ -2257,6 +2257,71 @@ BT_HD static BtVec2 bt_mov_stargazer(BT_DEVICE BtState* s, int slot, int node, i
     return bt_v2(tx - self_x, ty - self_y);
 }
 
+/* MovementBehavior.picks_random_targets(): target_rand_pos (and its stargazer
+ * subclasses), target_rand_pos_around_player, target_rand_gold_pos. */
+BT_HD static int bt_mov_picks_random(int beh) {
+    return beh == BT_INITBEH_MOV_TARGET_RAND_POS || beh == BT_INITBEH_MOV_STARGAZER ||
+           beh == BT_INITBEH_MOV_TARGET_RAND_AROUND || beh == BT_INITBEH_MOV_TARGET_RAND_GOLD;
+}
+
+/* Unit._force_new_target (unit.gd:328-330): _current_target = get_new_target(). */
+BT_HD static void bt_mov_force_new_target(BT_DEVICE BtState* s, int slot, int node, int beh, int kind) {
+    unsigned short inst = s->e_instance[slot];
+    BtVec2 nt;
+    if (beh == BT_INITBEH_MOV_STARGAZER) {
+        unsigned short linst = s->mv_lung[slot];
+        int lung = bt_mov_slot_of_instance(s, linst);
+        nt = (lung >= 0 && !s->pool_lungfull[linst]) ? bt_v2(s->ex[lung], s->ey[lung])
+                                                      : bt_mov_rand_pos(s, kind);
+    } else if (beh == BT_INITBEH_MOV_TARGET_RAND_AROUND) {
+        float tgt_x = s->px, tgt_y = s->py;
+        if (s->e_charmed[slot]) bt_enemy_charm_target(s, slot, &tgt_x, &tgt_y);
+        nt = bt_mov_rand_around_player(s, kind, tgt_x, tgt_y,
+                                       bt_mov_val(s, slot, node, BT_INITDEST_MOV_ACTUAL));
+    } else if (beh == BT_INITBEH_MOV_TARGET_RAND_GOLD) {
+        nt = bt_mov_new_gold_target(s, kind);
+    } else {
+        nt = bt_mov_rand_pos(s, kind);
+    }
+    *bt_pool_mvtx(s, inst, node) = nt.x;
+    *bt_pool_mvty(s, inst, node) = nt.y;
+}
+
+/* Unit._check_stuck (unit.gd:301-332), run from Enemy._physics_process after the
+ * attack behaviour when the active node picks random targets: a unit that keeps
+ * missing its target by moving less than STUCK_DISTANCE over STUCK_TIME redraws
+ * it.  `free` is _can_move and not _move_locked. */
+#define BT_STUCK_TIME 0.25
+#define BT_STUCK_DISTANCE 2.0f
+BT_HD static void bt_enemy_check_stuck(BT_DEVICE BtState* s, int slot, int free) {
+    unsigned short inst = s->e_instance[slot];
+    if (inst == (unsigned short)BT_POOL_NO_INST || s->mv_boost[slot]) return;
+    int kind = (int)s->ekind[slot], node = bt_mov_node(s, slot);
+    BT_CONST_PTR(BtMovSpec) spec = node == BT_MAX_STATES ? &BT_MOV_ROOT[kind] : &BT_MOV_STATE[kind][node];
+    int beh = (int)spec->beh;
+    if (beh == BT_INITBEH_MOV_STARGAZER && s->mv_angry[slot]) return;
+    if (s->e_charmed[slot] &&
+        (beh == BT_INITBEH_MOV_STAY_IN_RANGE || beh == BT_INITBEH_MOV_FOLLOW_RAND_AROUND))
+        beh = BT_INITBEH_MOV_TARGET_RAND_POS;
+    if (!bt_mov_picks_random(beh)) return;
+    float x = s->ehx[slot], y = s->ehy[slot];
+    if (!free) {
+        s->e_stuck_t[slot] = 0.0; s->e_stuck_ax[slot] = x; s->e_stuck_ay[slot] = y;
+        return;
+    }
+    float dx = x - *bt_pool_mvtx(s, inst, node), dy = y - *bt_pool_mvty(s, inst, node);
+    if (dx * dx + dy * dy < 1.0f) {
+        s->e_stuck_t[slot] = 0.0; s->e_stuck_ax[slot] = x; s->e_stuck_ay[slot] = y;
+        return;
+    }
+    s->e_stuck_t[slot] += (double)BT_DT;
+    if (s->e_stuck_t[slot] < BT_STUCK_TIME) return;
+    float mx = x - s->e_stuck_ax[slot], my = y - s->e_stuck_ay[slot];
+    s->e_stuck_t[slot] = 0.0; s->e_stuck_ax[slot] = x; s->e_stuck_ay[slot] = y;
+    if (mx * mx + my * my < BT_STUCK_DISTANCE * BT_STUCK_DISTANCE)
+        bt_mov_force_new_target(s, slot, node, beh, kind);
+}
+
 /* stargazer_movement_behavior.gd:7-9 add_lung: record the link and seed the
  * movement target with the lung's position (the source's _current_target). */
 BT_HD static void bt_enemy_motion_stargazer_link(BT_DEVICE BtState* s, int st_slot, int lung_slot) {

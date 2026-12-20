@@ -1014,6 +1014,9 @@ typedef struct BtState {
     /* ChargingAttackBehavior._recovery_timer frames left after a dash
      * (charging_attack_behavior.gd:162-177: _can_move stays false). */
     unsigned short erecover[BT_MAX];
+    /* Unit._stuck_time / _stuck_anchor_position (unit.gd:51-52, 301-332). */
+    double e_stuck_t[BT_MAX];
+    float e_stuck_ax[BT_MAX], e_stuck_ay[BT_MAX];
     BtHotEalive ealive;
     unsigned char eelite[BT_MAX];
     BtHotEkind ekind;

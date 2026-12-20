@@ -310,6 +310,39 @@ int main(void) {
               "only ankylosaurus and pachycephalosaurus skip Enemy._on_hurt");
     }
 
+    printf("[5] v1.2 stuck detection (unit.gd:301-332)\n");
+    {
+        int kind = -1;
+        for (int k = 0; k < BT_NKINDS && kind < 0; k++)
+            if (BT_MOV_ROOT[k].beh == BT_INITBEH_MOV_TARGET_RAND_POS && BT_NKIND_STATES[k] == 0) kind = k;
+        check(kind >= 0, "a target_rand_pos kind exists");
+        reset_arena(71u);
+        bt_spawn_kind_at(&A, 0, kind, 700.0f, 700.0f, 0);
+        A.ehx[0] = A.ex[0] = 700.0f; A.ehy[0] = A.ey[0] = 700.0f;
+        unsigned short inst = A.e_instance[0];
+        *bt_pool_mvtx(&A, inst, BT_MAX_STATES) = 1500.0f;
+        *bt_pool_mvty(&A, inst, BT_MAX_STATES) = 300.0f;
+        int changed_at = -1;
+        for (int f = 1; f <= 40 && changed_at < 0; f++) {
+            bt_enemy_check_stuck(&A, 0, 1);
+            if (*bt_pool_mvtx(&A, inst, BT_MAX_STATES) != 1500.0f) changed_at = f;
+        }
+        check(changed_at == 30, "a blocked unit redraws its target after the second 0.25 s window");
+        float t0x = *bt_pool_mvtx(&A, inst, BT_MAX_STATES);
+        for (int f = 0; f < 40; f++) bt_enemy_check_stuck(&A, 0, 0);
+        check(*bt_pool_mvtx(&A, inst, BT_MAX_STATES) == t0x && A.e_stuck_t[0] == 0.0,
+              "an immobile unit only resets its window");
+        *bt_pool_mvtx(&A, inst, BT_MAX_STATES) = 700.5f;
+        *bt_pool_mvty(&A, inst, BT_MAX_STATES) = 700.0f;
+        for (int f = 0; f < 40; f++) bt_enemy_check_stuck(&A, 0, 1);
+        check(*bt_pool_mvtx(&A, inst, BT_MAX_STATES) == 700.5f, "a unit on its target is never stuck");
+        int follow = find_kind("chaser");
+        reset_arena(72u);
+        bt_spawn_kind_at(&A, 0, follow, 700.0f, 700.0f, 0);
+        for (int f = 0; f < 40; f++) bt_enemy_check_stuck(&A, 0, 1);
+        check(A.e_stuck_t[0] == 0.0, "follow_target never picks random targets");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
