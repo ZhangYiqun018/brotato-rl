@@ -2706,6 +2706,7 @@ BT_HD static BtVec2 bt_mov_beh(BT_DEVICE BtState* s, int slot, int node,
             *bt_pool_mvflag(s, inst, node) |= 1u;
             /* RunData.current_run_accessibility_settings.speed == 1.0 */
             s->ebonus[slot] += spec->p1;
+            bt_anglerfish_on_detected_player(s, slot, kind);
         }
         BT_CONST_PTR(BtMovSpec) child =
             bt_mov_child_spec(kind, node, (*bt_pool_mvflag(s, inst, node) & 1u) ? 1 : 0);

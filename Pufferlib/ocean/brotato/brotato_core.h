@@ -406,6 +406,8 @@ BT_HD static void bt_pet_world_init(BT_DEVICE BtState* s);
 /* defined later (brotato_enemy_motion.h); resets a spawned instance's movement
  * node state on a fresh spawn and Unit.bonus_speed on every spawn */
 BT_HD static void bt_enemy_motion_spawn(BT_DEVICE BtState* s, int slot, int fresh);
+BT_HD static void bt_anglerfish_spawn(BT_DEVICE BtState* s, int slot, int kind);
+BT_HD static void bt_anglerfish_on_detected_player(BT_DEVICE BtState* s, int slot, int kind);
 /* defined later (brotato_enemy_motion.h): links a freshly spawned iron_lung to
  * the stargazer whose source_spawner emitted it (stargazer.gd:46-54) */
 BT_HD static void bt_enemy_motion_link_spawner(BT_DEVICE BtState* s, int spawned);
@@ -1067,6 +1069,7 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
          * member defaults, a pooled respawn() keeps it.  Unit.bonus_speed is
          * reset on every spawn (unit.gd:85). */
         bt_enemy_motion_spawn(s, slot, fresh);
+        bt_anglerfish_spawn(s, slot, kind);
         /* brachiosaurus.gd member values; StayEdgesOfMap init() hides the
          * unit with its boxes off and sets _move_locked
          * (stay_edges_of_map_movement_behavior.gd:22-30).  The laser
@@ -6906,6 +6909,7 @@ BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dod
  * the source get_movement() vectors, driven by BT_MOV_ROOT/BT_MOV_STATE and the
  * retained BT_ENEMY_INIT_OPS draws. */
 #include "brotato_enemy_motion.h"
+#include "brotato_anglerfish.h"
 #include "brotato_scalar_events.h"
 #include "brotato_temporal_events.h"
 #include "brotato_enemy_modifiers.h"
@@ -7650,6 +7654,7 @@ BT_HD static void bt_player_contact_apply(BT_DEVICE BtState* s, BT_THREAD float*
             s->enboost[j] = 0;
             s->ebonus[j] = 0.0f;
         }
+        bt_anglerfish_hit(s, j, s->ekind[j]);
     }
 }
 
@@ -8480,6 +8485,12 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             beh = (int)atk->beh;
             s->ebeh[i] = (unsigned char)beh;
         }
+        BtAttack angler_attack;
+        if (bt_anglerfish_enabled(kind)) {
+            angler_attack = *atk;
+            bt_anglerfish_apply_attack(s, i, kind, &angler_attack);
+            atk = &angler_attack;
+        }
 
         if (beh == BT_BEH_SHOOT) {
             float minr = (float)atk->min_range;
@@ -8575,6 +8586,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                      * starts the recovery Timer. */
                     s->ebonus[i] = 0.0f;
                     s->erecover[i] = (unsigned short)bt_timer_frames(atk->recovery_duration);
+                    bt_anglerfish_finished_charging(s, i, kind);
                 }
             } else if (s->ewind[i] == 1) {
                 /* telegraph prep: movement input suppressed, mass x5, knockback stays */
@@ -8595,6 +8607,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                     float ccd_f;
                     if (atk->long_cd_every != 0 && (int)s->eshots[i] >= (int)atk->long_cd_every) {
                         s->eshots[i] = 0;
+                        bt_anglerfish_entered_long_cooldown(s, i, kind);
                         ccd_f = (float)atk->long_cooldown;
                     } else {
                         float ccd_r = (float)atk->max_cd_rand;
@@ -8622,6 +8635,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                  * THIS frame, not at the dash. */
                 s->ewind[i] = 1;
                 s->eatk[i] = (float)atk->shoot_at_f - 0.5f;   /* frames (the -0.5 half-frame key window) */
+                bt_anglerfish_started_charging(s, i, kind);
                 if (atk->charge_timing == 0)
                     bt_charge_target_dir(s, i, *atk, dx, dy,
                                          &s->echarge_dx[i], &s->echarge_dy[i]);
@@ -8755,7 +8769,9 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * nb_times_boosted < max_boosts and the unit is alive.  The timer
          * reloads BEFORE the handler runs (Godot's Timer adds wait_time before
          * emitting timeout), so the next fire is one cooldown later either way. */
-        if (BT_KIND_SELFBOOST[kind].max_boosts > 0) {
+        if (bt_anglerfish_enabled(kind)) {
+            bt_anglerfish_tick(s, i, kind);
+        } else if (BT_KIND_SELFBOOST[kind].max_boosts > 0) {
             s->ebtimer[i] -= 1.0f;   /* frames (bt_timer_frames) */
             if (s->ebtimer[i] <= 0.0f) {
                 s->ebtimer[i] = bt_timer_frames((float)BT_KIND_SELFBOOST[kind].cooldown);

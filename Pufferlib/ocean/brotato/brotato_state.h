@@ -1233,6 +1233,10 @@ typedef struct BtState {
      * Buffer's BoostZone timer or as the Pursuer's self-boost timer, never
      * both: buffer-like kinds have no boost_self and vice versa). */
     unsigned char enboost[BT_MAX];
+    unsigned char eangler_state[BT_MAX];
+    float eangler_delay[BT_MAX];
+    float eangler_state_timer[BT_MAX];
+    unsigned char eangler_long[BT_MAX];
     /* pursuer.gd:59,75-83 boost_self -> set_size: every boost adds
      * 0.25*size_on_boost to the Collision/Hurtbox/Hitbox shape SCALES, and
      * set_size is never undone (reset_size is called by the DLC anglerfish's

@@ -1874,10 +1874,6 @@ def parse_self_boost(resolver, table, scene):
         return None
     if base and "func boost_self(" not in text:
         raise ExtractError("%s: %s defines no boost_self" % (scene, script[1]))
-    if not base and "func boost_self(" in text:
-        # anglerfish.gd replaces the boost with its own state machine
-        record_gap("pursuer_override", "boost_self", scene)
-        return None
     timer = table.get("BoostTimer")
     if timer is None:
         raise ExtractError("%s: pursuer.gd without a BoostTimer node" % scene)
@@ -1898,6 +1894,42 @@ def parse_self_boost(resolver, table, scene):
         else:
             out[field] = 1 if get_bool(root, prop, False) else 0
     return out
+
+
+def parse_anglerfish_state(resolver, table, scene):
+    """Extract the Pursuer subclass state machine from its source structure."""
+    root = table.get(".", {})
+    script = root.get("script")
+    if not isinstance(script, tuple) or script[0] != "ext":
+        return None
+    text = open(resolver.find(script[1]), "r", encoding="utf-8", errors="replace").read()
+    if "enum State{CHILLING, CHASING, CHARGING, RECOVERING, DECIDING}" not in text:
+        return None
+    required = ("func on_detected_player()", "func on_started_charging()",
+                "func on_entered_long_cooldown()", "func on_finished_charging()",
+                "func reset_boost_timers()", "func reset_attack_data()")
+    if any(marker not in text for marker in required):
+        raise ExtractError("%s: incomplete pursuer state machine" % scene)
+    attack = table.get("AttackBehavior", {})
+    movement = table.get("MovementBehavior", {})
+    def number(pattern, label):
+        match = re.search(pattern, text)
+        if match is None:
+            raise ExtractError("%s: no anglerfish %s" % (scene, label))
+        return float(match.group(1))
+    return {
+        "boost_cd": number(r"const BOOST_CD:\s*float\s*=\s*(-?[0-9.]+)", "BOOST_CD"),
+        "delay_frames": number(r"const DELAY_START_TICKING_BOOST_TIMER:\s*float\s*=\s*(-?[0-9.]+)", "delay"),
+        "recover_seconds": get_float(attack, "long_cooldown", 0.0) / 60.0,
+        "deciding_seconds": number(r"deciding_timer\s*=\s*create_timer\(([0-9.]+)", "deciding timer"),
+        "charge_speed_mul": number(r"charge_speed\s*\+=\s*speed_on_boost\s*\*\s*([0-9.]+)", "charge speed multiplier"),
+        "charge_duration_divisor": number(r"charge_duration\s*\+=\s*speed_on_boost\s*/\s*([0-9.]+)", "charge duration divisor"),
+        "max_range_mul": number(r"max_range\s*\+=\s*speed_on_boost\s*\*\s*([0-9.]+)", "max range multiplier"),
+        "initial_max_range": get_float(attack, "max_range", 0.0),
+        "initial_charge_duration": get_float(attack, "charge_duration", 0.0),
+        "initial_charge_speed": get_float(attack, "charge_speed", 0.0),
+        "detect_speed": get_float(movement, "speed_bonus_on_target_detection", 300.0),
+    }
 
 
 # --------------------------------------------------------------------------
@@ -3448,10 +3480,12 @@ def build(args):
 
     # ---- self-boost, hurtbox reaction, slash sweep --------------------------
     kind_selfboost = {}
+    kind_anglerfish = {}
     kind_react = {}
     for scene in enemy_kinds + neutral_kinds:
         table = scene_info(scene)["table"]
         kind_selfboost[scene] = parse_self_boost(resolver, table, scene)
+        kind_anglerfish[scene] = parse_anglerfish_state(resolver, table, scene)
         kind_react[scene] = parse_react_chance(resolver, table, scene)
     kind_init_repeats = {scene: kind_init_repeat(resolver, scene) for scene in enemy_kinds}
     kind_orbits = {scene: kind_orbit(resolver, scene, scene_info(scene)["table"])
@@ -3606,6 +3640,7 @@ def build(args):
         "kind_boost": kind_boost,
         "kind_death": kind_death,
         "kind_selfboost": kind_selfboost,
+        "kind_anglerfish": kind_anglerfish,
         "kind_init_repeat": kind_init_repeats,
         "kind_scene_ready": kind_scene_ready_ops,
         "kind_orbits": kind_orbits,
@@ -3906,8 +3941,8 @@ def emit_waves(data, out_path):
 
     # ---- Pursuer self-boost (pursuer.gd:28-73,94-99) ----------------------
     L.append("/* Pursuer self-boost (entities/units/enemies/pursuer/pursuer.gd).")
-    L.append(" * Rows cover exactly the scenes whose ROOT script is pursuer.gd")
-    L.append(" * (pursuer.tscn, dlc_1/viperfish.tscn); a kind with max_boosts 0 has")
+    L.append(" * Rows cover scenes whose root script is Pursuer or a Pursuer subclass;")
+    L.append(" * a kind with max_boosts 0 has no self-boost timer.")
     L.append(" * no BoostTimer.  cooldown/initial_cd are seconds, speed is the flat")
     L.append(" * bonus_speed added per boost, dmg_pct the percent modifier")
     L.append(" * reset_damage_stat receives as damage_on_boost * nb_times_boosted,")
@@ -4060,6 +4095,33 @@ def emit_waves(data, out_path):
                     _check(b["change_after"], "s16", scene + ".change_after"),
                     fmt_float(b["bonus_on_change"]),
                     stem(scene)))
+    L.append("};")
+    L.append("")
+    L.append("/* Anglerfish Pursuer subclass state machine.  Constants and attack")
+    L.append(" * parameters are extracted from the root script and scene exports.")
+    L.append(" * Durations are emitted in physics frames because the core advances")
+    L.append(" * Godot timers once per 60 Hz physics callback. */")
+    L.append("typedef struct {")
+    L.append("    float boost_cd, delay_frames;")
+    L.append("    float recovering_frames, deciding_frames;")
+    L.append("    float charge_speed_mul, charge_duration_divisor, max_range_mul;")
+    L.append("    float initial_max_range, initial_charge_duration, initial_charge_speed;")
+    L.append("    float detect_speed;")
+    L.append("    unsigned char enabled;")
+    L.append("} BtAnglerfish;")
+    L.append("BT_TABLE BtAnglerfish BT_KIND_ANGLERFISH[BT_NKINDS] = {")
+    for scene in kinds:
+        a = data["kind_anglerfish"].get(scene)
+        if a is None:
+            L.append("    { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0 },  /* %s */" % stem(scene))
+            continue
+        L.append("    { %sf, %sf, %sf, %sf, %sf, %sf, %sf, %sf, %sf, %sf, %sf, 1 },  /* %s */" % (
+            fmt_float(a["boost_cd"]), fmt_float(a["delay_frames"]),
+            fmt_float(a["recover_seconds"] * 60.0), fmt_float(a["deciding_seconds"] * 60.0),
+            fmt_float(a["charge_speed_mul"]), fmt_float(a["charge_duration_divisor"]),
+            fmt_float(a["max_range_mul"]), fmt_float(a["initial_max_range"]),
+            fmt_float(a["initial_charge_duration"]), fmt_float(a["initial_charge_speed"]),
+            fmt_float(a["detect_speed"]), stem(scene)))
     L.append("};")
     L.append("")
     L.append("/* Hurtbox-entry reaction chance (fly.gd:3,6-11 + fly.tscn:24): on a")
