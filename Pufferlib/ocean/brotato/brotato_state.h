@@ -1033,6 +1033,12 @@ typedef struct BtState {
      * both reset by respawn (crab.gd:9-11, narwhal.gd:14-16). */
     float e_lockshot_cd[BT_MAX];
     unsigned char e_lockshot_done[BT_MAX];
+    /* carnotaurus.gd _should_start_nextState */
+    unsigned char e_state_req[BT_MAX];
+    /* Unit._move_locked left set by a behaviour that no longer ticks
+     * (carnotaurus: the JumpAttack's landing lock across the State1 switch);
+     * a move_locked ShootingAttackBehavior clears it (shooting:95-101,288-293). */
+    unsigned char e_lock_hold[BT_MAX];
     float e_jump_sx[BT_MAX], e_jump_sy[BT_MAX], e_jump_tx[BT_MAX], e_jump_ty[BT_MAX];
     float e_stuck_ax[BT_MAX], e_stuck_ay[BT_MAX];
     BtHotEalive ealive;

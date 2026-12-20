@@ -1139,6 +1139,46 @@ def parse_state_speed(resolver, table, scene):
     return out
 
 
+STATE_TIMER_BOSS = 0
+STATE_TIMER_LANDING = 1
+_CARNO_TIMEOUT = ("func _on_CheckStateTimer_timeout() -> void :\n\n"
+                  "\t_should_start_nextState = true\n\treturn\n")
+_CARNO_SWITCH = (
+    "\tif not _current_attack_behavior is JumpAttackBehavior:\n\t\treturn\n"
+    "\tif _should_start_nextState and _current_attack_behavior._has_landed and "
+    "_current_attack_behavior._is_jumping == false:\n")
+_CARNO_ENTER = (
+    "\t\t_current_state = 0\n"
+    "\t\t_current_movement_behavior = _states[_current_state][2]\n"
+    "\t\t_current_attack_behavior = _states[_current_state][3]\n"
+    "\t\ton_state_changed(_current_state)\n"
+    "\t\t_should_start_nextState = false\n")
+
+
+def parse_state_timer(resolver, table, scene, root_attack, n_states):
+    """``(wait_time, mode)`` of the CheckStateTimer.  STATE_TIMER_BOSS is
+    boss.gd:113-127 (elapsed_time += 1 per timeout, then the hp/timer test);
+    STATE_TIMER_LANDING is carnotaurus.gd:10-30 (the timeout only raises
+    _should_start_nextState, and State1 starts on the next frame the root
+    JumpAttack has landed and is not jumping)."""
+    if n_states == 0:
+        return None
+    node = table.get("CheckStateTimer", {})
+    wait = float(node.get("wait_time", 1.0))
+    script = table.get(".", {}).get("script")
+    text = ""
+    if isinstance(script, tuple) and script[0] == "ext" and not script[1].endswith("/boss.gd"):
+        text = open(resolver.find(script[1]), "r", encoding="utf-8", errors="replace").read()
+    if "func _on_CheckStateTimer_timeout(" not in text:
+        return wait, STATE_TIMER_BOSS
+    if _CARNO_TIMEOUT in text and _CARNO_SWITCH in text and _CARNO_ENTER in text:
+        if not root_attack or root_attack["beh"] != BEH_JUMP:
+            raise ExtractError("%s: landing state switch without a root JumpAttack" % scene)
+        return wait, STATE_TIMER_LANDING
+    record_gap("state_timer", script[1], scene)
+    return wait, STATE_TIMER_BOSS
+
+
 def parse_skip_on_hurt(resolver, table, scene):
     """1 when the root script overrides Enemy._on_hurt without calling the base
     (ankylosaurus.gd:14-16, pachycephalosaurus.gd:21-23)."""
@@ -2762,6 +2802,9 @@ def build(args):
                            for s in enemy_kinds},
         "kind_state_speed": {s: parse_state_speed(resolver, scene_info(s)["table"], s)
                              for s in enemy_kinds},
+        "kind_state_timer": {s: parse_state_timer(resolver, scene_info(s)["table"], s,
+                                                  kind_attack[s], len(kind_states[s]))
+                             for s in enemy_kinds},
         "kind_skip_on_hurt": {s: parse_skip_on_hurt(resolver, scene_info(s)["table"], s)
                               for s in enemy_kinds},
         "kind_atk_evo": {s: 1 if is_evolution_wrapper(scene_info(s)["table"].get("AttackBehavior"))
@@ -3893,6 +3936,15 @@ def emit_attacks(data, out_path):
         vals = data["kind_state_speed"][scene][:n] + [STATE_SPEED_KEEP] * (max_states - n)
         L.append("    { %s },  /* %s */" % (", ".join(
             "BT_STATE_SPEED_KEEP" if v == STATE_SPEED_KEEP else str(v) for v in vals), stem(scene)))
+    L.append("};")
+    L.append("/* CheckStateTimer: wait_time (s) and the timeout handler. */")
+    L.append("#define BT_STATE_TIMER_BOSS %d" % STATE_TIMER_BOSS)
+    L.append("#define BT_STATE_TIMER_LANDING %d" % STATE_TIMER_LANDING)
+    L.append("typedef struct { float wait; unsigned char mode; } BtStateTimer;")
+    L.append("BT_TABLE BtStateTimer BT_KIND_STATE_TIMER[BT_NATTACKS] = {")
+    for scene in kinds:
+        st = data["kind_state_timer"][scene] or (1.0, STATE_TIMER_BOSS)
+        L.append("    { %sf, %d },  /* %s */" % (fmt_float(st[0]), st[1], stem(scene)))
     L.append("};")
     L.append("BT_TABLE BtAtkState BT_ATTACK_STATES[BT_NATTACKS][BT_MAX_STATES] = {")
     for scene in kinds:

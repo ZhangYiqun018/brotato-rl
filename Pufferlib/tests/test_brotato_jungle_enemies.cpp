@@ -588,6 +588,49 @@ int main(void) {
         }
     }
 
+    printf("[11] carnotaurus.gd: 20 s request, State1 on a landed frame, carried _move_locked\n");
+    {
+        int carno = find_kind("carnotaurus_neutral");
+        check(BT_KIND_STATE_TIMER[carno].mode == BT_STATE_TIMER_LANDING &&
+              BT_KIND_STATE_TIMER[carno].wait == 20.0f, "CheckStateTimer 20 s, landing handler");
+        check(BT_KIND_STATE_TIMER[find_kind("gargoyle")].mode == BT_STATE_TIMER_BOSS &&
+              BT_KIND_STATE_TIMER[find_kind("gargoyle")].wait == 1.0f, "boss.gd: 1 s, elapsed handler");
+        BT_CONST_PTR(BtAttack) S1 = &BT_ATTACK_STATES[carno][0].atk;
+        check(S1->beh == BT_BEH_SHOOT && S1->move_locked && S1->recovery_cd == 45, "State1: move_locked shooting");
+
+        float obs[BT_OBS_SIZE], rew, term;
+        reset_arena(160u);
+        A.invulnerable = 1;
+        bt_spawn_kind_at(&A, 0, carno, 500.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        A.px = 1000.0f; A.py = 700.0f;
+        A.estate_timer[0] = 20.0f - 1.0f / 120.0f;
+        bt_core_step(&A, 0, obs, &rew, &term);
+        check(A.e_state_req[0] == 1 && A.estate[0] == BT_INIT_ROOT_STATE && A.eelapsed[0] == 0.0f,
+              "the timeout only raises the request");
+        int ok_switch = 0, frames = 0;
+        while (A.estate[0] == BT_INIT_ROOT_STATE && frames++ < 600) {
+            unsigned char before = A.e_jump_flags[0];
+            bt_core_step(&A, 0, obs, &rew, &term);
+            if (A.estate[0] == 0) ok_switch = (before & 2u) && !(before & 1u);
+        }
+        check(A.estate[0] == 0 && ok_switch, "State1 starts on a frame the jump had landed");
+        check(A.e_lock_hold[0] == 1 && A.e_state_req[0] == 0, "the landing lock carries over");
+        int still = 1, shots = 0;
+        frames = 0;
+        while (A.e_lock_hold[0] && frames++ < 600) {
+            int before = 0;
+            for (int q = 0; q < (int)A.pr_used; q++) before += A.pralive[q] && !A.prfriendly[q];
+            bt_core_step(&A, 0, obs, &rew, &term);
+            int after = 0;
+            for (int q = 0; q < (int)A.pr_used; q++) after += A.pralive[q] && !A.prfriendly[q];
+            shots += after > before;
+            if (A.e_lock_hold[0] && (A.e_cmdvx[0] != 0.0f || A.e_cmdvy[0] != 0.0f)) still = 0;
+        }
+        check(still, "no movement while the carried lock holds");
+        check(A.e_lock_hold[0] == 0 && shots == 1, "the first State1 volley's recovery releases it");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
