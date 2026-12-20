@@ -328,9 +328,6 @@ def read_character(resolver, class_by_path, res_path):
         value = get_int(eprops, "value", 0)
         if custom_key in IMPLEMENTED_CUSTOM_KEYS:
             pass
-        if key == "extra_starting_weapon_choices":
-            gap("character_effect", key, epath)
-
         if cls == CLASS_STAT_GAINS:
             if key not in IMPLEMENTED_EFFECT_KEYS:
                 gap("character_effect", "unregistered key=%s" % key, epath)
