@@ -592,6 +592,16 @@ int main(void) {
             phase_fired += after - before;
         }
         check(phase_fired == 24, "dead_whale: last phase fires while unlocked at 75 frames (dead_whale.gd:27,35-40)");
+        int phase_second_frame = -1;
+        for (int f = 0; f < 75; f++) {
+            float cooldown_before = A.e_lockshot_cd[0];
+            bt_core_step(&A, 0, obs, &rew, &term);
+            A.eatk[0] = 1.0e6f;
+            if (cooldown_before <= 1.0f && A.e_lockshot_cd[0] > 70.0f && phase_second_frame < 0)
+                phase_second_frame = f;
+        }
+        check(phase_second_frame == 74,
+              "dead_whale: second last-phase volley is 75 frames later (dead_whale.gd:27-29)");
 
         reset_arena(147u);
         A.invulnerable = 1;
