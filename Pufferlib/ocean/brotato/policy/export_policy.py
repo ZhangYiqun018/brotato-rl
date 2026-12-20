@@ -158,6 +158,25 @@ _LEGAL_CLAUSES = (("id < BT_ACT_MOVE_COUNT", 1),
 
 _MOVE_NAMES = ("hold", "north", "north_east", "east", "south_east", "south",
                "south_west", "west", "north_west")
+# DLC 2 mechanization ids (brotato_state.h), appended after the crate pair.
+_MECA_ACTS = ("BT_ACT_BUY_OPT1_0", "BT_ACT_DISMANTLE0", "BT_ACT_MECHANIZE0",
+              "BT_ACT_CRATE_TAKE_OPT1")
+
+
+def _meca_span(bounds: dict, slots: int, actions: int):
+    """(first, last) of the DLC 2 ids, or None when the core has none; refuses a
+    layout that is not buy-option-1 x4, dismantle x4, mechanize x2*slots, crate
+    option 1, ending at the last action id."""
+    if not all(name in bounds for name in _MECA_ACTS):
+        return None
+    first = bounds["BT_ACT_BUY_OPT1_0"]
+    if (first != bounds["BT_ACT_CRATE_RECYCLE"] + 1
+            or bounds["BT_ACT_DISMANTLE0"] != first + 4
+            or bounds["BT_ACT_MECHANIZE0"] != first + 8
+            or bounds["BT_ACT_CRATE_TAKE_OPT1"] != first + 8 + 2 * slots
+            or bounds["BT_ACT_CRATE_TAKE_OPT1"] != actions - 1):
+        raise ExportError("DLC 2 action layout bounds disagree: %r (actions=%d)" % (bounds, actions))
+    return first, actions - 1
 
 
 def _func_body(text: str, name: str) -> str:
@@ -256,6 +275,9 @@ def parse_action_bounds(defined: dict, sources: dict, is_fast: bool = False) -> 
     bounds = {name: int(defined[name]) for name in wanted}
     if "BT_ACT_LOCK0" in defined:
         bounds["BT_ACT_LOCK0"] = int(defined["BT_ACT_LOCK0"])
+    for name in _MECA_ACTS:
+        if name in defined:
+            bounds[name] = int(defined[name])
     bounds["move_count"] = move
     if defined.get("BT_ACT_NON_COLLIDING"):
         bounds["non_colliding"] = 1
@@ -350,7 +372,7 @@ def build_action_mask(actions: int, bounds: dict, phase_index: int,
         bounds["BT_ACT_LOCK0"], bounds["BT_ACT_BAN0"])
     take, crate_recycle = bounds["BT_ACT_CRATE_TAKE"], bounds["BT_ACT_CRATE_RECYCLE"]
     combine_end = lock0 - 1     # combine spans the weapon slots; lock starts next
-    return {
+    mask = {
         "width": actions,
         "masked_logit": MASKED_LOGIT,
         "source": "bt_action_legal, ocean/brotato/brotato_core.h (bt_action_mask "
@@ -438,6 +460,21 @@ def build_action_mask(actions: int, bounds: dict, phase_index: int,
             "brotato_weapon_shop.h); close it with a per-weapon "
             "`has_upgrade_path` flag plus the run's max tier in the schema."),
     }
+    if all(name in bounds for name in _MECA_ACTS):
+        # The DLC 2 ids need the meca offers, the meca parts and the mechanize
+        # previews, which the observation does not report yet: the artifact
+        # keeps them masked (the phase field is never -1).
+        first = bounds["BT_ACT_BUY_OPT1_0"]
+        mask["conditionals"].append(
+            {"clause": "1_shop", "id_base": first, "count": actions - first,
+             "tests": [{"op": "equals", "value": -1, "field_base": phase_index,
+                        "field_stride": 0}]})
+        mask["unobservable_conditions"] += (
+            " The DLC 2 ids %d..%d (buy with EffectOption 1, dismantle, "
+            "mechanize, crate option 1) stay masked in this artifact until the "
+            "observation reports meca offers, meca parts and the mechanize "
+            "previews." % (first, actions - 1))
+    return mask
 
 
 def build_action_map(actions: int, slots: int, bounds: dict) -> dict:
@@ -508,11 +545,13 @@ def build_action_map(actions: int, slots: int, bounds: dict) -> dict:
         raise ExportError(
             "lock/ban/crate spans are %d/%d/%d; the shop has four offer slots "
             "and two crate ids" % (ban0 - lock0, take - ban0, crate_recycle - take))
-    if crate_recycle != actions - 1:
+    meca = _meca_span(bounds, slots, actions)
+    if meca is None and crate_recycle != actions - 1:
         raise ExportError(
             "the core's last action id is %d (BT_ACT_CRATE_RECYCLE, "
             "brotato_state.h) but BT_ACTIONS is %d; the action space and the "
             "decode disagree" % (crate_recycle, actions))
+    last = crate_recycle
 
     combat = {str(i): name for i, name in enumerate(_MOVE_NAMES[:move])}
     combat.update(span(move, actions - 1, "masked_in_combat"))
@@ -524,13 +563,22 @@ def build_action_map(actions: int, slots: int, bounds: dict) -> dict:
     shop.update(span(combine0, lock0 - 1, "combine_weapon_slot"))
     shop.update(span(lock0, ban0 - 1, "lock_offer"))
     shop.update(span(ban0, take - 1, "ban_offer"))
-    shop.update(span(take, actions - 1, "masked_in_shop"))
+    shop.update(span(take, last, "masked_in_shop"))
     level_up = span(buy, buy + 3, "choose_offer")
     level_up.update(span(reroll, reroll, "reroll_offers"))
     if reroll + 1 <= take - 1:
         level_up.update(span(reroll + 1, take - 1, "masked_in_level_up"))
     level_up.update(span(take, take, "take_crate_item"))
     level_up.update(span(crate_recycle, crate_recycle, "recycle_crate_item"))
+    if meca is not None:
+        buy1, dis0 = bounds["BT_ACT_BUY_OPT1_0"], bounds["BT_ACT_DISMANTLE0"]
+        mech0, take1 = bounds["BT_ACT_MECHANIZE0"], bounds["BT_ACT_CRATE_TAKE_OPT1"]
+        shop.update(span(buy1, buy1 + 3, "buy_offer_option_1"))
+        shop.update(span(dis0, dis0 + 3, "dismantle_offer"))
+        shop.update(span(mech0, take1 - 1, "mechanize_weapon_slot_option"))
+        shop.update(span(take1, take1, "masked_in_shop"))
+        level_up.update(span(buy1, take1 - 1, "masked_in_level_up"))
+        level_up.update(span(take1, take1, "take_crate_item_option_1"))
     return {"head0": {"combat": combat, "shop": shop, "level_up": level_up}}
 
 

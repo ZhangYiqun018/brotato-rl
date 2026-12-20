@@ -428,17 +428,20 @@ def test_action_map_and_mask_are_derived_from_the_core_contract(tmp_path):
     assert combat["0"] == "hold" and combat["8"] == "north_west"
     # Everything past the movement block is masked off in combat, never a
     # diagonal clamp and never a shop action.
-    assert combat["9-30"] == "masked_in_combat"
+    assert combat["9-51"] == "masked_in_combat"
     assert shop == {
         "0-3": "buy_offer", "4": "reroll", "5-7": "masked_in_shop",
         "8": "skip", "9-14": "recycle_weapon_slot",
         "15-20": "combine_weapon_slot", "21-24": "lock_offer",
         "25-28": "ban_offer", "29-30": "masked_in_shop",
+        "31-34": "buy_offer_option_1", "35-38": "dismantle_offer",
+        "39-50": "mechanize_weapon_slot_option", "51": "masked_in_shop",
     }
     assert level_up == {
         "0-3": "choose_offer", "4": "reroll_offers",
         "5-28": "masked_in_level_up", "29": "take_crate_item",
-        "30": "recycle_crate_item",
+        "30": "recycle_crate_item", "31-50": "masked_in_level_up",
+        "51": "take_crate_item_option_1",
     }
     assert "mingru" in artifact["notes"]
     layout = _layout(OBS, HID, 1, ACTIONS)
@@ -449,15 +452,17 @@ def test_action_map_and_mask_are_derived_from_the_core_contract(tmp_path):
 
 def test_action_count_and_mask_match_the_live_core(tmp_path):
     # The exported action space must be the live core's BT_ACTIONS (the v5
-    # contract: 203 obs / 31 actions).
+    # contract: 203 obs / 52 actions with the DLC 2 ids).
     assert OBS == 203
-    assert ACTIONS == 31
+    assert ACTIONS == 52
     bounds = CORE.constants["action_bounds"]
     assert bounds == {
         "BT_ACT_MOVE_COUNT": 9, "BT_ACT_BUY0": 0, "BT_ACT_REROLL": 4,
         "BT_ACT_SKIP": 8, "BT_ACT_RECYCLE0": 9, "BT_ACT_COMBINE0": 15,
         "BT_ACT_LOCK0": 21, "BT_ACT_BAN0": 25, "BT_ACT_CRATE_TAKE": 29,
         "BT_ACT_CRATE_RECYCLE": 30, "move_count": 9,
+        "BT_ACT_BUY_OPT1_0": 31, "BT_ACT_DISMANTLE0": 35, "BT_ACT_MECHANIZE0": 39,
+        "BT_ACT_CRATE_TAKE_OPT1": 51,
         # named by the lock/ban conditionals
         "BT_SHOP_NONE": 0, "BT_SHOP_ITEM": 1,
     }
@@ -502,6 +507,9 @@ def test_action_count_and_mask_match_the_live_core(tmp_path):
          "tests": [{"op": "block_count_gte", "value": 2, "field_base": 199,
                     "field_stride": 1, "count": 4},
                    {"op": "ge", "field": 8, "other": 173, "scale": 0.01}]},
+        # the DLC 2 ids stay masked until the observation reports meca state
+        {"clause": "1_shop", "id_base": 31, "count": 21,
+         "tests": [{"op": "equals", "value": -1, "field_base": 7, "field_stride": 0}]},
     ]
     assert artifact["observation_schema"]["constants"]["shop_offer_kind_field"] == 127
     assert artifact["observation_schema"]["constants"]["shop_offer_kind_stride"] == 3
@@ -556,25 +564,25 @@ def test_trainer_checkpoint_layout_is_derived_from_the_native_sources():
     independent of the device image's 16-byte alignment."""
     layout = _layout(OBS, 256, 2, ACTIONS)
     offsets = export.trainer_tensor_offsets(layout)
-    # Pins for the trained arch (203 obs / 31 actions / hidden 256 / 2 layers):
-    # 453376 float32 = 1813504 bytes, packed.
+    # Pins for the trained arch (203 obs / 52 actions / hidden 256 / 2 layers):
+    # 458752 float32 = 1835008 bytes, packed.
     assert offsets == [("encoder.weight", 0), ("decoder.weight", 207872),
-                       ("mingru.0.weight", 240640), ("mingru.1.weight", 1027072)]
-    assert export.trainer_checkpoint_floats(layout) == 453376
+                       ("mingru.0.weight", 262144), ("mingru.1.weight", 1048576)]
+    assert export.trainer_checkpoint_floats(layout) == 458752
     # Every tensor of this arch is a multiple of 8 float32, so the packed file
     # happens to equal the legacy aligned image as well.
-    assert export.layout_floats(layout) == 453376
+    assert export.layout_floats(layout) == 458752
 
     # Any shape packs: no padding anywhere in the file.
     odd = _layout(OBS, 2, 2, ACTIONS)          # encoder = 406 float32
     assert export.trainer_tensor_offsets(odd) == [
         ("encoder.weight", 0), ("decoder.weight", 1624),
-        ("mingru.0.weight", 1880), ("mingru.1.weight", 1928)]
-    assert export.trainer_checkpoint_floats(odd) == 494
+        ("mingru.0.weight", 2048), ("mingru.1.weight", 2096)]
+    assert export.trainer_checkpoint_floats(odd) == 536
 
 
 def test_export_accepts_the_trainer_format_for_the_trained_arch(tmp_path):
-    """203 obs / 31 actions / hidden 256 / 2 layers (config/brotato.ini), written
+    """203 obs / 52 actions / hidden 256 / 2 layers (config/brotato.ini), written
     by the trainer's own writer, exports with every tensor byte-exact."""
     hidden, layers = 256, 2
     layout = _layout(OBS, hidden, layers, ACTIONS)
@@ -585,14 +593,14 @@ def test_export_accepts_the_trainer_format_for_the_trained_arch(tmp_path):
     artifact = export.export(str(checkpoint), str(tmp_path / "policy.json"),
                              None, hidden, layers, ACTIONS)
     assert artifact["layout"]["obs_size"] == OBS == 203
-    assert artifact["layout"]["actions"] == ACTIONS == 31
+    assert artifact["layout"]["actions"] == ACTIONS == 52
     assert artifact["observation_schema"]["matches_layout"] is True
     by_name = {t["name"]: t for t in artifact["tensors"]}
     for name, _shape, numel in layout:
         assert _decode(by_name[name]) == tuple(_good_fill(name, i)
                                                for i in range(numel))
-    assert artifact["source_checkpoint"]["floats"] == 453376
-    assert artifact["source_checkpoint"]["size_bytes"] == 1813504
+    assert artifact["source_checkpoint"]["floats"] == 458752
+    assert artifact["source_checkpoint"]["size_bytes"] == 1835008
 
 
 def test_packed_checkpoint_with_unaligned_tensors_exports(tmp_path):
@@ -610,7 +618,7 @@ def test_packed_checkpoint_with_unaligned_tensors_exports(tmp_path):
     for name, _shape, numel in layout:
         assert _decode(by_name[name]) == tuple(_good_fill(name, i)
                                                for i in range(numel))
-    assert artifact["source_checkpoint"]["floats"] == 494
+    assert artifact["source_checkpoint"]["floats"] == 536
     assert artifact["source_checkpoint"]["packed"] is True
 
     # The native CPU reader (src/puffercpu.c, embedded by the probe) is packed

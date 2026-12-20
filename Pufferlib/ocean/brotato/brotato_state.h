@@ -211,6 +211,8 @@ typedef struct {
     float         double_chance;    /* LootwormEffect.double_chance             */
     float         revive_duration;  /* ScapegoatEffect.revive_duration          */
     float         health_boost;     /* ScapegoatEffect.health_boost             */
+    unsigned int  wuid;     /* owning weapon copy's uid, BT_WEAPON_UID_NONE for an item */
+    int           meca;     /* the owning weapon's meca_power (dlc_2_data.gd:253-273)   */
 } BtSummonFx;
 
 /* One owned VARIANT of a canonical effect row. The source applies one effect
@@ -240,6 +242,7 @@ typedef struct { int price, curse, hp_start, modifier; } BtShopItemCopy;
  * lifesteal, range), 19 = DLC 2 evolution.  See bt_core_stat_read/
  * bt_core_stat_add. */
 #define BT_NSTATS 20
+#define BT_STAT_CURSE 13
 #define BT_STAT_EVOLUTION 19
 
 /* enemy_charge_prep_animation duration, in seconds. */
@@ -314,6 +317,9 @@ BT_HD static inline int bt_geom_index(int kind) {
  * on body_entered, so the core retains the overlap set to detect an entry). */
 #define BT_HEAL_BYTES ((BT_MAX + 7) / 8)
 #define BT_SLOTS 6
+/* ModularEffect rows one mechanized copy can carry: one per distinct meca stat
+ * (item_service.gd:1497-1509 merges by key), checked against BT_MECA_NSTATS. */
+#define BT_MECA_MOD_MAX 16
 /* Pending deferred weapon-hit deliveries (BtState.mhit_*).  A single frame
  * cannot produce more than a handful of NEW overlaps, but a wide sweep can
  * touch many enemies at once; 64 covers that with room to spare, and the
@@ -334,8 +340,12 @@ BT_HD static inline int bt_geom_index(int kind) {
  *   level-up (phase 2): 0..3 choose offer i, 4 reroll the offers
  *   crate (phase 2 with an open item box): 29 take the crate item,
  *                       30 recycle the crate item
+ *   DLC 2 shop:         0..3 buy a meca offer with its first EffectOption,
+ *                       31..34 with its second, 35..38 dismantle offer id-35,
+ *                       39..50 mechanize owned slot (id-39)/2 with option (id-39)%2
+ *   DLC 2 crate:        29 take a meca crate weapon with option 0, 51 option 1
  * Masked ids must be ignored by the core as well as by the policy. */
-#define BT_ACTIONS 31
+#define BT_ACTIONS 52
 #define BT_ACT_HOLD 0
 #define BT_ACT_MOVE_N 1
 #define BT_ACT_MOVE_COUNT 9        /* combat ids 1..8 */
@@ -348,6 +358,10 @@ BT_HD static inline int bt_geom_index(int kind) {
 #define BT_ACT_BAN0 25             /* shop ids 25..28: ban offer id-25 */
 #define BT_ACT_CRATE_TAKE 29
 #define BT_ACT_CRATE_RECYCLE 30
+#define BT_ACT_BUY_OPT1_0 31       /* shop ids 31..34: buy offer id-31, EffectOption 1 */
+#define BT_ACT_DISMANTLE0 35       /* shop ids 35..38: dismantle meca offer id-35 */
+#define BT_ACT_MECHANIZE0 39       /* shop ids 39..50: slot (id-39)/2, option (id-39)%2 */
+#define BT_ACT_CRATE_TAKE_OPT1 51
 #define BT_SHOP_NONE 0
 /* shop_items_container.gd:27-28 `_buy_delay_timer.wait_time = 0.05` -> the
  * number of 60 Hz frames Godot's Timer needs to reach its timeout
@@ -759,8 +773,23 @@ typedef struct BtState {
     unsigned short wpn_start_id[BT_WEAPON_START_MAX];
     unsigned char wpn_start_cursed[BT_WEAPON_START_MAX];
     unsigned char wpn_start_count, wpn_start_overflow;
+    /* DLC 2 mechanized copies (dlc_2_data.gd:447-503 meca_item): is_meca,
+     * meca_rank, meca_power, the MECA_PARTS counter effect and the ModularEffect
+     * rows (core stat id, summed value) in effects order. */
+    unsigned char wpn_meca[BT_SLOTS], wpn_meca_rank[BT_SLOTS];
+    int wpn_meca_power[BT_SLOTS], wpn_meca_parts[BT_SLOTS];
+    unsigned char wpn_mod_n[BT_SLOTS], wpn_mod_stat[BT_SLOTS][BT_MECA_MOD_MAX];
+    int wpn_mod_val[BT_SLOTS][BT_MECA_MOD_MAX];
+    /* item_popup.gd:417-435 the mechanize preview, cached per weapon copy for one
+     * shop visit: its two EffectOption rows; wpn_mopt_ok 0 = not drawn yet. */
+    unsigned char wpn_mopt_ok[BT_SLOTS], wpn_mopt_stat[BT_SLOTS][2];
+    int wpn_mopt_val[BT_SLOTS][2];
     unsigned char shop_kind[4];
     unsigned short shop_id[4];
+    /* dlc_2_data.gd:436-445 a mechanized weapon offer and its two EffectOption
+     * rows (core stat id, value). */
+    unsigned char shop_meca[4], shop_mopt_stat[4][2];
+    int shop_mopt_val[4][2];
     /* shop_item.gd:129-140 set_shop_item(p_item_data, p_wave_value =
      * RunData.current_wave) stores `value = ItemService.get_value(wave_value,
      * ...)` -- the offer's price is FROZEN at creation and re-derived only from

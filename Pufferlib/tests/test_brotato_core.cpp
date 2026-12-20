@@ -1066,7 +1066,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
             check_near(A.materials, 35.0f, 1e-4f, "without a lootworm the gold is not doubled");
             bt_core_init(&A, 205u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
             A.n_live_groups = 0;
-            bt_spawn_summon_row(&A, (unsigned short)loot_row, 100.0f, 100.0f, 0, 0.0f, 1.0f, 0.0f);
+            bt_spawn_summon_row(&A, (unsigned short)loot_row, 100.0f, 100.0f, 0, 0.0f, 1.0f, 0.0f, 0);
             check(A.pet_opcode[0] == BT_ITEMEFF_LOOTWORM, "the lootworm pet is instantiated");
             /* only gold the lootworm's OWN ItemPickUpArea collects is doubled
              * (lootworm.gd:71-83); gold dropped on the player's body is taken by

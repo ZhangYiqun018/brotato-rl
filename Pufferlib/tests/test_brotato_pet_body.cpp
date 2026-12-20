@@ -113,7 +113,7 @@ int main(void) {
         bt_core_init(&A, 11u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         A.px = 1000.0f; A.py = 1200.0f;             /* player far from the pet */
         int row = eff_row(BT_ITEMEFF_BONK_DOG);
-        int p = bt_spawn_summon_row(&A, (unsigned short)row, 30.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        int p = bt_spawn_summon_row(&A, (unsigned short)row, 30.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         check(p == 0, "bonk_dog spawned");
         check(!A.phys_pet.bodies[BT_PET_BODY_BASE + 0].active, "no body before the first pet step");
         for (int t = 0; t < 120; t++) bt_step_pet_motion(&A);
@@ -144,8 +144,8 @@ int main(void) {
         bt_core_init(&A, 13u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         A.px = 1000.0f; A.py = 1200.0f;
         int row = eff_row(BT_ITEMEFF_BONK_DOG);
-        int p0 = bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
-        int p1 = bt_spawn_summon_row(&A, (unsigned short)row, 1040.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        int p0 = bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
+        int p1 = bt_spawn_summon_row(&A, (unsigned short)row, 1040.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         check(p0 == 0 && p1 == 1, "two base pets spawned");
         check_near(pet_gap(&A, 0, 1), 40.0f, 1e-3f, "both circles start 40 apart (overlap 40)");
         for (int t = 0; t < 120; t++) bt_step_pet_motion(&A);
@@ -160,9 +160,9 @@ int main(void) {
         /* three in a line: the middle one is squeezed from both sides */
         bt_core_init(&A, 14u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         A.px = 1000.0f; A.py = 1200.0f;
-        bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
-        bt_spawn_summon_row(&A, (unsigned short)row, 1035.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
-        bt_spawn_summon_row(&A, (unsigned short)row, 1070.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
+        bt_spawn_summon_row(&A, (unsigned short)row, 1035.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
+        bt_spawn_summon_row(&A, (unsigned short)row, 1070.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         for (int t = 0; t < 180; t++) bt_step_pet_motion(&A);
         check(A.pet_x[0] < A.pet_x[1] && A.pet_x[1] < A.pet_x[2], "the line order is preserved");
         check(pet_gap(&A, 0, 1) >= 80.0f - BT_PHYS_CONTACT_MAX_ALLOWED_PENETRATION - 0.01f, "left pair separated");
@@ -177,8 +177,8 @@ int main(void) {
         A.px = 1000.0f; A.py = 1200.0f;
         int lrow = eff_row(BT_ITEMEFF_LOOTWORM);
         int brow = eff_row(BT_ITEMEFF_BONK_DOG);
-        bt_spawn_summon_row(&A, (unsigned short)lrow, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
-        bt_spawn_summon_row(&A, (unsigned short)brow, 1020.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        bt_spawn_summon_row(&A, (unsigned short)lrow, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
+        bt_spawn_summon_row(&A, (unsigned short)brow, 1020.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         check_near(pet_gap(&A, 0, 1), 20.0f, 1e-3f, "lootworm and base pet overlap");
         for (int t = 0; t < 60; t++) bt_step_pet_motion(&A);
         check_near(pet_gap(&A, 0, 1), 20.0f, 1e-3f,
@@ -187,8 +187,8 @@ int main(void) {
         /* two lootworms overlapping: walls only, so no pet-vs-pet pair */
         bt_core_init(&A, 16u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         A.px = 1000.0f; A.py = 1200.0f;
-        bt_spawn_summon_row(&A, (unsigned short)lrow, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
-        bt_spawn_summon_row(&A, (unsigned short)lrow, 1010.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        bt_spawn_summon_row(&A, (unsigned short)lrow, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
+        bt_spawn_summon_row(&A, (unsigned short)lrow, 1010.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         for (int t = 0; t < 60; t++) bt_step_pet_motion(&A);
         check_near(pet_gap(&A, 0, 1), 10.0f, 1e-3f, "layer-0 pets do not collide with each other");
 
@@ -215,7 +215,7 @@ int main(void) {
         /* a 0/128 pet overlapping the wall IS pushed out */
         bt_core_init(&A, 17u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         A.px = 1000.0f; A.py = 1200.0f;
-        bt_spawn_summon_row(&A, (unsigned short)lrow, 20.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        bt_spawn_summon_row(&A, (unsigned short)lrow, 20.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         for (int t = 0; t < 90; t++) bt_step_pet_motion(&A);
         check(A.pet_x[0] >= 39.6f && A.pet_x[0] <= 40.01f,
               "mask 128 alone still puts the pets against the wall body");
@@ -226,8 +226,8 @@ int main(void) {
         bt_core_init(&A, 19u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         A.px = 1000.0f; A.py = 1200.0f;
         int row = eff_row(BT_ITEMEFF_BONK_DOG);
-        bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
-        bt_spawn_summon_row(&A, (unsigned short)row, 1040.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
+        bt_spawn_summon_row(&A, (unsigned short)row, 1040.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         bt_phys_world_init(&ORACLE, BT_DT, BT_PHYS_SOLVER_ITERATIONS);
         for (int i = 0; i < BT_PET_WALLS; i++) ORACLE.bodies[i] = A.phys.bodies[BT_MAX + i];
         ORACLE.bodies[BT_PET_BODY_BASE + 0] =
@@ -258,7 +258,7 @@ int main(void) {
         bt_core_init(&A, 21u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         A.px = 200.0f; A.py = 200.0f;
         int row = eff_row(BT_ITEMEFF_LOOTWORM);
-        int p = bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        int p = bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         check(p == 0, "lootworm spawned");
         bt_spawn_material(&A, 1400.0f, 700.0f, 5);   /* well outside every pet zone */
         float x0 = A.pet_x[0], y0 = A.pet_y[0];
@@ -279,7 +279,7 @@ int main(void) {
         bt_core_init(&A, 23u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         A.px = 30.0f; A.py = 700.0f;
         int row = eff_row(BT_ITEMEFF_CATLING_GUN);
-        bt_spawn_summon_row(&A, (unsigned short)row, 30.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        bt_spawn_summon_row(&A, (unsigned short)row, 30.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         for (int t = 0; t < 120; t++) bt_step_pet_motion(&A);
         check(A.pet_mad[0] == 1, "the player inside the zone puts the CatlingGun in mad mode");
         check(A.pet_x[0] >= 39.6f && A.pet_x[0] <= 40.01f,
@@ -289,7 +289,7 @@ int main(void) {
         bt_core_init(&A, 24u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         A.px = 1000.0f; A.py = 1200.0f;
         int srow = eff_row(BT_ITEMEFF_SCAPEGOAT);
-        bt_spawn_summon_row(&A, (unsigned short)srow, 30.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        bt_spawn_summon_row(&A, (unsigned short)srow, 30.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         bt_step_pet_motion(&A);                     /* initialises the slot */
         A.pet_dead[0] = 1;
         A.pet_hp[0] = 0.0f;
@@ -305,9 +305,9 @@ int main(void) {
         A.px = 1000.0f; A.py = 1200.0f;
         int srow = struct_eff_row();
         check(srow >= 0, "a structure effect row exists");
-        int ps = bt_spawn_summon_row(&A, (unsigned short)srow, 1000.0f, 700.0f, 1, 0.0f, 0.0f, 0.0f);
+        int ps = bt_spawn_summon_row(&A, (unsigned short)srow, 1000.0f, 700.0f, 1, 0.0f, 0.0f, 0.0f, 0);
         int brow = eff_row(BT_ITEMEFF_BONK_DOG);
-        int pb = bt_spawn_summon_row(&A, (unsigned short)brow, 1020.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        int pb = bt_spawn_summon_row(&A, (unsigned short)brow, 1020.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         check(ps == 0 && pb == 1, "structure and pet occupy distinct slots");
         check(A.pet_isstruct[0] == 1 && A.pet_isstruct[1] == 0, "slots keep their entity class");
         for (int t = 0; t < 120; t++) bt_step_pet_motion(&A);
@@ -331,7 +331,7 @@ int main(void) {
         A.n_live_groups = 0;
         A.px = -200.0f; A.py = 700.0f;
         int row = eff_row(BT_ITEMEFF_BOT_O_MINE);
-        int p = bt_spawn_summon_row(&A, (unsigned short)row, 600.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        int p = bt_spawn_summon_row(&A, (unsigned short)row, 600.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         check(p == 0, "bot_o_mine spawned");
         float minx = 1e9f, worst_pen = -1e9f;
         int finite = 1;
@@ -356,12 +356,12 @@ int main(void) {
         bt_core_init(&B, 27u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         B.n_live_groups = 0;
         B.px = -200.0f; B.py = 700.0f;
-        bt_spawn_summon_row(&B, (unsigned short)row, 600.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        bt_spawn_summon_row(&B, (unsigned short)row, 600.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         for (int t = 0; t < 120; t++) bt_core_step(&B, 0, obs, &rew, &term);
         bt_core_init(&A, 27u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         A.n_live_groups = 0;
         A.px = -200.0f; A.py = 700.0f;
-        bt_spawn_summon_row(&A, (unsigned short)row, 600.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        bt_spawn_summon_row(&A, (unsigned short)row, 600.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         for (int t = 0; t < 120; t++) bt_core_step(&A, 0, obs, &rew, &term);
         check(A.pet_x[0] == B.pet_x[0] && A.pet_y[0] == B.pet_y[0],
               "pet body contacts are deterministic across identical runs");

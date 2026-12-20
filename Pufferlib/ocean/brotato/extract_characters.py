@@ -50,6 +50,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import extract_physics as physics  # noqa: E402
 import extract_items as items  # noqa: E402
 import extract_item_sets as item_sets  # noqa: E402
+import extract_upgrades as upgrades  # noqa: E402
 import extract_gameplay as gameplay  # noqa: E402
 
 ExtractError = physics.ExtractError
@@ -124,6 +125,16 @@ WEAPON_TYPE_RANGED = 1
 
 _BAN_CONSUMABLE_BITS = {"meca_consumable_fruit": 1, "mutant_consumable_fruit": 2,
                         "mutation_consumable_fruit": 4, "meca_parts_consumable": 8}
+
+
+def _ban_meca_stats(res_path, props):
+    """banned_meca_stats as bits of core stat ids (dlc_2_data.gd:537-570)."""
+    mask = 0
+    for key in _STR_RE.findall(props.get("banned_meca_stats", "") or ""):
+        if key not in upgrades.STAT_ID:
+            raise ExtractError("%s: banned meca stat %r has no core stat id" % (res_path, key))
+        mask |= 1 << upgrades.STAT_ID[key]
+    return mask
 
 
 def _ban_consumables(res_path, props):
@@ -247,6 +258,7 @@ def read_character(resolver, class_by_path, res_path):
         "ban_groups": _STR_RE.findall(props.get("banned_item_groups", "") or ""),
         "ban_items": _STR_RE.findall(props.get("banned_items", "") or ""),
         "ban_consumables": _ban_consumables(res_path, props),
+        "ban_meca_stats": _ban_meca_stats(res_path, props),
         "want_tags": _STR_RE.findall(props.get("wanted_tags", "") or ""),
         "starting_weapons": read_starting_weapons(resolver, pf, props),
     }
@@ -522,6 +534,7 @@ def emit_characters(data, out_path, game_root):
     lines.append("    float explode_crit_damage;")
     lines.append("    float explode_dmg_scale;          /* scaling per stat_*_damage entry */")
     lines.append("    unsigned char ban_consumables;    /* BT_CONS_BAN_* of banned_consumables */")
+    lines.append("    unsigned int ban_meca_stats;      /* 1 << core stat id of banned_meca_stats */")
     lines.append("} BtCharacterDef;")
     lines.append("/* RunData.is_consumable_banned (run_data.gd:401-416) for the DLC 2 consumables. */")
     for cid, bit in _BAN_CONSUMABLE_BITS.items():
@@ -590,14 +603,14 @@ def emit_characters(data, out_path, game_root):
                         conv.get("value", 0), conv.get("to_value", 0),
                         char["next_level_xp_pct"],
                         ex.get("damage", 0), ex.get("max_range", 0)))
-        lines.append("      %s, %s, %s, %s, %s, %du },  /* %s */"
+        lines.append("      %s, %s, %s, %s, %s, %du, 0x%xu },  /* %s */"
                      % (cfloat(ex.get("chance", 0.0) if ex else 0.0),
                         cfloat(ex.get("scale", 0.0) if ex else 0.0),
                         cfloat(ex.get("crit_chance", 0.0) if ex else 0.0),
                         cfloat(ex.get("crit_damage", 0.0) if ex else 0.0),
                         cfloat(ex["scaling"][0][1] if ex and all(
                             r == ex["scaling"][0][1] for _k, r in ex["scaling"]) else 0.0),
-                        char["ban_consumables"], char["source"]))
+                        char["ban_consumables"], char["ban_meca_stats"], char["source"]))
     lines.append("};")
     lines.append("")
     lines.append("/* Config token (or source my_id) -> canonical character index.  Host-only")

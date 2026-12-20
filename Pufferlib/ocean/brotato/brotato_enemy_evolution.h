@@ -354,6 +354,40 @@ BT_TABLE unsigned char BT_KIND_EVO_ROLLS[BT_NKINDS] = {
 /* zone_service.gd:343-346 has_evolved_elites, per zone id. */
 #define BT_EVO_NZONES 3
 BT_TABLE unsigned char BT_ZONE_EVO_ELITES[BT_EVO_NZONES] = { 0u, 0u, 1u };
+
+/* dlc_2_data.gd meca stats: MecaStatCategory order, each category's core
+ * stat ids in BT_MECA_STATS[first..first+count), and get_meca_stat_value
+ * per BT_MECA_STATS entry and rank 1..MECA_STAT_MAX_RANK. */
+#define BT_MECA_STAT_MAX_RANK 8
+#define BT_MECA_DAMAGE_PER_POWER 0.03
+#define BT_MECA_CRIT_PER_POWER 0.02
+#define BT_MECA_NCATS 4
+#define BT_MECA_NSTATS 16
+#define BT_MECA_CAT_DEFENSE 0
+#define BT_MECA_CAT_SUPPORT 1
+#define BT_MECA_CAT_DAMAGE 2
+#define BT_MECA_CAT_BUILD_DAMAGE 3
+BT_TABLE unsigned char BT_MECA_CAT_FIRST[BT_MECA_NCATS] = { 0u, 5u, 9u, 12u };
+BT_TABLE unsigned char BT_MECA_CAT_COUNT[BT_MECA_NCATS] = { 5u, 4u, 3u, 4u };
+BT_TABLE unsigned char BT_MECA_STATS[BT_MECA_NSTATS] = { 0u, 2u, 4u, 1u, 17u, 3u, 18u, 10u, 12u, 5u, 15u, 9u, 6u, 7u, 16u, 8u };
+BT_TABLE short BT_MECA_STAT_VALUE[BT_MECA_NSTATS][BT_MECA_STAT_MAX_RANK] = {
+    { 3, 4, 6, 7, 8, 9, 11, 12 },  /* stat_max_hp */
+    { 1, 1, 2, 2, 3, 3, 4, 4 },  /* stat_armor */
+    { 3, 4, 6, 7, 8, 9, 11, 12 },  /* stat_dodge */
+    { 2, 2, 3, 3, 4, 4, 5, 5 },  /* stat_hp_regeneration */
+    { 1, 1, 2, 2, 3, 3, 4, 4 },  /* stat_lifesteal */
+    { 3, 4, 6, 7, 8, 9, 11, 12 },  /* stat_speed */
+    { 15, 21, 28, 34, 41, 47, 54, 60 },  /* stat_range */
+    { 5, 7, 9, 11, 14, 16, 18, 20 },  /* stat_luck */
+    { 5, 6, 8, 9, 9, 10, 11, 12 },  /* stat_harvesting */
+    { 5, 6, 8, 9, 11, 13, 14, 16 },  /* stat_percent_damage */
+    { 5, 7, 9, 11, 14, 16, 18, 20 },  /* stat_attack_speed */
+    { 3, 4, 5, 6, 6, 7, 8, 9 },  /* stat_crit_chance */
+    { 2, 3, 4, 5, 5, 6, 7, 8 },  /* stat_melee_damage */
+    { 1, 1, 2, 2, 3, 3, 4, 4 },  /* stat_ranged_damage */
+    { 2, 2, 3, 3, 4, 4, 5, 5 },  /* stat_engineering */
+    { 1, 1, 2, 2, 3, 3, 4, 4 },  /* stat_elemental_damage */
+};
 /* ====================== END GENERATED ====================== */
 
 #define BT_EVO_MECA   1

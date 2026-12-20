@@ -455,6 +455,10 @@ BT_HD static void bt_clear_wave_summons(BT_DEVICE BtState* s);
 BT_HD static float bt_curse_modifier(BT_DEVICE BtState* s);
 BT_HD static int bt_curse_stat(float value, float mod);
 BT_HD static float bt_curse_value_f(float value, int eff_sign, float mod, int override_sign, int overridden_sign);
+/* meca_power boosts (brotato_weapon_meca.h, dlc_2_data.gd:1228-1252) */
+BT_HD static float bt_meca_power_mod(int power);
+BT_HD static int bt_meca_boost_damage(int damage, int power);
+BT_HD static float bt_meca_boost_crit(float crit_damage, int power);
 /* stats with no core stat id: scalar_effect buckets under their emitted keys
  * (defined with the summon/burning block, used earlier by bt_explode) */
 BT_HD static float bt_structure_percent_damage(BT_DEVICE BtState* s);
@@ -712,11 +716,15 @@ BT_HD static float bt_wshop_price_units_at(BT_DEVICE BtState* s, int wave, int k
  * `value`/`wave_value` on the node instead of recomputing them from
  * RunData.current_wave.  An unstamped slot (only reachable from a hand-built
  * state) falls back to the current wave. */
+BT_HD static float bt_meca_offer_price(BT_DEVICE BtState* s, int wave, unsigned short id);
 BT_HD static float bt_shop_slot_price(BT_DEVICE BtState* s, int slot) {
     if (slot < 0 || slot >= 4) return 0.0f;
     if (s->shop_kind[slot] == BT_SHOP_NONE) return 0.0f;
     int wave = (int)s->shop_price_wave[slot];
     if (wave <= 0) wave = (int)s->wave;
+    /* shop_item.gd:271 _get_meca_weapon_markup */
+    if (s->shop_kind[slot] == BT_SHOP_WEAPON && s->shop_meca[slot])
+        return bt_meca_offer_price(s, wave, s->shop_id[slot]);
     return bt_wshop_price_units_at(s, wave, (int)s->shop_kind[slot], s->shop_id[slot]);
 }
 
@@ -1374,7 +1382,8 @@ BT_HD static void bt_queue_summon(BT_DEVICE BtState* s, int kind, float x, float
  * summon activator, both defined with the item/summon code further down. */
 BT_HD static void bt_enforce_structure_cap(BT_DEVICE BtState* s);
 BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, float x, float y,
-                                     int is_struct, float mod, float double_chance, float lm_cd);
+                                     int is_struct, float mod, float double_chance, float lm_cd,
+                                     int meca);
 /* pet_motion.h init hooks used by bt_spawn_summon_row (defined after that
  * header): a pet's stats/patrol geometry exist from the moment it is created
  * (unit.gd:63-76 Unit.init -> MovementBehavior.init; pet.gd:32-40 Pet.init ->
@@ -1535,13 +1544,13 @@ BT_HD static void bt_birth_flush(BT_DEVICE BtState* s) {
             if (b.bclass == 1 || b.bclass == 2) {
                 int is_struct = (b.bclass == 1);
                 if (b.kind == 0xFFFFu) {
-                    bt_spawn_summon_row(s, b.row, b.x, b.y, is_struct, 0.0f, 0.0f, 0.0f);
+                    bt_spawn_summon_row(s, b.row, b.x, b.y, is_struct, 0.0f, 0.0f, 0.0f, 0);
                 } else {
                     BtSummonFx fx = s->summon_fx[b.kind];
                     float lm = (fx.opcode == BT_ITEMEFF_BOT_O_MINE && fx.spawn_cd > 0)
                                ? (float)fx.spawn_cd / 60.0f : 0.0f;
                     bt_spawn_summon_row(s, b.row, b.x, b.y, is_struct, fx.mod,
-                                        fx.is_pet ? fx.double_chance : 0.0f, lm);
+                                        fx.is_pet ? fx.double_chance : 0.0f, lm, fx.meca);
                 }
             }
             else if (b.neutral) bt_spawn_neutral(s, (int)b.kind, b.x, b.y);
@@ -3177,6 +3186,11 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->curse_apply = 0;
     s->curse_maxmod = 0.0f;
     for (int i = 0; i < 4; i++) s->shop_cursed[i] = 0;
+    for (int i = 0; i < 4; i++) {
+        s->shop_meca[i] = 0;
+        s->shop_mopt_stat[i][0] = s->shop_mopt_stat[i][1] = 0;
+        s->shop_mopt_val[i][0] = s->shop_mopt_val[i][1] = 0;
+    }
     for (int i = 0; i < 4; i++) s->shop_locked[i] = 0;
     s->crate_kind = BT_SHOP_NONE; s->crate_id = 0; s->crate_cursed = 0;
     s->crate_extra_count = 0;
@@ -4176,6 +4190,8 @@ BT_HD static void bt_register_summon_row(BT_DEVICE BtState* s, unsigned short ro
         s->summon_fx[fi].double_chance = E->double_chance;
         s->summon_fx[fi].revive_duration = E->revive_duration;
         s->summon_fx[fi].health_boost = E->health_boost;
+        s->summon_fx[fi].wuid = BT_WEAPON_UID_NONE;
+        s->summon_fx[fi].meca = 0;
         if (!is_pet) {
             /* dlc_1_data.gd:71-97 StructureEffect branch order. A wandering_bot
              * only gains the extra stat_speed (applied by the caller) and a
@@ -4242,14 +4258,59 @@ BT_HD static void bt_register_summon(BT_DEVICE BtState* s, unsigned short it, fl
         bt_register_summon_row(s, (unsigned short)BT_ITEM_EFF_INDEX[item->eff_first + e], mod);
 }
 
-/* The weapon half of the same aggregation, one call per owned copy. */
-BT_HD static void bt_weapon_register_summons(BT_DEVICE BtState* s, unsigned short wid, float mod) {
+/* The weapon half of the same aggregation, one call per owned copy.  The rows
+ * carry the copy's uid so its removal withdraws them, and its meca_power
+ * (dlc_2_data.gd:253-273 apply_meca_power boosts the copy's StructureEffects;
+ * the spawn_cooldown branch of _boost_evolved_structure_effect is applied here,
+ * the stats branches at instantiation). */
+BT_HD static void bt_weapon_register_summons(BT_DEVICE BtState* s, unsigned short wid, float mod,
+                                             unsigned int uid, int meca) {
     if (wid >= BT_NWEAPONS) return;
+    int first = s->n_summon_fx;
     for (int e = 0; e < (int)BT_WEAPONS[wid].fx_count; e++) {
         int row = bt_weapon_effect_row(wid, (unsigned short)e);
         if (row == BT_WEAPON_NONE || row >= BT_NITEM_EFF_ROWS) continue;
         bt_register_summon_row(s, (unsigned short)row, mod);
     }
+    for (int k = first; k < s->n_summon_fx; k++) {
+        s->summon_fx[k].wuid = uid;
+        s->summon_fx[k].meca = meca;
+        BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[s->summon_fx[k].row];
+        if (meca > 0 && !s->summon_fx[k].is_pet && E->spawn_cooldown > 0 &&
+            E->stats != BT_ITEM_EFF_NONE && E->stats < BT_NITEM_WSTATS)
+            s->summon_fx[k].spawn_cd = bt_apply_atk_spd_mod_cd(
+                E->spawn_cooldown, bt_meca_power_mod(meca));
+    }
+}
+
+/* after_weapon_removed -> unapply_item_effects: the removed copy's rows leave
+ * the effect bucket.  Queued births/pets keep pointing at the instance they were
+ * made from, so their summon_fx[] indices follow the compaction. */
+BT_HD static void bt_weapon_unregister_summons(BT_DEVICE BtState* s, unsigned int uid) {
+    int w = 0;
+    for (int i = 0; i < s->n_summon_fx; i++) {
+        if (s->summon_fx[i].wuid == uid) {
+            for (int b = 0; b < s->n_births; b++)
+                if ((s->births[b].bclass == 1 || s->births[b].bclass == 2) && s->births[b].kind != 0xFFFFu) {
+                    if ((int)s->births[b].kind == i) s->births[b].kind = 0xFFFFu;
+                }
+            for (int p = 0; p < s->pet_n; p++) if ((int)s->pet_fx[p] == i) s->pet_fx[p] = 0xFFFFu;
+            continue;
+        }
+        if (w != i) {
+            s->summon_fx[w] = s->summon_fx[i];
+            for (int b = 0; b < s->n_births; b++)
+                if ((s->births[b].bclass == 1 || s->births[b].bclass == 2) && (int)s->births[b].kind == i)
+                    s->births[b].kind = (unsigned short)w;
+            for (int p = 0; p < s->pet_n; p++) if ((int)s->pet_fx[p] == i) s->pet_fx[p] = (unsigned short)w;
+            for (int q = 0; q < s->n_pend_struct; q++)
+                if ((int)s->pend_struct[q].kind == i) s->pend_struct[q].kind = (unsigned short)w;
+            for (int q = 0; q < s->n_pend_pet; q++)
+                if ((int)s->pend_pet[q].kind == i) s->pend_pet[q].kind = (unsigned short)w;
+        }
+        w++;
+    }
+    s->n_summon_fx = w;
 }
 
 /* Child effect row of `E`'s effects[]/sub_effects[] array (sub_first is a slot in
@@ -4387,7 +4448,7 @@ __attribute__((noinline))
 #endif
 BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, float x, float y,
                                      int is_struct, float mod, float double_chance,
-                                     float lm_cd) {
+                                     float lm_cd, int meca) {
     BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[row];
     /* doc_moth/lootworm/scapegoat ship no WeaponStats row (their item effect
      * carries no `stats`): they are still real pets in the source, they just do
@@ -4409,6 +4470,21 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
     int struct_pet = struct_like && (pet_class || E->is_pet);
     BT_CONST_PTR(BtItemWeaponStats) W = has_w ? &BT_ITEM_WSTATS[E->stats] : 0;
     int branch = bt_struct_curse_branch(E, W);
+    /* dlc_2_data.gd:1189-1226 _boost_evolved_structure_effect, StructureEffect
+     * rows with stats only: 1 spawn_cooldown > 0 (the cadence was boosted at
+     * registration) and 2 scaling stats both boost the WeaponStats, 3 no nested
+     * effects shortens the stats cooldown, 4 a nested BurningEffect grows its
+     * scaling; 0 leaves the row as it is. */
+    int mb = 0;
+    float mm = 0.0f;
+    if (meca > 0 && struct_hash && has_w) {
+        BT_CONST_PTR(BtItemEff) C0 = bt_eff_sub(E, 0);
+        if (E->spawn_cooldown > 0) mb = 1;
+        else if (W->scaling_count > 0) mb = 2;
+        else if (C0 == 0) mb = 3;
+        else if (C0->opcode == BT_ITEMEFF_BURNING) mb = 4;
+        mm = bt_meca_power_mod(meca);
+    }
     /* entity_spawner.gd:346-359: this scene's own pooled node (respawn path) or
      * a fresh scene.instance() (the class-member initializers and `_ready`). */
     int fresh = 1;
@@ -4458,7 +4534,7 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
         /* an inert pet (no WeaponStats) can still carry burning_data; no shipped
          * row does, but the source's init_burning_data is unconditional */
         float bch0 = 0.0f, bdm0 = 0.0f, bdu0 = 0.0f;
-        bt_summon_burning(s, E, struct_like, struct_pet, mod, &bch0, &bdm0, &bdu0);
+        bt_summon_burning(s, E, struct_like, struct_pet, mod + (mb == 4 ? mm : 0.0f), &bch0, &bdm0, &bdu0);
         s->pet_burn_chance[p] = bch0;
         s->pet_burn_dmg[p] = bdm0;
         s->pet_burn_dur[p] = bdu0;
@@ -4489,6 +4565,15 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
     int base_dmg = (int)W->damage;
     int cd_ticks = (int)W->cooldown;
     float base_range = (float)(W->max_range > 0 ? W->max_range : 300);
+    float crit_dmg = W->crit_damage;
+    if (mb == 1 || mb == 2) {
+        /* _boost_evolved_weapon_stats: damage and scaling * (1 + 0.03 p), crit
+         * damage * (1 + 0.02 p) stepped to 0.1 */
+        base_dmg = bt_meca_boost_damage(base_dmg, meca);
+        wmod = mm;
+        crit_dmg = bt_meca_boost_crit(W->crit_damage, meca);
+    }
+    if (mb == 3) cd_ticks = bt_apply_atk_spd_mod_cd(cd_ticks, mm);
     if (mod != 0.0f) {
         if (wmod != 0.0f) base_dmg = bt_curse_stat((float)base_dmg, wmod);  /* ceil(dmg*(1+mod)) */
         if (op == BT_ITEMEFF_BLAZEMANDER) {                   /* dlc_1_data.gd:175-178 */
@@ -4518,7 +4603,7 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
     /* the burning this entity's shots carry (weapon_service.gd:296-333) */
     {
         float bch = 0.0f, bdm = 0.0f, bdu = 0.0f;
-        bt_summon_burning(s, E, struct_like, struct_pet, mod, &bch, &bdm, &bdu);
+        bt_summon_burning(s, E, struct_like, struct_pet, mod + (mb == 4 ? mm : 0.0f), &bch, &bdm, &bdu);
         s->pet_burn_chance[p] = bch;
         s->pet_burn_dmg[p] = bdm;
         s->pet_burn_dur[p] = bdu;
@@ -4538,7 +4623,7 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
     if (!struct_like || bt_structures_can_crit(s))
         crit += bt_core_stat_capped(s, 9) * 0.01f;
     s->pet_crit_chance[p] = crit;
-    s->pet_crit_dmg[p] = W->crit_damage;
+    s->pet_crit_dmg[p] = crit_dmg;
     s->pet_pspeed[p] = (float)(W->projectile_speed > 0 ? W->projectile_speed : 500);
     s->pet_nproj[p] = (unsigned char)(W->nb_projectiles > 0 ? W->nb_projectiles : 1);
     s->pet_spread[p] = W->projectile_spread;
@@ -4911,7 +4996,7 @@ BT_HD static void bt_add_projectile_emitter(BT_DEVICE BtState* s, unsigned short
         if (E->stats == BT_ITEM_EFF_NONE || E->stats >= BT_NITEM_WSTATS) continue;
         float x, y;
         bt_rand_pos(s, BT_EDGE_MAP_DIST * 2.5f, &x, &y);
-        int slot = bt_spawn_summon_row(s, row, x, y, 0, mod, 0.0f, 0.0f);
+        int slot = bt_spawn_summon_row(s, row, x, y, 0, mod, 0.0f, 0.0f, 0);
         if (slot >= 0) s->pet_perm[slot] = 1;
         return;
     }
@@ -6700,6 +6785,7 @@ BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dod
 /* DLC 2 evolved enemies: after the curse slice (it reads ecurse) and
  * bt_enemy_can_boost (brotato_enemy_motion.h). */
 #include "brotato_enemy_evolution.h"
+#include "brotato_weapon_meca.h"
 #include "brotato_item_explosions.h"
 #include "brotato_bullet_hell.h"
 /* Enemy-specific lifecycle (brotato_enemy_lifecycle.h: stargazer/iron_lung and
@@ -9165,7 +9251,7 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
         if (kind == BT_SHOP_ITEM && (int)oid < BT_NITEMS) {
             price = bt_shop_slot_price(s, slot);
         } else if (kind == BT_SHOP_WEAPON && bt_weapon_valid(oid)) {
-            if (!bt_wshop_can_buy(s, oid)) return 0;
+            if (!bt_wshop_slot_can_buy(s, slot)) return 0;
             price = bt_shop_slot_price(s, slot);
         } else {
             return 0;                              /* empty / unsupported offer */
@@ -9201,6 +9287,15 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
         if (s->shop_kind[slot] != BT_SHOP_ITEM) return 0;   /* weapons cannot be banned */
         return s->ban_mode && s->ban_tokens > 0;            /* shop_item.gd:106-119 */
     }
+    if (id >= BT_ACT_BUY_OPT1_0 && id < BT_ACT_BUY_OPT1_0 + 4) {
+        int slot = id - BT_ACT_BUY_OPT1_0;
+        return bt_meca_offer_live(s, slot) && ready && bt_wshop_slot_can_buy(s, slot) &&
+               bt_wshop_currency(s) >= bt_shop_slot_price(s, slot);
+    }
+    if (id >= BT_ACT_DISMANTLE0 && id < BT_ACT_DISMANTLE0 + 4)
+        return bt_meca_can_dismantle(s, id - BT_ACT_DISMANTLE0);
+    if (id >= BT_ACT_MECHANIZE0 && id < BT_ACT_MECHANIZE0 + 2 * BT_SLOTS)
+        return bt_meca_can_mechanize_option(s, (id - BT_ACT_MECHANIZE0) / 2);
     return 0;
 }
 

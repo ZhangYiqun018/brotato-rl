@@ -504,6 +504,99 @@ BT_HD static void bt_weapon_curse_clear(BT_THREAD BtWeaponCurse* c) {
     for (int k = 0; k < BT_WEAPON_FX_CURSE_MAX; k++) c->fx[k] = 0.0f;
 }
 
+/* One copy's DLC 2 meca state (dlc_2_data.gd:447-503 meca_item), produced before
+ * the copy is inserted exactly like BtWeaponCurse.  `parts` is the MECA_PARTS
+ * counter effect, `power` WeaponData.meca_power, `mod_*` the ModularEffect rows. */
+typedef struct {
+    int meca, rank, power, parts, n_mod;
+    unsigned char mod_stat[BT_MECA_MOD_MAX];
+    int mod_val[BT_MECA_MOD_MAX];
+} BtWeaponMeca;
+
+BT_HD static void bt_weapon_meca_clear(BT_THREAD BtWeaponMeca* m) {
+    m->meca = 0;
+    m->rank = 0;
+    m->power = 0;
+    m->parts = 0;
+    m->n_mod = 0;
+    for (int k = 0; k < BT_MECA_MOD_MAX; k++) { m->mod_stat[k] = 0; m->mod_val[k] = 0; }
+}
+
+/* dlc_2_data.gd:1156-1187 change_effect_option_to_modular_effect and
+ * item_service.gd:1497-1509 _merge_modular_effects: a key already present grows,
+ * a new key is appended. */
+BT_HD static void bt_weapon_meca_add_mod(BT_THREAD BtWeaponMeca* m, int stat, int value) {
+    for (int k = 0; k < m->n_mod; k++)
+        if ((int)m->mod_stat[k] == stat) { m->mod_val[k] += value; return; }
+    if (m->n_mod >= BT_MECA_MOD_MAX) return;
+    m->mod_stat[m->n_mod] = (unsigned char)stat;
+    m->mod_val[m->n_mod] = value;
+    m->n_mod++;
+}
+
+/* dlc_2_data.gd:246-250 get_meca_power: meca_power, else the parts counter. */
+BT_HD static int bt_weapon_meca_power_of(BT_THREAD const BtWeaponMeca* m) {
+    return m->power > 0 ? m->power : m->parts;
+}
+
+BT_HD static void bt_weapon_meca_read(BT_DEVICE BtState* s, int slot, BT_THREAD BtWeaponMeca* m) {
+    bt_weapon_meca_clear(m);
+    if (slot < 0 || slot >= (int)s->wpn_count) return;
+    m->meca = s->wpn_meca[slot];
+    m->rank = s->wpn_meca_rank[slot];
+    m->power = s->wpn_meca_power[slot];
+    m->parts = s->wpn_meca_parts[slot];
+    m->n_mod = s->wpn_mod_n[slot];
+    for (int k = 0; k < BT_MECA_MOD_MAX; k++) {
+        m->mod_stat[k] = s->wpn_mod_stat[slot][k];
+        m->mod_val[k] = s->wpn_mod_val[slot][k];
+    }
+}
+
+BT_HD static void bt_weapon_meca_write(BT_DEVICE BtState* s, int slot, BT_THREAD const BtWeaponMeca* m) {
+    int on = (m && m->meca) ? 1 : 0;
+    s->wpn_meca[slot] = (unsigned char)on;
+    s->wpn_meca_rank[slot] = (unsigned char)(on ? m->rank : 0);
+    s->wpn_meca_power[slot] = on ? m->power : 0;
+    s->wpn_meca_parts[slot] = on ? m->parts : 0;
+    s->wpn_mod_n[slot] = (unsigned char)(on ? m->n_mod : 0);
+    for (int k = 0; k < BT_MECA_MOD_MAX; k++) {
+        s->wpn_mod_stat[slot][k] = on ? m->mod_stat[k] : 0;
+        s->wpn_mod_val[slot][k] = on ? m->mod_val[k] : 0;
+    }
+    s->wpn_mopt_ok[slot] = 0;
+    s->wpn_mopt_stat[slot][0] = s->wpn_mopt_stat[slot][1] = 0;
+    s->wpn_mopt_val[slot][0] = s->wpn_mopt_val[slot][1] = 0;
+}
+
+/* The meca state and the shop visit's mechanize preview follow the copy. */
+BT_HD static void bt_weapon_meca_move(BT_DEVICE BtState* s, int from, int to) {
+    s->wpn_meca[to] = s->wpn_meca[from];
+    s->wpn_meca_rank[to] = s->wpn_meca_rank[from];
+    s->wpn_meca_power[to] = s->wpn_meca_power[from];
+    s->wpn_meca_parts[to] = s->wpn_meca_parts[from];
+    s->wpn_mod_n[to] = s->wpn_mod_n[from];
+    for (int k = 0; k < BT_MECA_MOD_MAX; k++) {
+        s->wpn_mod_stat[to][k] = s->wpn_mod_stat[from][k];
+        s->wpn_mod_val[to][k] = s->wpn_mod_val[from][k];
+    }
+    s->wpn_mopt_ok[to] = s->wpn_mopt_ok[from];
+    for (int k = 0; k < 2; k++) {
+        s->wpn_mopt_stat[to][k] = s->wpn_mopt_stat[from][k];
+        s->wpn_mopt_val[to][k] = s->wpn_mopt_val[from][k];
+    }
+}
+
+/* The meca copy's own effect rows in add_weapon -> apply_item_effects:
+ * meca_item's stat_evolution +1 (the MECA_PARTS counter has an empty key and
+ * applies nothing) and every ModularEffect, a plain stat Effect. */
+BT_HD static void bt_weapon_meca_effects(BT_DEVICE BtState* s, BT_THREAD const BtWeaponMeca* m, int dir) {
+    if (!m->meca) return;
+    float sign = dir >= 0 ? 1.0f : -1.0f;
+    bt_core_stat_add(s, BT_STAT_EVOLUTION, sign);
+    for (int k = 0; k < m->n_mod; k++) bt_core_stat_add(s, (int)m->mod_stat[k], sign * (float)m->mod_val[k]);
+}
+
 /* Roll a copy's curse exactly as curse_item does. `randomized` = 0 is the
  * turn_randomization_off path (cursed shop offers, cursed starting weapons): no
  * draws, and every modifier is `fixed` when the caller already holds the baked
@@ -565,7 +658,8 @@ BT_HD static float bt_weapon_fx_curse(BT_DEVICE BtState* s, int slot, int index)
  * wpn_cd starts at 0: weapon.gd `_current_cooldown = 0` at creation; the
  * wave-begin get_next_cooldown() belongs to Melee/Ranged. */
 BT_HD static int bt_weapon_insert(BT_DEVICE BtState* s, int at, unsigned short id, int tracked,
-                                  BT_THREAD const BtWeaponCurse* c) {
+                                  BT_THREAD const BtWeaponCurse* c,
+                                  BT_THREAD const BtWeaponMeca* m) {
     if (!bt_weapon_valid(id)) { s->wpn_overflow = 1; return -1; }
     if ((int)s->wpn_count >= BT_WEAPON_SLOTS) { s->wpn_overflow = 1; return -1; }
     /* Uid exhaustion is an explicit error, never a wrap onto the sentinel or an
@@ -584,6 +678,7 @@ BT_HD static int bt_weapon_insert(BT_DEVICE BtState* s, int at, unsigned short i
         s->wpn_cd[i] = s->wpn_cd[i - 1];
         s->wpn_tracked[i] = s->wpn_tracked[i - 1];
         s->wpn_uid[i] = s->wpn_uid[i - 1];
+        bt_weapon_meca_move(s, i - 1, i);
         bt_weapon_rt_move(s, i - 1, i);   /* owned runtime arrays follow the copy */
     }
     /* Every acquisition mints a fresh uid, monotonically from 0, never reused
@@ -600,6 +695,7 @@ BT_HD static int bt_weapon_insert(BT_DEVICE BtState* s, int at, unsigned short i
     s->wpn_cd[at] = 0.0f;
     s->wpn_tracked[at] = tracked;
     s->wpn_uid[at] = uid;
+    bt_weapon_meca_write(s, at, m);
     s->wpn_count = (unsigned char)(n + 1);
     s->wpn_dirty = 1;   /* WeaponStats re-resolves its cached per-slot stats */
     /* add_weapon call order (run_data.gd:905-915): apply_item_effects (the
@@ -608,12 +704,14 @@ BT_HD static int bt_weapon_insert(BT_DEVICE BtState* s, int at, unsigned short i
      * get_next_cooldown draw, so the new copy's contribution is already folded
      * into the statistics that draw resolves against. */
     bt_weapon_statfx_apply(s, id, cursed ? s->wpn_fxcurse[at] : 0, 1);
+    if (m) bt_weapon_meca_effects(s, m, 1);
     bt_iwb_register_weapon(s, id, cursed ? s->wpn_fxcurse[at] : 0);
     /* A weapon's own effect rows join the player's effect aggregation exactly
      * like an item's (run_data.gd add_weapon -> apply_item_effects ->
      * update_item_related_effects), which is how the Pruner's garden effect
      * becomes an owned structure the StructureTimer spawns. */
-    bt_weapon_register_summons(s, id, cursed ? s->wpn_wmod[at] : 0.0f);
+    bt_weapon_register_summons(s, id, cursed ? s->wpn_wmod[at] : 0.0f, uid,
+                               (int)s->wpn_meca_power[at]);
     /* update_sets() BEFORE the copy's runtime state exists, so Weapon._ready's
      * get_next_cooldown(true) resolves against the statistics the new set tier
      * just changed (run_data.gd:905-915 add_weapon call order). */
@@ -647,11 +745,15 @@ BT_HD static int bt_weapon_insert(BT_DEVICE BtState* s, int at, unsigned short i
  * the source's turn_randomization_off determinism (BT_WEAPON_CURSE_DET_MOD =
  * 0.38, applied to the weapon and to every effect) or the shop offer's baked
  * value. It is ignored when cursed == 0. */
-BT_HD static int bt_weapon_add(BT_DEVICE BtState* s, unsigned short id, int cursed, float curse_mod) {
+BT_HD static int bt_weapon_add_meca(BT_DEVICE BtState* s, unsigned short id, int cursed,
+                                    float curse_mod, BT_THREAD const BtWeaponMeca* m) {
     BtWeaponCurse c;
     if (cursed) bt_weapon_curse_roll(s, id, 0, curse_mod, 0.0f, &c);
     else bt_weapon_curse_clear(&c);
-    return bt_weapon_insert(s, -1, id, 0, &c);
+    return bt_weapon_insert(s, -1, id, 0, &c, m);
+}
+BT_HD static int bt_weapon_add(BT_DEVICE BtState* s, unsigned short id, int cursed, float curse_mod) {
+    return bt_weapon_add_meca(s, id, cursed, curse_mod, 0);
 }
 
 /* Erase and compact the tail down (Array.remove, run_data.gd:981-1020).
@@ -668,6 +770,8 @@ BT_HD static int bt_weapon_erase(BT_DEVICE BtState* s, int slot) {
     int gone_cursed = (int)s->wpn_cursed[slot];
     float gone_fx[BT_WEAPON_FX_CURSE_MAX];
     for (int c = 0; c < BT_WEAPON_FX_CURSE_MAX; c++) gone_fx[c] = s->wpn_fxcurse[slot][c];
+    BtWeaponMeca gone_meca;
+    bt_weapon_meca_read(s, slot, &gone_meca);
     int n = (int)s->wpn_count;
     for (int i = slot; i + 1 < n; i++) {
         s->wpn_id[i] = s->wpn_id[i + 1];
@@ -680,6 +784,7 @@ BT_HD static int bt_weapon_erase(BT_DEVICE BtState* s, int slot) {
         s->wpn_cd[i] = s->wpn_cd[i + 1];
         s->wpn_tracked[i] = s->wpn_tracked[i + 1];
         s->wpn_uid[i] = s->wpn_uid[i + 1];
+        bt_weapon_meca_move(s, i + 1, i);
         bt_weapon_rt_move(s, i + 1, i);   /* owned runtime arrays follow the copy */
     }
     s->wpn_count = (unsigned char)(n - 1);
@@ -692,6 +797,7 @@ BT_HD static int bt_weapon_erase(BT_DEVICE BtState* s, int slot) {
     s->wpn_cd[n - 1] = 0.0f;
     s->wpn_tracked[n - 1] = 0;
     s->wpn_uid[n - 1] = BT_WEAPON_UID_NONE;
+    bt_weapon_meca_write(s, n - 1, 0);
     bt_weapon_rt_erase(s, n - 1);         /* vacated slot: zero the runtime arrays */
     /* The removed copy is the ONLY uid that disappears: the copies that smeared
      * down the tail keep their full runtime state (slot_move), so forgetting
@@ -703,7 +809,10 @@ BT_HD static int bt_weapon_erase(BT_DEVICE BtState* s, int slot) {
      * update_sets -> then update_item_related_effects re-derives from the
      * reduced inventory. */
     bt_weapon_statfx_apply(s, gone, gone_cursed ? gone_fx : 0, -1);
+    bt_weapon_meca_effects(s, &gone_meca, -1);
     bt_iwb_unregister_weapon(s, gone, gone_cursed ? gone_fx : 0);
+    /* the copy's structure/pet rows leave the player's effect bucket with it */
+    bt_weapon_unregister_summons(s, gone_uid);
     /* after_weapon_removed -> update_sets (run_data.gd:1005-1009): a set bonus
      * may have lost its quorum. */
     bt_weapon_set_refresh(s);
@@ -732,6 +841,7 @@ BT_HD static void bt_weapon_reset(BT_DEVICE BtState* s) {
         s->wpn_cd[i] = 0.0f;
         s->wpn_tracked[i] = 0;
         s->wpn_uid[i] = BT_WEAPON_UID_NONE;
+        bt_weapon_meca_write(s, i, 0);
         bt_weapon_rt_erase(s, i);   /* zero the runtime arrays, never a reset draw */
     }
     s->wpn_count = 0;
@@ -772,66 +882,136 @@ BT_HD static int bt_weapon_slot_available(BT_DEVICE BtState* s, unsigned short i
     return n < cap && nb < lim ? 1 : 0;
 }
 
-/* run_data.gd:1317-1326 can_combine. */
+/* item_difficulties/item_flavor.gd ItemFlavor and item_service.gd:1380-1393
+ * get_flavor / are_flavors_compatible. */
+#define BT_FLAVOR_PLAIN 0
+#define BT_FLAVOR_CURSED 1
+#define BT_FLAVOR_MECA 2
+#define BT_FLAVOR_MUTANT 3
+BT_HD static int bt_weapon_flavor_of(int cursed, int meca) {
+    if (cursed) return BT_FLAVOR_CURSED;
+    if (meca) return BT_FLAVOR_MECA;
+    return BT_FLAVOR_PLAIN;
+}
+BT_HD static int bt_weapon_slot_flavor(BT_DEVICE BtState* s, int slot) {
+    return bt_weapon_flavor_of(s->wpn_cursed[slot], s->wpn_meca[slot]);
+}
+BT_HD static int bt_weapon_flavors_ok(int a, int b) {
+    return a == BT_FLAVOR_PLAIN || b == BT_FLAVOR_PLAIN || a == b;
+}
+
+BT_HD static int bt_evo_dual(BT_DEVICE BtState* s);
+/* item_service.gd:1407-1417 get_preferred_flavor; the dual-evolution pick is one
+ * Array.pick_random draw. */
+BT_HD static int bt_weapon_preferred_flavor(BT_DEVICE BtState* s) {
+    float evo = s->stat_raw[BT_STAT_EVOLUTION];
+    float curse = bt_maxf(0.0f, s->curse);
+    if (bt_fabsf(evo) > curse) {
+        if (bt_evo_dual(s)) return bt_rng_bounded(&s->rng, 2u) == 0u ? BT_FLAVOR_MECA : BT_FLAVOR_MUTANT;
+        return evo > 0.0f ? BT_FLAVOR_MECA : BT_FLAVOR_MUTANT;
+    }
+    return BT_FLAVOR_CURSED;
+}
+
+/* run_data.gd:2135-2163 get_combine_candidates(...).front(): an owned copy of
+ * the same id with a compatible flavor, scored +2 for the other flavor and +1
+ * for `preferred`; the highest score wins, the first owned copy within it.
+ * `skip` is the source's own slot (-1 for an incoming copy); preferred -1 only
+ * asks whether a candidate exists. */
+BT_HD static int bt_weapon_combine_partner(BT_DEVICE BtState* s, unsigned short id, int flavor,
+                                           int skip, int preferred) {
+    int best = -1, best_score = -1;
+    for (int i = 0; i < (int)s->wpn_count; i++) {
+        if (i == skip || s->wpn_id[i] != id) continue;
+        int cf = bt_weapon_slot_flavor(s, i);
+        if (!bt_weapon_flavors_ok(flavor, cf)) continue;
+        int score = (cf != flavor ? 2 : 0) + (cf == preferred ? 1 : 0);
+        if (score > best_score) { best_score = score; best = i; }
+    }
+    return best;
+}
+
+/* run_data.gd:2126-2133 can_combine. */
 BT_HD static int bt_weapon_can_combine(BT_DEVICE BtState* s, int slot) {
     if (slot < 0 || slot >= (int)s->wpn_count) return 0;
     unsigned short id = s->wpn_id[slot];
-    return bt_weapon_copies_of(s, id) >= 2 &&
-           bt_weapon_upgrades(id) != BT_WEAPON_NONE &&
-           bt_weapon_tier(id) < bt_weapon_max_tier(s) ? 1 : 0;
+    if (bt_weapon_upgrades(id) == BT_WEAPON_NONE || bt_weapon_tier(id) >= bt_weapon_max_tier(s)) return 0;
+    return bt_weapon_combine_partner(s, id, bt_weapon_slot_flavor(s, slot), slot, -1) >= 0;
 }
 
-/* base_shop.gd:650-668 duplicate pick, folded into the core: the first copy of
- * the same canonical id (excluding the source) whose cursed flag DIFFERS from
- * the source's, else the LAST one. The scan is done BEFORE any mutation so an
- * impossible combine changes nothing (no erase, no uid churn, no rand draw);
- * base_shop.gd scans the container after removing the source, which yields the
- * same victim in the same order.
- *
- * base_shop.gd:631-703 _combine_weapon core.
- * Consumes two same-id copies (the source copy, then one duplicate) and inserts
- * upgrades_into, cursed when either input was; the produced copy's curse
- * modifier is a fresh curse_item draw with the merged copies' curse_factor as
- * the floor (dlc_1_data.gd:48-50 early-returns only for a cursed TEMPLATE, and
- * no shipped weapon template is cursed -- 0 of 270 weapon resources carry
- * is_cursed = true). `src_slot` >= 0 marks the source copy as an owned slot
- * (erase it); -1 means the source is the incoming weapon that is not in the
- * array yet (base_shop.gd:602-615 buy path).
- * Returns the new slot, or -1 with wpn_overflow set when no duplicate existed. */
-BT_HD static int bt_weapon_combine_core(BT_DEVICE BtState* s, unsigned short id, int cursed_src,
-                                        float curse_src, int tracked_src, int src_slot) {
+/* The flavor-bearing part of one copy that a combine consumes. */
+typedef struct { int cursed; float curse; int tracked; BtWeaponMeca m; } BtWeaponCopy;
+
+BT_HD static void bt_weapon_copy_read(BT_DEVICE BtState* s, int slot, BT_THREAD BtWeaponCopy* c) {
+    c->cursed = s->wpn_cursed[slot] ? 1 : 0;
+    c->curse = s->wpn_cursed[slot] ? s->wpn_curse[slot] : 0.0f;
+    c->tracked = s->wpn_tracked[slot];
+    bt_weapon_meca_read(s, slot, &c->m);
+}
+
+/* base_shop.gd:814-841 _combine_weapon -> run_data.gd:2023-2033 combine_weapon.
+ * Consumes the source copy and the chosen partner (`partner` -1 for the anvil's
+ * single-copy upgrade) and appends get_combined_weapon's result.  The partner is
+ * chosen BEFORE any mutation, so an impossible combine changes nothing.
+ * `src_slot` >= 0 marks the source copy as an owned slot (erase it); -1 means the
+ * source is the incoming weapon that is not in the array yet (base_shop.gd:785-798
+ * buy path).  Returns the new slot. */
+BT_HD static int bt_weapon_combine_core(BT_DEVICE BtState* s, unsigned short id,
+                                        BT_THREAD const BtWeaponCopy* src, int src_slot,
+                                        int partner) {
     unsigned short up = bt_weapon_upgrades(id);
     if (!bt_weapon_valid(id) || up == BT_WEAPON_NONE) return -1;
-    int pick = -1;
-    for (int i = 0; i < (int)s->wpn_count; i++) {
-        if (i == src_slot) continue;
-        if (s->wpn_id[i] != id) continue;
-        pick = i;
-        if ((s->wpn_cursed[i] ? 1 : 0) != (cursed_src ? 1 : 0)) break;
-    }
-    if (pick < 0) { s->wpn_overflow = 1; return -1; }
-    int cursed_new = (cursed_src || s->wpn_cursed[pick]) ? 1 : 0;
-    float floor_mod = curse_src > s->wpn_curse[pick] ? curse_src : s->wpn_curse[pick];
-    int tracked = tracked_src + s->wpn_tracked[pick];
+    int has_p = partner >= 0;
+    BtWeaponCopy pc;
+    if (has_p) bt_weapon_copy_read(s, partner, &pc);
+    /* item_service.gd:1420-1433: the source's flavor decides, else the partner's */
+    int flavor = bt_weapon_flavor_of(src->cursed, src->m.meca);
+    if (flavor == BT_FLAVOR_PLAIN && has_p) flavor = bt_weapon_flavor_of(pc.cursed, pc.m.meca);
+    int tracked = src->tracked + (has_p ? pc.tracked : 0);
+    /* run_data.gd:2023-2033 combine_weapon: remove the source, then the partner */
     if (src_slot >= 0) {
         bt_weapon_erase(s, src_slot);
-        if (pick > src_slot) pick--;                 /* the erase shifted the tail down */
+        if (partner > src_slot) partner--;           /* the erase shifted the tail down */
     }
-    bt_weapon_erase(s, pick);
-    /* The produced copy is cursed through curse_item(upgrades_into, player,
-     * false, floor_mod): the randomized path, with min_modifier = the merged
-     * cursed copies' curse_factor (base_shop.gd:669-690). */
+    if (has_p) bt_weapon_erase(s, partner);
     BtWeaponCurse c;
-    if (cursed_new) bt_weapon_curse_roll(s, up, 1, 0.0f, floor_mod, &c);
-    else bt_weapon_curse_clear(&c);
-    return bt_weapon_insert(s, -1, up, tracked, &c);
+    BtWeaponMeca m;
+    bt_weapon_curse_clear(&c);
+    bt_weapon_meca_clear(&m);
+    if (flavor == BT_FLAVOR_CURSED) {
+        /* _curse_upgrade (:1436-1447): curse_item(upgrades_into, player, false,
+         * floor) -- the randomized path, the larger curse_factor as the floor */
+        float floor_mod = src->curse;
+        if (has_p && pc.curse > floor_mod) floor_mod = pc.curse;
+        bt_weapon_curse_roll(s, up, 1, 0.0f, floor_mod, &c);
+    } else if (flavor == BT_FLAVOR_MECA && s->evo_active) {
+        /* _meca_upgrade (:1462-1495): meca_item(upgrades_into, do_not_add_effect)
+         * adds stat_evolution, then the summed parts, the larger rank, the summed
+         * meca_power and the merged ModularEffect rows replace its own */
+        m.meca = 1;
+        m.parts = src->m.parts + (has_p ? pc.m.parts : 0);
+        m.rank = src->m.rank;
+        if (has_p && pc.m.rank > m.rank) m.rank = pc.m.rank;
+        m.power = bt_weapon_meca_power_of(&src->m) + (has_p ? bt_weapon_meca_power_of(&pc.m) : 0);
+        for (int k = 0; k < src->m.n_mod; k++)
+            bt_weapon_meca_add_mod(&m, (int)src->m.mod_stat[k], src->m.mod_val[k]);
+        if (has_p)
+            for (int k = 0; k < pc.m.n_mod; k++)
+                bt_weapon_meca_add_mod(&m, (int)pc.m.mod_stat[k], pc.m.mod_val[k]);
+    }
+    return bt_weapon_insert(s, -1, up, tracked, &c, &m);
 }
 
-/* Combine the copy in `slot` with another same-id copy. */
+/* base_shop.gd:805-841 combine the copy in `slot` with its partner. */
 BT_HD static int bt_weapon_combine(BT_DEVICE BtState* s, int slot) {
     if (slot < 0 || slot >= (int)s->wpn_count) return -1;
-    return bt_weapon_combine_core(s, s->wpn_id[slot], s->wpn_cursed[slot] ? 1 : 0,
-                                  s->wpn_curse[slot], s->wpn_tracked[slot], slot);
+    unsigned short id = s->wpn_id[slot];
+    int partner = bt_weapon_combine_partner(s, id, bt_weapon_slot_flavor(s, slot), slot,
+                                            bt_weapon_preferred_flavor(s));
+    if (partner < 0) { s->wpn_overflow = 1; return -1; }
+    BtWeaponCopy src;
+    bt_weapon_copy_read(s, slot, &src);
+    return bt_weapon_combine_core(s, id, &src, slot, partner);
 }
 
 /* base_shop.gd:631-703 with is_upgrade = true (nb_to_remove = 1): the anvil's
@@ -843,16 +1023,10 @@ BT_HD static int bt_weapon_upgrade(BT_DEVICE BtState* s, int slot) {
     unsigned short id = s->wpn_id[slot];
     unsigned short up = bt_weapon_upgrades(id);
     if (!bt_weapon_valid(id) || up == BT_WEAPON_NONE) return -1;
-    int cursed_new = s->wpn_cursed[slot] ? 1 : 0;
-    float floor_mod = s->wpn_curse[slot];
-    int tracked = s->wpn_tracked[slot];
-    bt_weapon_erase(s, slot);
-    /* is_upgrade still curses the produced variant through curse_item(..., false,
-     * min_factor) with min_factor = the source copy's curse_factor. */
-    BtWeaponCurse c;
-    if (cursed_new) bt_weapon_curse_roll(s, up, 1, 0.0f, floor_mod, &c);
-    else bt_weapon_curse_clear(&c);
-    return bt_weapon_insert(s, -1, up, tracked, &c);
+    /* is_upgrade: get_combined_weapon(weapon, null) keeps the copy's own flavor */
+    BtWeaponCopy src;
+    bt_weapon_copy_read(s, slot, &src);
+    return bt_weapon_combine_core(s, id, &src, slot, -1);
 }
 
 /* base_shop.gd:602-615 buy_weapon: buy into a free slot when the source
@@ -863,16 +1037,27 @@ BT_HD static int bt_weapon_upgrade(BT_DEVICE BtState* s, int slot) {
  * duplicate, insert upgrades_into) so the fixed 6-slot record never needs a
  * temporary 7th slot. Returns the resulting slot, or -1 when the weapon cannot
  * be bought at all (no free slot and no auto-combine; sets wpn_overflow). */
-BT_HD static int bt_weapon_buy(BT_DEVICE BtState* s, unsigned short id, int cursed, float curse_mod) {
+BT_HD static int bt_weapon_buy_meca(BT_DEVICE BtState* s, unsigned short id, int cursed,
+                                    float curse_mod, BT_THREAD const BtWeaponMeca* m) {
     if (!bt_weapon_valid(id)) { s->wpn_overflow = 1; return -1; }
-    if (bt_weapon_slot_available(s, id)) return bt_weapon_add(s, id, cursed, curse_mod);
+    if (bt_weapon_slot_available(s, id)) return bt_weapon_add_meca(s, id, cursed, curse_mod, m);
     if (bt_weapon_upgrades(id) == BT_WEAPON_NONE) { s->wpn_overflow = 1; return -1; }
-    for (int i = 0; i < (int)s->wpn_count; i++) {
-        if (s->wpn_id[i] != id) continue;
-        return bt_weapon_combine_core(s, id, cursed, curse_mod, 0, -1);
-    }
-    s->wpn_overflow = 1;
-    return -1;
+    BtWeaponCopy src;
+    BtWeaponCurse c;
+    if (cursed) bt_weapon_curse_roll(s, id, 0, curse_mod, 0.0f, &c);
+    else bt_weapon_curse_clear(&c);
+    src.cursed = c.cursed;
+    src.curse = c.cursed ? c.agg : 0.0f;
+    src.tracked = 0;
+    if (m) src.m = *m;
+    else bt_weapon_meca_clear(&src.m);
+    int flavor = bt_weapon_flavor_of(src.cursed, src.m.meca);
+    int partner = bt_weapon_combine_partner(s, id, flavor, -1, bt_weapon_preferred_flavor(s));
+    if (partner < 0) { s->wpn_overflow = 1; return -1; }
+    return bt_weapon_combine_core(s, id, &src, -1, partner);
+}
+BT_HD static int bt_weapon_buy(BT_DEVICE BtState* s, unsigned short id, int cursed, float curse_mod) {
+    return bt_weapon_buy_meca(s, id, cursed, curse_mod, 0);
 }
 
 /* ---------------------------------------------------------------------------

@@ -302,7 +302,7 @@ BT_HD static void bt_wshop_generate(BT_DEVICE BtState* s, int slot, int increase
 /* shop_items_container.gd:97-135 _can_weapon_be_bought. lock_current_weapons is
  * not modelled (no lock scope; no Bull/Knight/Demon effect produces it).
  * Currency affordability is checked by the caller first (container:58-62). */
-BT_HD static int bt_wshop_can_buy(BT_DEVICE BtState* s, unsigned short id) {
+BT_HD static int bt_wshop_can_buy_flavor(BT_DEVICE BtState* s, unsigned short id, int flavor) {
     if (!bt_weapon_valid(id)) return 0;
     int mn = (int)bt_character_min_weapon_tier(s->character);
     int mx = (int)bt_character_max_weapon_tier(s->character);
@@ -312,26 +312,38 @@ BT_HD static int bt_wshop_can_buy(BT_DEVICE BtState* s, unsigned short id) {
     if (bt_character_no_melee(s->character) && kind == BT_WEAPON_KIND_MELEE) return 0;
     if (bt_character_no_ranged(s->character) && kind == BT_WEAPON_KIND_RANGED) return 0;
     int avail = bt_weapon_slot_available(s, id);
-    int has_same = 0;
-    int n = bt_weapon_count(s);
-    for (int i = 0; i < n; i++) if (bt_weapon_id(s, i) == id) { has_same = 1; break; }
+    /* v1.2 player_has_weapon = get_combine_candidates(offer).size() > 0 */
+    int has_same = bt_weapon_combine_partner(s, id, flavor, -1, -1) >= 0;
     if (has_same && !avail) {
         unsigned short up = bt_weapon_upgrades(id);
         if (up != BT_WEAPON_NONE && bt_weapon_tier(up) <= mx) return 1;   /* auto-combine on buy */
     }
     return avail;
 }
+BT_HD static int bt_wshop_can_buy(BT_DEVICE BtState* s, unsigned short id) {
+    return bt_wshop_can_buy_flavor(s, id, BT_FLAVOR_PLAIN);
+}
+/* The live offer's own flavor (its curse flag or its meca roll). */
+BT_HD static int bt_wshop_slot_can_buy(BT_DEVICE BtState* s, int slot) {
+    return bt_wshop_can_buy_flavor(s, s->shop_id[slot],
+                                   bt_weapon_flavor_of(s->shop_cursed[slot], s->shop_meca[slot]));
+}
 
-/* base_shop.gd:602-615 buy_weapon: add, or (no slot + a same-id copy with an
- * upgrade) add-then-combine. Returns the resulting slot or -1. */
-BT_HD static int bt_wshop_buy(BT_DEVICE BtState* s, unsigned short id, int cursed) {
-    if (!bt_wshop_can_buy(s, id)) return -1;
-    /* base_shop.gd:602-615 buy_weapon: a purchase with no free slot routes
-     * through _combine_weapon, which ends with the combine sound (:703). */
+/* base_shop.gd:785-798 buy_weapon: add, or (no slot + a combine candidate)
+ * add-then-combine. `m` is the bought meca copy or NULL. Returns the resulting
+ * slot or -1. */
+BT_HD static int bt_wshop_buy_meca(BT_DEVICE BtState* s, unsigned short id, int cursed,
+                                   BT_THREAD const BtWeaponMeca* m) {
+    if (!bt_wshop_can_buy_flavor(s, id, bt_weapon_flavor_of(cursed, m && m->meca))) return -1;
+    /* a purchase with no free slot routes through _combine_weapon, which ends
+     * with the combine sound (:841). */
     int slot_available = bt_weapon_slot_available(s, id);
-    int r = bt_weapon_buy(s, id, cursed, 0.0f);
+    int r = bt_weapon_buy_meca(s, id, cursed, 0.0f, m);
     if (!slot_available && r >= 0) bt_wshop_sound_draw(s);
     return r;
+}
+BT_HD static int bt_wshop_buy(BT_DEVICE BtState* s, unsigned short id, int cursed) {
+    return bt_wshop_buy_meca(s, id, cursed, 0);
 }
 
 /* base_shop.gd:622-703 player combine (2 same-id -> upgrades_into, curse merged
@@ -351,7 +363,10 @@ BT_HD static float bt_wshop_recycle(BT_DEVICE BtState* s, int slot) {
     /* item_service.gd:732 get_recycling_value(wave, weapon.value * specific
      * factor, is_weapon=true); WeaponInventory owns the formula. */
     int value = bt_weapon_recycle_value(s, slot);
+    int parts = s->wpn_meca_parts[slot];
     (void)bt_weapon_remove(s, slot);
+    /* run_data.gd:2063-2066 refund_weapon_meca_parts */
+    s->meca_parts += parts;
     /* base_shop.gd:735 RunData.add_gold -- GOLD, never hp, even for Demon. */
     s->materials += (float)value;
     bt_wshop_sound_draw(s);   /* base_shop.gd:744 */
@@ -370,6 +385,9 @@ BT_HD static float bt_wshop_owned_action(BT_DEVICE BtState* s, int action) {
 BT_HD static void bt_wshop_clear_offer(BT_DEVICE BtState* s, int slot) {
     s->shop_kind[slot] = BT_SHOP_NONE;
     s->shop_id[slot] = 0;
+    s->shop_meca[slot] = 0;
+    s->shop_mopt_stat[slot][0] = s->shop_mopt_stat[slot][1] = 0;
+    s->shop_mopt_val[slot][0] = s->shop_mopt_val[slot][1] = 0;
 }
 
 /* --- offers: lock / ban (shop_item.gd:204-252) -----------------------------

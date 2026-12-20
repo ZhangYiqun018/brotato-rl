@@ -118,7 +118,7 @@ int main(void) {
         check(row >= 0, "doc_moth effect row exists");
         check_near(BT_ARENA_H * 0.5f * 0.8f, 614.4f, 0.1f, "patrol radius = 768 * 0.8");
         int p = bt_spawn_summon_row(&A, (unsigned short)row,
-                                    BT_ARENA_W * 0.5f + 614.4f, BT_ARENA_H * 0.5f, 0, 0, 0, 0);
+                                    BT_ARENA_W * 0.5f + 614.4f, BT_ARENA_H * 0.5f, 0, 0, 0, 0, 0);
         check(p == 0 && A.pet_alive[0], "doc_moth entity spawned");
         check_near(A.pet_pradius[0], 614.4f, 1e-2f, "patrol radius initialised from the table");
         check(A.pet_tx[0] == 0.0f && A.pet_ty[0] == 0.0f,
@@ -150,7 +150,7 @@ int main(void) {
         A.n_live_groups = 0;
         A.px = 200.0f; A.py = 200.0f;                 /* player away from the pet */
         int row = eff_row(BT_ITEMEFF_LOOTWORM);
-        int p = bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        int p = bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         check(p == 0, "lootworm spawned");
         float sx = A.pet_x[0], sy = A.pet_y[0];
         for (int t = 0; t < 30; t++) step1(&A, 0, obs, &rew, &term);
@@ -176,7 +176,7 @@ int main(void) {
         B.n_live_groups = 0;
         B.px = 200.0f; B.py = 200.0f;
         float mat0 = B.materials, xp0 = B.xp;
-        int pb = bt_spawn_summon_row(&B, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 1.0f, 0.0f);
+        int pb = bt_spawn_summon_row(&B, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 1.0f, 0.0f, 0);
         check(pb == 0 && B.pet_double[0] == 1.0f, "lootworm double_chance in force from its instance");
         spawn_settled_gold(&B, 1040.0f, 700.0f, 5);
         for (int t = 0; t < 60 && B.matcount > 0; t++) step1(&B, 0, obs, &rew, &term);
@@ -188,7 +188,7 @@ int main(void) {
         bt_core_init(&A, 32u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         A.n_live_groups = 0;
         A.px = 200.0f; A.py = 200.0f;                 /* player far: the pet claims first */
-        bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         spawn_settled_gold(&A, 1090.0f, 700.0f, 5);   /* 90 px: attract only, no pickup */
         step1(&A, 0, obs, &rew, &term);
         check(A.mat_by[0] == 1, "pet claims the gold while no player is near");
@@ -203,7 +203,7 @@ int main(void) {
         bt_core_init(&A, 35u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         A.n_live_groups = 0;
         A.px = 200.0f; A.py = 200.0f;
-        bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         spawn_settled_gold(&A, 1090.0f, 700.0f, 5);   /* 90 px pet, far from the player */
         A.mat_attr[0] = 1;                            /* the player already attracts it */
         step1(&A, 0, obs, &rew, &term);
@@ -227,7 +227,7 @@ int main(void) {
         bt_core_init(&A, 33u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         A.n_live_groups = 0;
         A.px = 200.0f; A.py = 200.0f;
-        p = bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        p = bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         int tk = tree_kind();
         check(tk >= 0, "a tree (neutral) kind exists in BT_NEUTRALS");
         int ek = kind_by_substr("chaser");
@@ -276,7 +276,7 @@ int main(void) {
         A.regen_timer = 1.0e9f;
         A.xp_need = 1000000000;
         float mat1 = A.materials, xp1 = A.xp, hp1 = A.hp;
-        bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 1.0f, 0.0f);
+        bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 1.0f, 0.0f, 0);
         spawn_settled_gold(&A, 1040.0f, 700.0f, 5);
         /* The pickup happens within a few frames (the pet drives the 40 px to
          * the gold); the bound only stops the loop from spinning if it does. */
@@ -294,7 +294,7 @@ int main(void) {
         A.n_live_groups = 0;
         A.px = 200.0f; A.py = 200.0f;                 /* player away: no revive yet */
         int row = eff_row(BT_ITEMEFF_SCAPEGOAT);
-        int p = bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        int p = bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         check(p == 0 && A.pet_alive[0], "scapegoat spawned");
         check_near(A.pet_maxhp[0], 40.0f, 1e-3f, "scapegoat max hp = 40 * health_boost(1.0)");
         check_near(A.pet_hp[0], 40.0f, 1e-3f, "scapegoat starts at full health");
@@ -358,7 +358,7 @@ int main(void) {
         A.n_live_groups = 0;
         A.px = 1000.0f; A.py = 700.0f;
         int row = eff_row(BT_ITEMEFF_BOT_O_MINE);
-        int p = bt_spawn_summon_row(&A, (unsigned short)row, 1500.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        int p = bt_spawn_summon_row(&A, (unsigned short)row, 1500.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         check(p == 0, "bot_o_mine spawned");
         for (int t = 0; t < 150; t++) step1(&A, 0, obs, &rew, &term);
         float dx = A.pet_x[0] - A.px, dy = A.pet_y[0] - A.py;
@@ -375,7 +375,7 @@ int main(void) {
         A.n_live_groups = 0;
         A.px = 100.0f; A.py = 100.0f;
         int row = eff_row(BT_ITEMEFF_BONK_DOG);
-        int p = bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        int p = bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         check(p == 0, "bonk_dog spawned");
         int ek = kind_by_substr("chaser");
         if (ek < 0) ek = plain_enemy_kind();
@@ -399,7 +399,7 @@ int main(void) {
         A.n_live_groups = 0;
         A.px = 1000.0f; A.py = 700.0f;
         int row = eff_row(BT_ITEMEFF_CATLING_GUN);
-        int p = bt_spawn_summon_row(&A, (unsigned short)row, 1020.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        int p = bt_spawn_summon_row(&A, (unsigned short)row, 1020.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         check(p == 0, "catling_gun spawned");
         step1(&A, 0, obs, &rew, &term);
         check(A.pet_mad[0] == 1, "player inside PlayerTriggerZone -> mad mode");
@@ -422,7 +422,7 @@ int main(void) {
          * BT_BULL_REGEN, stat_gain[1] = BT_REGEN_GAIN); the regen tick below is
          * forced with regen_timer, so no fixture-side stat write is needed. */
         int row = eff_row(BT_ITEMEFF_DOC_MOTH);
-        int p = bt_spawn_summon_row(&A, (unsigned short)row, A.px, A.py, 0, 0.0f, 0.0f, 0.0f);
+        int p = bt_spawn_summon_row(&A, (unsigned short)row, A.px, A.py, 0, 0.0f, 0.0f, 0.0f, 0);
         check(p == 0, "doc_moth spawned on the player");
         step1(&A, 0, obs, &rew, &term);
         check(A.pet_zone_in[0] == 1, "player inside the 200 px BoostZone");
@@ -486,7 +486,7 @@ int main(void) {
         bt_core_init(&B, 81u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         B.n_live_groups = 0;
         int row = eff_row(BT_ITEMEFF_LOOTWORM);
-        (void)bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        (void)bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         (void)bt_rand_range(&B, 0.0f, 0.0f);
         check(A.rng.state == B.rng.state,
               "pet spawn consumes exactly the degenerate rand_range(0,0) (unit.gd:77)");
@@ -499,7 +499,7 @@ int main(void) {
         A.n_live_groups = 0;
         A.px = 200.0f; A.py = 200.0f;
         int row = eff_row(BT_ITEMEFF_LOOTWORM);
-        bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        bt_spawn_summon_row(&A, (unsigned short)row, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         int tk = tree_kind();
         bt_spawn_neutral(&A, tk, 1000.0f, 700.0f);
         int ts = find_enemy_slot(&A, tk, 1);
@@ -527,20 +527,20 @@ int main(void) {
         A.n_live_groups = 0;
         A.px = 200.0f; A.py = 200.0f;                    /* player far away */
         int crow = eff_row(BT_ITEMEFF_CATLING_GUN);
-        int c = bt_spawn_summon_row(&A, (unsigned short)crow, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        int c = bt_spawn_summon_row(&A, (unsigned short)crow, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         int lrow = eff_row(BT_ITEMEFF_LOOTWORM);
-        (void)bt_spawn_summon_row(&A, (unsigned short)lrow, 1010.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        (void)bt_spawn_summon_row(&A, (unsigned short)lrow, 1010.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         check(c == 0 && A.pet_n >= 2, "catling_gun + lootworm spawned");
         step1(&A, 0, obs, &rew, &term);
         check(A.pet_mad[c] == 0,
               "a layer-0 pet does not trigger the catling_gun PlayerTriggerZone");
-        (void)bt_spawn_summon_row(&A, (unsigned short)crow, 990.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        (void)bt_spawn_summon_row(&A, (unsigned short)crow, 990.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         step1(&A, 0, obs, &rew, &term);
         check(A.pet_mad[c] == 0,
               "another catling_gun is excluded by is_catling_gun() (catling_gun.gd:177)");
         /* a visible, non-catling pet body (bonk_dog, layer 512) DOES freeze it */
         int brow = eff_row(BT_ITEMEFF_BONK_DOG);
-        (void)bt_spawn_summon_row(&A, (unsigned short)brow, 980.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        (void)bt_spawn_summon_row(&A, (unsigned short)brow, 980.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         step1(&A, 0, obs, &rew, &term);
         check(A.pet_mad[c] == 1, "a layer-512 non-catling pet freezes it");
     }
@@ -551,7 +551,7 @@ int main(void) {
         A.n_live_groups = 0;
         A.px = 200.0f; A.py = 200.0f;
         int lrow = eff_row(BT_ITEMEFF_LOOTWORM);
-        bt_spawn_summon_row(&A, (unsigned short)lrow, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        bt_spawn_summon_row(&A, (unsigned short)lrow, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         A.scalar_effect[BT_ISTR_INSTANT_GOLD_ATTRACTING] = 100.0f;  /* roll succeeds */
         spawn_settled_gold(&A, 1000.0f, 1200.0f, 5);     /* 500 px: only a routed home reaches */
         check(A.mat_attr[0] == 2 && A.mat_by[0] == 1,
@@ -573,7 +573,7 @@ int main(void) {
         for (int r = 0; r < BT_NITEM_EFF_ROWS; r++)
             if (BT_ITEM_EFF_ROWS[r].key == BT_ISTR_WANDERING_BOT) { wrow = r; break; }
         check(wrow >= 0, "a wandering_bot effect row exists");
-        int w = bt_spawn_summon_row(&A, (unsigned short)wrow, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f);
+        int w = bt_spawn_summon_row(&A, (unsigned short)wrow, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0);
         check(w == 0 && A.pet_alive[0], "wandering_bot structure spawned");
         check(A.pet_wb_dist[0] >= 100.0f && A.pet_wb_dist[0] <= 200.0f,
               "distance drawn from rand_range(100,200) at spawn");
@@ -611,7 +611,7 @@ int main(void) {
         A.n_live_groups = 0;
         A.px = 1000.0f; A.py = 700.0f;
         int brow = eff_row(BT_ITEMEFF_BONK_DOG);
-        bt_spawn_summon_row(&A, (unsigned short)brow, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+        bt_spawn_summon_row(&A, (unsigned short)brow, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
         int ek = kind_by_substr("chaser");
         if (ek < 0) ek = plain_enemy_kind();
         bt_spawn_kind(&A, ek, 200.0f, 700.0f);      /* first (left), 800 px away  */
@@ -634,7 +634,7 @@ int main(void) {
             bt_core_init(&B, 86u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
             B.n_live_groups = 0;
             B.px = 1000.0f; B.py = 700.0f;
-            bt_spawn_summon_row(&B, (unsigned short)brow, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f);
+            bt_spawn_summon_row(&B, (unsigned short)brow, 1000.0f, 700.0f, 0, 0.0f, 0.0f, 0.0f, 0);
             bt_spawn_kind(&B, bk, 200.0f, 700.0f);   /* boss appended FIRST */
             bt_spawn_kind(&B, ek, 1900.0f, 700.0f);  /* ordinary enemy appended later */
             float bx0 = B.pet_x[0];

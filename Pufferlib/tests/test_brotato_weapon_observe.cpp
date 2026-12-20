@@ -105,7 +105,7 @@ int main(void) {
           BT_OBS_T_CRATE == 4 && BT_OBS_T_LVLRR == 1 && BT_OBS_T_ITEMS == 24 &&
           BT_OBS_T_BAN == 1 && BT_OBS_T_LVLOFF == 4,
           "the appended target block is 4 + 4 + 4 + 1 + 24 + 1 + 4");
-    check(BT_ACTIONS == 31, "action space is 31 (21 v3 + lock 21..24, ban 25..28, crate 29/30)");
+    check(BT_ACTIONS == 52, "action space is 52 (21 v3 + lock 21..24, ban 25..28, crate 29/30, DLC 2 meca 31..51)");
     check(BT_OBS_SIZE_PINNED == 203 && BT_OBS_SIZE == BT_OBS_SIZE_PINNED,
           "the literal pin gen_obs_tables.py emits equals the composed BT_OBS_SIZE");
     check(BT_OBS_WEAPONS == 48 && BT_OBS_SHOP_EXT == 12 && BT_OBS_PROFILE == 2 &&

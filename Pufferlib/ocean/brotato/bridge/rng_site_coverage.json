@@ -164,6 +164,22 @@
       "evidence": "the foot draws rand_range(0.8, 1.2) once per life, on the first frame its timer is <= 0.4 (the 1.199 s impact clip plays for the rest of that life); get_edge_position's randi/rand_range run only when current_target is null, which a live player never leaves it"
     },
     {
+      "id": "evolution-draws",
+      "mechanism": "the evolved enemy camp pick and the evolution fruit's camp pick",
+      "status": "MODELLED",
+      "sites": ["global/team_evolution.gd:84", "dlcs/dlc_2/dlc_2_data.gd:424,430"],
+      "core": "brotato_enemy_evolution.h bt_evo_draw_is_meca( bt_evo_loot(",
+      "evidence": "draw_is_meca is one global randf() compared against the meca weight share, drawn once per evolved spawn; get_evolution_fruit_to_drop picks between the two fruits with one Array.pick_random only for a dual-evolution character or a balanced run, after the ban/only checks that short-circuit it"
+    },
+    {
+      "id": "weapon-mechanization",
+      "mechanism": "the mechanized weapon's two EffectOption rows, the combine partner's preferred flavor and the mechanize sound picks",
+      "status": "MODELLED",
+      "sites": ["dlcs/dlc_2/dlc_2_data.gd:516,532,574,591", "singletons/item_service.gd:1413", "ui/menus/shop/shop_item.gd:495,502", "ui/menus/shop/base_shop.gd:629,934"],
+      "core": "brotato_weapon_meca.h bt_meca_roll_options( bt_meca_pick_in_category( bt_weapon_preferred_flavor( bt_wshop_sound_draw(",
+      "evidence": "get_random_2_meca_stats shuffles the allowed categories (Array::shuffle, n-1 global words) and picks one stat in each of the first two with Array.pick_random, BUILD_DAMAGE after narrowing to the highest stat and the weapon's highest scaling; the shop offer draws them when its meca roll succeeds, the owned copy's preview when the mechanize button becomes usable (item_popup.gd caches it per copy and shop visit); get_preferred_flavor draws only for a dual-evolution character; the option button, the dismantle and the mechanize each play one single-clip sound (one pick + the pitch roll under audio_rng); the mutation sites dlc_2_data.gd:630,637,665 belong to the mutation mechanism"
+    },
+    {
       "id": "screenshake",
       "mechanism": "screenshaker draws",
       "status": "NEUTRALISED",

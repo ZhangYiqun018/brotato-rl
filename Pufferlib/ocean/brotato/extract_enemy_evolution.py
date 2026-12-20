@@ -16,6 +16,10 @@ SOURCE (recovered single-pack v1.2)
   * entities/units/enemies/enemy.gd  _is_meca / _is_mutant scene exports
   * zones/*/zone_*_data.tres  meca_elites / mutant_elites
         (zone_service.gd:343-346 has_evolved_elites)
+  * dlcs/dlc_2/dlc_2_data.gd
+        :208-233 meca_stat_categories, :299-333 get_meca_stat_value over the
+                ItemService.upgrades value cache, MECA_STAT_MAX_RANK,
+                DAMAGE_PER_EVOLUTION_COUNT, CRIT_DAMAGE_PER_EVOLUTION_COUNT
 
 Rows follow the exact BT_KINDS order, re-derived from extract_gameplay.build().
 
@@ -26,6 +30,7 @@ Usage::
         [--write ocean/brotato/brotato_enemy_evolution.h]
 """
 import argparse
+import math
 import os
 import re
 import sys
@@ -33,6 +38,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import extract_gameplay as G  # noqa: E402
 import extract_physics as physics  # noqa: E402
+import extract_upgrades as U  # noqa: E402
 
 BEGIN = "/* ===================== BEGIN GENERATED ====================="
 END = "/* ====================== END GENERATED ====================== */"
@@ -98,6 +104,71 @@ def read_dlc2(game_root):
     return out
 
 
+MECA_TIER_LAST = 3  # Tier.LEGENDARY (item_parent_data.gd:4)
+
+
+def _godot_round(x):
+    """Math::round: half away from zero."""
+    return math.floor(x + 0.5) if x >= 0 else -math.floor(-x + 0.5)
+
+
+def read_meca(game_root):
+    """meca_stat_categories as core stat ids, and get_meca_stat_value for every
+    rank: tier_position = (rank-1)*LEGENDARY/(MAX_RANK-1), lerp between the two
+    tiers' values in the ItemService.upgrades cache (a later upgrade of the same
+    tier and key overwrites an earlier one; a missing tier falls back to tier 0,
+    then 0.0), round."""
+    text = _read(os.path.join(game_root, "dlcs/dlc_2/dlc_2_data.gd"))
+    enum = re.search(r"enum MecaStatCategory\{([^}]*)\}", text)
+    if not enum:
+        raise G.ExtractError("dlc_2_data.gd: enum MecaStatCategory")
+    names = [n.strip() for n in enum.group(1).split(",") if n.strip()]
+    block = re.search(r"var meca_stat_categories: Dictionary = \{(.*?)\n\}", text, re.S)
+    if not block:
+        raise G.ExtractError("dlc_2_data.gd: meca_stat_categories")
+    cats = []
+    for name, body in re.findall(r"MecaStatCategory\.(\w+):\s*\[(.*?)\]", block.group(1), re.S):
+        stats = []
+        for key in re.findall(r"Keys\.(\w+)_hash", body):
+            if key not in U.STAT_ID:
+                raise G.ExtractError("meca_stat_categories: %s has no core stat id" % key)
+            stats.append(U.STAT_ID[key])
+        cats.append((name, stats))
+    if [c[0] for c in cats] != names:
+        raise G.ExtractError("meca_stat_categories order %r != enum %r" % ([c[0] for c in cats], names))
+    max_rank = _scalar(text, "MECA_STAT_MAX_RANK", "dlc_2_data.gd", int)
+    resolver = physics.Resolver([game_root])
+    cache = {}
+    for index, path in enumerate(U.read_pool(game_root)):
+        row = U.read_upgrade(resolver, resolver.parse(path), path, "ItemService.upgrades[%d]" % index)
+        for eff in row["effects"]:
+            cache.setdefault(row["tier"], {})[eff["key"]] = eff["value"]
+    keys = {sid: key for sid, key, _n in U.CORE_STATS}
+
+    def tier_value(sid, tier):
+        for wanted in (tier, 0):
+            if keys[sid] in cache.get(wanted, {}):
+                return cache[wanted][keys[sid]]
+        return 0.0
+
+    values = {}
+    for _name, stats in cats:
+        for sid in stats:
+            row = []
+            for rank in range(1, max_rank + 1):
+                pos = float(rank - 1) * MECA_TIER_LAST / (max_rank - 1)
+                lower = int(math.floor(pos))
+                upper = min(lower + 1, MECA_TIER_LAST)
+                lo, hi = tier_value(sid, lower), tier_value(sid, upper)
+                row.append(int(_godot_round(lo + (hi - lo) * (pos - lower))))
+            values[sid] = row
+    return {
+        "cats": cats, "max_rank": max_rank, "values": values,
+        "damage_per": _scalar(text, "DAMAGE_PER_EVOLUTION_COUNT", "dlc_2_data.gd"),
+        "crit_per": _scalar(text, "CRIT_DAMAGE_PER_EVOLUTION_COUNT", "dlc_2_data.gd"),
+    }
+
+
 def extract(args):
     data = G.build(args)
     resolver = data["resolver"]
@@ -157,6 +228,7 @@ def extract(args):
     out["values"] = values
     out["elite_mult"] = _scalar(_read(os.path.join(args.game_root, "global", "team_evolution.gd")),
                                 "ELITE_CHANCE_MULTIPLIER", "team_evolution.gd")
+    out["meca"] = read_meca(args.game_root)
     return out
 
 
@@ -211,6 +283,34 @@ def render(data):
     L.append("#define BT_EVO_NZONES %d" % len(data["zones"]))
     L.append("BT_TABLE unsigned char BT_ZONE_EVO_ELITES[BT_EVO_NZONES] = { %s };"
              % ", ".join("%du" % v for v in data["zones"]))
+    L.append("")
+    meca = data["meca"]
+    flat = [sid for _n, stats in meca["cats"] for sid in stats]
+    L.append("/* dlc_2_data.gd meca stats: MecaStatCategory order, each category's core")
+    L.append(" * stat ids in BT_MECA_STATS[first..first+count), and get_meca_stat_value")
+    L.append(" * per BT_MECA_STATS entry and rank 1..MECA_STAT_MAX_RANK. */")
+    L.append("#define BT_MECA_STAT_MAX_RANK %d" % meca["max_rank"])
+    L.append("#define BT_MECA_DAMAGE_PER_POWER %s" % f(meca["damage_per"]))
+    L.append("#define BT_MECA_CRIT_PER_POWER %s" % f(meca["crit_per"]))
+    L.append("#define BT_MECA_NCATS %d" % len(meca["cats"]))
+    L.append("#define BT_MECA_NSTATS %d" % len(flat))
+    for i, (name, _s) in enumerate(meca["cats"]):
+        L.append("#define BT_MECA_CAT_%s %d" % (name, i))
+    first, firsts = 0, []
+    for _n, stats in meca["cats"]:
+        firsts.append(first)
+        first += len(stats)
+    L.append("BT_TABLE unsigned char BT_MECA_CAT_FIRST[BT_MECA_NCATS] = { %s };"
+             % ", ".join("%du" % v for v in firsts))
+    L.append("BT_TABLE unsigned char BT_MECA_CAT_COUNT[BT_MECA_NCATS] = { %s };"
+             % ", ".join("%du" % len(s) for _n, s in meca["cats"]))
+    L.append("BT_TABLE unsigned char BT_MECA_STATS[BT_MECA_NSTATS] = { %s };"
+             % ", ".join("%du" % v for v in flat))
+    L.append("BT_TABLE short BT_MECA_STAT_VALUE[BT_MECA_NSTATS][BT_MECA_STAT_MAX_RANK] = {")
+    for sid in flat:
+        L.append("    { %s },  /* %s */" % (", ".join(str(v) for v in meca["values"][sid]),
+                                          U.STAT_KEYS[sid]))
+    L.append("};")
     L.append(END)
     return "\n".join(L) + "\n"
 

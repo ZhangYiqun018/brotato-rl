@@ -739,6 +739,19 @@ BT_HD static void bt_weapon_curse_stats(BT_CONST_PTR(BtItemWeaponStats) base, fl
     }
 }
 
+/* dlc_2_data.gd:1228-1245 _boost_evolved_weapon_stats: a mechanized copy's
+ * stats are rebuilt from the base stats with its meca_power (no shipped weapon
+ * can be both cursed and meca, item_service.gd:1391-1393). */
+BT_HD static void bt_weapon_meca_stats(BT_CONST_PTR(BtItemWeaponStats) base, int power,
+                                       BT_THREAD BtItemWeaponStats* out) {
+    *out = *base;
+    if (power <= 0) return;
+    out->damage = bt_meca_boost_damage(base->damage, power);
+    out->crit_damage = bt_meca_boost_crit(base->crit_damage, power);
+    if (base->lifesteal > 0.0f)
+        out->lifesteal = bt_ws_stepify(base->lifesteal * (1.0f + bt_meca_power_mod(power)), 0.01f);
+}
+
 /* Apply (dir=1) or unapply (dir=0) a weapon ModifyEveryXProjectile row's
  * sub_effects against the canonical stat layers, exactly as the source
  * sub_effect.apply()/unapply() do around the variant init. Handles the keys a
@@ -772,7 +785,7 @@ BT_HD static void bt_ws_apply_subs(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemEff)
  * steps are skipped and the weapon_scaling_stats rail is not applied
  * (weapon_service.gd:190-196 guard). Everything else runs normally. */
 BT_HD static void bt_ws_resolve_core(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemWeaponStats) B,
-                                     int is_ranged, int cursed, float wmod,
+                                     int is_ranged, int cursed, float wmod, int meca,
                                      BT_DEVICE const float* fxmod,
                                      BT_CONST_PTR(BtItemScaling) scal, int nscal,
                                      BT_CONST_PTR(BtItemScaling) bscal, int nbscal,
@@ -784,7 +797,13 @@ BT_HD static void bt_ws_resolve_core(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemWe
 
     /* --- 1. base copy, with the curse transform of the base stats --- */
     BtItemWeaponStats CB;
-    bt_weapon_curse_stats(B, fmod, &CB);
+    float smod = fmod;
+    if (meca > 0 && fmod == 0.0f) {
+        bt_weapon_meca_stats(B, meca, &CB);
+        smod = bt_meca_power_mod(meca);
+    } else {
+        bt_weapon_curse_stats(B, fmod, &CB);
+    }
     o->kind = is_ranged ? BT_WEAPON_KIND_RANGED : BT_WEAPON_KIND_MELEE;
     o->damage = CB.damage;
     o->cooldown = CB.cooldown;
@@ -831,7 +850,7 @@ BT_HD static void bt_ws_resolve_core(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemWe
         if (o->n_scaling >= BT_WSTATS_MAX_SCALING) { o->flags |= BT_WSTATS_FLAG_SCALING_OVERFLOW; break; }
         BtItemScaling row = scal[CB.scaling_first + i];
         o->sc_key[o->n_scaling] = row.stat;
-        o->sc_ratio[o->n_scaling] = row.ratio * (1.0f + fmod);
+        o->sc_ratio[o->n_scaling] = row.ratio * (1.0f + smod);
         o->n_scaling++;
     }
     /* weapon_service.gd accumulates every bonus as `effect_value / 100.0` in
@@ -1092,7 +1111,7 @@ BT_HD static void bt_weapon_stats_resolve(BT_DEVICE BtState* s, unsigned short w
     BT_CONST_PTR(BtWeaponDef) W = &BT_WEAPONS[wid];
     if ((int)W->stats >= BT_NWEAPON_STATS) { bt_ws_clear(o); return; }
     bt_ws_resolve_core(s, &BT_WEAPON_STATS[W->stats], W->kind == BT_WEAPON_KIND_RANGED,
-                       cursed, wmod, 0, BT_WEAPON_SCALING, BT_NWEAPON_SCALING,
+                       cursed, wmod, 0, 0, BT_WEAPON_SCALING, BT_NWEAPON_SCALING,
                        BT_ITEM_SCALING, BT_NITEM_SCALING, 0, W, o);
 }
 
@@ -1110,7 +1129,8 @@ BT_HD static void bt_weapon_stats_resolve_slot(BT_DEVICE BtState* s, int slot,
     float wmod = bt_weapon_stats_curse_modifier(s, slot);
     BT_DEVICE const float* fxmod = cursed ? s->wpn_fxcurse[slot] : 0;
     bt_ws_resolve_core(s, &BT_WEAPON_STATS[W->stats], W->kind == BT_WEAPON_KIND_RANGED,
-                       cursed, wmod, fxmod, BT_WEAPON_SCALING, BT_NWEAPON_SCALING,
+                       cursed, wmod, s->wpn_meca[slot] ? s->wpn_meca_power[slot] : 0, fxmod,
+                       BT_WEAPON_SCALING, BT_NWEAPON_SCALING,
                        BT_ITEM_SCALING, BT_NITEM_SCALING, 0, W, o);
 }
 
@@ -1146,7 +1166,7 @@ BT_HD static int bt_weapon_stats_onhit(BT_DEVICE BtState* s, int slot,
         if ((int)E->stats >= BT_NITEM_WSTATS) continue;
         float em = (cursed && e < BT_WEAPON_FX_CURSE_MAX) ? s->wpn_fxcurse[slot][e] : 0.0f;
         BtPlayerWeaponStats st;
-        bt_ws_resolve_core(s, &BT_ITEM_WSTATS[E->stats], 1, cursed, em, 0,
+        bt_ws_resolve_core(s, &BT_ITEM_WSTATS[E->stats], 1, cursed, em, 0, 0,
                            BT_ITEM_SCALING, BT_NITEM_SCALING,
                            BT_ITEM_SCALING, BT_NITEM_SCALING,
                            BT_WSFLAG_SPECIAL_SPAWN, 0, &st);

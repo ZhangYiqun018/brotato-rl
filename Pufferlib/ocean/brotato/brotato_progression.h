@@ -54,6 +54,14 @@ BT_HD static void bt_loot_wave_end_begin(BT_DEVICE BtState* s);
 BT_HD static void bt_loot_wave_end_step(BT_DEVICE BtState* s);
 BT_HD static void bt_loot_wave_end_drop_remaining(BT_DEVICE BtState* s);
 BT_HD static void bt_temporal_reset(BT_DEVICE BtState* s);
+/* brotato_weapon_meca.h (included after the evolution header) */
+BT_HD static void bt_meca_offer_modify(BT_DEVICE BtState* s, int slot);
+BT_HD static void bt_meca_refresh_previews(BT_DEVICE BtState* s);
+BT_HD static int bt_meca_offer_live(BT_DEVICE BtState* s, int slot);
+BT_HD static void bt_meca_dismantle(BT_DEVICE BtState* s, int slot);
+BT_HD static void bt_meca_mechanize(BT_DEVICE BtState* s, int slot, int option);
+BT_HD static void bt_meca_offer_copy(BT_DEVICE BtState* s, int slot, int option,
+                                     BT_THREAD BtWeaponMeca* m);
 BT_HD static float bt_temporal_scalar_effective(BT_DEVICE BtState* s, unsigned short key);
 
 /* run_data.gd:18 ENDLESS_HARVESTING_DECREASE: past the last wave the wave-end
@@ -268,8 +276,9 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
      * lock_player_shop_item appended them, at the FRONT of the new list; the
      * remaining 4 - locked slots are regenerated at the tail. nb_locked_weapons
      * (item_service.gd:227-231) counts the locked WEAPON offers. */
-    unsigned char lk_kind[4], lk_cursed[4], lk_avail[4];
+    unsigned char lk_kind[4], lk_cursed[4], lk_avail[4], lk_meca[4], lk_mstat[4][2];
     unsigned short lk_id[4];
+    int lk_mval[4][2];
     int nl = 0, nb_locked_weapons = 0;
     /* Walk the DESTINATION slots and pick the offer that belongs in each: the
      * k-th locked slot in (rank, slot) order is exactly what the previous form
@@ -305,17 +314,30 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
         lk_kind[k] = s->shop_kind[src];
         lk_id[k] = s->shop_id[src];
         lk_cursed[k] = s->shop_cursed[src];
+        lk_meca[k] = s->shop_meca[src];
+        for (int o = 0; o < 2; o++) {
+            lk_mstat[k][o] = s->shop_mopt_stat[src][o];
+            lk_mval[k][o] = s->shop_mopt_val[src][o];
+        }
         lk_avail[k] = (unsigned char)((s->shop_available >> src) & 1u);
         if (lk_kind[k] == BT_SHOP_WEAPON) nb_locked_weapons++;
         nl++;
     }
     unsigned char relock[4] = { 0, 0, 0, 0 };
-    for (int i = 0; i < 4; i++) { s->shop_kind[i] = BT_SHOP_NONE; s->shop_id[i] = 0; s->shop_cursed[i] = 0; }
+    for (int i = 0; i < 4; i++) {
+        bt_wshop_clear_offer(s, i);
+        s->shop_cursed[i] = 0;
+    }
     s->shop_available = 0;
     for (int k = 0; k < nl; k++) {
         s->shop_kind[k] = lk_kind[k];
         s->shop_id[k] = lk_id[k];
         s->shop_cursed[k] = lk_cursed[k];
+        s->shop_meca[k] = lk_meca[k];
+        for (int o = 0; o < 2; o++) {
+            s->shop_mopt_stat[k][o] = lk_mstat[k][o];
+            s->shop_mopt_val[k][o] = lk_mval[k][o];
+        }
         if (lk_avail[k]) s->shop_available |= (unsigned char)(1u << k);
         relock[k] = (unsigned char)(k + 1);
     }
@@ -389,10 +411,9 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
                 }
             }
         }
-        if (s->shop_kind[slot] != BT_SHOP_NONE)
-            s->shop_cursed[slot] = (unsigned char)bt_wshop_offer_cursed(s);
-        else
-            s->shop_cursed[slot] = 0;   /* no offer: no curse draw */
+        /* item_service.gd:842-866 apply_item_effect_modifications: the DLC
+         * rolls of a live offer (no offer: no draw) */
+        bt_meca_offer_modify(s, slot);
     }
     for (int i = 0; i < 4; i++) s->shop_locked[i] = relock[i];
     /* shop_item.gd:129-140: EVERY ShopItem node of this fill is created through
@@ -437,9 +458,12 @@ BT_HD static void bt_progress_open_shop(BT_DEVICE BtState* s) {
     bt_wshop_shop_entry(s);
     /* Fresh shop: no previous offer survives into the fill (the source's
      * prev_items is player_locked_items, empty without locking). */
-    for (int i = 0; i < 4; i++) { s->shop_kind[i] = BT_SHOP_NONE; s->shop_id[i] = 0; }
+    for (int i = 0; i < 4; i++) bt_wshop_clear_offer(s, i);
     bt_progress_roll_shop(s, 0);
     for (int i = 0; i < 4; i++) s->lvl_offers[i] = 0;
+    /* a fresh shop scene: every ItemPopup's preview cache starts empty */
+    for (int k = 0; k < BT_SLOTS; k++) s->wpn_mopt_ok[k] = 0;
+    bt_meca_refresh_previews(s);
 }
 
 /* upgrades_ui_player_container.gd:16,57-75,175-199: the level-up container has
@@ -701,7 +725,7 @@ BT_HD static void bt_progress_shop_go(BT_DEVICE BtState* s) {
     s->shop_go_pending = 0;
     s->phase = 0;
     s->shop_available = 0;
-    for (int i = 0; i < 4; i++) { s->shop_kind[i] = BT_SHOP_NONE; s->shop_id[i] = 0; }
+    for (int i = 0; i < 4; i++) bt_wshop_clear_offer(s, i);
     bt_enter_wave(s, s->wave);   /* the GO frame already advanced it */
     s->shop_go_wave_reset = 0;
     /* A fresh Main scene recreates the single player at the zone centre
@@ -722,7 +746,7 @@ BT_HD static void bt_progress_shop_go(BT_DEVICE BtState* s) {
     s->regen_timer = bt_regen_period(s->regen);
 }
 
-BT_HD static float bt_progress_shop_action(BT_DEVICE BtState* s, int action) {
+BT_HD static float bt_progress_shop_action_core(BT_DEVICE BtState* s, int action) {
     /* The container's post-purchase buy delay (shop_items_container.gd:27-28,
      * 0.05 s): it ticks down once per shop frame and refuses BUY/STEAL ids only
      * -- the delay lives in on_shop_item_buy_button_pressed /
@@ -732,6 +756,7 @@ BT_HD static float bt_progress_shop_action(BT_DEVICE BtState* s, int action) {
     if (s->shop_timer > 0) {
         s->shop_timer--;
         if (action >= 0 && action <= 3) return 0.0f;
+        if (action >= BT_ACT_BUY_OPT1_0 && action < BT_ACT_DISMANTLE0 + 4) return 0.0f;
     }
     if (action == 8) {
         /* base_shop.gd:339-349 _on_GoButton_pressed: the hourglass/extra-elite
@@ -816,6 +841,22 @@ BT_HD static float bt_progress_shop_action(BT_DEVICE BtState* s, int action) {
         bt_wshop_ban(s, action - BT_ACT_BAN0);
         return 0.0f;
     }
+    if (action >= BT_ACT_DISMANTLE0 && action < BT_ACT_DISMANTLE0 + 4) {
+        bt_meca_dismantle(s, action - BT_ACT_DISMANTLE0);
+        return 0.0f;
+    }
+    if (action >= BT_ACT_MECHANIZE0 && action < BT_ACT_MECHANIZE0 + 2 * BT_SLOTS) {
+        bt_meca_mechanize(s, (action - BT_ACT_MECHANIZE0) / 2, (action - BT_ACT_MECHANIZE0) % 2);
+        return 0.0f;
+    }
+    /* a meca offer is bought with EffectOption 0 (ids 0..3) or 1 (ids 31..34);
+     * shop_items_container.gd:68-70 refuses it until one is chosen */
+    int option = 0;
+    if (action >= BT_ACT_BUY_OPT1_0 && action < BT_ACT_BUY_OPT1_0 + 4) {
+        action -= BT_ACT_BUY_OPT1_0;
+        option = 1;
+        if (!bt_meca_offer_live(s, action)) return 0.0f;
+    }
     if (action < 0 || action > 3 || !(s->shop_available & (1u << action))) return 0.0f;
     int kind = s->shop_kind[action];
     if (kind == BT_SHOP_NONE) return 0.0f;
@@ -823,13 +864,19 @@ BT_HD static float bt_progress_shop_action(BT_DEVICE BtState* s, int action) {
     /* shop_items_container.gd:58-65: currency first, then (weapons only)
      * _can_weapon_be_bought; on_shop_item_bought removes the currency after
      * that gate admits the purchase. */
-    if (kind == BT_SHOP_WEAPON && !bt_wshop_can_buy(s, offer)) return 0.0f;
+    if (kind == BT_SHOP_WEAPON && !bt_wshop_slot_can_buy(s, action)) return 0.0f;
     /* the node's STORED price (shop_item.gd:129-140): the buy gate compares the
      * currency against `value`, never against a re-derived current-wave price */
     float price = bt_shop_slot_price(s, action);
     if (bt_wshop_currency(s) < price) return 0.0f;
     bt_wshop_pay(s, price);
-    if (kind == BT_SHOP_WEAPON) {
+    if (kind == BT_SHOP_WEAPON && s->shop_meca[action]) {
+        /* shop_item.gd:494-505 the option button's sound, then the purchase */
+        BtWeaponMeca m;
+        bt_meca_offer_copy(s, action, option, &m);
+        bt_wshop_sound_draw(s);
+        (void)bt_wshop_buy_meca(s, offer, 0, &m);
+    } else if (kind == BT_SHOP_WEAPON) {
         (void)bt_wshop_buy(s, offer, s->shop_cursed[action] ? 1 : 0);
     } else {
         s->curse_apply = s->shop_cursed[action] ? 1 : 0;
@@ -855,6 +902,13 @@ BT_HD static float bt_progress_shop_action(BT_DEVICE BtState* s, int action) {
     bt_wshop_refresh_reroll_price(s);   /* base_shop.gd:539 on_shop_item_bought */
     s->shop_timer = s->shop_steps - 1;
     return 0.5f;
+}
+
+/* Every shop action, then the previews of the copies the action created. */
+BT_HD static float bt_progress_shop_action(BT_DEVICE BtState* s, int action) {
+    float r = bt_progress_shop_action_core(s, action);
+    bt_meca_refresh_previews(s);
+    return r;
 }
 
 /* --- wave-end window timing (main.tscn timers) ---------------------------

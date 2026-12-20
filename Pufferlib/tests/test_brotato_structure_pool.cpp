@@ -130,8 +130,8 @@ int main(void) {
         if (rt >= 0) {
             BtState* s = new_world(&A, 900u);
             unsigned short sc = BT_ITEM_EFF_ROWS[rt].scene;
-            int t1 = bt_spawn_summon_row(s, (unsigned short)rt, 10.0f, 10.0f, 1, 0.0f, 0.0f, 0.0f);
-            int t2 = bt_spawn_summon_row(s, (unsigned short)rt, 20.0f, 20.0f, 1, 0.0f, 0.0f, 0.0f);
+            int t1 = bt_spawn_summon_row(s, (unsigned short)rt, 10.0f, 10.0f, 1, 0.0f, 0.0f, 0.0f, 0);
+            int t2 = bt_spawn_summon_row(s, (unsigned short)rt, 20.0f, 20.0f, 1, 0.0f, 0.0f, 0.0f, 0);
             check(t1 == 0 && t2 == 1, "two turret spawns take two slots");
             check(s->pet_pool_set[t1] && s->pet_pool_scene[t1] == sc,
                   "a slot carries the scene of the node it hosts");
@@ -166,9 +166,9 @@ int main(void) {
             /* the whole table full: explicit, never a silent drop */
             BtState* f = new_world(&B, 901u);
             for (int i = 0; i < BT_MAX_PET; i++)
-                (void)bt_spawn_summon_row(f, (unsigned short)rt, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f);
+                (void)bt_spawn_summon_row(f, (unsigned short)rt, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0);
             check(f->pet_n == BT_MAX_PET, "the probe filled the pet table");
-            int overflow = bt_spawn_summon_row(f, (unsigned short)rt, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f);
+            int overflow = bt_spawn_summon_row(f, (unsigned short)rt, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0);
             check(overflow == -1 && f->pet_pool_overflow == 1 && f->summon_overflow == 1,
                   "a full table fails explicitly (the source's pool is unbounded)");
         }
@@ -182,7 +182,7 @@ int main(void) {
             BtState* s = new_world(&A, 902u);
             check(bt_pet_ai_index(BT_ITEMEFF_TURRET) < 0,
                   "a Turret has no pet-AI slot (its motion is the core's own block)");
-            int p = bt_spawn_summon_row(s, (unsigned short)rw, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f);
+            int p = bt_spawn_summon_row(s, (unsigned short)rw, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0);
             check(p == 0, "the WanderingBot takes the first slot");
             float d0 = s->pet_wb_dist[p], r0 = s->pet_wb_rots[p], a0 = s->pet_wb_angle[p];
             check(d0 >= 100.0f && d0 <= 200.0f && r0 >= 2.0f && r0 <= 2.5f &&
@@ -193,7 +193,7 @@ int main(void) {
             bt_struct_pool_release(s, p, 0);
             s->ticks = s->pet_pool_avail[p];
             BtRng before = s->rng;
-            int p2 = bt_spawn_summon_row(s, (unsigned short)rw, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f);
+            int p2 = bt_spawn_summon_row(s, (unsigned short)rw, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0);
             BtRng after_reuse = s->rng;
             check(p2 == p, "the next WanderingBot reuses the pooled node");
             check(s->pet_wb_dist[p] == d0 && s->pet_wb_rots[p] == r0 && s->pet_wb_angle[p] == a0,
@@ -205,7 +205,7 @@ int main(void) {
             bt_struct_pool_release(s, p2, 0);
             s->ticks = s->pet_pool_avail[p2] - 1u;    /* still dying -> fresh */
             s->rng = before;
-            int p3 = bt_spawn_summon_row(s, (unsigned short)rw, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f);
+            int p3 = bt_spawn_summon_row(s, (unsigned short)rw, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0);
             BtRng after_fresh = s->rng;
             check(p3 == p, "the not-yet-pooled node forces a fresh instance in that slot");
             int dr = draws_between(&before, &after_reuse);
@@ -223,13 +223,13 @@ int main(void) {
         check(rt >= 0 && rl >= 0, "turret + landmine rows exist");
         if (rt >= 0 && rl >= 0) {
             BtState* s = new_world(&A, 903u);
-            int p = bt_spawn_summon_row(s, (unsigned short)rt, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f);
+            int p = bt_spawn_summon_row(s, (unsigned short)rt, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0);
             check(s->pet_timer[p] == 0.0f, "a fresh turret starts ready (`_cooldown = 0.0`)");
             s->pet_timer[p] = -7.5f;      /* what a lived-through cooldown looks like */
             s->ticks = 60;
             bt_struct_pool_release(s, p, 0);
             s->ticks += BT_POOL_DEATH_FRAMES;
-            int p2 = bt_spawn_summon_row(s, (unsigned short)rt, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f);
+            int p2 = bt_spawn_summon_row(s, (unsigned short)rt, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0);
             check(p2 == p && s->pet_timer[p] == -7.5f,
                   "a reused turret keeps its `_cooldown` (turret.gd:11 class member)");
 
@@ -238,7 +238,7 @@ int main(void) {
             s->pet_timer[p] = -7.5f;
             bt_struct_pool_release(s, p, 0);
             s->ticks += BT_POOL_DEATH_FRAMES;
-            int lp = bt_spawn_summon_row(s, (unsigned short)rl, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f);
+            int lp = bt_spawn_summon_row(s, (unsigned short)rl, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0);
             check(lp == p && s->pet_timer[p] == s->pet_cd[p] &&
                   s->pet_timer[p] != -7.5f,
                   "a reused non-turret takes the cooldown its stats re-initialised");
@@ -253,7 +253,7 @@ int main(void) {
             BtState* s = new_world(&A, 904u);
             unsigned short sc = BT_ITEM_EFF_ROWS[rl].scene;
             int p = bt_spawn_summon_row(s, (unsigned short)rl, 5000.0f, 5000.0f, 1,
-                                        0.0f, 0.0f, 0.0f);
+                                        0.0f, 0.0f, 0.0f, 0);
             check(p == 0 && s->pet_alive[0] == 1, "the mine is live");
             s->ticks = 42;
             s->pet_lm_pressed[0] = 1;                 /* armed by body_entered */
@@ -278,7 +278,7 @@ int main(void) {
 
             s->ticks = 42 + BT_POOL_DEATH_FRAMES;
             int next = bt_spawn_summon_row(s, (unsigned short)rl, 10.0f, 10.0f, 1,
-                                           0.0f, 0.0f, 0.0f);
+                                           0.0f, 0.0f, 0.0f, 0);
             check(next == 0 && s->pet_alive[0] == 1, "and the next mine runs from it");
         }
     }
@@ -293,9 +293,9 @@ int main(void) {
              * mine is alive: a turret must survive the eviction. */
             BtState* s = new_world(&A, 905u);
             for (int i = 0; i < BT_MAX_STRUCTS - 1; i++)
-                (void)bt_spawn_summon_row(s, (unsigned short)rl, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f);
-            int tslot = bt_spawn_summon_row(s, (unsigned short)rt, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f);
-            (void)bt_spawn_summon_row(s, (unsigned short)rl, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f);
+                (void)bt_spawn_summon_row(s, (unsigned short)rl, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0);
+            int tslot = bt_spawn_summon_row(s, (unsigned short)rt, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0);
+            (void)bt_spawn_summon_row(s, (unsigned short)rl, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0);
             check(count_structures(s) == BT_MAX_STRUCTS + 1, "the probe is one over the cap");
             bt_enforce_structure_cap(s);
             check(count_structures(s) == BT_MAX_STRUCTS, "one structure evicted");
@@ -311,7 +311,7 @@ int main(void) {
              * death animation puts it in the pool 4.0 s after the eviction. */
             BtState* d = new_world(&B, 906u);
             for (int i = 0; i < BT_MAX_STRUCTS + 1; i++) {
-                (void)bt_spawn_summon_row(d, (unsigned short)rt, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f);
+                (void)bt_spawn_summon_row(d, (unsigned short)rt, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0);
                 d->pet_timer[i] = -1.0f - (float)i;    /* per-life sentinel */
             }
             d->ticks = 200;
@@ -335,7 +335,7 @@ int main(void) {
                   "and the node is pooled 1.0 s after that");
 
             d->ticks = d->pet_pool_avail[ev];
-            int np = bt_spawn_summon_row(d, (unsigned short)rt, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f);
+            int np = bt_spawn_summon_row(d, (unsigned short)rt, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0);
             check(np == ev, "the next spawn of that scene reuses the deferred node");
             check(d->pet_timer[ev] == -1.0f - (float)ev,
                   "and it kept the `_cooldown` its previous life left");
@@ -349,7 +349,7 @@ int main(void) {
         check(rt >= 0 && rg >= 0, "turret + garden rows exist");
         if (rt >= 0 && rg >= 0) {
             BtState* s = new_world(&A, 907u);
-            int p = bt_spawn_summon_row(s, (unsigned short)rt, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f);
+            int p = bt_spawn_summon_row(s, (unsigned short)rt, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0);
             /* one live enemy in range, far enough that this step's shot is still
              * in flight when it returns */
             bt_spawn_kind(s, 0, BT_ARENA_W * 0.5f + 200.0f, BT_ARENA_H * 0.5f);
@@ -379,7 +379,7 @@ int main(void) {
             /* Garden overrides should_shoot without the _pending_die test, so a
              * pending garden keeps emitting fruit (garden.gd:9-10). */
             BtState* g = new_world(&B, 908u);
-            int gp = bt_spawn_summon_row(g, (unsigned short)rg, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f);
+            int gp = bt_spawn_summon_row(g, (unsigned short)rg, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0);
             /* A fresh garden's `_cooldown` is 0 (ready), but the shot it starts is
              * the shoot ANIMATION: the core arms pet_timer with the measured
              * BT_GARDEN_SHOOT_DELAY (the animation's method frame calls shoot(),
@@ -410,14 +410,14 @@ int main(void) {
         int rt = row_turret();
         if (rt >= 0) {
             BtState* s = new_world(&A, 908u);
-            int p = bt_spawn_summon_row(s, (unsigned short)rt, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f);
+            int p = bt_spawn_summon_row(s, (unsigned short)rt, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0);
             (void)p;
             /* keep a live node in slot 0 and a returned one in slot 1 so the
              * compaction has something to move */
-            bt_spawn_summon_row(s, (unsigned short)rt, 1.0f, 1.0f, 1, 0.0f, 0.0f, 0.0f);
+            bt_spawn_summon_row(s, (unsigned short)rt, 1.0f, 1.0f, 1, 0.0f, 0.0f, 0.0f, 0);
             s->ticks = 10;
             bt_struct_pool_release(s, 0, 0);
-            bt_spawn_summon_row(s, (unsigned short)rt, 2.0f, 2.0f, 1, 0.0f, 0.0f, 0.0f);
+            bt_spawn_summon_row(s, (unsigned short)rt, 2.0f, 2.0f, 1, 0.0f, 0.0f, 0.0f, 0);
             unsigned int seq1 = s->pet_pool_seq[1];
             unsigned int avail1 = s->pet_pool_avail[1];
             bt_pet_compact(s);
