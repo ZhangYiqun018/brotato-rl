@@ -7309,6 +7309,12 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                     BT_CONST_PTR(BtAtkState) ss = &BT_ATTACK_STATES[kind][st];
                     if (s->ehp[i] <= emax * ss->hp_start || s->eelapsed[i] >= ss->timer_start) {
                         s->estate[i] = (unsigned char)st;
+                        /* the root script's on_state_changed(st) (gargoyle.gd:4-10 etc.):
+                         * unit.gd:141-149 reset_speed_stat(percent) */
+                        if (BT_KIND_STATE_SPEED[kind][st] != BT_STATE_SPEED_KEEP)
+                            s->espd[i] = bt_enemy_final_speed(
+                                s, (float)bt_kunit(s, i)->speed + s->espeed_rand[i],
+                                (float)BT_KIND_STATE_SPEED[kind][st]);
                         s->echarge[i] = 0.0f; s->ewind[i] = 0;
                         s->eshots[i] = 0; s->espawn_n[i] = 0;
                         float initial_cd = (float)ss->atk.initial_cd_f;

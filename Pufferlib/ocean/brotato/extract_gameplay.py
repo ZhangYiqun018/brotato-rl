@@ -1085,6 +1085,60 @@ def land_shoot_path(resolver, table):
     return m.group(1) if m else None
 
 
+_STATE_BRANCH_RE = re.compile(r"^\t(?:if|elif) new_state == (\d+):$")
+_STATE_SPEED_RE = re.compile(r"^\t\treset_speed_stat\(\s*(-?\s*\d+)\)$")
+# on_state_changed statements the core models elsewhere: the Boss base call
+# and the lock-volley switch (extract_lockshot).
+_STATE_KNOWN = (
+    "\t.on_state_changed(new_state)",
+    "\t\tcurrent_charging_projectile_behavior = _charging_shoot_projectiles_behavior_2",
+)
+STATE_SPEED_KEEP = -32768
+
+
+def parse_state_speed(resolver, table, scene):
+    """Per BossState the percent its root script's on_state_changed passes to
+    reset_speed_stat (gargoyle.gd, monk.gd, silesaurus.gd, spider_crab.gd,
+    invoker.gd, bat.gd:19-23), STATE_SPEED_KEEP where it does not."""
+    out = [STATE_SPEED_KEEP] * 8
+    script = table.get(".", {}).get("script")
+    if not isinstance(script, tuple) or script[0] != "ext":
+        return out
+    if script[1].endswith(("/enemy.gd", "/boss.gd")):
+        return out          # the base definitions (boss.gd:130-132 is modelled)
+    text = open(resolver.find(script[1]), "r", encoding="utf-8", errors="replace").read()
+    lines = text.split("\n")
+
+    def calls(ls):
+        return any("reset_speed_stat(" in l and not l.startswith("func ") for l in ls)
+
+    start = next((i for i, l in enumerate(lines) if l.startswith("func on_state_changed(")), None)
+    if start is None:
+        if calls(lines):
+            record_gap("speed_reset", script[1], scene)
+        return out
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("func ")), len(lines))
+    body = [l.rstrip() for l in lines[start + 1:end] if l.strip()]
+    branch = None
+    extra = False
+    for line in body:
+        m = _STATE_BRANCH_RE.match(line)
+        if m:
+            branch = int(m.group(1))
+            continue
+        m = _STATE_SPEED_RE.match(line)
+        if m and branch is not None:
+            out[branch] = int(m.group(1).replace(" ", ""))
+            continue
+        if line not in _STATE_KNOWN:
+            extra = True
+    if extra:
+        record_gap("on_state_changed", script[1], scene)
+    if calls(lines[:start] + lines[end:]):
+        record_gap("speed_reset", script[1], scene)
+    return out
+
+
 def parse_skip_on_hurt(resolver, table, scene):
     """1 when the root script overrides Enemy._on_hurt without calling the base
     (ankylosaurus.gd:14-16, pachycephalosaurus.gd:21-23)."""
@@ -2706,6 +2760,8 @@ def build(args):
         "kind_lockshot": kind_lockshot,
         "kind_speed_cap": {s: parse_speed_cap(resolver, scene_info(s)["table"], s)
                            for s in enemy_kinds},
+        "kind_state_speed": {s: parse_state_speed(resolver, scene_info(s)["table"], s)
+                             for s in enemy_kinds},
         "kind_skip_on_hurt": {s: parse_skip_on_hurt(resolver, scene_info(s)["table"], s)
                               for s in enemy_kinds},
         "kind_atk_evo": {s: 1 if is_evolution_wrapper(scene_info(s)["table"].get("AttackBehavior"))
@@ -3825,6 +3881,18 @@ def emit_attacks(data, out_path):
     L.append("")
     L.append("BT_TABLE unsigned char BT_NKIND_STATES[BT_NATTACKS] = {")
     L.append("    " + ", ".join(str(len(states[s])) for s in kinds))
+    L.append("};")
+    # a branch past the scene's last BossState never runs (tyranosaurus.gd:88-89)
+    L.append("/* on_state_changed(n) -> reset_speed_stat(percent): the speed is recomputed")
+    L.append(" * from the kind base with this percent modifier; BT_STATE_SPEED_KEEP leaves")
+    L.append(" * it unchanged. */")
+    L.append("#define BT_STATE_SPEED_KEEP (%d)" % STATE_SPEED_KEEP)
+    L.append("BT_TABLE short BT_KIND_STATE_SPEED[BT_NATTACKS][BT_MAX_STATES] = {")
+    for scene in kinds:
+        n = len(states[scene])
+        vals = data["kind_state_speed"][scene][:n] + [STATE_SPEED_KEEP] * (max_states - n)
+        L.append("    { %s },  /* %s */" % (", ".join(
+            "BT_STATE_SPEED_KEEP" if v == STATE_SPEED_KEEP else str(v) for v in vals), stem(scene)))
     L.append("};")
     L.append("BT_TABLE BtAtkState BT_ATTACK_STATES[BT_NATTACKS][BT_MAX_STATES] = {")
     for scene in kinds:

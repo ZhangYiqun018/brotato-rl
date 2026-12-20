@@ -551,6 +551,43 @@ int main(void) {
         check(A.e_lockshot_done[0] == 0, "narwhal: `shot` clears once the lock ends");
     }
 
+    printf("[10] on_state_changed -> reset_speed_stat(percent)\n");
+    {
+        int sile = find_kind("silesaurus"), garg = find_kind("gargoyle");
+        check(BT_KIND_STATE_SPEED[sile][0] == BT_STATE_SPEED_KEEP && BT_KIND_STATE_SPEED[sile][1] == 75,
+              "silesaurus: only state 1 resets the speed (+75%)");
+        check(BT_KIND_STATE_SPEED[garg][0] == -25 && BT_KIND_STATE_SPEED[garg][1] == -40,
+              "gargoyle: -25% then -40%");
+        check(BT_KIND_STATE_SPEED[find_kind("tyranosaurus")][1] == BT_STATE_SPEED_KEEP,
+              "tyranosaurus: the state-1 branch has no BossState and never runs");
+        check(BT_KIND_STATE_SPEED[find_kind("butcher")][0] == BT_STATE_SPEED_KEEP, "boss.gd keeps the speed");
+
+        float obs[BT_OBS_SIZE], rew, term;
+        int kinds[2] = { garg, sile };
+        for (int c = 0; c < 2; c++) {
+            int k = kinds[c];
+            reset_arena(150u + (bt_u64)c);
+            A.invulnerable = 1;
+            bt_spawn_kind_at(&A, 0, k, 600.0f, 700.0f, 0);
+            A.e_hold_tick[0] = -1;
+            float base = (float)bt_kunit(&A, 0)->speed + A.espeed_rand[0];
+            float spd0 = A.espd[0];
+            check_near(spd0, bt_enemy_final_speed(&A, base, 0.0f), 1e-4f, "spawn speed has no percent");
+            for (int st = 0; st < (int)BT_NKIND_STATES[k]; st++) {
+                A.eelapsed[0] = BT_ATTACK_STATES[k][st].timer_start - 0.5f;
+                A.estate_timer[0] = 1.0f - 1.0f / 120.0f;
+                int guard = 0;
+                while ((A.estate[0] == 0xFF || (int)A.estate[0] < st) && guard++ < 4)
+                    bt_core_step(&A, 0, obs, &rew, &term);
+                check((int)A.estate[0] == st, "the state timer enters the next BossState");
+                short pct = BT_KIND_STATE_SPEED[k][st];
+                float want = pct == BT_STATE_SPEED_KEEP ? spd0 : bt_enemy_final_speed(&A, base, (float)pct);
+                check_near(A.espd[0], want, 1e-4f, "the speed follows the state's percent");
+                spd0 = A.espd[0];
+            }
+        }
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
