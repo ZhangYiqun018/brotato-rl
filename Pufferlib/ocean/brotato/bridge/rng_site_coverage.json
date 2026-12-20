@@ -100,7 +100,7 @@
       "id": "projectiles",
       "mechanism": "player/enemy projectiles, delayed projectiles, explosions, rotating enemy shots",
       "status": "MODELLED",
-      "sites": ["projectiles/player_projectile.gd", "projectiles/delayed_player_projectile.gd", "projectiles/player_explosion.gd", "projectiles/bullet_enemy/enemy_projectile_rotating.gd", "projectiles/boomerang/boomerang_projectile.gd", "projectiles/molotov/molotov_projectile.gd", "projectiles/projectile.gd"],
+      "sites": ["projectiles/player_projectile.gd", "projectiles/delayed_player_projectile.gd", "projectiles/player_explosion.gd", "projectiles/bullet_enemy/enemy_projectile_rotating.gd", "projectiles/molotov/molotov_projectile.gd"],
       "core": "brotato_weapon_projectiles.h bt_wproj_detect / bt_wproj_enqueue_hit / bt_wproj_flush_hits / bt_wproj_bounce",
       "evidence": "projectile slots are observed (obs[68..76]) and matched through the divergence-free window"
     },
@@ -108,7 +108,7 @@
       "id": "weapons",
       "mechanism": "weapon shooting behaviour (ranged/melee spread, damage rolls) and weapon stat rolls",
       "status": "MODELLED",
-      "sites": ["weapons/weapon.gd", "weapons/shooting_behaviors/ranged_weapon_shooting_behavior.gd", "weapons/shooting_behaviors/melee_weapon_shooting_behavior.gd", "weapons/ranged/boomerang/boomerang_shooting_behavior.gd", "weapons/ranged/carbon_bow/carbon_bow.gd", "weapons/shooting_behaviors/animated_hitbox_shooting_behavior.gd"],
+      "sites": ["weapons/weapon.gd", "weapons/shooting_behaviors/ranged_weapon_shooting_behavior.gd", "weapons/shooting_behaviors/melee_weapon_shooting_behavior.gd", "weapons/ranged/carbon_bow/carbon_bow.gd", "weapons/shooting_behaviors/animated_hitbox_shooting_behavior.gd"],
       "core": "brotato_weapon_projectiles.h, brotato_weapon_melee.h",
       "evidence": "the Ghost Scepter's fire draws are inside the verified window; weapon slots are observed (obs[79..126]). CarbonBow pick_projectile_stat is implemented in brotato_weapon_stats.h bt_carbon_pick_stat and bt_weapon_stats_carbon_variant, called from brotato_weapon_ranged.h with wrng_carbon_next preserving the source's cross-frame next-arrow state. The four max(0, Utils.get_stat) weights, uniform total<=0 branch, weighted roll, selected damage scaling and elemental burning variant follow carbon_bow.gd:44-79,104-120."
     },
@@ -201,6 +201,22 @@
       "status": "DOCUMENTED_IGNORED",
       "sites": ["zones/generation_elements/random_generation_parent.gd", "zones/generation_elements/sprite_with_random_parameters.gd"],
       "evidence": "generation_zone_manager.gd:39,77,81,88,95,102,131-132 and random_generation_parent.gd:28 only choose background node positions, spacing and shuffle order. sprite_with_random_parameters.gd:15-26 changes texture, flip, shader parameters and other Sprite presentation. These values do not enter player or enemy positions, hit points, damage, drops, generation tables or shop state in the headless bridge, whose visual effects are disabled."
+    },
+    {
+      "id": "projectile-deflect",
+      "mechanism": "Ankylosaurus deflect rotates a player projectile by plus or minus 45 degrees",
+      "status": "MODELLED",
+      "sites": ["projectiles/projectile.gd:76"],
+      "core": "brotato_weapon_projectiles.h bt_wproj_deflect",
+      "evidence": "ankylosaurus.gd:12 calls hitbox.get_parent().deflect(global_position, 45.0), and bt_wproj_detect invokes bt_wproj_deflect with the extracted source angle while preserving velocity magnitude. tests/test_brotato_weapon_projectiles.cpp deflect behavior checks the 45 degree rotation and 2000-sample side distribution."
+    },
+    {
+      "id": "boomerang-projectile",
+      "mechanism": "Boomerang scatter and outbound, apex, return and repeated-hit flight phases",
+      "status": "MODELLED",
+      "sites": ["weapons/ranged/boomerang/boomerang_shooting_behavior.gd:16", "projectiles/boomerang/boomerang_projectile.gd:32-93,127"],
+      "core": "brotato_weapon_ranged.h target_distance / brotato_weapon_projectiles.h BT_WPROJ_F_BOOMERANG",
+      "evidence": "boomerang_shooting_behavior.gd:16 scatter is consumed by the existing ranged per-projectile rand_range, while boomerang_projectile.gd:6-11,32-93 is implemented by the phase state in bt_wproj_step with source OUT_DURATION_FACTOR, APEX_DURATION, APEX_SPEED_FACTOR, BACK_MAX_SPEED_FACTOR, BACK_ACCELERATION_FACTOR, CATCH_DISTANCE and MAX_FLIGHT_TIME behavior. tests/test_brotato_weapon_projectiles.cpp boomerang behavior drives frames, checks apex distance, return phase, pool return and two hits. Audio picks at boomerang_projectile.gd:125-126 remain in the sound-pitch NEUTRALISED row."
     },
     {
       "id": "fire-puddle-appearance",

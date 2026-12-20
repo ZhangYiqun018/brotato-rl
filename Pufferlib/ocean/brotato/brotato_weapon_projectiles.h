@@ -163,6 +163,12 @@ BT_HD static void bt_wproj_reset(BT_DEVICE BtState* s) {
         p->slow_rad = 0.0f; p->slow_amt = 0.0f;
         p->rot_speed = 0.0f; p->stop_delay = 0.0f; p->stop_elapsed = 0.0f;
         p->delay = 0.0f; p->lifesteal = 0.0f;
+        p->boomerang_phase = BT_BOOMERANG_NONE;
+        p->boomerang_start_x = 0.0f; p->boomerang_start_y = 0.0f;
+        p->boomerang_end_x = 0.0f; p->boomerang_end_y = 0.0f;
+        p->boomerang_forward_x = 0.0f; p->boomerang_forward_y = 0.0f;
+        p->boomerang_out_duration = 0.0f; p->boomerang_phase_time = 0.0f;
+        p->boomerang_flight_time = 0.0f;
         p->piercing = 0; p->bounce = 0;
         p->pierce_reduce = 0.0f; p->bounce_reduce = 0.0f;
         p->crit_pierce = 0; p->crit_bounce = 0;
@@ -356,6 +362,21 @@ BT_HD static int bt_wproj_spawn_impl(BT_DEVICE BtState* s, BtWProjArgs a,
     p->onhit_pierce_reduce = a.child.pierce_reduce; p->onhit_bounce_reduce = a.child.bounce_reduce;
     p->onhit_piercing = a.child.piercing; p->onhit_bounce = a.child.bounce;
     p->range_timer = bt_wproj_range_time(a.max_range, sp);
+    if (a.scene_istr == (unsigned short)BT_ISTR_RES___PROJECTILES_BOOMERANG_BOOMERANG_PROJECTILE_TSCN) {
+        float reach = a.max_range;
+        if (a.target_distance > reach) reach = a.target_distance;
+        if (reach < 0.0f) reach = 0.0f;
+        p->flags |= BT_WPROJ_F_BOOMERANG;
+        p->boomerang_phase = BT_BOOMERANG_OUT;
+        p->boomerang_start_x = p->x; p->boomerang_start_y = p->y;
+        p->boomerang_forward_x = bt_cosf(a.rot); p->boomerang_forward_y = bt_sinf(a.rot);
+        p->boomerang_end_x = p->x + p->boomerang_forward_x * reach;
+        p->boomerang_end_y = p->y + p->boomerang_forward_y * reach;
+        p->boomerang_out_duration = reach / (sp > 1.0f ? sp : 1.0f) * 1.6f;
+        p->boomerang_phase_time = 0.0f; p->boomerang_flight_time = 0.0f;
+        p->vx = 0.0f; p->vy = 0.0f;
+        p->range_timer = bt_wproj_range_time(BT_WPROJ_INFINITE_RANGE, sp);
+    }
     /* See the header comment: an out-of-phase shot is already in the tree for
      * this frame's step (armed = 1), an in-phase child is added at this frame's
      * flush and only moves from the next frame on (armed = 0). */
@@ -386,6 +407,14 @@ BT_HD static int bt_wproj_spawn_impl(BT_DEVICE BtState* s, BtWProjArgs a,
  * and the shot is in the tree before this frame's step. */
 BT_HD static int bt_wproj_spawn(BT_DEVICE BtState* s, BtWProjArgs a) {
     return bt_wproj_spawn_impl(s, a, -1, 0);
+}
+
+BT_HD static void bt_wproj_deflect(BT_DEVICE BtState* s, int i, float angle_deg) {
+    BT_DEVICE BtWProj* p = &s->wproj.p[i];
+    float side = bt_math_randf(&s->rng) < 0.5f ? -1.0f : 1.0f;
+    float dir = bt_atan2f(p->vy, p->vx) + angle_deg * side * (BT_PI / 180.0f);
+    float mag = bt_sqrtf(p->vx * p->vx + p->vy * p->vy);
+    p->vx = bt_cosf(dir) * mag; p->vy = bt_sinf(dir) * mag; p->rot = dir;
 }
 
 /* ---------------------------------------------------------------------------
@@ -923,7 +952,9 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
     bt_wproj_lifesteal(s, i);
 
     /* player_projectile.gd:107-117 bounce > pierce > stop. */
-    if (p->bounce > 0) {
+    if (p->flags & BT_WPROJ_F_BOOMERANG) {
+        /* boomerang_projectile.gd: _on_Hitbox_hit_something never stops the shot */
+    } else if (p->bounce > 0) {
         bt_wproj_bounce(s, i, j);
     } else if (p->piercing <= 0) {
         bt_wproj_stop(s, i);
@@ -1004,7 +1035,7 @@ BT_HD static void bt_wproj_detect(BT_DEVICE BtState* s, int i, int first_hit_slo
             bt_wproj_ignore(s, p, cuid[a]);
             /* pachycephalosaurus.gd:6-19: during a deflect charge the area
              * entry bounces a RangedWeapon shot at once and never hurts. */
-            if (s->e_deflect[cand[a]]) { bt_wproj_bounce(s, i, (int)cand[a]); continue; }
+            if (s->e_deflect[cand[a]]) { bt_wproj_deflect(s, i, BT_ANKYLOSAURUS_DEFLECT_ANGLE); continue; }
             bt_wproj_enqueue_hit(s, i, (int)cand[a]);
         }
     }
@@ -1017,7 +1048,7 @@ BT_HD static void bt_wproj_detect(BT_DEVICE BtState* s, int i, int first_hit_slo
         if (bt_wproj_eid(s, j) != 0u) continue;
         if (!bt_wproj_overlaps(s, i, j, cx, cy)) continue;
         bt_wproj_ignore(s, p, 0u);
-        if (s->e_deflect[j]) { bt_wproj_bounce(s, i, j); continue; }
+        if (s->e_deflect[j]) { bt_wproj_deflect(s, i, BT_ANKYLOSAURUS_DEFLECT_ANGLE); continue; }
         bt_wproj_enqueue_hit(s, i, j);
     }
 }
@@ -1148,6 +1179,39 @@ BT_HD static int bt_wproj_step_hint(BT_DEVICE BtState* s, BT_THREAD float* rewar
         if (!p->armed) {
             p->armed = 1;
             if (p->flags & BT_WPROJ_F_SLOW) bt_wproj_slow(s, i);
+            continue;
+        }
+        if (p->flags & BT_WPROJ_F_BOOMERANG) {
+            p->boomerang_flight_time += BT_DT;
+            if (p->boomerang_flight_time >= 4.0f) { bt_wproj_stop(s, i); continue; }
+            if (p->boomerang_phase == BT_BOOMERANG_OUT) {
+                float u = p->boomerang_out_duration > 0.0f ? p->boomerang_phase_time / p->boomerang_out_duration : 1.0f;
+                if (u > 1.0f) u = 1.0f;
+                float t = 1.0f - (1.0f - u) * (1.0f - u);
+                p->x = p->boomerang_start_x + (p->boomerang_end_x - p->boomerang_start_x) * t;
+                p->y = p->boomerang_start_y + (p->boomerang_end_y - p->boomerang_start_y) * t;
+                p->boomerang_phase_time += BT_DT;
+                if (u >= 1.0f) { p->boomerang_phase = BT_BOOMERANG_APEX; p->boomerang_phase_time = 0.0f; }
+            } else if (p->boomerang_phase == BT_BOOMERANG_APEX) {
+                p->x += p->boomerang_forward_x * p->speed * 0.25f * BT_DT;
+                p->y += p->boomerang_forward_y * p->speed * 0.25f * BT_DT;
+                p->boomerang_phase_time += BT_DT;
+                if (p->boomerang_phase_time >= 0.15f) {
+                    bt_wproj_clear_targets(p); p->boomerang_phase = BT_BOOMERANG_BACK; p->boomerang_phase_time = 0.0f;
+                }
+            } else {
+                float dx = s->px - p->x, dy = s->py - p->y;
+                float dist = bt_sqrtf(dx * dx + dy * dy);
+                if (dist <= 30.0f) { bt_wproj_stop(s, i); continue; }
+                float bs = p->speed * 1.2f;
+                float accel = p->speed * (0.25f + 2.0f * p->boomerang_phase_time);
+                if (bs > accel) bs = accel;
+                float step = bs * BT_DT; if (step > dist) step = dist;
+                p->x += dx / dist * step; p->y += dy / dist * step;
+                p->boomerang_phase_time += BT_DT;
+            }
+            bt_wproj_detect(s, i, first_hit ? first_hit[i] : 0);
+            if (p->alive && !(p->flags & BT_WPROJ_F_STOPPING)) bt_wproj_slow(s, i);
             continue;
         }
         /* PlayerProjectile._physics_process:29-30 (+25 deg/frame spin). */

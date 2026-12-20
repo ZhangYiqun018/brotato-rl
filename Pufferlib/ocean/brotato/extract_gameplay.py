@@ -4532,6 +4532,7 @@ def emit_attacks(data, out_path):
     L.append("#ifndef BROTATO_ATTACKS_H")
     L.append("#define BROTATO_ATTACKS_H")
     L.append("#include \"brotato_waves.h\"")
+    L.append("#define BT_ANKYLOSAURUS_DEFLECT_ANGLE 45.0f /* ankylosaurus.gd:12 */")
     L.append("")
     L.extend(_attack_struct_lines())
     L.append("")

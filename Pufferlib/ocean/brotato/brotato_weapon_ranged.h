@@ -442,6 +442,11 @@ BT_HD static void bt_ranged_shoot(BT_DEVICE BtState* s, int slot, int count,
     BT_CONST_PTR(BtWeaponGeom) G = &BT_WEAPON_GEOM[BT_WEAPONS[wid].geom];
     bt_ranged_origin(s, count, slot, G, &ox, &oy);
     bt_ranged_muzzle(G, ox, oy, rot, &mx, &my);
+    unsigned short target_slot = (unsigned short)BT_RANGED_NO_TARGET;
+    float target_distance = -1.0f;
+    (void)bt_ranged_pick_target(s, ox, oy, cur->min_range,
+                                (float)cur->max_range + BT_RANGED_DETECTION_RANGE,
+                                &target_slot, &target_distance);
 
     float p_rad = 0.0f, p_offx = 0.0f, p_offy = 0.0f;
     bt_ranged_proj_geom(cur->projectile_scene, &p_rad, &p_offx, &p_offy);
@@ -500,6 +505,7 @@ BT_HD static void bt_ranged_shoot(BT_DEVICE BtState* s, int slot, int count,
         a.rot_speed = spec->rot_speed;
         a.stop_delay = spec->stop_delay;
         a.delay = spec->delay;
+        a.target_distance = target_distance;
         a.slow_rad = spec->slow_rad;
         a.slow_amt = spec->slow_amt;
         a.lifesteal = cur->lifesteal;

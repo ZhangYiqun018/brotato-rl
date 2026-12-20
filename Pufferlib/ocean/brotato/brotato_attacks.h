@@ -15,6 +15,7 @@
 #ifndef BROTATO_ATTACKS_H
 #define BROTATO_ATTACKS_H
 #include "brotato_waves.h"
+#define BT_ANKYLOSAURUS_DEFLECT_ANGLE 45.0f /* ankylosaurus.gd:12 */
 
 typedef struct {
     unsigned char beh;
