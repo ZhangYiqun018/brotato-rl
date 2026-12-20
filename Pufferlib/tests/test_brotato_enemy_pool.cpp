@@ -593,8 +593,8 @@ int main(void) {
                       "generated repeating_interval = int(round(rand_range(6,8)))");
                 check(A.lg_edge[g] == 0 || A.lg_edge[g] == 1, "generated edge flag is a bool");
                 int in_roster = 0;
-                for (int r = 0; r < (int)BT_ZONE_NENDLESS_KINDS[0]; r++)
-                    if ((int)BT_ZONE_ENDLESS_KINDS[0][r] == (int)A.lg_kind[g]) in_roster = 1;
+                for (int r = 0; r < (int)BT_ZONE_NENDLESS_KINDS[0][0]; r++)
+                    if ((int)BT_ZONE_ENDLESS_KINDS[0][0][r] == (int)A.lg_kind[g]) in_roster = 1;
                 check(in_roster, "generated unit kind comes from the zone endless roster");
                 check((int)A.lg_minn[g] == (int)(1.0f + (float)nb / 5.0f),
                       "generated min_number = int(1 + bonus_enemies_per_group)");
@@ -606,7 +606,7 @@ int main(void) {
             BtState B;
             B = A;                       /* copies the post-build state */
             B.rng.state = g0; B.utils_rng.state = u0;
-            int nk = (int)BT_ZONE_NENDLESS_KINDS[0];
+            int nk = (int)BT_ZONE_NENDLESS_KINDS[0][0];
             float bonus = (float)nb / 5.0f;
             for (int i = 0; i < nb; i++) {
                 (void)bt_rng_bounded(&B.rng, 1u);              /* endless_groups pick */

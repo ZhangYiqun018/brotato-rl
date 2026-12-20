@@ -3926,14 +3926,22 @@ BT_TABLE BtSpawnGroup BT_ENDLESS_GROUP_TMPL[1] = {
 BT_TABLE BtSpawnUnit BT_ENDLESS_UNIT_TMPL[1] = {
     { 0, 1, 0, 1, 1, 1.0f, 0.0f },  /* unit_endless.tres */
 };
-#define BT_MAX_ENDLESS_KINDS 11
-/* zone_*_data.tres endless_enemy_scenes, in source order, as BT_KINDS indices. */
-BT_TABLE unsigned short BT_ZONE_ENDLESS_KINDS[BT_ZONES][BT_MAX_ENDLESS_KINDS] = {
-    { 61, 53, 58, 44, 47, 48, 56, 37, 59, 0, 0 },  /* tentacle, lamprey, slasher_egg, fly, horned_bruiser, horned_charger, pursuer, buffer, spawner */
-    { 1, 6, 9, 13, 20, 29, 30, 31, 32, 33, 53 },  /* anglerfish, colossal_squid, diplocaulus, goblin_shark, narwhal, stargazer, stonefish, vampire_squid, viperfish, walrus, lamprey */
-    { 68, 72, 71, 85, 78, 83, 74, 82, 62, 0, 0 },  /* carnivorus_plant, enigmacursor, dino_egg, pterosaur, hesperosaurus, pachyrhinosaurus, gallimimus, pachycephalosaurus, alamosaurus */
+#define BT_MAX_ENDLESS_KINDS 14
+/* zone_*_data.tres endless rosters, in source order, as BT_KINDS indices:
+ * [0] endless_enemy_scenes, [1] endless_nightmare_enemy_scenes. */
+BT_TABLE unsigned short BT_ZONE_ENDLESS_KINDS[2][BT_ZONES][BT_MAX_ENDLESS_KINDS] = {
+  {
+    { 61, 53, 58, 44, 47, 48, 56, 37, 59, 0, 0, 0, 0, 0 },  /* tentacle, lamprey, slasher_egg, fly, horned_bruiser, horned_charger, pursuer, buffer, spawner */
+    { 1, 6, 9, 13, 20, 29, 30, 31, 32, 33, 53, 0, 0, 0 },  /* anglerfish, colossal_squid, diplocaulus, goblin_shark, narwhal, stargazer, stonefish, vampire_squid, viperfish, walrus, lamprey */
+    { 68, 72, 71, 85, 78, 83, 74, 82, 62, 0, 0, 0, 0, 0 },  /* carnivorus_plant, enigmacursor, dino_egg, pterosaur, hesperosaurus, pachyrhinosaurus, gallimimus, pachycephalosaurus, alamosaurus */
+  },
+  {
+    { 61, 53, 51, 49, 47, 48, 56, 40, 35, 50, 0, 0, 0, 0 },  /* tentacle, lamprey, infected_slasher_egg, horned_fly, horned_bruiser, horned_charger, pursuer, corrupted_buffer, bloated_spawner, horned_spitter */
+    { 1, 6, 26, 23, 20, 24, 30, 4, 32, 7, 53, 2, 15, 12 },  /* anglerfish, colossal_squid, shielded_diplocaulus, scaled_goblin_shark, narwhal, scaled_stargazer, stonefish, brainy_squid, viperfish, cool_walrus, lamprey, bloated_pufferfish, infected_blobfish, firemane_anemone */
+    { 65, 62, 63, 68, 69, 83, 0, 0, 0, 0, 0, 0, 0, 0 },  /* baby_trex, alamosaurus, ankylosaurus, carnivorus_plant, dilophosaurus, pachyrhinosaurus */
+  },
 };
-BT_TABLE unsigned char BT_ZONE_NENDLESS_KINDS[BT_ZONES] = { 9, 11, 9 };
+BT_TABLE unsigned char BT_ZONE_NENDLESS_KINDS[2][BT_ZONES] = { { 9, 11, 9 }, { 10, 14, 6 } };
 /* zone_service.gd:48-49: every generated wave lasts 60 s and scales the
  * base wave's max_enemies by (1.25 + wave_index * 0.01); main.gd:487 uses
  * wave_duration 90 for the wave-20 boss-kill transition groups. */

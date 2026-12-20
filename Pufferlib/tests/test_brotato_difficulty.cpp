@@ -70,6 +70,35 @@ int main(void) {
               BT_ELITE_NB_BY_DIFFICULTY[3] == 1, "elites per batch by difficulty");
     }
 
+    printf("[3] endless extra groups draw from the nightmare roster above Danger 5\n");
+    for (int zone = 0; zone < BT_ZONES; zone++) {
+        int outside[2] = { 0, 0 }, generated[2] = { 0, 0 };
+        for (int roster = 0; roster < 2; roster++) {
+            bt_core_init(&A, 500u + (bt_u64)zone, zone, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+            A.difficulty = (unsigned char)(roster ? 6 : 5);
+            A.endless = 1;
+            bt_core_reset(&A);
+            for (int w = 21; w <= 40; w++) {
+                A.wave = w;
+                bt_build_live_groups(&A);
+                for (int g = 0; g < A.n_live_groups; g++) {
+                    if (A.lg_dynamic[g] != 1) continue;
+                    generated[roster]++;
+                    int in_own = 0, in_default = 0;
+                    for (int r = 0; r < (int)BT_ZONE_NENDLESS_KINDS[roster][zone]; r++)
+                        if (BT_ZONE_ENDLESS_KINDS[roster][zone][r] == A.lg_kind[g]) in_own = 1;
+                    for (int r = 0; r < (int)BT_ZONE_NENDLESS_KINDS[0][zone]; r++)
+                        if (BT_ZONE_ENDLESS_KINDS[0][zone][r] == A.lg_kind[g]) in_default = 1;
+                    check(in_own, "a generated kind comes from the roster of its difficulty");
+                    if (!in_default) outside[roster]++;
+                }
+            }
+        }
+        check(generated[0] > 0 && generated[1] > 0, "endless waves generate extra groups");
+        check(outside[0] == 0, "Danger 5 never leaves the default roster");
+        check(outside[1] > 0, "Danger 6 draws nightmare-only kinds");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

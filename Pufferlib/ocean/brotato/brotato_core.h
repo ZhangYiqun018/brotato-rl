@@ -1585,10 +1585,10 @@ BT_HD static int bt_wave_is_horde(BT_DEVICE BtState* s, int w) {
  * transition calls get_additional_groups(nb, 90) with the DEFAULT bonus 1 (and
  * then overwrites every spawn_timing). */
 BT_HD static void bt_build_endless_groups(BT_DEVICE BtState* s, int nb, int duration,
-                                          int min_timing, float bonus, int* n) {
+                                          int min_timing, float bonus, int roster, int* n) {
     if (nb <= 0) return;
     float span = ((float)duration - 10.0f) / (float)nb;
-    int nk = (int)BT_ZONE_NENDLESS_KINDS[s->zone];
+    int nk = (int)BT_ZONE_NENDLESS_KINDS[roster][s->zone];
     for (int i = 0; i < nb; i++) {
         (void)bt_rng_bounded(&s->rng, 1u);          /* get_rand_element(endless_groups) */
         int timing = (int)((float)i * span + 1.0f);
@@ -1599,7 +1599,7 @@ BT_HD static void bt_build_endless_groups(BT_DEVICE BtState* s, int nb, int dura
                                       : (float)(int)bt_rand_range(s, 200.0f, 300.0f);
         int interval = (int)bt_roundf(bt_rand_range(s, 6.0f, 8.0f));
         (void)bt_rng_bounded(&s->rng, 1u);          /* get_rand_element(endless_unit_groups) */
-        int kind = (int)BT_ZONE_ENDLESS_KINDS[s->zone]
+        int kind = (int)BT_ZONE_ENDLESS_KINDS[roster][s->zone]
                       [(int)bt_rng_bounded(&s->rng, (unsigned int)nk)];
         int min_n = (int)(1.0f + bonus);
         int max_n = (int)(bt_roundf(bt_rand_range(s, (float)min_n, (float)min_n + 1.0f)) + bonus);
@@ -1664,7 +1664,9 @@ BT_HD static void bt_build_live_groups(BT_DEVICE BtState* s) {
      *   nb = int((wave / 10.0) * 2), bonus_enemies_per_group = nb / 5.0 */
     if (endless) {
         int nb = (int)((float)s->wave * 0.2f);
-        bt_build_endless_groups(s, nb, BT_ENDLESS_DURATION, 0, (float)nb / 5.0f, &n);
+        /* zone_service.gd:151-153: Danger > 5 uses endless_nightmare_enemy_scenes */
+        bt_build_endless_groups(s, nb, BT_ENDLESS_DURATION, 0, (float)nb / 5.0f,
+                                s->difficulty > 5 ? 1 : 0, &n);
     }
     /* (2) groups_data_in_all_waves */
     for (int i = 0; i < (int)BT_ZONE_ALLWAVE_GROUPS_N[s->zone] && n < BT_MAX_LIVE_GROUPS; i++)
@@ -3069,7 +3071,7 @@ BT_HD static void bt_last_wave_boss_transition(BT_DEVICE BtState* s) {
         bt_clock_t elapsed = (bt_clock_t)s->wave_duration - s->time_left;
         int before = s->n_live_groups;
         int n = before;
-        bt_build_endless_groups(s, nb, 90, 0, 1.0f, &n);
+        bt_build_endless_groups(s, nb, 90, 0, 1.0f, 0, &n);   /* main.gd:549: default roster */
         for (int g = before; g < n; g++) {
             s->lg_timing[g] = (unsigned short)(int)(elapsed + (float)(g - before));
             s->group_fired[g] = 0;

@@ -1159,6 +1159,8 @@ def parse_zone(resolver, res_path, zone_id):
         "loot": groups_of("loot_alien_groups"),
         # zone_service.gd:74/85: the scene pool get_additional_groups draws from.
         "endless_scenes": _refs(parsed, rp.get("endless_enemy_scenes", "")),
+        # zone_service.gd:151-153: current_difficulty > 5 draws from this roster.
+        "endless_nm_scenes": _refs(parsed, rp.get("endless_nightmare_enemy_scenes", "")),
     }
 
 
@@ -2129,6 +2131,9 @@ def build(args):
     for grp in all_zone_groups:
         for u in grp["units"]:
             scene_units.setdefault(u["scene"], u["type"])
+    for zone in zones:
+        for scene in zone["endless_scenes"] + zone["endless_nm_scenes"]:
+            scene_units.setdefault(scene, UNIT_TYPE_ENEMY)
     for grp in extra_groups:
         for u in grp["units"]:
             scene_units.setdefault(u["scene"], u["type"])
@@ -3273,18 +3278,24 @@ def emit_waves(data, out_path):
                 fmt_float(eu["additional_min_distance_from_player"]),
                 eu["src"].split("/")[-1]))
     L.append("};")
-    n_endless = max(len(z["endless_scenes"]) for z in data["zones"])
+    n_endless = max(len(z[k]) for z in data["zones"]
+                    for k in ("endless_scenes", "endless_nm_scenes"))
     L.append("#define BT_MAX_ENDLESS_KINDS %d" % n_endless)
-    L.append("/* zone_*_data.tres endless_enemy_scenes, in source order, as BT_KINDS indices. */")
-    L.append("BT_TABLE unsigned short BT_ZONE_ENDLESS_KINDS[BT_ZONES][BT_MAX_ENDLESS_KINDS] = {")
-    for z in data["zones"]:
-        row = [data["kind_index"][s] for s in z["endless_scenes"]]
-        row += [0] * (n_endless - len(row))
-        L.append("    { %s },  /* %s */" % (", ".join(str(i) for i in row),
-                                            ", ".join(stem(s) for s in z["endless_scenes"])))
+    L.append("/* zone_*_data.tres endless rosters, in source order, as BT_KINDS indices:")
+    L.append(" * [0] endless_enemy_scenes, [1] endless_nightmare_enemy_scenes. */")
+    L.append("BT_TABLE unsigned short BT_ZONE_ENDLESS_KINDS[2][BT_ZONES][BT_MAX_ENDLESS_KINDS] = {")
+    for key in ("endless_scenes", "endless_nm_scenes"):
+        L.append("  {")
+        for z in data["zones"]:
+            row = [data["kind_index"][s] for s in z[key]]
+            row += [0] * (n_endless - len(row))
+            L.append("    { %s },  /* %s */" % (", ".join(str(i) for i in row),
+                                                ", ".join(stem(s) for s in z[key])))
+        L.append("  },")
     L.append("};")
-    L.append("BT_TABLE unsigned char BT_ZONE_NENDLESS_KINDS[BT_ZONES] = { %s };"
-             % ", ".join(str(len(z["endless_scenes"])) for z in data["zones"]))
+    L.append("BT_TABLE unsigned char BT_ZONE_NENDLESS_KINDS[2][BT_ZONES] = { { %s }, { %s } };"
+             % tuple(", ".join(str(len(z[key])) for z in data["zones"])
+                     for key in ("endless_scenes", "endless_nm_scenes")))
     L.append("/* zone_service.gd:48-49: every generated wave lasts 60 s and scales the")
     L.append(" * base wave's max_enemies by (1.25 + wave_index * 0.01); main.gd:487 uses")
     L.append(" * wave_duration 90 for the wave-20 boss-kill transition groups. */")
