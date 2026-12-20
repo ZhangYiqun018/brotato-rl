@@ -1055,12 +1055,40 @@ BT_HD static void bt_progress_end_wave(BT_DEVICE BtState* s) {
     s->end_wave_timer = BT_END_WAVE_TICKS;
 }
 
+BT_HD static void bt_progress_advance_dino_eggs(BT_DEVICE BtState* s) {
+    for (int player = 0; player < 4; player++) {
+        if (!s->dino_egg_destroyed[player]) continue;
+        unsigned short old_items[3] = { BT_ITEM_IDX_DINO_EGG, BT_ITEM_IDX_DINO_EGG_2,
+                                        BT_ITEM_IDX_DINO_EGG_1 };
+        for (int k = 0; k < 3; k++) {
+            unsigned short old_item = old_items[k];
+            if (!s->item_owned[old_item]) continue;
+            unsigned short next = BT_ITEMS[old_item].replaced_by;
+            if (next == BT_ITEM_NONE) break;
+            s->item_owned[old_item]--;
+            if (s->item_cursed_owned[old_item] > s->item_owned[old_item])
+                s->item_cursed_owned[old_item] = s->item_owned[old_item];
+            BT_CONST_PTR(BtItem) item = &BT_ITEMS[old_item];
+            for (int e = 0; e < (int)item->eff_count; e++) {
+                unsigned short row = BT_ITEM_EFF_INDEX[item->eff_first + e];
+                for (int fi = 0; fi < s->n_summon_fx; fi++)
+                    if (s->summon_fx[fi].row == row && s->summon_fx[fi].copies > 0)
+                        s->summon_fx[fi].copies--;
+            }
+            bt_apply_item(s, next);
+            break;
+        }
+        s->dino_egg_destroyed[player] = 0;
+    }
+}
+
 /* main.gd:1075-1133 _on_EndWaveTimer_timeout: RunData.on_wave_end() +
  * LinkedStats.reset(), then for a live run the item boxes / upgrade choices
  * (the upgrades UI, phase 2), else the shop scene (phase 1). */
 BT_HD static void bt_progress_wave_end_finish(BT_DEVICE BtState* s) {
     s->end_wave_active = 0;
     s->end_wave_timer = 0;
+    bt_progress_advance_dino_eggs(s);
     /* The room is torn down with the scene change: items that never reached their
      * attractor inside the 2 s window are freed and LOST (no bank, no pickup). */
     bt_loot_wave_end_drop_remaining(s);

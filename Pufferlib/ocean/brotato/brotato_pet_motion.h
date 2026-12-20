@@ -89,6 +89,13 @@ BT_HD static int bt_pet_ai_index(int opcode) {
         if ((int)BT_PET_AI[i].opcode == opcode) return i;
     return -1;
 }
+BT_HD static int bt_pet_ai_index_row(int opcode, int row) {
+    if (row < 0 || row >= BT_NITEM_EFF_ROWS) return bt_pet_ai_index(opcode);
+    unsigned short scene = BT_ITEM_EFF_ROWS[row].scene;
+    for (int i = 0; i < BT_NPET_AI; i++)
+        if ((int)BT_PET_AI[i].opcode == opcode && BT_PET_AI[i].scene == scene) return i;
+    return bt_pet_ai_index(opcode);
+}
 
 /* BT_ITEM_SCENES row of the scene a pet effect row instantiates (-1 if none). */
 BT_HD static int bt_pet_scene_geom(int row) {
@@ -130,8 +137,8 @@ BT_HD static float bt_pet_zone_scale(BT_DEVICE BtState* s, int p) {
 }
 BT_HD static float bt_pet_health_boost(BT_DEVICE BtState* s, int p) {
     int i = bt_pet_fx_of(s, p);
-    if (i >= 0) return s->summon_fx[i].health_boost;
-    return BT_ITEM_EFF_ROWS[s->pet_row[p]].health_boost;
+    float boost = i >= 0 ? s->summon_fx[i].health_boost : BT_ITEM_EFF_ROWS[s->pet_row[p]].health_boost;
+    return boost > 0.0f ? boost : 1.0f;
 }
 BT_HD static float bt_pet_revive_duration(BT_DEVICE BtState* s, int p) {
     int i = bt_pet_fx_of(s, p);
@@ -141,10 +148,11 @@ BT_HD static float bt_pet_revive_duration(BT_DEVICE BtState* s, int p) {
 
 /* pet.gd reset_speed_stat: current_stats.speed = Stats.speed *
  * max(1 + stat_speed/100, 1), truncated by the int LiveStats field. */
-BT_HD static float bt_pet_speed(BT_DEVICE BtState* s, BT_CONST_PTR(BtPetAI) A) {
+BT_HD static float bt_pet_speed(BT_DEVICE BtState* s, int p, BT_CONST_PTR(BtPetAI) A) {
     float f = 1.0f + s->speed_pct * 0.01f;
     if (f < 1.0f) f = 1.0f;
-    return (float)(int)(A->speed * f);
+    float factor = A->subclass == 2 && s->pet_weapon_ranged[p] ? A->ranged_speed_factor : 1.0f;
+    return (float)(int)(A->speed * f * factor);
 }
 
 /* Scapegoat: the pet's own hitbox/melee WeaponStats damage through
@@ -170,6 +178,11 @@ BT_HD static void bt_pet_slot_init(BT_DEVICE BtState* s, int p, BT_CONST_PTR(BtP
     s->pet_tree_in[p] = 0;
     s->pet_melee[p] = 0;
     s->pet_mad[p] = 0;
+    s->pet_subclass[p] = A->subclass;
+    s->pet_weapon_ready[p] = 0;
+    s->pet_weapon_ranged[p] = 0;
+    s->pet_weapon_slot[p] = -1;
+    s->pet_invulnerable_cd[p] = 0.0f;
     s->pet_tx[p] = 0.0f; s->pet_ty[p] = 0.0f;
     s->pet_hurt_cd[p] = 0.0f;
     s->pet_melee_cd[p] = 0.0f;
@@ -637,7 +650,7 @@ BT_HD static void bt_pet_gold_step(BT_DEVICE BtState* s) {
  * here: bt_step_pet_motion only fills body slots for BT_PET_AI classes. */
 BT_HD static void bt_pet_body_fill(BT_DEVICE BtState* s, BT_AS_WORLD BtPhysicsBody* b, int p) {
     int g = bt_pet_scene_geom((int)s->pet_row[p]);
-    int ai = bt_pet_ai_index((int)s->pet_opcode[p]);
+    int ai = bt_pet_ai_index_row((int)s->pet_opcode[p], (int)s->pet_row[p]);
     float r = 0.0f, ox = 0.0f, oy = 0.0f;
     unsigned int layer = 0u, mask = 0u;
     if (g >= 0) {
@@ -691,7 +704,7 @@ BT_HD static void bt_pet_world_init(BT_DEVICE BtState* s) {
      * _on_TreeArea2D_body_entered during the wave) is reset to the weapon
      * stats damage here, exactly as reset_speed_stat/init_current_stats are. */
     for (int p = 0; p < BT_MAX_PET; p++) {
-        int ai = bt_pet_ai_index((int)s->pet_opcode[p]);
+        int ai = bt_pet_ai_index_row((int)s->pet_opcode[p], (int)s->pet_row[p]);
         if (ai >= 0) s->pet_hit_dmg[p] = bt_pet_melee_damage(s, &BT_PET_AI[ai]);
         s->pet_melee_tgt[p] = -1;
     }
@@ -702,6 +715,9 @@ BT_HD static void bt_pet_world_init(BT_DEVICE BtState* s) {
 /* --- the per-frame step --------------------------------------------------- */
 
 BT_HD static void bt_step_pet_motion(BT_DEVICE BtState* s) {
+    for (int p = 0; p < s->pet_n; p++)
+        if (s->pet_invulnerable_cd[p] > 0.0f)
+            s->pet_invulnerable_cd[p] = bt_maxf(0.0f, s->pet_invulnerable_cd[p] - BT_DT);
     /* 0. hold the pet Node/Area2D pose the NEXT frame's item-callback pass must
      * read: a pet is a MODE_CHARACTER body, so its Areas see the transform the
      * body step at the end of THIS phase integrates only on the next frame's
@@ -719,7 +735,7 @@ BT_HD static void bt_step_pet_motion(BT_DEVICE BtState* s) {
             s->pet_mad[p] = 0;
             continue;
         }
-        int ai = bt_pet_ai_index((int)s->pet_opcode[p]);
+        int ai = bt_pet_ai_index_row((int)s->pet_opcode[p], (int)s->pet_row[p]);
         if (ai < 0) continue;                       /* structures/turrets do not move */
         if (!s->pet_ai_init[p] || (int)s->pet_ai_row[p] != (int)s->pet_row[p]) {
             s->pet_fx[p] = bt_pet_pick_fx(s, p);
@@ -746,7 +762,7 @@ BT_HD static void bt_step_pet_motion(BT_DEVICE BtState* s) {
 
     for (int p = 0; p < s->pet_n; p++) {
         if (!s->pet_alive[p]) continue;
-        int ai = bt_pet_ai_index((int)s->pet_opcode[p]);
+        int ai = bt_pet_ai_index_row((int)s->pet_opcode[p], (int)s->pet_row[p]);
         if (ai < 0) {
             /* Structures have no BT_PET_AI row and never move here: the
              * WanderingBot's global_position is advanced in the core's firing
@@ -757,13 +773,14 @@ BT_HD static void bt_step_pet_motion(BT_DEVICE BtState* s) {
         }
         BT_CONST_PTR(BtPetAI) A = &BT_PET_AI[ai];
         int op = (int)s->pet_opcode[p];
-        float spd = bt_pet_speed(s, A);
+        float spd = bt_pet_speed(s, p, A);
         s->pet_speed[p] = spd;
         float px = s->pet_x[p], py = s->pet_y[p];
         /* the pet's contact body, at this frame's script position, velocity 0 */
         BT_AS_WORLD BtPhysicsBody* B = &BT_PET_WORLD(s)->bodies[BT_PET_BODY_BASE + p];
         bt_pet_body_fill(s, B, p);
         if (p + 1 > n_body) n_body = p + 1;
+        if (A->move == BT_PET_MOVE_STATIC) continue;
 
         /* --- DocMoth BoostZone: membership + the pet's own effect array ---- */
         if (A->zone_r[BT_PET_Z_BOOST] > 0.0f) {
@@ -801,7 +818,7 @@ BT_HD static void bt_step_pet_motion(BT_DEVICE BtState* s) {
                 /* an Area2D body_entered needs the body's collision_layer to
                  * intersect the zone mask; the lootworm/scapegoat/doc_moth pet
                  * bodies are layer 0, so the PlayerTriggerZone never sees them. */
-                int qai = bt_pet_ai_index((int)s->pet_opcode[q]);
+                int qai = bt_pet_ai_index_row((int)s->pet_opcode[q], (int)s->pet_row[q]);
                 if (qai < 0 || (BT_PET_AI[qai].collision_layer & BT_PET_PLAYER_ZONE_MASK) == 0)
                     continue;
                 int g = bt_pet_scene_geom((int)s->pet_row[q]);

@@ -1485,6 +1485,11 @@ typedef struct BtState {
     unsigned char pet_tree_in[BT_MAX_PET];  /* Lootworm: TreeArea2D holds >=1 tree */
     unsigned char pet_melee[BT_MAX_PET];    /* Lootworm: melee swing in progress */
     unsigned char pet_mad[BT_MAX_PET];      /* CatlingGun: player/pet inside PlayerTriggerZone */
+    unsigned char pet_subclass[BT_MAX_PET]; /* Pet subclass behaviour selector */
+    unsigned char pet_weapon_ready[BT_MAX_PET]; /* Ammosaurus copied weapon initialised */
+    unsigned char pet_weapon_ranged[BT_MAX_PET]; /* Ammosaurus copied weapon kind */
+    short pet_weapon_slot[BT_MAX_PET];      /* Ammosaurus selected player weapon slot */
+    float pet_invulnerable_cd[BT_MAX_PET];  /* DinoEgg Hurtbox cooldown */
     float pet_speed[BT_MAX_PET];            /* current_stats.speed */
     float pet_hp[BT_MAX_PET], pet_maxhp[BT_MAX_PET];  /* Scapegoat health */
     float pet_float_hp[BT_MAX_PET];         /* Scapegoat _floating_health */
@@ -1504,6 +1509,7 @@ typedef struct BtState {
     float zone_hp_regen_bonus;              /* DocMoth BoostZone hp_regen_bonus in force */
     int   zone_hp_regen_threshold;          /* its value2: percent of max_hp threshold  */
     unsigned char zone_double_lifesteal;    /* DocMoth BoostZone double_lifesteal_bonus in force */
+    unsigned char dino_egg_destroyed[4];    /* RunData.dino_egg_destroyed per player */
     /* --- item-granted structures/pets: the entity_spawner.gd lifecycle -----
      * Registered (not instantiated) on acquisition, created by the emulated
      * StructureTimer. `summon_fx[]` is Keys.structures_hash + stat_pets_hash;

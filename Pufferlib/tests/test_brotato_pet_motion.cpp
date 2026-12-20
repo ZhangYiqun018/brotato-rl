@@ -644,6 +644,60 @@ int main(void) {
         }
     }
 
+    printf("[5] DinoEgg and Ammosaurus subclass behaviour\n");
+    {
+        bt_core_init(&A, 97u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+        A.n_live_groups = 0;
+        bt_apply_item(&A, BT_ITEM_IDX_DINO_EGG);
+        bt_structure_timer(&A);
+        bt_birth_flush(&A);
+        for (int t = 0; t < 70; t++) step1(&A, 0, obs, &rew, &term);
+        check(A.item_owned[BT_ITEM_IDX_DINO_EGG] == 1, "DinoEgg item remains before destruction");
+        check(A.pet_n > 0 && A.pet_alive[0] && A.pet_subclass[0] == 1,
+              "DinoEgg item creates the DinoEgg subclass pet");
+        /* dino_egg_stats.tres:8 sets health = 40. */
+        check_near(A.pet_maxhp[0], 40.0f, 1e-4f,
+                   "DinoEgg health uses dino_egg_stats.tres:8 health = 40");
+        check(A.pet_x[0] == A.pet_x[0], "DinoEgg state remains finite while static");
+        /* dino_egg.gd:7 INVULNERABLE_COOLDOWN = 0.6 and :74 marks the run
+         * flag on death.  The wave-end callback then follows run_data.gd:601-616. */
+        A.pet_alive[0] = 0;
+        A.dino_egg_destroyed[0] = 1;
+        A.end_wave_active = 1;
+        A.end_wave_timer = 1;
+        step1(&A, 0, obs, &rew, &term);
+        check(A.item_owned[BT_ITEM_IDX_DINO_EGG] == 0 &&
+              A.item_owned[BT_ITEM_IDX_DINO_EGG_2] == 1,
+              "DinoEgg advances to replaced_by item at wave end");
+    }
+    {
+        bt_core_init(&A, 98u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+        A.n_live_groups = 0;
+        int ranged = -1;
+        for (int w = 0; w < BT_NWEAPONS; w++)
+            if (BT_WEAPONS[w].kind == BT_WEAPON_KIND_RANGED) { ranged = w; break; }
+        check(ranged >= 0 && bt_weapon_add(&A, (unsigned short)ranged, 0, 0.0f) >= 0,
+              "a real ranged weapon is added for Ammosaurus selection");
+        bt_apply_item(&A, BT_ITEM_IDX_AMMOSAURUS);
+        bt_structure_timer(&A);
+        bt_birth_flush(&A);
+        for (int t = 0; t < 70; t++) step1(&A, 0, obs, &rew, &term);
+        check(A.pet_n > 0 && A.pet_alive[0] && A.pet_subclass[0] == 2,
+              "Ammosaurus item creates the Ammosaurus subclass pet");
+        /* ammosaurus.gd:63-69 selects by tier then DPS, and :54 applies 0.5. */
+        check(A.pet_weapon_ready[0] && A.pet_weapon_slot[0] == 0,
+              "Ammosaurus copies the highest-tier player weapon from ammosaurus.gd:63-69");
+        check(A.pet_weapon_ranged[0] && A.pet_speed[0] == 200.0f,
+              "Ammosaurus ranged speed uses ammosaurus.gd:54 factor 0.5");
+        A.pet_timer[0] = 0.0f;
+        int ek = plain_enemy_kind();
+        check(ek >= 0, "an enemy kind exists for the Ammosaurus attack");
+        if (ek >= 0) bt_spawn_kind(&A, ek, A.pet_x[0], A.pet_y[0]);
+        step1(&A, 0, obs, &rew, &term);
+        check(A.pr_used > 0 && A.prfriendly[0],
+              "Ammosaurus performs the copied ranged weapon projectile attack");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

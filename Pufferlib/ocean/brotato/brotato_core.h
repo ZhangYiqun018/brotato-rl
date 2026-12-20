@@ -1408,6 +1408,7 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
  * (unit.gd:63-76 Unit.init -> MovementBehavior.init; pet.gd:32-40 Pet.init ->
  * init_current_stats/update_target), never lazily on its first _physics_process. */
 BT_HD static int bt_pet_ai_index(int opcode);
+BT_HD static int bt_pet_ai_index_row(int opcode, int row);
 BT_HD static unsigned short bt_pet_pick_fx(BT_DEVICE BtState* s, int p);
 BT_HD static void bt_pet_slot_init(BT_DEVICE BtState* s, int p, BT_CONST_PTR(BtPetAI) A);
 
@@ -3310,12 +3311,16 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
         s->pet_fx[i] = 0xFFFFu; s->pet_ai_row[i] = 0xFFFFu; s->pet_ai_init[i] = 0;
         s->pet_dead[i] = 0; s->pet_zone_in[i] = 0; s->pet_tree_in[i] = 0;
         s->pet_melee[i] = 0; s->pet_mad[i] = 0;
+        s->pet_subclass[i] = 0; s->pet_weapon_ready[i] = 0;
+        s->pet_weapon_ranged[i] = 0;
+        s->pet_weapon_slot[i] = -1; s->pet_invulnerable_cd[i] = 0.0f;
         s->pet_speed[i] = 0.0f; s->pet_hp[i] = 0.0f; s->pet_maxhp[i] = 0.0f;
         s->pet_float_hp[i] = 0.0f; s->pet_hurt_cd[i] = 0.0f; s->pet_revive_dur[i] = 0.0f;
         s->pet_melee_cd[i] = 0.0f;
         s->pet_tx[i] = 0.0f; s->pet_ty[i] = 0.0f;
         s->pet_pangle[i] = 0.0f; s->pet_pphase[i] = 0.0f; s->pet_pradius[i] = 0.0f;
     }
+    for (int i = 0; i < 4; i++) s->dino_egg_destroyed[i] = 0;
     for (int i = 0; i < (int)s->mat_used; i++) s->mat_by[i] = 0;
     /* the dropped-item lifecycle vectors (mat_arc/con_arc).  bt_core_reset is
      * defined above brotato_loot.h, so the row width is taken from the array
@@ -4622,7 +4627,7 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
          * the pet's movement-behaviour/health/patrol fields must exist before its
          * first _physics_process, exactly as for the shooting path below. */
         {
-            int pai = bt_pet_ai_index(op);
+            int pai = bt_pet_ai_index_row(op, row);
             if (pai >= 0) { s->pet_fx[p] = bt_pet_pick_fx(s, p); bt_pet_slot_init(s, p, &BT_PET_AI[pai]); }
         }
         return p;
@@ -4750,7 +4755,7 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
     /* Pet.init/Unit.init at instantiation (see the inert path above): resolve the
      * owned instance's curse-transformed fields BEFORE deriving health/patrol. */
     {
-        int pai = bt_pet_ai_index(op);
+        int pai = bt_pet_ai_index_row(op, row);
         if (pai >= 0) { s->pet_fx[p] = bt_pet_pick_fx(s, p); bt_pet_slot_init(s, p, &BT_PET_AI[pai]); }
     }
     return p;
@@ -4953,6 +4958,11 @@ BT_HD static void bt_pet_compact(BT_DEVICE BtState* s) {
             s->pet_body_r[w] = s->pet_body_r[i]; s->pet_proj_r[w] = s->pet_proj_r[i];
             s->pet_isstruct[w] = s->pet_isstruct[i]; s->pet_perm[w] = s->pet_perm[i];
             s->pet_opcode[w] = s->pet_opcode[i]; s->pet_row[w] = s->pet_row[i];
+            s->pet_subclass[w] = s->pet_subclass[i];
+            s->pet_weapon_ready[w] = s->pet_weapon_ready[i];
+            s->pet_weapon_ranged[w] = s->pet_weapon_ranged[i];
+            s->pet_weapon_slot[w] = s->pet_weapon_slot[i];
+            s->pet_invulnerable_cd[w] = s->pet_invulnerable_cd[i];
             s->pet_double[w] = s->pet_double[i];
             s->pet_lm_cd[w] = s->pet_lm_cd[i]; s->pet_lm_timer[w] = s->pet_lm_timer[i];
             s->pet_burn_chance[w] = s->pet_burn_chance[i];
@@ -7498,6 +7508,28 @@ BT_HD static void bt_eproj_phase(BT_DEVICE BtState* s, BT_THREAD float* r,
             continue;
         }
         if (!bt_proj_shape_active(sh, s->prage[i])) continue;
+        if (!s->prfriendly[i]) {
+            for (int p = 0; p < s->pet_n; p++) {
+                if (!s->pet_alive[p] || s->pet_subclass[p] != 1 ||
+                    s->pet_invulnerable_cd[p] > 0.0f) continue;
+                int ai = bt_pet_ai_index_row((int)s->pet_opcode[p], (int)s->pet_row[p]);
+                int g = bt_pet_scene_geom((int)s->pet_row[p]);
+                if (ai < 0 || g < 0) continue;
+                float dx = s->prx[i] - s->pet_x[p], dy = s->pry[i] - s->pet_y[p];
+                float rr = s->prrad[i] + BT_ITEM_SCENES[g].hurt_radius;
+                if (dx * dx + dy * dy > rr * rr) continue;
+                s->pet_invulnerable_cd[p] = BT_PET_AI[ai].invulnerable_cooldown;
+                s->pet_hp[p] -= s->prdmg[i];
+                s->pralive[i] = 0;
+                if (s->pet_hp[p] <= 0.0f) {
+                    s->pet_alive[p] = 0;
+                    s->pet_ai_init[p] = 0;
+                    s->dino_egg_destroyed[0] = 1;
+                }
+                break;
+            }
+            if (!s->pralive[i]) continue;
+        }
         if (s->prfriendly[i]) {
             /* pet/turret shot: damage enemies */
             int jstart = first_hit ? first_hit[i] : 0;
@@ -8979,6 +9011,49 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
      * positions and zones this frame's shots use are the current ones. */
     BT_SERIAL( bt_step_pet_motion(s); );
 
+    /* Ammosaurus.update_data copies the best owned WeaponData, selected by tier
+     * and then DPS, and falls back to its scene default.  The copied Weapon node
+     * is represented by the same resolved stats used by the player weapon. */
+    BT_SERIAL({
+    for (int p = 0; p < s->pet_n; p++) {
+        if (!s->pet_alive[p] || s->pet_weapon_ready[p]) continue;
+        int ai = bt_pet_ai_index_row((int)s->pet_opcode[p], (int)s->pet_row[p]);
+        if (ai < 0 || BT_PET_AI[ai].subclass != 2) continue;
+        int best = -1, best_tier = -1;
+        float best_dps = -1.0f;
+        BtPlayerWeaponStats best_stats;
+        for (int q = 0; q < (int)s->wpn_count && q < BT_SLOTS; q++) {
+            BtPlayerWeaponStats current;
+            if (!bt_weapon_stats(s, q, &current)) continue;
+            float dps = (float)current.damage * (float)(current.nb_projectiles > 0 ? current.nb_projectiles : 1) /
+                        (float)(current.cooldown > 0 ? current.cooldown : 1);
+            int tier = (int)s->wpn_tier[q];
+            if (best < 0 || tier > best_tier || (tier == best_tier && dps > best_dps)) {
+                best = q; best_tier = tier; best_dps = dps; best_stats = current;
+            }
+        }
+        if (best < 0) {
+            BtPlayerWeaponStats current;
+            BT_CONST_PTR(BtPetAI) A = &BT_PET_AI[ai];
+            bt_ws_resolve_core(s, A->default_wstats < BT_NITEM_WSTATS
+                                  ? &BT_ITEM_WSTATS[A->default_wstats] : 0,
+                              1, 0, 0.0f, 0, 0, BT_ITEM_SCALING, BT_NITEM_SCALING,
+                              BT_ITEM_SCALING, BT_NITEM_SCALING, 0, 0, &current);
+            best_stats = current;
+        }
+        s->pet_weapon_slot[p] = (short)best;
+        s->pet_weapon_ranged[p] = (unsigned char)(best_stats.kind == BT_WEAPON_KIND_RANGED);
+        s->pet_dmg[p] = (float)(best_stats.damage > 0 ? best_stats.damage : 1);
+        s->pet_cd[p] = (float)(best_stats.cooldown > 0 ? best_stats.cooldown : 2) / 60.0f;
+        s->pet_timer[p] = s->pet_cd[p];
+        s->pet_range[p] = (float)(best_stats.max_range > 0 ? best_stats.max_range : 25);
+        s->pet_pspeed[p] = (float)(best_stats.projectile_speed > 0 ? best_stats.projectile_speed : 500);
+        s->pet_nproj[p] = (unsigned char)(best_stats.nb_projectiles > 0 ? best_stats.nb_projectiles : 1);
+        s->pet_spread[p] = best_stats.projectile_spread;
+        s->pet_weapon_ready[p] = 1;
+    }
+    });
+
     /* pets/turrets fire on their real WeaponStats cooldown at the nearest enemy
      * in range (BT_ITEM_WSTATS damage/cooldown/range; no scalar DPS). */
     BT_SERIAL({
@@ -9055,6 +9130,15 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         } else {
             s->pet_timer[p] = s->pet_cd[p];
         }
+        if (s->pet_subclass[p] == 2 && !s->pet_weapon_ranged[p]) {
+            bt_enemy_hurtbox_entered(s, tgt, BT_HIT_FROM_PET_SHOOTER);
+            int melee_kill = 0;
+            (void)bt_item_expl_hit_enemy(s, tgt, s->pet_dmg[p], 0, 1.0f,
+                                         0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1,
+                                         0, &melee_kill, 0);
+            if (melee_kill) r += R_KILL;
+            continue;
+        }
         /* real projectile, not direct damage: pet fires at the target on its
          * WeaponStats speed/spread/count (player-style, hits enemies). The
          * weapon's burning_data rides the shot (init_burning_data at spawn,
@@ -9118,7 +9202,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
     BT_SERIAL({
     for (int p = 0; p < s->pet_n; p++) {
         if (!s->pet_alive[p]) continue;
-        if (bt_pet_ai_index((int)s->pet_opcode[p]) >= 0) continue;   /* not a structure */
+        if (bt_pet_ai_index_row((int)s->pet_opcode[p], (int)s->pet_row[p]) >= 0) continue;   /* not a structure */
         if (BT_ITEM_EFF_ROWS[s->pet_row[p]].key != BT_ISTR_WANDERING_BOT) continue;
         s->pet_wb_angle[p] += BT_DT * s->pet_wb_rots[p];
         s->pet_x[p] = s->px + bt_cosf(s->pet_wb_angle[p]) * s->pet_wb_dist[p];
