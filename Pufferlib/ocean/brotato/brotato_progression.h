@@ -115,10 +115,12 @@ BT_HD static int bt_progress_item_index_from_istr(unsigned short key) {
  * (the core resolves ItemService.elites order through BT_ZONE_ELITES), or -1 for
  * an empty roster (the source would return null). */
 BT_HD static int bt_progress_random_elite(BT_DEVICE BtState* s) {
-    int nel = (int)BT_ZONE_NELITES[s->zone];
+    /* v1.2 base_shop.gd:420 get_random_neutral_elite_id_hash_from_zone */
+    unsigned short list[BT_MAX_ELITES];
+    int nel = bt_zone_elites_by_camp(s, 0, 1, list);
     if (nel <= 0) return -1;
     int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)nel);
-    return (int)BT_ZONE_ELITES[s->zone][pick];
+    return (int)list[pick];
 }
 
 BT_HD static void bt_progress_roll_upgrade(BT_DEVICE BtState* s) {

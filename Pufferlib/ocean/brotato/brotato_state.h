@@ -264,6 +264,9 @@ BT_HD static inline int bt_geom_index(int kind) {
  * BT_ELITE_EVENTS events (the current window plus the one scheduled a decade
  * ahead). */
 #define BT_ENDLESS_ELITE_SLOTS (2 * BT_ELITE_EVENTS)
+/* get_additional_elites_endless picks per elite group: ceil((wave - 20) / 10)
+ * reaches 64 at wave 650. */
+#define BT_ELITE_GROUP_MAX 64
 
 /* Enemy slot pool.  The source has no fixed pool: it caps the PLAIN enemy list
  * at entity_spawner.gd:152 max_enemies (100 authored, 135..144 for the
@@ -2146,6 +2149,11 @@ typedef struct BtState {
     unsigned char elite_type[BT_ELITE_EVENTS];   /* 0 elite, 1 horde */
     unsigned short elite_kind[BT_ELITE_EVENTS];
     unsigned char elite_fired[BT_ELITE_EVENTS];
+    /* run_data.gd:1245-1289 apply_evolution_to_current_elite: the event's camp
+     * roll happened (ELITE_SPAWN_EVOLUTION_ROLLED_INDEX), and this wave's
+     * current_wave_elite_camp (0 neutral, 1 meca, 2 mutant). */
+    unsigned char elite_evo[BT_ELITE_EVENTS];
+    unsigned char wave_elite_camp;
     unsigned short boss_kind[2];   /* Danger-5 boss picks, in source selection order */
     /* Endless elite reschedule (main.gd:931-933 clean_up_room calls
      * RunData.init_elites_spawn(current_wave + 10, 0.0) every 10th wave at wave
@@ -2163,6 +2171,7 @@ typedef struct BtState {
     unsigned char oe_type[BT_ENDLESS_ELITE_SLOTS];
     unsigned short oe_kind[BT_ENDLESS_ELITE_SLOTS];
     unsigned char oe_fired[BT_ENDLESS_ELITE_SLOTS];
+    unsigned char oe_evo[BT_ENDLESS_ELITE_SLOTS];
     unsigned char oe_n;
     unsigned char oe_overflow;
     /* run_data.gd:init_elites_spawn guards on check_elite_generation: a base_wave

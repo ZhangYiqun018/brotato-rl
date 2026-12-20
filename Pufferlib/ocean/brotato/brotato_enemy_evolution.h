@@ -571,6 +571,41 @@ BT_HD static void bt_enemy_evo_roll(BT_DEVICE BtState* s, int slot, int kind, in
     }
 }
 
+/* run_data.gd:1245-1289 apply_evolution_to_current_elite for this wave's first
+ * ELITE event: once per event, TeamEvolution.elite_chance replaces its elite by
+ * a pick from the drawn camp's list.  The rolled list filter in the source
+ * compares the pushed `true` flags with elite ids, so it never removes one. */
+BT_HD static void bt_elite_evo_apply(BT_DEVICE BtState* s) {
+    s->wave_elite_camp = 0;
+    BT_DEVICE unsigned short* kind = 0;
+    BT_DEVICE unsigned char* rolled = 0;
+    for (int i = 0; i < BT_ELITE_EVENTS && !kind; i++)
+        if ((int)s->elite_wave[i] == s->wave && s->elite_type[i] == 0) {
+            kind = &s->elite_kind[i];
+            rolled = &s->elite_evo[i];
+        }
+    for (int i = 0; i < (int)s->oe_n && !kind; i++)
+        if ((int)s->oe_wave[i] == s->wave && s->oe_type[i] == 0) {
+            kind = &s->oe_kind[i];
+            rolled = &s->oe_evo[i];
+        }
+    if (!kind || !s->evo_active || s->zone < 0 || s->zone >= BT_EVO_NZONES || !BT_ZONE_EVO_ELITES[s->zone])
+        return;
+    if (*rolled) {
+        s->wave_elite_camp = (unsigned char)bt_zone_elite_camp_of(s, (int)*kind);
+        return;
+    }
+    *rolled = 1;
+    BtTeamEvo T = bt_evo_team(s);
+    if (T.meca_w + T.mutant_w <= 0.0f || !bt_chance(s, T.elite_chance)) return;
+    int camp = bt_evo_draw_is_meca(s, &T) ? 1 : 2;
+    unsigned short list[BT_MAX_ELITES];
+    int n = bt_zone_elites_by_camp(s, camp, 0, list);
+    if (n <= 0) return;
+    s->wave_elite_camp = (unsigned char)camp;
+    *kind = list[(int)bt_rng_bounded(&s->rng, (unsigned int)n)];
+}
+
 /* The meca / mutant behaviour's get_gold_value_modifier. */
 BT_HD static float bt_enemy_evo_gold_modifier(BT_DEVICE BtState* s, int slot) {
     if (slot < 0 || slot >= BT_MAX) return 0.0f;

@@ -4171,6 +4171,15 @@ def emit_waves(data, out_path):
     L.append("};")
     L.append("BT_TABLE unsigned char BT_ZONE_NELITES[BT_ZONES] = { %s };"
              % ", ".join(str(len(idx_list(data["elites"], z))) for z in zone_ids))
+    camp_code = {"neutral": 0, "meca": 1, "mutant": 2}
+    L.append("/* zone_data.gd:19-21 the list each roster entry comes from: 0 elites,")
+    L.append(" * 1 meca_elites, 2 mutant_elites (zone_service.gd:337-370). */")
+    L.append("BT_TABLE unsigned char BT_ZONE_ELITE_CAMP[BT_ZONES][BT_MAX_ELITES] = {")
+    for z in zone_ids:
+        row = [camp_code[c] for c in data["elite_camps"][z]]
+        row += [0] * (max_elites - len(row))
+        L.append("    { %s }," % ", ".join(str(i) for i in row))
+    L.append("};")
     L.append("BT_TABLE unsigned short BT_ZONE_BOSSES[BT_ZONES][BT_MAX_BOSSES] = {")
     for z in zone_ids:
         row = idx_list(data["bosses"], z)

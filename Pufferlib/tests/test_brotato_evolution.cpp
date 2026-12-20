@@ -354,6 +354,75 @@ int main(void) {
         check(!bt_loot_item_pool_ok(&A, mut) && !bt_loot_item_pool_ok(&A, flare), "inactive: none of them");
     }
 
+    printf("[16] elite camps\n");
+    {
+        int jungle = 2;
+        unsigned short list[BT_MAX_ELITES];
+        reset_arena(101u, jungle);
+        int neutral_n = bt_zone_elites_by_camp(&A, 0, 0, list);
+        int meca_n = bt_zone_elites_by_camp(&A, 1, 0, list);
+        check(neutral_n > 0 && meca_n > 0 && bt_zone_elites_by_camp(&A, 2, 0, list) > 0,
+              "the jungle has neutral, meca and mutant elites");
+        int only_neutral = 1;
+        for (bt_u64 seed = 1; seed <= 60; seed++) {
+            reset_arena(seed, jungle);
+            A.difficulty = 5;
+            bt_schedule_elites(&A);
+            for (int i = 0; i < BT_ELITE_EVENTS; i++)
+                if (A.elite_type[i] == 0 && A.elite_wave[i] && bt_zone_elite_camp_of(&A, A.elite_kind[i]) != 0)
+                    only_neutral = 0;
+            int r = bt_progress_random_elite(&A);
+            if (bt_zone_elite_camp_of(&A, r) != 0) only_neutral = 0;
+        }
+        check(only_neutral, "init_elites_spawn and the candy bag pick the NEUTRAL list");
+
+        reset_arena(102u, jungle);
+        A.difficulty = 5;
+        bt_schedule_elites(&A);
+        int ev = -1;
+        for (int i = 0; i < BT_ELITE_EVENTS; i++) if (A.elite_type[i] == 0) { ev = i; break; }
+        check(ev >= 0, "an ELITE event exists");
+        A.wave = A.elite_wave[ev];
+        A.stat_raw[BT_STAT_EVOLUTION] = 0.0f;
+        BtRng r0 = A.rng;
+        bt_elite_evo_apply(&A);
+        check(A.wave_elite_camp == 0 && A.elite_evo[ev] == 1 && A.rng.state == r0.state,
+              "no camp: the roll is spent without a draw");
+        A.elite_evo[ev] = 0;
+        A.stat_raw[BT_STAT_EVOLUTION] = 100.0f;
+        BtTeamEvo T = bt_evo_team(&A);
+        check(T.elite_chance == 1.0f, "evolution 100: elite chance x4 saturates");
+        bt_elite_evo_apply(&A);
+        check(A.wave_elite_camp == 1 && bt_zone_elite_camp_of(&A, A.elite_kind[ev]) == 1,
+              "positive evolution: the elite becomes a meca elite");
+        unsigned short k1 = A.elite_kind[ev];
+        r0 = A.rng;
+        bt_elite_evo_apply(&A);
+        check(A.elite_kind[ev] == k1 && A.wave_elite_camp == 1 && A.rng.state == r0.state,
+              "a rolled event keeps its elite and camp (hourglass replay)");
+        A.evo_active = 0;
+        bt_elite_evo_apply(&A);
+        check(A.wave_elite_camp == 0, "evolution inactive: neutral camp");
+        A.evo_active = 1;
+
+        A.wave = 35;
+        A.wave_elite_camp = 1;
+        int extra[BT_ELITE_GROUP_MAX];
+        int ne = bt_elite_endless_extras(&A, extra, BT_ELITE_GROUP_MAX);
+        int all_meca = 1;
+        for (int i = 0; i < ne; i++) all_meca &= bt_zone_elite_camp_of(&A, extra[i]) == 1;
+        check(ne == 2 && all_meca, "wave 35: ceil(15/10) extras from the wave's camp");
+        A.wave = 20;
+        check(bt_elite_endless_extras(&A, extra, BT_ELITE_GROUP_MAX) == 0, "no extras within the campaign");
+        A.wave = 95;
+        int same = 0, n = 0;
+        for (int k = 0; k < 200; k++) {
+            ne = bt_elite_endless_extras(&A, extra, BT_ELITE_GROUP_MAX);
+            for (int i = 1; i < ne; i++) { n++; same += extra[i] == extra[0]; }
+        }
+        check(n > 0 && same > 0, "extras are drawn with replacement");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -3182,6 +3182,13 @@ BT_TABLE unsigned short BT_ZONE_ELITES[BT_ZONES][BT_MAX_ELITES] = {
     { 116, 121, 113, 110, 112, 109, 111, 117, 119, 120, 118, 115, 114 },  /* silesaurus, therizinosaurus, diplodocus, baryonyx_neutral, carnotaurus_neutral, baryonyx_meca, carnotaurus_meca, silesaurus_meca, spinosaurus, spinosaurus_mutant, silesaurus_mutant, quetzalcoatlus, diplodocus_mutant */
 };
 BT_TABLE unsigned char BT_ZONE_NELITES[BT_ZONES] = { 8, 9, 13 };
+/* zone_data.gd:19-21 the list each roster entry comes from: 0 elites,
+ * 1 meca_elites, 2 mutant_elites (zone_service.gd:337-370). */
+BT_TABLE unsigned char BT_ZONE_ELITE_CAMP[BT_ZONES][BT_MAX_ELITES] = {
+    { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2 },
+};
 BT_TABLE unsigned short BT_ZONE_BOSSES[BT_ZONES][BT_MAX_BOSSES] = {
     { 125, 124 },  /* predator, invoker */
     { 122, 123 },  /* dead_whale, eel */
