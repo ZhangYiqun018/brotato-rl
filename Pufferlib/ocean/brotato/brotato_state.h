@@ -1121,6 +1121,9 @@ typedef struct BtState {
     /* charging_attack_behavior.gd _frame_counter and ankylosaurus.gd
      * acid_puddle (the held BT_PUDDLE_ACID slot, -1 none). */
     unsigned int e_chg_frames[BT_MAX];
+    /* unit.gd:53 _slow_hold_remaining: a timed slow pauses the decay's
+     * recovery (add_decaying_speed's hold_duration). */
+    double e_slow_hold[BT_MAX];
     short e_acid_pud[BT_MAX];
     /* brachiosaurus.gd: first_attack_done / is_laser_attack / did_move_edge
      * (BT_BR_*), nb_move_done, current_state and laser_cd (frames). */

@@ -473,6 +473,28 @@ BT_HD static void bt_fx_crit_particles(BT_DEVICE BtState* s) {
     (void)bt_math_randf(&s->rng);   /* lifetime randomness (:890)             */
 }
 
+/* charm_enemy_effect_behavior.gd:60-80 on_taken_damage: a lethal player hit on
+ * an evolved enemy becomes a charm at full health with the summed
+ * charm_evolved_on_hit chance (endless-divided); it runs before the meca /
+ * mutant payouts, which then see a living enemy. */
+BT_HD static float bt_weapon_endless_factor(int wave);
+BT_HD static void bt_enemy_lifecycle_charm(BT_DEVICE BtState* s, int slot, int player_index);
+BT_HD static int bt_enemy_evo_charm_on_lethal(BT_DEVICE BtState* s, int j, int from_player_index) {
+    if (s->eneutral[j] || !s->eevo[j] || from_player_index < 0 || s->e_charmed[j]) return 0;
+    if (!bt_enemy_can_charm(s, j)) return 0;
+    float chance = 0.0f;
+    for (int a = 0; a < s->n_bk_active; a++) {
+        int r = (int)s->bk_active[a];
+        BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[r];
+        if (E->key == BT_ISTR_CHARM_EVOLVED_ON_HIT) chance += bt_row_sum_v(s, r, E) / 100.0f;
+    }
+    chance /= bt_maxf(1.0f, bt_weapon_endless_factor(s->wave) / 2.0f);
+    if (chance <= 0.0f || !bt_chance(s, chance)) return 0;
+    s->ehp[j] = s->emax[j];
+    bt_enemy_lifecycle_charm(s, j, from_player_index);
+    return 1;
+}
+
 BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, float base, int is_crit,
                                      float crit_dmg,
                                      float burn_chance, float burn_dmg, float burn_dur,
@@ -562,6 +584,19 @@ BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, float base, in
         int skip = !s->eneutral[j] && BT_KIND_SKIP_ON_HURT[s->ekind[j]];
         if (!skip && vsum > 0.0f && s->espd[j] > s->espd[j] * (1.0f - vmax))
             s->espd[j] -= s->espd[j] * (vsum * 0.01f);
+        /* enemy.gd:374-376 slow_meca_on_hit: a meca enemy hurt by the player
+         * takes add_decaying_speed(-(speed * value / 100) as int, true, value2) */
+        if (!skip && s->eevo[j] == BT_EVO_MECA && from_player_index >= 0) {
+            for (int a = 0; a < s->n_bk_active; a++) {
+                int r = (int)s->bk_active[a];
+                BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[r];
+                if (E->key != BT_ISTR_SLOW_MECA_ON_HIT) continue;
+                float pctv = bt_row_sum_v(s, r, E);
+                double hold = (double)bt_row_max_v2(s, r, E);
+                if (hold > s->e_slow_hold[j]) s->e_slow_hold[j] = hold;
+                s->edecay[j] = bt_add_decaying_speed((int)(-(s->espd[j] * pctv / 100.0f)), s->espd[j], s->edecay[j]);
+            }
+        }
     }
     if (ctx) {
         taken += ctx->current_health_damage;
@@ -594,6 +629,8 @@ BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, float base, in
     /* neutral.gd:20-35 (a tree keeps its own hit tally / one_shot_trees rule;
      * the helper never kills, so the ehp test below still credits a lethal blow) */
     int neutral_death = bt_neutral_resolve_hit(s, j, from_player_index, has_from);
+    if (s->ehp[j] <= 0.0f && !neutral_death && bt_enemy_evo_charm_on_lethal(s, j, from_player_index))
+        return taken;
     if (s->ehp[j] <= 0.0f || neutral_death) {
         /* Curse behavior credits the purse directly, before death callbacks. */
         if (from_player_index >= 0 && !s->eneutral[j]) {

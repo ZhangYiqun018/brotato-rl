@@ -423,6 +423,51 @@ int main(void) {
         check(n > 0 && same > 0, "extras are drawn with replacement");
     }
 
+    printf("[17] evolution item effects\n");
+    {
+        reset_arena(111u, 0);
+        bt_apply_item(&A, BT_ITEM_IDX_JAMMING_BACKPACK);
+        bt_spawn_kind_at(&A, 0, chaser, 900.0f, 500.0f, 0);
+        bt_spawn_kind_at(&A, 1, chaser, 950.0f, 500.0f, 0);
+        A.eevo[0] = BT_EVO_MECA;
+        A.eevo[1] = 0;
+        A.ehp[0] = A.emax[0] = 1000.0f;
+        A.ehp[1] = A.emax[1] = 1000.0f;
+        int killed = 0;
+        float spd = A.espd[0];
+        (void)bt_item_expl_hit_enemy(&A, 0, 1.0f, 0, 1.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 1, &killed, 0);
+        (void)bt_item_expl_hit_enemy(&A, 1, 1.0f, 0, 1.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 1, &killed, 0);
+        check(A.edecay[0] < 0.0 && A.e_slow_hold[0] == 2.0, "slow_meca_on_hit: a meca enemy is slowed and held 2 s");
+        check_near((double)A.edecay[0], (double)(int)(-(spd * 30.0f / 100.0f)), 1e-6, "by speed * 30 %");
+        check(A.edecay[1] == 0.0 && A.e_slow_hold[1] == 0.0, "a plain enemy is not");
+
+        reset_arena(112u, 0);
+        for (int k = 0; k < 4; k++) bt_apply_item(&A, BT_ITEM_IDX_VIRUS);
+        bt_spawn_kind_at(&A, 0, chaser, 900.0f, 500.0f, 0);
+        A.eevo[0] = BT_EVO_MUTANT;
+        A.ehp[0] = 1.0f;
+        killed = 0;
+        (void)bt_item_expl_hit_enemy(&A, 0, 50.0f, 0, 1.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 1, &killed, 0);
+        check(killed == 0 && A.e_charmed[0] && A.ehp[0] == A.emax[0],
+              "charm_evolved_on_hit 4 x 25 %: the lethal hit charms at full health");
+        bt_spawn_kind_at(&A, 1, chaser, 950.0f, 500.0f, 0);
+        A.eevo[1] = 0;
+        A.ehp[1] = 1.0f;
+        (void)bt_item_expl_hit_enemy(&A, 1, 50.0f, 0, 1.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0, 1, &killed, 0);
+        check(killed == 1 && !A.e_charmed[1], "a plain enemy dies");
+
+        reset_arena(113u, 0);
+        bt_apply_item(&A, BT_ITEM_IDX_EXOTHERMIC_REACTION);
+        int registered = 0;
+        for (int a = 0; a < A.n_bk_active; a++)
+            if (BT_ITEM_EFF_ROWS[A.bk_active[a]].key == BT_ISTR_EXPLODE_ON_EVOLVED_DEATH) registered = 1;
+        check(registered, "explode_on_evolved_death joins the position-based explosion bucket");
+        int fired = 0, n = 600;
+        for (int k = 0; k < n; k++)
+            if (bt_item_expl_on_key(&A, BT_ISTR_EXPLODE_ON_EVOLVED_DEATH, 500.0f, 500.0f) >= 0) fired++;
+        check_near((double)fired / n, 0.33, 4.0 * sqrt(0.33 * 0.67 / n), "fires with its 33 % chance");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

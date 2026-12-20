@@ -985,6 +985,7 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     s->e_box[slot] = 0;
     s->e_chg_frames[slot] = 0;
     s->e_acid_pud[slot] = -1;
+    s->e_slow_hold[slot] = 0.0;
     if (!neutral && BT_KIND_TREX[kind] >= 0) {
         /* tyranosaurus.gd:5-10 member values; each extra behaviour's _ready
          * cooldown (max_cd_randomization 0) after its initial_cooldown */
@@ -3771,6 +3772,8 @@ BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot
          * explosion ticks later, so a chain of deaths never recurses.  A neutral
          * runs main.gd's tree branch instead. */
         (void)bt_item_expl_on_key(s, BT_ISTR_EXPLODE_ON_DEATH, x, y);
+        /* main.gd:599-601: then explode_on_evolved_death for a meca/mutant one */
+        if (s->eevo[j]) (void)bt_item_expl_on_key(s, BT_ISTR_EXPLODE_ON_EVOLVED_DEATH, x, y);
     }
     if (K->can_drop_consumables) {
         float item_chance = bt_loot_item_chance(s, K, s->items_spawned_this_wave, s->wave);
@@ -5712,7 +5715,8 @@ BT_HD static void bt_apply_item(BT_DEVICE BtState* s, unsigned short it) {
              * a scale_with_missing_health effect's `value` and otherwise leaves
              * chance/scale alone; a WeaponData's ExplodingEffect boosts `chance`
              * (no such row keys the families below). */
-            if (E->key == BT_ISTR_EXPLODE_ON_CONSUMABLE || E->key == BT_ISTR_EXPLODE_ON_DEATH) {
+            if (E->key == BT_ISTR_EXPLODE_ON_CONSUMABLE || E->key == BT_ISTR_EXPLODE_ON_DEATH ||
+                E->key == BT_ISTR_EXPLODE_ON_EVOLVED_DEATH) {
                 /* Position-based families: main.gd:534-535 (explode_on_death at
                  * the dying enemy's position) and main.gd:693-696
                  * (explode_on_consumable at the consumable's position) both go
@@ -8710,7 +8714,13 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         if (s->edecay[i] > (bt_decay_t)0.0) {
             s->edecay[i] = bt_decay_maxf(s->edecay[i] - (bt_decay_t)BT_DECAY_STEP_POS, (bt_decay_t)0.0);
         } else if (s->edecay[i] < (bt_decay_t)0.0) {
-            s->edecay[i] = bt_decay_minf(s->edecay[i] + (bt_decay_t)BT_DECAY_STEP_NEG, (bt_decay_t)0.0);
+            /* unit.gd:199-203: a held slow counts its hold down first */
+            if (s->e_slow_hold[i] > 0.0) {
+                s->e_slow_hold[i] -= (double)BT_DT;
+                if (s->e_slow_hold[i] < 0.0) s->e_slow_hold[i] = 0.0;
+            } else {
+                s->edecay[i] = bt_decay_minf(s->edecay[i] + (bt_decay_t)BT_DECAY_STEP_NEG, (bt_decay_t)0.0);
+            }
         }
         s->e_cmdvx[i] = vel.x; s->e_cmdvy[i] = vel.y;   /* Unit._integrate_forces_velocity */
         s->phys.bodies[i].active = 1;
