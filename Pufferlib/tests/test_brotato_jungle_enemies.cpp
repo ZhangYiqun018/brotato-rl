@@ -615,20 +615,20 @@ int main(void) {
             if (A.estate[0] == 0) ok_switch = (before & 2u) && !(before & 1u);
         }
         check(A.estate[0] == 0 && ok_switch, "State1 starts on a frame the jump had landed");
-        check(A.e_lock_hold[0] == 1 && A.e_state_req[0] == 0, "the landing lock carries over");
+        check(A.e_move_locked[0] == 1 && A.e_state_req[0] == 0, "the landing lock carries over");
         int still = 1, shots = 0;
         frames = 0;
-        while (A.e_lock_hold[0] && frames++ < 600) {
+        while (A.e_move_locked[0] && frames++ < 600) {
             int before = 0;
             for (int q = 0; q < (int)A.pr_used; q++) before += A.pralive[q] && !A.prfriendly[q];
             bt_core_step(&A, 0, obs, &rew, &term);
             int after = 0;
             for (int q = 0; q < (int)A.pr_used; q++) after += A.pralive[q] && !A.prfriendly[q];
             shots += after > before;
-            if (A.e_lock_hold[0] && (A.e_cmdvx[0] != 0.0f || A.e_cmdvy[0] != 0.0f)) still = 0;
+            if (A.e_move_locked[0] && (A.e_cmdvx[0] != 0.0f || A.e_cmdvy[0] != 0.0f)) still = 0;
         }
         check(still, "no movement while the carried lock holds");
-        check(A.e_lock_hold[0] == 0 && shots == 1, "the first State1 volley's recovery releases it");
+        check(A.e_move_locked[0] == 0 && shots == 1, "the first State1 volley's recovery releases it");
     }
 
     printf("[12] v1.2 SpawningAttackBehavior: spawn_random_pos_area, Boss number_of_enemies scaling\n");
@@ -716,6 +716,59 @@ int main(void) {
         bt_eproj_phase(&A, &r, 0);
         check_near(A.prrot[pj], (BT_PI / 2.0f) * (1.5f / 60.0f), 1e-5f, "one lerp_angle step toward the target");
         check(A.prx[pj] == 400.0f && A.pry[pj] == 700.0f, "the tracking beam keeps its origin");
+    }
+
+    printf("[14] tyranosaurus.gd: change-phase cycle, last-phase switch, frozen clocks\n");
+    {
+        int trex = find_kind("tyranosaurus");
+        short tr = BT_KIND_TREX[trex];
+        check(tr >= 0 && BT_TREX_ROWS[tr][0].nproj == 2 && BT_TREX_ROWS[tr][1].nproj == 4 &&
+              BT_TREX_ROWS[tr][1].parallel && BT_TREX_ROWS[tr][2].proj_shape == BT_SHAPE_LASER_FOLLOW,
+              "ChangePhase 2 shots, Phase2 4 parallel slashes, ChargeLast a tracking laser");
+        check(BT_TREX_MAX_COUNT == 2 && BT_TREX_LAST_CD0 == 2700.0f, "script counters");
+        float obs[BT_OBS_SIZE], rew, term;
+        reset_arena(200u);
+        A.invulnerable = 1;
+        A.wave = 20;
+        bt_spawn_kind_at(&A, 0, trex, 600.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        A.px = 1100.0f; A.py = 700.0f;
+        check(A.e_cur_beh[0] == BT_TREX_ROOT && A.e_trex_change[0] == BT_TREX_CHANGE_CD0, "spawn: the laser is current");
+        A.eelapsed[0] = 14.0f;
+        A.estate_timer[0] = 1.0f - 1.0f / 120.0f;
+        bt_core_step(&A, 0, obs, &rew, &term);
+        check(A.estate[0] == 0 && A.e_cur_beh[0] == BT_TREX_STATE && A.e_trex_change[0] == 29.0f,
+              "15 s: State1 is current and on_state_changed arms 30 frames");
+        int frames = 0;
+        while (A.e_cur_beh[0] != BT_TREX_CHANGE && frames++ < 100) bt_core_step(&A, 0, obs, &rew, &term);
+        check(frames == 24 && A.e_trex_lock[0] == 1, "ChangePhase becomes current at cd <= 5");
+        check(A.e_bank_shots[0][BT_TREX_CHANGE] == 0 && A.eshots[0] == 1, "its direct shoot() counts its shot");
+        int volleys = 0;
+        frames = 0;
+        unsigned char count_prev = 0;
+        while (A.e_cur_beh[0] != BT_TREX_ROOT && frames++ < 400) {
+            bt_core_step(&A, 0, obs, &rew, &term);
+            if (A.e_trex_count[0] != count_prev || A.e_cur_beh[0] == BT_TREX_ROOT) {
+                volleys++;
+                count_prev = A.e_trex_count[0];
+            }
+        }
+        check(volleys == 3 && A.e_cur_beh[0] == BT_TREX_ROOT && A.e_trex_change[0] == 250.0f &&
+              A.e_trex_count[0] == 0, "three Phase2 volleys, then 250 frames and the laser again");
+
+        reset_arena(201u);
+        A.invulnerable = 1;
+        bt_spawn_kind_at(&A, 0, trex, 600.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        A.px = 1100.0f; A.py = 700.0f;
+        A.ehp[0] = A.emax[0] * 0.4f;
+        float laser_cd = A.eatk[0];
+        bt_core_step(&A, 0, obs, &rew, &term);
+        check(A.e_cur_beh[0] == BT_TREX_ROOT, "no last-phase switch without _move_locked");
+        A.e_move_locked[0] = 1;
+        bt_core_step(&A, 0, obs, &rew, &term);
+        check(A.e_cur_beh[0] == BT_TREX_LAST && A.e_trex_lock[0] == 1, "half health while locked: ChargeLast");
+        check_near(A.e_bank_cd[0][BT_TREX_ROOT], laser_cd - 2.0f, 1e-3f, "the laser's clock freezes when it is left");
     }
 
     printf("\n%d checks, %d failures\n", g_checks, g_failures);

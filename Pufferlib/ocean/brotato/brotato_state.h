@@ -1035,10 +1035,27 @@ typedef struct BtState {
     unsigned char e_lockshot_done[BT_MAX];
     /* carnotaurus.gd _should_start_nextState */
     unsigned char e_state_req[BT_MAX];
-    /* Unit._move_locked left set by a behaviour that no longer ticks
-     * (carnotaurus: the JumpAttack's landing lock across the State1 switch);
-     * a move_locked ShootingAttackBehavior clears it (shooting:95-101,288-293). */
-    unsigned char e_lock_hold[BT_MAX];
+    /* Unit._move_locked / not Unit._can_move as the move_locked
+     * ShootingAttackBehavior writes them (shooting_attack_behavior.gd:91-101,
+     * 288-293): both set while its shoot animation plays, both cleared when its
+     * recovery ends.  They persist across a change of current behaviour
+     * (carnotaurus.gd's landing switch, tyranosaurus.gd), Boss.on_state_changed
+     * clears _can_move (boss.gd:131), tyranosaurus.gd clears _move_locked alone,
+     * and a charge's dash clears both (charging_attack_behavior.gd:149-167).
+     * Either one holds the unit: _can_move false zeroes _current_movement
+     * (unit.gd:170) and a lock entered that way keeps it zero (unit.gd:256). */
+    unsigned char e_move_locked[BT_MAX];
+    unsigned char e_cant_move[BT_MAX];
+    /* tyranosaurus.gd: the current attack behaviour (BT_TREX_*), each
+     * behaviour's frozen clock while another one is current, and the script's
+     * shoot_on_change_phase_behavior_cd / shoot_on_charge_last_phase_behavior_cd
+     * (frames), charge_lock and count_crocs. */
+    unsigned char e_cur_beh[BT_MAX];
+    float e_bank_cd[BT_MAX][4];
+    unsigned char e_bank_shots[BT_MAX][4];
+    unsigned short e_bank_rec[BT_MAX][4];
+    float e_trex_change[BT_MAX], e_trex_last[BT_MAX];
+    unsigned char e_trex_lock[BT_MAX], e_trex_count[BT_MAX];
     float e_jump_sx[BT_MAX], e_jump_sy[BT_MAX], e_jump_tx[BT_MAX], e_jump_ty[BT_MAX];
     float e_stuck_ax[BT_MAX], e_stuck_ay[BT_MAX];
     BtHotEalive ealive;

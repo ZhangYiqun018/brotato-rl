@@ -918,7 +918,21 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     s->e_deflect[slot] = 0;   /* pachycephalosaurus.gd:26-28 respawn */
     s->e_death_shot[slot] = 1;   /* dimetrodon.gd:9,21 / pufferfish.gd:8,16 */
     s->e_lockshot_cd[slot] = 0.0f; s->e_lockshot_done[slot] = 0;
-    s->e_state_req[slot] = 0; s->e_lock_hold[slot] = 0;
+    s->e_state_req[slot] = 0; s->e_move_locked[slot] = 0; s->e_cant_move[slot] = 0;
+    if (!neutral && BT_KIND_TREX[kind] >= 0) {
+        /* tyranosaurus.gd:5-10 member values; each extra behaviour's _ready
+         * cooldown (max_cd_randomization 0) after its initial_cooldown */
+        s->e_cur_beh[slot] = 0;
+        for (int b = 1; b <= 2; b++) {
+            BT_CONST_PTR(BtAttack) R = &BT_TREX_ROWS[BT_KIND_TREX[kind]][b == 1 ? 0 : 2];
+            s->e_bank_cd[slot][b] = (float)R->cooldown_f + (float)R->initial_cd_f;
+            s->e_bank_shots[slot][b] = 0;
+            s->e_bank_rec[slot][b] = 0;
+        }
+        s->e_trex_change[slot] = BT_TREX_CHANGE_CD0;
+        s->e_trex_last[slot] = BT_TREX_LAST_CD0;
+        s->e_trex_lock[slot] = 0; s->e_trex_count[slot] = 0;
+    }
     s->e_jump_timer[slot] = 0.0; s->e_land_timer[slot] = 0.0;   /* member defaults */
     s->echarge_dx[slot] = 0.0f; s->echarge_dy[slot] = 0.0f;
     s->echarge_spd[slot] = 0.0f;
@@ -5787,8 +5801,37 @@ BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mv
  * current and the root script's on_state_changed(st) runs (unit.gd:141-149
  * reset_speed_stat for the percent BT_KIND_STATE_SPEED carries).  The new
  * attack behaviour starts from its own _ready cooldown plus initial_cooldown. */
+/* tyranosaurus.gd's current attack behaviour */
+#define BT_TREX_ROOT   0   /* the root AttackBehavior (the laser wrapper) */
+#define BT_TREX_CHANGE 1   /* ShootOnChangePhaseBehavior */
+#define BT_TREX_LAST   2   /* ShootOnChargeLastPhaseBehavior */
+#define BT_TREX_STATE  3   /* the BossState's AttackBehavior */
+
+/* `_current_attack_behavior = to`: only the current behaviour ticks, so the
+ * one left keeps its cooldown, shot count and recovery.  A shoot animation in
+ * progress belongs to the unit: it keeps playing, and its shoot key and
+ * animation_finished reach the new current behaviour; the one left had already
+ * run its cooldown down to 0 to start it. */
+BT_HD static void bt_enemy_bank_switch(BT_DEVICE BtState* s, int i, int to) {
+    int from = (int)s->e_cur_beh[i];
+    if (from == to) return;
+    s->e_bank_cd[i][from] = s->ewind[i] == 0 ? s->eatk[i] : 0.0f;
+    s->e_bank_shots[i][from] = s->eshots[i];
+    s->e_bank_rec[i][from] = s->erecover[i];
+    s->e_cur_beh[i] = (unsigned char)to;
+    if (s->ewind[i] == 0) s->eatk[i] = s->e_bank_cd[i][to];
+    s->eshots[i] = s->e_bank_shots[i][to];
+    s->erecover[i] = s->e_bank_rec[i][to];
+}
+
 BT_HD static void bt_enemy_enter_state(BT_DEVICE BtState* s, int i, int kind, int st) {
     BT_CONST_PTR(BtAtkState) ss = &BT_ATTACK_STATES[kind][st];
+    if (BT_KIND_TREX[kind] >= 0) {
+        bt_enemy_bank_switch(s, i, BT_TREX_STATE);
+        /* tyranosaurus.gd:85-87 on_state_changed(0) */
+        if (st == 0) s->e_trex_change[i] = 30.0f;
+    }
+    if (bt_kind_class(kind) != 0) s->e_cant_move[i] = 0;   /* boss.gd:131 */
     s->estate[i] = (unsigned char)st;
     if (BT_KIND_STATE_SPEED[kind][st] != BT_STATE_SPEED_KEEP)
         s->espd[i] = bt_enemy_final_speed(s, (float)bt_kunit(s, i)->speed + s->espeed_rand[i],
@@ -5805,14 +5848,54 @@ BT_HD static void bt_enemy_enter_state(BT_DEVICE BtState* s, int i, int kind, in
 /* carnotaurus.gd:15-30, before Enemy._physics_process: with the request
  * raised and the root JumpAttack landed (_has_landed) and not jumping, enter
  * State1.  The JumpAttack stops ticking with its landing lock still set, so
- * _move_locked carries over (e_lock_hold). */
+ * _move_locked carries over (e_move_locked). */
 BT_HD static void bt_enemy_landing_state_switch(BT_DEVICE BtState* s, int i, int kind) {
     if (BT_KIND_STATE_TIMER[kind].mode != BT_STATE_TIMER_LANDING) return;
     if (s->estate[i] != BT_INIT_ROOT_STATE || !s->e_state_req[i]) return;
     if (!(s->e_jump_flags[i] & 2u) || (s->e_jump_flags[i] & 1u)) return;
     bt_enemy_enter_state(s, i, kind, 0);
     s->e_state_req[i] = 0;
-    s->e_lock_hold[i] = 1;
+    s->e_move_locked[i] = 1;
+}
+
+/* tyranosaurus.gd:39-80 _physics_process, before Enemy._physics_process.
+ * `distance` is the Manhattan distance to the target. */
+BT_HD static void bt_enemy_trex_script(BT_DEVICE BtState* s, int i, int kind) {
+    short tr = BT_KIND_TREX[kind];
+    if (tr < 0) return;
+    float tgx = s->px, tgy = s->py;
+    if (s->e_charmed[i]) bt_enemy_charm_target(s, i, &tgx, &tgy);
+    float dist = bt_fabsf(tgx - s->ex[i]) + bt_fabsf(tgy - s->ey[i]);
+    s->e_trex_change[i] = bt_maxf(0.0f, s->e_trex_change[i] - 1.0f);
+    s->e_trex_last[i] = bt_maxf(0.0f, s->e_trex_last[i] - 1.0f);
+    if (s->e_trex_change[i] <= 5.0f && !s->e_trex_lock[i]) {
+        /* the behaviour becomes current, then shoot()s: its own _shots_taken */
+        bt_enemy_bank_switch(s, i, BT_TREX_CHANGE);
+        bt_fire_shot(s, i, BT_TREX_ROWS[tr][0], 0.0f, 0.0f);
+        s->e_trex_lock[i] = 1;
+        s->e_move_locked[i] = 0;
+        return;
+    }
+    if (s->e_trex_change[i] <= 0.0f && dist < (float)BT_TREX_ROWS[tr][1].max_range) {
+        unsigned char shots = s->eshots[i];   /* Phase2 is never current */
+        bt_fire_shot(s, i, BT_TREX_ROWS[tr][1], 0.0f, 0.0f);
+        s->eshots[i] = shots;
+        s->e_trex_change[i] = 30.0f;
+        s->e_trex_lock[i] = 0;
+        s->e_move_locked[i] = 0;
+        s->e_trex_count[i]++;
+        if ((int)s->e_trex_count[i] > BT_TREX_MAX_COUNT) {
+            s->e_trex_count[i] = 0;
+            s->e_trex_change[i] = 250.0f;
+            /* the wrapper's reset() only re-runs force_evolution */
+            bt_enemy_bank_switch(s, i, BT_TREX_ROOT);
+            return;
+        }
+    }
+    if ((s->e_trex_last[i] <= 0.0f || s->ehp[i] <= s->emax[i] * 0.5f) && s->e_move_locked[i]) {
+        s->e_trex_lock[i] = 1;
+        bt_enemy_bank_switch(s, i, BT_TREX_LAST);
+    }
 }
 
 /* The root script's _physics_process, which runs before Enemy._physics_process
@@ -7404,7 +7487,6 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                 }
             }
         }
-        bt_enemy_landing_state_switch(s, i, kind);
 
         /* boss/elite state escalation: hp threshold OR elapsed (boss.gd) */
         {
@@ -7419,6 +7501,11 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                 }
             }
         }
+
+        /* the root scripts' _physics_process, after the Timers (carnotaurus.gd,
+         * tyranosaurus.gd) */
+        bt_enemy_landing_state_switch(s, i, kind);
+        bt_enemy_trex_script(s, i, kind);
 
         /* unit.gd:214-215 get_movement(): the active MovementBehavior's vector
          * for the movement node selected AFTER this frame's state escalation
@@ -7444,6 +7531,13 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             beh = (int)sst->atk.beh;
             s->ebeh[i] = (unsigned char)beh;
         }
+        if (BT_KIND_TREX[kind] >= 0 && s->e_cur_beh[i] != BT_TREX_STATE) {
+            int cb = (int)s->e_cur_beh[i];
+            atk = cb == BT_TREX_ROOT ? &BT_ATTACKS[kind]
+                : &BT_TREX_ROWS[BT_KIND_TREX[kind]][cb == BT_TREX_CHANGE ? 0 : 2];
+            beh = (int)atk->beh;
+            s->ebeh[i] = (unsigned char)beh;
+        }
 
         if (beh == BT_BEH_SHOOT) {
             float minr = (float)atk->min_range;
@@ -7466,12 +7560,11 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             /* :91-101: move_locked holds the unit while the shoot animation
              * plays and until _recovery_cooldown has run out; the recovery also
              * blocks the next shot (:103). */
+            if (s->ewind[i] != 0 && atk->move_locked) { s->e_move_locked[i] = 1; s->e_cant_move[i] = 1; }
             if (s->erecover[i] > 0) {
                 s->erecover[i]--;
-                if (s->erecover[i] == 0 && atk->move_locked) s->e_lock_hold[i] = 0;
+                if (s->erecover[i] == 0 && atk->move_locked) { s->e_move_locked[i] = 0; s->e_cant_move[i] = 0; }
             }
-            if (s->e_lock_hold[i] ||
-                (atk->move_locked && (s->ewind[i] != 0 || s->erecover[i] > 0))) can_move = 0;
             if (s->ewind[i] != 0) {
                 if (s->eatk[i] <= 0.0f) {
                     int fired = 0;
@@ -7497,7 +7590,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                         s->eatk[i] = cd_f;   /* frames */
                         s->ewind[i] = 0;
                         s->erecover[i] = A.recovery_cd;   /* animation_finished (:282-289) */
-                        if (A.move_locked && A.recovery_cd == 0) s->e_lock_hold[i] = 0;
+                        if (A.move_locked && A.recovery_cd == 0) { s->e_move_locked[i] = 0; s->e_cant_move[i] = 0; }
                     }
                 }
             } else if (s->eatk[i] <= 0.0f && s->erecover[i] == 0 &&
@@ -7517,6 +7610,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             if (s->echarge[i] > 0.0f) {
                 /* charging: timed directional dash, direction sampled once */
                 s->echarge[i] -= 1.0f;   /* frames: the unlock Timer's own countdown */
+                if (s->echarge[i] <= 0.0f) s->e_move_locked[i] = 0;   /* charging:166-167 */
                 movement = bt_v2(s->echarge_dx[i], s->echarge_dy[i]);
                 bonus = cspd;
                 if (s->echarge[i] <= 0.0f) {
@@ -7554,6 +7648,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                                               (float)atk->cooldown_f + ccd_r);
                     }
                     s->eatk[i] = ccd_f + cdur * 60.0f;   /* frames */
+                    s->e_cant_move[i] = 0;   /* shoot(): _can_move = true (:150) */
                     if (atk->deflect_stop > 0.0f) s->e_deflect[i] = 1;   /* deflect shoot() :15-18 */
                     /* _unlock_move_timer.wait_time = charge_duration
                      * (charging_attack_behavior.gd:43-46), raised by
@@ -7756,6 +7851,9 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * (bt_next_velocity below receives s->edecay[i]); passing 0.0f here
          * dropped the term and let a decaying-slowed unit keep its hitbox
          * ENABLED (enemy.gd:102-105) exactly while the slow was at its largest. */
+        /* unit.gd:170: a persistent shooting/jump lock holds the unit; the dash
+         * moves along _current_movement whatever the flags say */
+        if (!(s->echarge[i] > 0.0f) && (s->e_move_locked[i] || s->e_cant_move[i])) can_move = 0;
         /* enemy.gd:153-154: the stuck check closes Enemy._physics_process */
         bt_enemy_check_stuck(s, i, can_move && !(s->echarge[i] > 0.0f));
         BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, i);

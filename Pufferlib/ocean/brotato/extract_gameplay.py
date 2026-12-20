@@ -1218,6 +1218,64 @@ def parse_state_timer(resolver, table, scene, root_attack, n_states):
     return wait, STATE_TIMER_BOSS
 
 
+_TREX_LINES = (
+    "\tvar distance = abs(target_pos.x - global_position.x) + abs(target_pos.y - global_position.y)\n",
+    "\tif shoot_on_change_phase_behavior_cd <= 5.0 and charge_lock == false and not dead:\n"
+    "\t\t_current_attack_behavior = _shoot_on_change_phase_behavior\n"
+    "\t\t_shoot_on_change_phase_behavior.shoot()\n",
+    "\t\tcharge_lock = true\n\t\t_move_locked = false\n\t\treturn\n",
+    "\tif shoot_on_change_phase_behavior_cd <= 0.0 and not dead and distance < "
+    "_shoot_on_change_phase_behavior2.max_range:\n"
+    "\t\t_shoot_on_change_phase_behavior2.shoot()\n"
+    "\t\tshoot_on_change_phase_behavior_cd = 30.0\n"
+    "\t\tcharge_lock = false\n\t\t_move_locked = false\n\t\tcount_crocs += 1\n"
+    "\t\tif count_crocs > max_crocs_pattern:\n\t\t\tcount_crocs = 0\n"
+    "\t\t\tshoot_on_change_phase_behavior_cd = 250\n"
+    "\t\t\t_current_attack_behavior = _laser_attack_behavior\n"
+    "\t\t\t_current_attack_behavior.reset()\n\t\t\treturn\n",
+    "\tif (shoot_on_charge_last_phase_behavior_cd <= 0.0 or current_stats.health <= "
+    "(max_stats.health * 0.5)) and not dead and _move_locked:\n"
+    "\t\tcharge_lock = true\n"
+    "\t\t_current_attack_behavior = _shoot_on_charge_last_phase_behavior\n\t\treturn\n",
+    "\tif new_state == 0:\n\t\treset_speed_stat(50)\n\t\tshoot_on_change_phase_behavior_cd = 30.0\n",
+)
+_TREX_NODES = ("ShootOnChangePhaseBehavior", "ShootOnChangePhaseBehavior2",
+               "ShootOnChargeLastPhaseBehavior")
+
+
+def extract_trex(resolver, table, scene):
+    """tyranosaurus.gd:39-80: the script's three extra shooting behaviours and
+    its counters.  Every control-flow line the core mirrors is checked
+    verbatim; the counters' initial values come from the member declarations."""
+    script = table.get(".", {}).get("script")
+    if not isinstance(script, tuple) or not script[1].endswith("/tyranosaurus.gd"):
+        return None
+    text = open(resolver.find(script[1]), "r", encoding="utf-8", errors="replace").read()
+    for line in _TREX_LINES:
+        if line not in text:
+            raise ExtractError("%s: tyranosaurus.gd drifted at %r" % (scene, line[:60]))
+    consts = {}
+    for name in ("shoot_on_change_phase_behavior_cd", "shoot_on_charge_last_phase_behavior_cd",
+                 "max_crocs_pattern"):
+        m = re.search(r"^var %s = (\d+)$" % name, text, re.M)
+        if not m:
+            raise ExtractError("%s: tyranosaurus.gd %s" % (scene, name))
+        consts[name] = int(m.group(1))
+    rows = []
+    for name in _TREX_NODES:
+        node = table.get(name, {})
+        row = extract_attack(resolver, node, scene, "%s %s" % (scene, name))
+        if row is None or row["beh"] != BEH_SHOOT:
+            raise ExtractError("%s: %s is not a ShootingAttackBehavior" % (scene, name))
+        # _ready's get_cd() is a rand_range(cd, cd) the init ops discard
+        if int(node.get("max_cd_randomization", 10)) != 0:
+            raise ExtractError("%s: %s draws a random _ready cooldown" % (scene, name))
+        rows.append(row)
+    return {"rows": rows, "change_cd0": consts["shoot_on_change_phase_behavior_cd"],
+            "last_cd0": consts["shoot_on_charge_last_phase_behavior_cd"],
+            "max_count": consts["max_crocs_pattern"]}
+
+
 def parse_skip_on_hurt(resolver, table, scene):
     """1 when the root script overrides Enemy._on_hurt without calling the base
     (ankylosaurus.gd:14-16, pachycephalosaurus.gd:21-23)."""
@@ -2682,6 +2740,7 @@ def build(args):
     kind_land_shot = {}
     kind_death_shot = {}
     kind_lockshot = {}
+    kind_trex_rows = {}
     for scene in enemy_kinds:
         table = scene_info(scene)["table"]
         atk = extract_attack(resolver, attack_node(table, "AttackBehavior"), scene, scene)
@@ -2806,6 +2865,11 @@ def build(args):
             kind_death_shot[scene]["proj_sweep"] = sweep_of(kind_death_shot[scene])
         for row in kind_lockshot.get(scene, {}).get("rows", []):
             row["proj_sweep"] = sweep_of(row)
+        trex_spec = extract_trex(resolver, scene_info(scene)["table"], scene)
+        if trex_spec:
+            kind_trex_rows[scene] = trex_spec
+            for row in trex_spec["rows"]:
+                row["proj_sweep"] = sweep_of(row)
         for st in kind_states[scene]:
             if st["attack"]:
                 st["attack"]["proj_sweep"] = sweep_of(st["attack"])
@@ -2847,6 +2911,7 @@ def build(args):
                            for s in enemy_kinds},
         "kind_state_speed": {s: parse_state_speed(resolver, scene_info(s)["table"], s)
                              for s in enemy_kinds},
+        "kind_trex": kind_trex_rows,
         "kind_state_timer": {s: parse_state_timer(resolver, scene_info(s)["table"], s,
                                                   kind_attack[s], len(kind_states[s]))
                              for s in enemy_kinds},
@@ -3840,6 +3905,7 @@ def emit_attacks(data, out_path):
     for scene in kinds:
         for a in [data["kind_attack"].get(scene), data["kind_land_shot"].get(scene),
                   data["kind_death_shot"].get(scene)] + \
+                 ((data["kind_trex"].get(scene) or {}).get("rows") or []) + \
                  data["kind_lockshot"].get(scene, {}).get("rows", []) + \
                  [s["attack"] for s in states[scene]]:
             if a is None:
@@ -3982,6 +4048,30 @@ def emit_attacks(data, out_path):
         vals = data["kind_state_speed"][scene][:n] + [STATE_SPEED_KEEP] * (max_states - n)
         L.append("    { %s },  /* %s */" % (", ".join(
             "BT_STATE_SPEED_KEEP" if v == STATE_SPEED_KEEP else str(v) for v in vals), stem(scene)))
+    L.append("};")
+    trex = [s for s in kinds if data["kind_trex"].get(s)]
+    if len({(data["kind_trex"][s]["change_cd0"], data["kind_trex"][s]["last_cd0"],
+             data["kind_trex"][s]["max_count"]) for s in trex}) > 1:
+        raise ExtractError("tyranosaurus variants disagree on the script counters")
+    L.append("/* tyranosaurus.gd: ShootOnChangePhaseBehavior, ShootOnChangePhaseBehavior2,")
+    L.append(" * ShootOnChargeLastPhaseBehavior per kind (BT_KIND_TREX, -1 none) and the")
+    L.append(" * member initial values of its counters. */")
+    L.append("#define BT_NTREX %d" % max(1, len(trex)))
+    if trex:
+        t0 = data["kind_trex"][trex[0]]
+        L.append("#define BT_TREX_CHANGE_CD0 %d.0f" % t0["change_cd0"])
+        L.append("#define BT_TREX_LAST_CD0 %d.0f" % t0["last_cd0"])
+        L.append("#define BT_TREX_MAX_COUNT %d" % t0["max_count"])
+    L.append("BT_TABLE BtAttack BT_TREX_ROWS[BT_NTREX][3] = {")
+    for scene in trex:
+        L.append("    { %s },  /* %s */" % (", ".join(_attack_row(r, stem(scene), inline=True)
+                                                  for r in data["kind_trex"][scene]["rows"]),
+                                         stem(scene)))
+    if not trex:
+        L.append("    { %s }," % ", ".join(_attack_row(None, "none", inline=True) for _ in range(3)))
+    L.append("};")
+    L.append("BT_TABLE short BT_KIND_TREX[BT_NATTACKS] = {")
+    L.append("    " + ", ".join(str(trex.index(s)) if s in trex else "-1" for s in kinds))
     L.append("};")
     L.append("/* CheckStateTimer: wait_time (s) and the timeout handler. */")
     L.append("#define BT_STATE_TIMER_BOSS %d" % STATE_TIMER_BOSS)
