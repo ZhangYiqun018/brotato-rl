@@ -11,15 +11,15 @@ value is resolved from the recovered v1.2 item-set resources.
 |---|---|
 | items | 294 |
 | legacy stat pool `BT_ITEM_EFFECTS` | 360 |
-| effect rows `BT_ITEM_EFF_ROWS` | 1095 |
-| effect index `BT_ITEM_EFF_INDEX` | 715 |
-| weapon stats `BT_ITEM_WSTATS` | 48 |
-| scaling rows `BT_ITEM_SCALING` | 72 |
-| burning rows `BT_ITEM_BURNING` | 27 |
+| effect rows `BT_ITEM_EFF_ROWS` | 1493 |
+| effect index `BT_ITEM_EFF_INDEX` | 717 |
+| weapon stats `BT_ITEM_WSTATS` | 52 |
+| scaling rows `BT_ITEM_SCALING` | 80 |
+| burning rows `BT_ITEM_BURNING` | 29 |
 | scene geometry `BT_ITEM_SCENES` | 63 |
 | pet behaviour `BT_PET_AI` | 11 |
-| interned strings `BT_ITEM_STR_NAMES` | 778 |
-| dynamic stat links `BT_ITEM_STAT_LINKS` | 27 |
+| interned strings `BT_ITEM_STR_NAMES` | 966 |
+| dynamic stat links `BT_ITEM_STAT_LINKS` | 58 |
 
 The legacy stat ids are the canonical core ids 0..12: 0 max_hp, 1
 hp_regeneration, 2 armor, 3 speed, 4 dodge, 5 percent_damage, 6
@@ -240,11 +240,16 @@ other opcode is a `class_name` from the recovered effect scripts.
 | `BT_ITEMEFF_WEAPON_COOLDOWN` | WeaponCooldownEffect |
 | `BT_ITEMEFF_WEAPON_PERCENT_DAMAGE` | WeaponPercentDamageEffect |
 | `BT_ITEMEFF_CARBON_BOW_STAT` | CarbonBowStatEffect |
+| `BT_ITEMEFF_CHARM` | CharmEffect |
+| `BT_ITEMEFF_CLASS_BONUS` | ClassBonusEffect |
+| `BT_ITEMEFF_CONVERT_STAT` | ConvertStatEffect |
 | `BT_ITEMEFF_CRATE_DIG_CHANCE` | CrateDigChanceEffect |
 | `BT_ITEMEFF_DEFLECT_PROJECTILES` | DeflectProjectilesEffect |
 | `BT_ITEMEFF_DELAYED_EXPLODING` | DelayedExplodingEffect |
+| `BT_ITEMEFF_FIRE_PUDDLE_ON_BURNING_DEATH` | FirePuddleOnBurningDeathEffect |
 | `BT_ITEMEFF_FIRE_PUDDLE_ON_HIT` | FirePuddleOnHitEffect |
 | `BT_ITEMEFF_GAIN_STAT_EVERY_KILLED_ENEMIES` | GainStatEveryKilledEnemiesEffect |
+| `BT_ITEMEFF_ITEM_EXPLODING_AND_BURN` | ItemExplodingAndBurnEffect |
 | `BT_ITEMEFF_NULL_CHARM` | NullCharmEffect |
 | `BT_ITEMEFF_NULL_DOUBLE_VALUE` | NullDoubleValueEffect |
 | `BT_ITEMEFF_ONE_SHOT_ON_HIT` | OneShotOnHitEffect |
@@ -253,12 +258,14 @@ other opcode is a `class_name` from the recovered effect scripts.
 | `BT_ITEMEFF_SLOW_AREA_ON_HIT` | SlowAreaOnHitEffect |
 | `BT_ITEMEFF_SLOW_IN_ZONE` | SlowInZoneEffect |
 | `BT_ITEMEFF_SPAWN_STRUCTURE_EVERY_KILLED_ENEMIES` | SpawnStructureEveryKilledEnemiesEffect |
+| `BT_ITEMEFF_STAT_GAINS_MODIFICATION` | StatGainsModificationEffect |
 | `BT_ITEMEFF_WEAPON_DAMAGE_MULTIPLIER_IF_STAT` | WeaponDamageMultiplierIfStatEffect |
 | `BT_ITEMEFF_WEAPON_EFFECT_WITH_SUB_EFFECTS` | WeaponEffectWithSubEffects |
 | `BT_ITEMEFF_WEAPON_GAIN_STAT_FOR_EVERY_STAT` | WeaponGainStatForEveryStatEffect |
 | `BT_ITEMEFF_WEAPON_SLOW_ON_HIT` | WeaponSlowOnHitEffect |
 | `BT_ITEMEFF_WEAPON_STACK` | WeaponStackEffect |
 | `BT_ITEMEFF_WEAPON_TIMED_SLOW_ON_HIT` | WeaponTimedSlowOnHitEffect |
+| `BT_ITEMEFF_WEAPON_TYPE_BONUS` | WeaponTypeBonusEffect |
 
 ## Dynamic stat links
 

@@ -4,8 +4,8 @@
  * recovered Godot 3.x sources.  Regenerate with:
  *
  *   python3 ocean/brotato/extract_characters.py \
- *       --game-root E:\brotato-work\game\v1.2.0.7\recovered \
- *       --characters-out Pufferlib/ocean/brotato/brotato_characters.h
+ *       --game-root /home/dev/game/v1.2.0.7/recovered \
+ *       --characters-out ocean/brotato/brotato_characters.h
  *
  * Canonical ids are stable: Bull 0, Knight 1, Demon 2, then source id order.
  * Item bans are BT_ITEMS indices and wanted tags are interned BT_ISTR_*
