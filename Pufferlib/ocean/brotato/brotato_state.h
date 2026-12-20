@@ -612,6 +612,34 @@ typedef struct {
 #define BT_MAX_HOLES 32
 #define BT_FORBID_R 130.0f
 #define BT_FORBID_R2 16900.0f
+#define BT_MAX_DIG_SITES 32
+#define BT_MAX_POACHER_ZONES 16
+#define BT_MAX_DIG_PERIODS 8
+#define BT_MAX_GENERATION_PLAYERS 4
+
+typedef struct {
+    float x, y;
+    float dig_time, progress;
+    unsigned char active, dug_up;
+} BtDigSite;
+
+typedef struct {
+    float x, y;
+    float materials_modifier;
+    signed char owner;
+    unsigned char active;
+} BtPoacherZone;
+
+typedef struct {
+    int map_size;
+    int trees_start_wave;
+    int dig_sites;
+    unsigned char dig_period_n;
+    short dig_period_count[BT_MAX_DIG_PERIODS];
+    short dig_period_wave[BT_MAX_DIG_PERIODS];
+    unsigned char poacher_count[BT_MAX_GENERATION_PLAYERS];
+    float poacher_materials_modifier[BT_MAX_GENERATION_PLAYERS];
+} BtGenerationConfig;
 
 /* reward weights: TRAINING SHAPING, deliberately separate from source physics */
 #define R_KILL 1.0f
@@ -917,6 +945,7 @@ typedef struct BtState {
      * the same MessageQueue boundary the contact hit uses. */
     BtHitQueue hitq;
     unsigned char wrng_shoot[BT_SLOTS], wrng_phase[BT_SLOTS];
+    unsigned char wrng_carbon_next[BT_SLOTS];
     float wrng_anim[BT_SLOTS], wrng_spread[BT_SLOTS], wrng_rot[BT_SLOTS];
     int wrng_shots[BT_SLOTS], wrng_attack_id[BT_SLOTS];
     /* weapon.gd:192-194 call_deferred("deferred_shoot"): the FIRE DECISION is
@@ -1158,6 +1187,11 @@ typedef struct BtState {
     unsigned short valid_cells_n;
     unsigned char hole_layout;   /* BT_HOLE_LAYOUT_XY row of this wave's holes */
     unsigned char hole_overflow; /* a Hole past BT_MAX_HOLES was dropped */
+    BtGenerationConfig generation;
+    BtDigSite dig_sites[BT_MAX_DIG_SITES];
+    unsigned char dig_site_n, dig_site_overflow;
+    BtPoacherZone poacher_zones[BT_MAX_POACHER_ZONES];
+    unsigned char poacher_zone_n, poacher_zone_overflow;
     unsigned int e_live_bits[(BT_MAX + 31) / 32];
     unsigned int e_dying_bits[(BT_MAX + 31) / 32];
     /* Live units whose Hurtbox, Hitbox and body Collision are all disabled

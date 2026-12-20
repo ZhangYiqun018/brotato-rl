@@ -1,4 +1,3 @@
 # test name, then the reason it is allowed to fail; remove the line once it passes
-test_brotato_fast BUILDFAIL: uses the pre-v1.2 observation grid (BT_OBS_GRID_N); rewritten with the D6 observation update
 test_brotato_rng_coverage FAIL: uncovered RNG source files; the count is gated by rng_uncovered.txt instead
 test_brotato_weapon_godot_oracles FAIL: needs the Godot oracle fixture, absent in the CPU-only run

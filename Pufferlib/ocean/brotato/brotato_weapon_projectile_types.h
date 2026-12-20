@@ -119,6 +119,11 @@ BT_HD static inline int bt_uidset_set(BT_DEVICE BtUidSet* s, unsigned int word, 
                                  * (s_nscaling/s_key[]) is valid.  A caller that
                                  * does not raise it never has those members
                                  * read, so an unset view can never be read. */
+#define BT_WPROJ_F_BOOMERANG 32u
+#define BT_BOOMERANG_NONE 0
+#define BT_BOOMERANG_OUT 1
+#define BT_BOOMERANG_APEX 2
+#define BT_BOOMERANG_BACK 3
 
 /* Capacity of a shot's immutable hitbox scaling-key snapshot ==
  * BT_WSTATS_MAX_SCALING in brotato_weapon_stats.h.  Kept as a literal: that
@@ -171,6 +176,7 @@ typedef struct {
     float rot_speed;                 /* PlayerProjectile.rotation_speed      */
     float stop_delay;                /* Projectile.stop_delay, frames        */
     float delay;                     /* DelayedPlayerProjectile.delay, frames*/
+    float target_distance;            /* Boomerang target distance, or -1 */
     unsigned short scene_istr;       /* canonical projectile PackedScene istr
                                       * (node-pool identity for the delay)   */
     float slow_rad, slow_amt;        /* second slow hitbox (0 rad = none)    */
@@ -252,6 +258,10 @@ typedef struct {
     unsigned int  n_hits;
     float         hit_dmg;
     unsigned char hit_crit;
+    unsigned char boomerang_phase;
+    float boomerang_start_x, boomerang_start_y, boomerang_end_x, boomerang_end_y;
+    float boomerang_forward_x, boomerang_forward_y;
+    float boomerang_out_duration, boomerang_phase_time, boomerang_flight_time;
 } BtWProj;
 
 #ifndef BT_HITQ_CAP

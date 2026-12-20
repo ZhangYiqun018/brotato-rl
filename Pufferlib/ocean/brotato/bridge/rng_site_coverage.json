@@ -100,7 +100,7 @@
       "id": "projectiles",
       "mechanism": "player/enemy projectiles, delayed projectiles, explosions, rotating enemy shots",
       "status": "MODELLED",
-      "sites": ["projectiles/player_projectile.gd", "projectiles/delayed_player_projectile.gd", "projectiles/player_explosion.gd", "projectiles/bullet_enemy/enemy_projectile_rotating.gd"],
+      "sites": ["projectiles/player_projectile.gd", "projectiles/delayed_player_projectile.gd", "projectiles/player_explosion.gd", "projectiles/bullet_enemy/enemy_projectile_rotating.gd", "projectiles/molotov/molotov_projectile.gd"],
       "core": "brotato_weapon_projectiles.h bt_wproj_detect / bt_wproj_enqueue_hit / bt_wproj_flush_hits / bt_wproj_bounce",
       "evidence": "projectile slots are observed (obs[68..76]) and matched through the divergence-free window"
     },
@@ -108,9 +108,9 @@
       "id": "weapons",
       "mechanism": "weapon shooting behaviour (ranged/melee spread, damage rolls) and weapon stat rolls",
       "status": "MODELLED",
-      "sites": ["weapons/weapon.gd", "weapons/shooting_behaviors/ranged_weapon_shooting_behavior.gd", "weapons/shooting_behaviors/melee_weapon_shooting_behavior.gd"],
+      "sites": ["weapons/weapon.gd", "weapons/shooting_behaviors/ranged_weapon_shooting_behavior.gd", "weapons/shooting_behaviors/melee_weapon_shooting_behavior.gd", "weapons/ranged/carbon_bow/carbon_bow.gd", "weapons/shooting_behaviors/animated_hitbox_shooting_behavior.gd"],
       "core": "brotato_weapon_projectiles.h, brotato_weapon_melee.h",
-      "evidence": "the Ghost Scepter's fire draws are inside the verified window; weapon slots are observed (obs[79..126])"
+      "evidence": "the Ghost Scepter's fire draws are inside the verified window; weapon slots are observed (obs[79..126]). CarbonBow pick_projectile_stat is implemented in brotato_weapon_stats.h bt_carbon_pick_stat and bt_weapon_stats_carbon_variant, called from brotato_weapon_ranged.h with wrng_carbon_next preserving the source's cross-frame next-arrow state. The four max(0, Utils.get_stat) weights, uniform total<=0 branch, weighted roll, selected damage scaling and elemental burning variant follow carbon_bow.gd:44-79,104-120."
     },
     {
       "id": "position-helpers",
@@ -132,7 +132,7 @@
       "id": "sound-pitch",
       "mechanism": "one global rand_range per played sound (pitch), SoundManagerParent._process",
       "status": "NEUTRALISED",
-      "sites": ["singletons/sound_manager_parent.gd:45", "singletons/music_manager.gd"],
+      "sites": ["singletons/sound_manager_parent.gd:45", "singletons/music_manager.gd", "entities/gpe/poacher_zone/AudioStreamPlayer2D.gd:5", "entities/structures/dart_trap/dart_trap.gd:24", "ui/menus/ingame/upgrades_ui.gd:224,233,244", "projectiles/boomerang/boomerang_projectile.gd:125-126", "projectiles/molotov/molotov_projectile.gd:49"],
       "knob": "audio_rng",
       "core": "brotato_combat_audio.h / brotato_birth_audio.h (the audio model used when audio_rng=1)",
       "evidence": "mod empties SoundManager/SoundManager2D queues every idle frame before their own _process can pop; under audio_rng=1 the core's audio model accounts for the draws instead"
@@ -196,6 +196,36 @@
       "evidence": "mutate_random_item picks among the uncursed mutable copies with one Array.pick_random; mutant_item draws randf() < 0.5 only when a negative row is removable AND a copy candidate exists, then one pick_random among the removable rows or among every owned copy's copyable effect; try_mutate_item_on_equip's chance roll is a get_chance_success (no draw at 0); the better-tier roll (run_data.gd:343) is not modelled"
     },
     {
+      "id": "background-generation",
+      "mechanism": "background structure and sprite parameter randomisation",
+      "status": "DOCUMENTED_IGNORED",
+      "sites": ["singletons/generation_zone_manager.gd", "zones/generation_elements/random_generation_parent.gd", "zones/generation_elements/sprite_with_random_parameters.gd"],
+      "evidence": "generation_zone_manager.gd:39,77,81,88,95,102,131-132 and random_generation_parent.gd:28 only place background nodes, spacing and shuffle order. The jungle structures are Sprite/Area presentation nodes, and fern.tscn plus fern_alien.tscn set collision_layer=0. sprite_with_random_parameters.gd:15-26 changes texture, flip and shader parameters. No generated background node contributes to player or enemy movement, hit points, damage, drops, generation tables or shop state."
+    },
+    {
+      "id": "projectile-deflect",
+      "mechanism": "Ankylosaurus deflect rotates a player projectile by plus or minus 45 degrees",
+      "status": "MODELLED",
+      "sites": ["projectiles/projectile.gd:76"],
+      "core": "brotato_weapon_projectiles.h bt_wproj_deflect",
+      "evidence": "ankylosaurus.gd:12 calls hitbox.get_parent().deflect(global_position, 45.0), and bt_wproj_detect invokes bt_wproj_deflect with the extracted source angle while preserving velocity magnitude. tests/test_brotato_weapon_projectiles.cpp deflect behavior checks the 45 degree rotation and 2000-sample side distribution."
+    },
+    {
+      "id": "boomerang-projectile",
+      "mechanism": "Boomerang scatter and outbound, apex, return and repeated-hit flight phases",
+      "status": "MODELLED",
+      "sites": ["weapons/ranged/boomerang/boomerang_shooting_behavior.gd:16", "projectiles/boomerang/boomerang_projectile.gd:32-93,127"],
+      "core": "brotato_weapon_ranged.h target_distance / brotato_weapon_projectiles.h BT_WPROJ_F_BOOMERANG",
+      "evidence": "boomerang_shooting_behavior.gd:16 scatter is consumed by the existing ranged per-projectile rand_range, while boomerang_projectile.gd:6-11,32-93 is implemented by the phase state in bt_wproj_step with source OUT_DURATION_FACTOR, APEX_DURATION, APEX_SPEED_FACTOR, BACK_MAX_SPEED_FACTOR, BACK_ACCELERATION_FACTOR, CATCH_DISTANCE and MAX_FLIGHT_TIME behavior. tests/test_brotato_weapon_projectiles.cpp boomerang behavior drives frames, checks apex distance, return phase, pool return and two hits. Audio picks at boomerang_projectile.gd:125-126 remain in the sound-pitch NEUTRALISED row."
+    },
+    {
+      "id": "fire-puddle-appearance",
+      "mechanism": "FirePuddle sprite and rotation initialisation",
+      "status": "DOCUMENTED_IGNORED",
+      "sites": ["entities/gpe/fire_puddle/fire_puddle.gd:58,61"],
+      "evidence": "fire_puddle.gd:58 chooses only puddle_sprites and :61 chooses only rotation_degrees. The spawner's fire-puddle path at :112-121 assigns BurningData, position, lifetime, area and damage independently of both random values, so the draw has no effect on position, health, damage, drops, generation or shop state."
+    },
+    {
       "id": "screenshake",
       "mechanism": "screenshaker draws",
       "status": "NEUTRALISED",
@@ -236,6 +266,14 @@
       "sites": ["singletons/debug_service.gd", "ui/menus/debug/debug_menu.gd"],
       "core": "none",
       "evidence": "the debug menu is never opened in a headless RL run; DebugService is used only as a flag setter from the bridge (full_unlock, always_crates), which draws nothing"
+    },
+    {
+      "id": "jungle-generation",
+      "mechanism": "jungle terrain holes, generated dig sites, poacher zones and their placement draws",
+      "status": "MODELLED",
+      "sites": ["global/gpe_spawner.gd", "singletons/generation_zone_manager.gd", "effect_behaviors/scenes/dig_site_scene_effect_behavior.gd", "effect_behaviors/scenes/poacher_zone_scene_effect_behavior.gd", "entities/gpe/dig_site/dig_site.gd"],
+      "core": "brotato_terrain.h bt_generation_wave_start( bt_generation_step( bt_generation_poacher_material_factor(",
+      "evidence": "gpe_spawner.gd:151-163 selects the map-size hole scene with one pick_random, while generation_zone_manager.gd:39,77-132 emits background-only nodes. The core consumes one hole-layout draw per spawn_holes wave, samples each dig_site/poacher position with the source placement retry budget and draws dig_site.gd:29 rand_range(5.0, 6.0) per instance. dig_site_scene_effect_behavior.gd:20-42 count and placement are stored in BtState, dig progress advances by BT_DT while the player overlaps the source Area extents, completion creates the item-box consumable. poacher_zone_scene_effect_behavior.gd:30-55 stores owner zones and entities inside the 350 px CollisionShape receive the configured material modifier during enemy loot."
     }
   ]
 }

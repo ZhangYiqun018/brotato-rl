@@ -75,6 +75,7 @@
 #pragma once
 
 #include "brotato_state.h"
+#include "brotato_terrain.h"
 
 /* Implementation-capacity (port bound) status: see brotato_capacity.h.  Included
  * here, right after BtState is complete, so every later header in this TU (item
@@ -501,6 +502,7 @@ BT_HD static int bt_loot_gold_drop(BT_DEVICE BtState* s, BT_CONST_PTR(BtUnitKind
                                   int neutral, int wave, int horde);
 BT_HD static float bt_loot_gold_value(BT_DEVICE BtState* s, int neutral, float base_value);
 BT_HD static int bt_loot_gold_spread(BT_CONST_PTR(BtUnitKind) K, float value);
+BT_HD static void bt_loot_item_place(BT_DEVICE float* arc, float dest_x, float dest_y);
 BT_HD static void bt_loot_consumable_arc(BT_DEVICE BtState* s, float x, float y,
                                         int gold_spread, BT_DEVICE float* arc);
 BT_HD static int bt_loot_item_step(BT_DEVICE float* x, BT_DEVICE float* y, BT_DEVICE float* arc,
@@ -1335,6 +1337,157 @@ BT_HD static void bt_pos_in_area(BT_DEVICE BtState* s, float bx, float by, float
     *ox = cx; *oy = cy;
 }
 
+BT_HD static void bt_generation_set_map_size(BT_DEVICE BtState* s, int value) {
+    s->generation.map_size = value;
+}
+
+BT_HD static float bt_generation_map_width(BT_DEVICE BtState* s) {
+    int tiles = (int)(32.0f * (1.0f + (float)s->generation.map_size / 100.0f));
+    if (tiles < 15) tiles = 15;
+    return (float)(tiles * 64);
+}
+
+BT_HD static float bt_generation_map_height(BT_DEVICE BtState* s) {
+    int tiles = (int)(24.0f * (1.0f + (float)s->generation.map_size / 100.0f));
+    if (tiles < 15) tiles = 15;
+    return (float)(tiles * 64);
+}
+
+BT_HD static void bt_generation_set_trees_start_wave(BT_DEVICE BtState* s, int value) {
+    s->generation.trees_start_wave = value;
+}
+
+BT_HD static void bt_generation_set_dig_sites(BT_DEVICE BtState* s, int value) {
+    s->generation.dig_sites = value < 0 ? 0 : value;
+}
+
+BT_HD static void bt_generation_add_periodic_dig_sites(BT_DEVICE BtState* s, int count, int period) {
+    if (count <= 0 || period <= 0 || s->generation.dig_period_n >= BT_MAX_DIG_PERIODS) return;
+    int i = (int)s->generation.dig_period_n++;
+    s->generation.dig_period_count[i] = (short)count;
+    s->generation.dig_period_wave[i] = (short)period;
+}
+
+BT_HD static void bt_generation_set_poacher_zones(BT_DEVICE BtState* s, int player,
+                                                   int count, float materials_modifier) {
+    if (player < 0 || player >= BT_MAX_GENERATION_PLAYERS) return;
+    s->generation.poacher_count[player] = (unsigned char)(count < 0 ? 0 : count);
+    s->generation.poacher_materials_modifier[player] = materials_modifier;
+}
+
+BT_HD static float bt_generation_site_score(float x, float y, float center_x, float center_y,
+                                            float center_distance, float min_distance,
+                                            BT_CONST_PTR(BtDigSite) sites, int n) {
+    float dx = x - center_x, dy = y - center_y;
+    float score = bt_sqrtf(dx * dx + dy * dy) / center_distance;
+    for (int i = 0; i < n; i++) {
+        dx = x - sites[i].x; dy = y - sites[i].y;
+        float candidate = bt_sqrtf(dx * dx + dy * dy) / min_distance;
+        if (candidate < score) score = candidate;
+    }
+    return score;
+}
+
+BT_HD static void bt_generation_pick_position(BT_DEVICE BtState* s, float edge,
+                                               float center_distance, float min_distance,
+                                               BT_CONST_PTR(BtDigSite) dig, int dig_n,
+                                               BT_CONST_PTR(BtPoacherZone) poacher, int poacher_n,
+                                               BT_THREAD float* ox, BT_THREAD float* oy) {
+    float map_w = bt_generation_map_width(s), map_h = bt_generation_map_height(s);
+    float best_x = 0.0f, best_y = 0.0f;
+    float best_score = -1.0f;
+    for (int attempt = 0; attempt <= 30; attempt++) {
+        float x = bt_rand_range(s, 0.0f, map_w);
+        float y = bt_rand_range(s, 0.0f, map_h);
+        float lo_x = edge, hi_x = map_w - edge;
+        float lo_y = edge, hi_y = map_h - edge;
+        if (x < lo_x) x = lo_x; else if (x > hi_x) x = hi_x;
+        if (y < lo_y) y = lo_y; else if (y > hi_y) y = hi_y;
+        float score = bt_generation_site_score(x, y, map_w * 0.5f, map_h * 0.5f,
+                                               center_distance, min_distance, dig, dig_n);
+        for (int i = 0; i < poacher_n; i++) {
+            float dx = x - poacher[i].x, dy = y - poacher[i].y;
+            float candidate = bt_sqrtf(dx * dx + dy * dy) / min_distance;
+            if (candidate < score) score = candidate;
+        }
+        if (best_score < 0.0f || score > best_score) {
+            best_x = x; best_y = y; best_score = score;
+        }
+        if (best_score >= 1.0f) break;
+    }
+    *ox = best_x; *oy = best_y;
+}
+
+BT_HD static void bt_generation_wave_start(BT_DEVICE BtState* s) {
+    s->dig_site_n = 0; s->dig_site_overflow = 0;
+    s->poacher_zone_n = 0; s->poacher_zone_overflow = 0;
+    int dig_n = s->generation.dig_sites;
+    for (int i = 0; i < (int)s->generation.dig_period_n; i++)
+        if (s->generation.dig_period_wave[i] > 0 &&
+            s->wave % s->generation.dig_period_wave[i] == 0)
+            dig_n += s->generation.dig_period_count[i];
+    if (dig_n < 0) dig_n = 0;
+    if (dig_n > BT_MAX_DIG_SITES) { dig_n = BT_MAX_DIG_SITES; s->dig_site_overflow = 1; }
+    for (int i = 0; i < dig_n; i++) {
+        float x, y;
+        bt_generation_pick_position(s, 150.0f, 400.0f, 350.0f,
+                                    s->dig_sites, (int)s->dig_site_n,
+                                    s->poacher_zones, (int)s->poacher_zone_n, &x, &y);
+        BtDigSite* site = &s->dig_sites[s->dig_site_n++];
+        site->x = x; site->y = y; site->progress = 0.0f; site->active = 1; site->dug_up = 0;
+        site->dig_time = bt_rand_range(s, 5.0f, 6.0f); /* dig_site.gd:29 */
+    }
+    for (int player = 0; player < BT_MAX_GENERATION_PLAYERS; player++) {
+        for (int i = 0; i < (int)s->generation.poacher_count[player]; i++) {
+            if (s->poacher_zone_n >= BT_MAX_POACHER_ZONES) { s->poacher_zone_overflow = 1; break; }
+            float x, y;
+            bt_generation_pick_position(s, 350.0f, 1.0f, 350.0f,
+                                        s->dig_sites, (int)s->dig_site_n,
+                                        s->poacher_zones, (int)s->poacher_zone_n, &x, &y);
+            BtPoacherZone* zone = &s->poacher_zones[s->poacher_zone_n++];
+            zone->x = x; zone->y = y; zone->owner = (signed char)player;
+            zone->materials_modifier = s->generation.poacher_materials_modifier[player];
+            zone->active = 1;
+        }
+    }
+}
+
+BT_HD static float bt_generation_poacher_material_factor(BT_DEVICE BtState* s, float x, float y) {
+    float factor = 1.0f;
+    for (int i = 0; i < (int)s->poacher_zone_n; i++) {
+        if (!s->poacher_zones[i].active) continue;
+        float dx = x - s->poacher_zones[i].x, dy = y - s->poacher_zones[i].y;
+        if (dx * dx + dy * dy > 350.0f * 350.0f) continue;
+        float candidate = 1.0f + s->poacher_zones[i].materials_modifier * 0.01f;
+        if (candidate < 0.0f) candidate = 0.0f;
+        if (candidate < factor) factor = candidate;
+    }
+    return factor;
+}
+
+BT_HD static void bt_generation_step(BT_DEVICE BtState* s) {
+    if (s->end_wave_active || s->done) return;
+    for (int i = 0; i < (int)s->dig_site_n; i++) {
+        BtDigSite* site = &s->dig_sites[i];
+        if (!site->active || site->dug_up) continue;
+        float dx = s->px - site->x, dy = s->py - site->y;
+        if (dx * dx + dy * dy > 90.0f * 90.0f) continue;
+        site->progress += BT_DT;
+        if (site->progress < site->dig_time) continue;
+        site->progress = site->dig_time;
+        site->dug_up = 1;
+        site->active = 0;
+        int slot = -1;
+        for (int c = 0; c < BT_MAX_CONS; c++) if (!s->conalive[c]) { slot = c; break; }
+        if (slot < 0) { s->pend_overflow = 1; s->pend_drop_cons++; continue; }
+        s->conx[slot] = site->x; s->cony[slot] = site->y;
+        s->conkind[slot] = 1; /* consumable_item_box */ s->conalive[slot] = 1;
+        if (slot >= (int)s->con_used) s->con_used = (unsigned short)(slot + 1);
+        s->con_seq[slot] = s->con_seq_next++; s->conspd[slot] = BT_ATTRACT_SPEED; s->con_attr[slot] = 0;
+        bt_loot_item_place(s->con_arc[slot], site->x, site->y);
+    }
+}
+
 /* ---------------------------------------------------------------------------
  * entity_spawner.gd category queues + entity_birth.gd lifecycle
  * ------------------------------------------------------------------------- */
@@ -1988,6 +2141,7 @@ BT_HD static void bt_fire_groups(BT_DEVICE BtState* s, float elapsed) {
                                                     : &BT_GROUPS[s->live_group[g]];
         float timing = (dyn != 0) ? (float)s->lg_timing[g] : (float)grp->timing;
         float interval = (dyn == 1) ? s->lg_interval[g] : grp->repeat_interval;
+        if (grp->is_neutral && s->generation.trees_start_wave > 0) timing = 0.0f;
         /* wave_manager.gd:192-196 gate every group, the generated ones included. */
         if (grp->prevent_if_horde && horde_wave) continue;
         if (grp->prevent_if_elite && elite_wave) continue;
@@ -2518,15 +2672,14 @@ BT_HD static void bt_orbit_step(BT_DEVICE BtState* s) {
 
 /* main.gd:168-176: set_current_zone clears the forbidden circles; a
  * spawn_holes wave then instances one layout of the map-size set
- * (gpe_spawner.gd:151-163, one pick_random) whose Holes register their circles.
- * map_size is a character effect the core does not model yet: the standard set. */
+ * (gpe_spawner.gd:151-163, one pick_random) whose Holes register their circles. */
 BT_HD static void bt_wave_holes(BT_DEVICE BtState* s) {
     s->hole_n = 0;
     int wi = s->wave - 1;
     if (wi >= BT_WAVES_MAX) { wi = wi % BT_WAVES_MAX; if (wi < 10) wi += 10; }
     if (wi < 0) wi = 0;
     if (BT_ZONE_WAVES[s->zone][wi].spawn_holes) {
-        int set = 0;
+        int set = s->generation.map_size == 33 ? 2 : (s->generation.map_size != 0 ? 1 : 0);
         int lay = (int)BT_HOLE_SET_FIRST[set] +
                   (int)bt_rng_bounded(&s->rng, (unsigned int)BT_HOLE_SET_N[set]);
         int n = (int)BT_HOLE_LAYOUT_N[lay];
@@ -2544,6 +2697,7 @@ BT_HD static void bt_wave_holes(BT_DEVICE BtState* s) {
 
 BT_HD static void bt_spawn_wave_extras(BT_DEVICE BtState* s) {
     bt_wave_holes(s);
+    bt_generation_wave_start(s);
     bt_nightmare_wave_start(s);
     s->is_horde_wave = (unsigned char)bt_wave_is_horde(s, s->wave);
     s->px = BT_ARENA_W * 0.5f;
@@ -2947,6 +3101,18 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
     s->start_wave = 1;
     s->endless_max_wave = 0;
     s->all_last_wave_bosses_killed = 0;
+    s->generation.map_size = 0;
+    s->generation.trees_start_wave = 0;
+    s->generation.dig_sites = 0;
+    s->generation.dig_period_n = 0;
+    for (int i = 0; i < BT_MAX_DIG_PERIODS; i++) {
+        s->generation.dig_period_count[i] = 0;
+        s->generation.dig_period_wave[i] = 0;
+    }
+    for (int i = 0; i < BT_MAX_GENERATION_PLAYERS; i++) {
+        s->generation.poacher_count[i] = 0;
+        s->generation.poacher_materials_modifier[i] = 0.0f;
+    }
     bt_capacity_clear(s);   /* a fresh run configuration starts with a clean latch */
     /* RunData.current_difficulty.  This core models the Danger-5 profile
      * (BT_RUN_DIFFICULTY) unless a harness overrides it; bt_core_reset never
@@ -3813,6 +3979,7 @@ BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot
          * (curse_enemy_effect_behavior.gd:20-21 -> +33%) multiplies the drop,
          * BEFORE gold_spread (main.gd:618). */
         value *= bt_enemy_curse_gold_value_mult(s, j);
+        value *= bt_generation_poacher_material_factor(s, x, y);
         bt_loot_spawn_gold(s, value, x, y, bt_loot_gold_spread(K, value));
     }
     if (!s->eneutral[j]) {
@@ -8908,6 +9075,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
      * an evil_mob (mat_mob >= 0) by bt_enemy_lifecycle_tick, so this pass only
      * moves the player's own gold. */
     BT_SERIAL({
+    bt_generation_step(s);
     bt_enemy_lifecycle_tick(s);
     /* The wave-end window uses bt_loot_wave_end_step instead: the gold target is
      * the GoldBag; banking runs at the returned-snapshot query flush. */

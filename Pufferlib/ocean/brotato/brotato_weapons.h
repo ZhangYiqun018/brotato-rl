@@ -16,6 +16,13 @@
  */
 #pragma once
 #include "brotato_weapon_types.h"
+#define BT_BOOMERANG_OUT_DURATION_FACTOR 1.6f
+#define BT_BOOMERANG_APEX_DURATION 0.15f
+#define BT_BOOMERANG_APEX_SPEED_FACTOR 0.25f
+#define BT_BOOMERANG_BACK_MAX_SPEED_FACTOR 1.2f
+#define BT_BOOMERANG_BACK_ACCELERATION_FACTOR 2.0f
+#define BT_BOOMERANG_CATCH_DISTANCE 30.0f
+#define BT_BOOMERANG_MAX_FLIGHT_TIME 4.0f
 #include "brotato_item_effects.h"   /* BtItemEff / BtItemWeaponStats / BT_ISTR_* */
 
 #define BT_WEAPON_NONE 0xFFFFu
