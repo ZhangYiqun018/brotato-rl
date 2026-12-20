@@ -599,6 +599,13 @@ BT_TABLE short BT_KIND_STATE_SPEED[BT_NATTACKS][BT_MAX_STATES] = {
     { BT_STATE_SPEED_KEEP, BT_STATE_SPEED_KEEP, BT_STATE_SPEED_KEEP },  /* brachiosaurus */
     { 50, BT_STATE_SPEED_KEEP, BT_STATE_SPEED_KEEP },  /* tyranosaurus */
 };
+#define BT_NFINISH_SHOTS 1
+BT_TABLE BtAttack BT_FINISH_SHOTS[BT_NFINISH_SHOTS] = {
+    { 1, 4, 60, 450, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, -1, 0, 75, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9999, 0, 0, 0, 0, -1, 0, 0, 0, 0, 48, 60, 0, 0, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, 0.8, 0.0, 17.0294, 0.0, 0.0, 1.0, 1.15, 0.0, 0.0, 0.0, 0.0, 40.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 },  /* jellyfish */
+};
+BT_TABLE short BT_KIND_FINISH_SHOT[BT_NATTACKS] = {
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
+};
 /* tyranosaurus.gd: ShootOnChangePhaseBehavior, ShootOnChangePhaseBehavior2,
  * ShootOnChargeLastPhaseBehavior per kind (BT_KIND_TREX, -1 none) and the
  * member initial values of its counters. */

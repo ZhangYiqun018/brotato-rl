@@ -661,6 +661,31 @@ int main(void) {
         }
     }
 
+    {
+        int jelly = find_kind("jellyfish");
+        float obs[BT_OBS_SIZE], rew, term;
+        reset_arena(153u);
+        A.invulnerable = 1;
+        bt_spawn_kind_at(&A, 0, jelly, 600.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        check(A.e_pivot_dir[0][0] == A.e_pivot_dir[0][1] &&
+              A.e_pivot_dir[0][1] == A.e_pivot_dir[0][2] &&
+              A.e_pivot_dir[0][2] == A.e_pivot_dir[0][3],
+              "jellyfish: all four pivots share one random direction (jellyfish.gd:13-22)");
+        float jelly_base = (float)bt_kunit(&A, 0)->speed + A.espeed_rand[0];
+        bt_enemy_enter_state(&A, 0, jelly, 0);
+        check_near(A.espd[0], bt_enemy_final_speed(&A, jelly_base, -50.0f), 1e-4f,
+                   "jellyfish: State1 resets speed by -50% (jellyfish.gd:42-43)");
+        A.eatk[0] = 0.0f; A.ewind[0] = 1;
+        int jelly_before = 0;
+        for (int q = 0; q < (int)A.pr_used; q++) jelly_before += A.pralive[q] && !A.prfriendly[q];
+        bt_core_step(&A, 0, obs, &rew, &term);
+        int jelly_after = 0;
+        for (int q = 0; q < (int)A.pr_used; q++) jelly_after += A.pralive[q] && !A.prfriendly[q];
+        check(jelly_after - jelly_before >= 4,
+              "jellyfish: finished State1 shooting triggers second-phase volley (jellyfish.gd:20-22)");
+    }
+
     printf("[11] carnotaurus.gd: 20 s request, State1 on a landed frame, carried _move_locked\n");
     {
         int carno = find_kind("carnotaurus_neutral");

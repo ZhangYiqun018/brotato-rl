@@ -1330,7 +1330,7 @@ def parse_state_speed(resolver, table, scene):
             continue   # parse_orbit_state_mul
         if line not in _STATE_KNOWN:
             extra = True
-    if extra:
+    if extra and parse_finish_shot(resolver, table, scene) is None:
         record_gap("on_state_changed", script[1], scene)
     if calls(lines[:start] + lines[end:]):
         record_gap("speed_reset", script[1], scene)
@@ -1354,6 +1354,22 @@ def parse_orbit_state_mul(resolver, table, scene):
         if m and branch is not None:
             out[branch] *= float(m.group(1))
     return out
+
+
+def parse_finish_shot(resolver, table, scene):
+    script = table.get(".", {}).get("script")
+    if not isinstance(script, tuple) or script[0] != "ext":
+        return None
+    text = open(resolver.find(script[1]), "r", encoding="utf-8", errors="replace").read()
+    if "finished_shooting" not in text or "second_phase_shooting_behavior.shoot()" not in text:
+        return None
+    m = re.search(r"onready\s+var\s+second_phase_shooting_behavior\s*=\s*\$(\w+)", text)
+    if not m:
+        raise ExtractError("%s: second phase behavior node missing" % scene)
+    row = extract_attack(resolver, table.get(m.group(1), {}), scene, "%s %s" % (scene, m.group(1)))
+    if row is None or row["beh"] != BEH_SHOOT:
+        raise ExtractError("%s: second phase behavior is not ShootingAttackBehavior" % scene)
+    return row
 
 
 STATE_TIMER_BOSS = 0
@@ -3483,6 +3499,8 @@ def build(args):
                            for s in enemy_kinds},
         "kind_state_speed": {s: parse_state_speed(resolver, scene_info(s)["table"], s)
                              for s in enemy_kinds},
+        "kind_finish_shot": {s: parse_finish_shot(resolver, scene_info(s)["table"], s)
+                             for s in enemy_kinds},
         "kind_trex": kind_trex_rows,
         "kind_evo_atk": kind_evo_atk,
         "kind_brachio": kind_brachio,
@@ -4753,6 +4771,19 @@ def emit_attacks(data, out_path):
         vals = data["kind_state_speed"][scene][:n] + [STATE_SPEED_KEEP] * (max_states - n)
         L.append("    { %s },  /* %s */" % (", ".join(
             "BT_STATE_SPEED_KEEP" if v == STATE_SPEED_KEEP else str(v) for v in vals), stem(scene)))
+    L.append("};")
+    finish = [s for s in kinds if data["kind_finish_shot"].get(s) is not None]
+    for scene in finish:
+        data["kind_finish_shot"][scene]["proj_sweep"] = 0
+    L.append("#define BT_NFINISH_SHOTS %d" % max(1, len(finish)))
+    L.append("BT_TABLE BtAttack BT_FINISH_SHOTS[BT_NFINISH_SHOTS] = {")
+    for scene in finish:
+        L.append("    %s,  /* %s */" % (_attack_row(data["kind_finish_shot"][scene], stem(scene), inline=True), stem(scene)))
+    if not finish:
+        L.append("    %s," % _attack_row(None, "none", inline=True))
+    L.append("};")
+    L.append("BT_TABLE short BT_KIND_FINISH_SHOT[BT_NATTACKS] = {")
+    L.append("    " + ", ".join(str(finish.index(s)) if s in finish else "-1" for s in kinds))
     L.append("};")
     trex = [s for s in kinds if data["kind_trex"].get(s)]
     if len({(data["kind_trex"][s]["change_cd0"], data["kind_trex"][s]["last_cd0"],

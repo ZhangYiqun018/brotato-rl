@@ -984,6 +984,7 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     s->e_lockshot_phase[slot] = 0;
     s->e_lockshot_extra_cd[slot] = 0.0f;
     if (!neutral) s->e_lockshot_extra_cd[slot] = BT_KIND_LOCKSHOT[kind].extra_initial_cd;
+    s->e_finish_shot[slot] = 0;
     s->e_state_req[slot] = 0; s->e_move_locked[slot] = 0; s->e_cant_move[slot] = 0;
     s->e_box[slot] = 0;
     s->e_chg_frames[slot] = 0;
@@ -6372,6 +6373,7 @@ BT_HD static void bt_enemy_enter_state(BT_DEVICE BtState* s, int i, int kind, in
         /* tyranosaurus.gd:85-87 on_state_changed(0) */
         if (st == 0) s->e_trex_change[i] = 30.0f;
     }
+    if (st == 0 && BT_KIND_FINISH_SHOT[kind] >= 0) s->e_finish_shot[i] = 1;
     if (bt_kind_class(kind) != 0) s->e_cant_move[i] = 0;   /* boss.gd:131 */
     if (BT_KIND_ORBIT_MUL[kind][st] != 1.0f) {   /* predator.gd:10-13: $Pivot only */
         for (int q = 0; q < (int)s->pr_used; q++)
@@ -8486,6 +8488,8 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                         }
                         s->eatk[i] = cd_f;   /* frames */
                         s->ewind[i] = 0;
+                        if (s->e_finish_shot[i] && BT_KIND_FINISH_SHOT[s->ekind[i]] >= 0)
+                            bt_fire_shot(s, i, BT_FINISH_SHOTS[BT_KIND_FINISH_SHOT[s->ekind[i]]], movement.x, movement.y);
                         s->erecover[i] = A.recovery_cd;   /* animation_finished (:282-289) */
                         if (A.move_locked && A.recovery_cd == 0) { s->e_move_locked[i] = 0; s->e_cant_move[i] = 0; }
                     }
