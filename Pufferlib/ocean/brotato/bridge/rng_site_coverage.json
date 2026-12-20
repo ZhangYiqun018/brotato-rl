@@ -156,6 +156,14 @@
       "evidence": "already covered by the bridge before this audit (forced_off: the manager is pinned with current_nb_of_texts > MAX_TEXTS every arena/shop tick, its four sound arrays are emptied, and visual_effects/damage_display are off): an A/B capture with an extra text-neutralisation knob produced byte-identical RNG streams (total 1568 both), so the existing forced_off pinning already removes every text draw; the extra knob was therefore reverted as dead weight"
     },
     {
+      "id": "brachiosaurus",
+      "mechanism": "brachiosaurus foot impact pitch and the StayEdgesOfMap fallback edge",
+      "status": "MODELLED",
+      "sites": ["entities/units/enemies/jungle/bosses/brachiosaurus/brachiosaurus_foot/brachiosaurus_foot.gd:167", "entities/units/movement_behaviors/stay_edges_of_map_movement_behavior.gd:139-144"],
+      "core": "brotato_core.h bt_foot_script( bt_brachio_edge_near_player(",
+      "evidence": "the foot draws rand_range(0.8, 1.2) once per life, on the first frame its timer is <= 0.4 (the 1.199 s impact clip plays for the rest of that life); get_edge_position's randi/rand_range run only when current_target is null, which a live player never leaves it"
+    },
+    {
       "id": "screenshake",
       "mechanism": "screenshaker draws",
       "status": "NEUTRALISED",

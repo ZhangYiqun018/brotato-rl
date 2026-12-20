@@ -1588,7 +1588,7 @@ BT_TABLE BtMovSpec BT_MOV_ROOT[BT_NKINDS] = {
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* eel */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* invoker */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* predator */
-    { 254u, 0u, 0u, 0u, 0.0f, 0.0f },  /* brachiosaurus */
+    { 17u, 0u, 0u, 0u, 0.0f, 0.0f },  /* brachiosaurus */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* tyranosaurus */
 };
 
@@ -1721,7 +1721,7 @@ BT_TABLE BtMovSpec BT_MOV_STATE[BT_NKINDS][BT_MAX_STATES] = {
     { { 12u, 0u, 0u, 0u, 0.0f, 0.0f }, { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* eel (2 states) */
     { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 12u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* invoker (2 states) */
     { { 5u, 0u, 0u, 0u, -1.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* predator (1 states) */
-    { { 254u, 0u, 0u, 0u, 0.0f, 0.0f }, { 254u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* brachiosaurus (2 states) */
+    { { 17u, 0u, 0u, 0u, 0.0f, 0.0f }, { 17u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* brachiosaurus (2 states) */
     { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* tyranosaurus (1 states) */
 };
 
@@ -2575,6 +2575,11 @@ BT_HD static BtVec2 bt_mov_leaf(BT_DEVICE BtState* s, int slot, int node,
         BtVec2 t = bt_mov_anticipated(s, slot, spec, tgt_x, tgt_y);
         return bt_v2(t.x - self_x, t.y - self_y);
     }
+    case BT_INITBEH_MOV_STAY_EDGES:
+        /* brachiosaurus: _move_locked from StayEdgesOfMap init() on, so
+         * Unit.get_movement keeps its ZERO _current_movement; the Tweens move
+         * it (bt_brachio_tween_step). */
+        return bt_v2zero();
     case BT_INITBEH_MOV_ANTICIPATE_AVOID: {
         BtVec2 t = bt_mov_anticipated(s, slot, spec, tgt_x, tgt_y);
         return bt_mov_avoid_forbidden(s, bt_v2(t.x - self_x, t.y - self_y), self_x, self_y);

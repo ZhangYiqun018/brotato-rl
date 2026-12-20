@@ -587,7 +587,7 @@ BT_TABLE short BT_KIND_STATE_SPEED[BT_NATTACKS][BT_MAX_STATES] = {
     { 50, 0, BT_STATE_SPEED_KEEP },  /* eel */
     { BT_STATE_SPEED_KEEP, 150, BT_STATE_SPEED_KEEP },  /* invoker */
     { BT_STATE_SPEED_KEEP, BT_STATE_SPEED_KEEP, BT_STATE_SPEED_KEEP },  /* predator */
-    { 50, 0, BT_STATE_SPEED_KEEP },  /* brachiosaurus */
+    { BT_STATE_SPEED_KEEP, BT_STATE_SPEED_KEEP, BT_STATE_SPEED_KEEP },  /* brachiosaurus */
     { 50, BT_STATE_SPEED_KEEP, BT_STATE_SPEED_KEEP },  /* tyranosaurus */
 };
 /* tyranosaurus.gd: ShootOnChangePhaseBehavior, ShootOnChangePhaseBehavior2,
@@ -603,9 +603,42 @@ BT_TABLE BtAttack BT_TREX_ROWS[BT_NTREX][3] = {
 BT_TABLE short BT_KIND_TREX[BT_NATTACKS] = {
     -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0
 };
+/* brachiosaurus.gd: LaserPhaseBehavior/AttackBehaviorNormal and
+ * ChargingShootProjectilesBehavior per kind (BT_KIND_BRACHIO, -1 none),
+ * laser_cd's member value and the StayEdgesOfMap exports (durations in
+ * frames of the Tween's 1/60 s idle steps). */
+#define BT_NBRACHIO 1
+#define BT_BRACHIO_LASER_CD0 200.0f
+#define BT_EDGE_CORNER_MARGIN 100.0f
+#define BT_EDGE_BORDER_OFFSET (-800.0f)
+#define BT_EDGE_APPEAR_DIST 800.0f
+#define BT_EDGE_APPEAR_FRAMES 45
+#define BT_EDGE_DISAPPEAR_DIST 800.0f
+#define BT_EDGE_DISAPPEAR_FRAMES 45
+BT_TABLE BtAttack BT_BRACHIO_ROWS[BT_NBRACHIO][2] = {
+    { { 1, 10, 60, 400, 20, 0, 0, 0, 0, 0, 0, 0, 0, 15, -1, 0, 150, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 99999, 0, 0, 0, 0, -1, 0, 0, 0, 0, 32, 40, 0, 0, -1, -1, 0, 0, 0, 1, 0, 0, 45, 0.0, 0.0, 0.0, 0.0, 17.0294, 0.0, 0.0, 1.0, 1.15, 0.0, 0.0, 0.0, 0.0, 40.0, 0.0, 0.0, 0.5, 270.0, 75.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 }, { 3, 1, 15, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 91, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 0, -1, 1, 200, 0, 0, 32, 40, 0, 0, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 } },  /* brachiosaurus */
+};
+BT_TABLE short BT_KIND_BRACHIO[BT_NATTACKS] = {
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, -1
+};
+/* brachiosaurus_foot.gd: the AttackBehaviorNormal landing volley per kind
+ * (BT_KIND_FOOT, -1 none; never registered, so projectile_damage stays 0)
+ * and the script's member timings (s, binary64) and follow speed. */
+#define BT_NFOOT 1
+#define BT_FOOT_CHASE_TIME 1.9
+#define BT_FOOT_LOCK_TIME 0.3
+#define BT_FOOT_DELAY_AFTER_SHOT 1.5
+#define BT_FOOT_FOLLOW_SPEED 350.0
+BT_TABLE BtAttack BT_FOOT_ROWS[BT_NFOOT] = {
+    { 1, 8, 45, 400, 0, 0, 1, 0, 0, 0, 0, 0, 0, 25, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 45, 0, 0, 99999, 0, 0, 0, 0, -1, 0, 0, 0, 0, 24, 24, 0, 0, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0.0, 0.0, 0.0, 0.0, 17.0294, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 40.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 },  /* brachiosaurus_foot */
+};
+BT_TABLE short BT_KIND_FOOT[BT_NATTACKS] = {
+    -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
+};
 /* CheckStateTimer: wait_time (s) and the timeout handler. */
 #define BT_STATE_TIMER_BOSS 0
 #define BT_STATE_TIMER_LANDING 1
+#define BT_STATE_TIMER_BRACHIO 2
 typedef struct { float wait; unsigned char mode; } BtStateTimer;
 BT_TABLE BtStateTimer BT_KIND_STATE_TIMER[BT_NATTACKS] = {
     { 1.0f, 0 },  /* anemone */
@@ -734,7 +767,7 @@ BT_TABLE BtStateTimer BT_KIND_STATE_TIMER[BT_NATTACKS] = {
     { 1.0f, 0 },  /* eel */
     { 1.0f, 0 },  /* invoker */
     { 1.0f, 0 },  /* predator */
-    { 20.0f, 0 },  /* brachiosaurus */
+    { 20.0f, 2 },  /* brachiosaurus */
     { 1.0f, 0 },  /* tyranosaurus */
 };
 BT_TABLE BtAtkState BT_ATTACK_STATES[BT_NATTACKS][BT_MAX_STATES] = {

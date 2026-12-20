@@ -76,6 +76,7 @@
                                                     * evict a plain enemy (the
                                                     * source seats it instead) */  \
     X(OE,               s->oe_overflow)            /* endless elite schedule    */  \
+    X(HOLES,            s->hole_overflow)          /* forbidden-circle table    */  \
     /* --- physics worlds --------------------------------------------------- */     \
     X(PHYS_BODIES,      s->phys.overflow)          /* enemy world body table    */  \
     X(PHYS_PAIRS,       s->phys.pair_overflow)     /* enemy world pair cache    */  \

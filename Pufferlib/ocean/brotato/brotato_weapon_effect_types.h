@@ -98,4 +98,5 @@ typedef struct {
     unsigned int owner_uid;
     int          attack_id;
     int          was_crit;
+    float        crit_chance;   /* the hitbox's, for a forwarded take_damage */
 } BtEnemyHitContext;

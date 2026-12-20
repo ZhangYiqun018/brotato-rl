@@ -130,7 +130,7 @@ BT_HD static void bt_combat_audio_positional(BT_DEVICE BtState* s, float duratio
  * unit is never hittable) and BEFORE the damage math, i.e. exactly where the
  * source is between the crit/one-shot rolls and get_damage_value. */
 BT_HD static void bt_combat_audio_enemy_hit(BT_DEVICE BtState* s, int kind, int neutral,
-                                            int is_crit) {
+                                            int is_crit, int hide_feedback) {
     unsigned short hf, hc, cf, cc;
     if (neutral) {
         if (kind < 0 || kind >= BT_NAUDIO_NEUTRAL) kind = 0;
@@ -149,7 +149,8 @@ BT_HD static void bt_combat_audio_enemy_hit(BT_DEVICE BtState* s, int kind, int 
         unsigned int ci = (cc != 0u) ? bt_rng_bounded(&s->rng, (unsigned int)cc) : 0u;
         dur = (cc != 0u) ? BT_AUDIO_CLIP_SECONDS[(unsigned int)cf + ci] : 0.0f;
     }
-    bt_combat_audio_positional(s, dur, BT_AUDIO_PITCH_RANGE_02, 0);
+    /* unit.gd:413-414: args.hide_feedback skips the submission, not the picks */
+    if (!hide_feedback) bt_combat_audio_positional(s, dur, BT_AUDIO_PITCH_RANGE_02, 0);
 }
 
 /* unit.gd:618-646 apply_burning, the `else` branch (no burning was active):

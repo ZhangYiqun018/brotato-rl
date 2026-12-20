@@ -807,8 +807,11 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
          * utils.gd:397-403: chance == 0 -> no draw, false; else
          * randf() <= chance. The canonical helper (identical to every
          * other source chance roll) -- NOT a bounded(1000) surrogate. */
-        is_crit = bt_chance(s, p->crit_chance) ? 1 : 0;
-        int one_shot = bt_wfx_one_shot(s, rows, n_rows);
+        /* brachiosaurus_foot.gd:75-76: prevent_damage returns before
+         * Unit.take_damage rolls anything */
+        int shielded = (s->e_box[j] & BT_EBOX_NO_DAMAGE) != 0;
+        is_crit = (!shielded && bt_chance(s, p->crit_chance)) ? 1 : 0;
+        int one_shot = shielded ? 0 : bt_wfx_one_shot(s, rows, n_rows);
         /* unit.gd:288-294: the OneShotOnHitEffect sound precedes
          * take_damage's hurt/crit pick (inside the shared primitive). */
         if (one_shot) bt_combat_audio_one_shot(s);
@@ -823,6 +826,7 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
         ctx.owner_uid = p->owner_uid;
         ctx.attack_id = p->attack_id;
         ctx.was_crit = 0;
+        ctx.crit_chance = p->crit_chance;
         int k = 0;
         /* the modified shared primitive folds force-crit-when-burning, the
          * full weapon hit bonus (bt_wfx_hit_bonus_pct over ctx.rows),

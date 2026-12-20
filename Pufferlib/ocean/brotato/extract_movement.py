@@ -68,6 +68,7 @@ BY_STEM = {
     "anticipate_target_movement_behavior": G.BT_INITBEH_MOV_ANTICIPATE,
     "go_towards_border_opposite_movement_behavior": G.BT_INITBEH_MOV_BORDER_OPPOSITE,
     "follow_target_avoid_forbidden_zones_movement_behavior": G.BT_INITBEH_MOV_ANTICIPATE_AVOID,
+    "stay_edges_of_map_movement_behavior": G.BT_INITBEH_MOV_STAY_EDGES,
 }
 
 # follow_target_avoid_forbidden_zones_movement_behavior.gd:4-6, the constants
@@ -214,6 +215,7 @@ DISPATCHED = {
     G.BT_INITBEH_MOV_ANTICIPATE,
     G.BT_INITBEH_MOV_BORDER_OPPOSITE,
     G.BT_INITBEH_MOV_ANTICIPATE_AVOID,
+    G.BT_INITBEH_MOV_STAY_EDGES,
 }
 ZERO_ONLY = {
     G.BT_INITBEH_MOV_BASE: "movement_behavior (base)",

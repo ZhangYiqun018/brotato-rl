@@ -514,6 +514,14 @@ BT_HD static float bt_enemy_final_speed(BT_DEVICE BtState* s, float from_value, 
  * death machinery far below). */
 BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot, int cleaning_up);
 BT_HD static void bt_orbit_spawn(BT_DEVICE BtState* s, int slot);
+/* brachiosaurus.gd's current attack behaviour, and brachiosaurus_foot.gd's
+ * State enum; a fresh foot calls its mom's move_away from _ready. */
+#define BT_BRACHIO_ROOT  0   /* the root AttackBehavior (the foot spawner) */
+#define BT_BRACHIO_LASER 1   /* LaserPhaseBehavior's Normal child */
+#define BT_FOOT_CHASE  0
+#define BT_FOOT_LOCKED 1
+#define BT_FOOT_STOMP  2
+BT_HD static void bt_brachio_move_away(BT_DEVICE BtState* s, int i);
 /* brotato_enemy_motion.h is included after this point; the live enemy pass and
  * the kill path both need the movement target. */
 BT_HD static int bt_enemy_force_target(BT_DEVICE BtState* s, int slot, BT_THREAD BtVec2* target);
@@ -807,6 +815,37 @@ BT_HD static void bt_phys_walls(BT_DEVICE BtState* s) {
 }
 
 /* --- spawn one unit into a slot --- */
+/* brachiosaurus_foot.gd:27-64 _ready / respawn: shoot() arms the chase
+ * (timer = chase_time + lock_time, CHASE, delay_after_shot, the release sprite
+ * hidden) with the hitbox and the body collision disabled and prevent_damage
+ * set.  A fresh node finds its dino_mom by name -- the first brachiosaurus
+ * still in the tree -- and calls its move_away(); a pooled respawn keeps the
+ * node member. */
+BT_HD static void bt_foot_spawn(BT_DEVICE BtState* s, int slot, unsigned short instance, int fresh) {
+    s->e_ft_state[slot] = BT_FOOT_CHASE;
+    s->e_ft_flags[slot] = 0;
+    s->e_ft_timer[slot] = BT_FOOT_CHASE_TIME + BT_FOOT_LOCK_TIME;
+    s->e_ft_delay[slot] = BT_FOOT_DELAY_AFTER_SHOT;
+    s->e_box[slot] = (unsigned char)(BT_EBOX_NO_BODY | BT_EBOX_NO_HIT | BT_EBOX_NO_DAMAGE);
+    unsigned int uid = 0u;
+    if (fresh || instance == (unsigned short)BT_POOL_NO_INST) {
+        int best = -1;
+        for (int j = bt_enemy_next(s, 0, 3); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 3))
+            if (j != slot && !s->eneutral[j] && BT_KIND_BRACHIO[s->ekind[j]] >= 0 &&
+                (best < 0 || s->e_act[j] < s->e_act[best])) best = j;
+        if (best >= 0) uid = bt_object_uid(s, best);
+        if (instance != (unsigned short)BT_POOL_NO_INST) s->pool_ft_mom_uid[instance] = uid;
+    } else {
+        uid = s->pool_ft_mom_uid[instance];
+    }
+    s->e_ft_mom[slot] = -1;
+    s->e_ft_mom_uid[slot] = uid;
+    if (uid != 0u)
+        for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1))
+            if (j != slot && !s->eneutral[j] && bt_object_uid(s, j) == uid) { s->e_ft_mom[slot] = (short)j; break; }
+    if (fresh && s->e_ft_mom[slot] >= 0) bt_brachio_move_away(s, (int)s->e_ft_mom[slot]);
+}
+
 BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, float x, float y, int neutral) {
     BT_CONST_PTR(BtUnitKind) K = neutral ? &BT_NEUTRALS[kind] : &BT_KINDS[kind];
     float w1 = (float)(s->wave - 1);
@@ -925,6 +964,7 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     s->e_death_shot[slot] = 1;   /* dimetrodon.gd:9,21 / pufferfish.gd:8,16 */
     s->e_lockshot_cd[slot] = 0.0f; s->e_lockshot_done[slot] = 0;
     s->e_state_req[slot] = 0; s->e_move_locked[slot] = 0; s->e_cant_move[slot] = 0;
+    s->e_box[slot] = 0;
     if (!neutral && BT_KIND_TREX[kind] >= 0) {
         /* tyranosaurus.gd:5-10 member values; each extra behaviour's _ready
          * cooldown (max_cd_randomization 0) after its initial_cooldown */
@@ -998,6 +1038,23 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
          * member defaults, a pooled respawn() keeps it.  Unit.bonus_speed is
          * reset on every spawn (unit.gd:85). */
         bt_enemy_motion_spawn(s, slot, fresh);
+        /* brachiosaurus.gd member values; StayEdgesOfMap init() hides the
+         * unit with its boxes off and sets _move_locked
+         * (stay_edges_of_map_movement_behavior.gd:22-30).  The laser
+         * behaviour waits with its _ready cooldown after initial_cooldown. */
+        if (BT_KIND_BRACHIO[kind] >= 0) {
+            BT_CONST_PTR(BtAttack) L = &BT_BRACHIO_ROWS[BT_KIND_BRACHIO[kind]][0];
+            s->e_br_flags[slot] = 0; s->e_br_nb_move[slot] = 0; s->e_br_state_n[slot] = 0;
+            s->e_br_laser_cd[slot] = BT_BRACHIO_LASER_CD0;
+            s->e_edge_flags[slot] = 0;
+            s->e_move_locked[slot] = 1;
+            bt_enemy_hidden_bit(s, slot, 1);
+            s->e_cur_beh[slot] = BT_BRACHIO_ROOT;
+            s->e_bank_cd[slot][BT_BRACHIO_LASER] = (float)L->cooldown_f + (float)L->initial_cd_f;
+            s->e_bank_shots[slot][BT_BRACHIO_LASER] = 0;
+            s->e_bank_rec[slot][BT_BRACHIO_LASER] = 0;
+        }
+        if (BT_KIND_FOOT[kind] >= 0) bt_foot_spawn(s, slot, instance, fresh);
     }
     s->espd[slot] = bt_enemy_final_speed(s, (float)K->speed + s->espeed_rand[slot], 0.0f);
     bt_enemy_set_alive(s, slot, 1);
@@ -2275,6 +2332,27 @@ BT_HD static void bt_phys_holes(BT_DEVICE BtState* s) {
                                                               BT_LAYER_HOLE, BT_MASK_HOLE);
     s->phys.body_count = BT_MAX + 4 + (int)s->hole_n;
     bt_pet_world_holes(s);
+}
+
+/* gpe_spawner.gd:164-167 spawn_single_hole_at_position: one more Hole, whose
+ * _ready appends its circle (zone_service.gd:49-51, the cells rebuilt on the
+ * next query) and whose StaticBody2D joins both worlds. */
+BT_HD static void bt_add_hole(BT_DEVICE BtState* s, float x, float y) {
+    if ((int)s->hole_n >= BT_MAX_HOLES) { s->hole_overflow = 1; return; }
+    s->hole_x[s->hole_n] = x;
+    s->hole_y[s->hole_n] = y;
+    s->hole_n++;
+    bt_rebuild_valid_cells(s);
+    bt_phys_holes(s);
+}
+
+/* brachiosaurus_foot.gd dino_mom while is_instance_valid and not dead: its
+ * live slot, else -1 (also for every other kind). */
+BT_HD static int bt_foot_mom(BT_DEVICE BtState* s, int j) {
+    if (s->eneutral[j] || BT_KIND_FOOT[s->ekind[j]] < 0) return -1;
+    int m = (int)s->e_ft_mom[j];
+    if (m < 0 || !s->ealive[m] || bt_object_uid(s, m) != s->e_ft_mom_uid[j]) return -1;
+    return m;
 }
 
 BT_HD static int bt_spawn_projectile(BT_DEVICE BtState* s, float x, float y, float rot, float spd,
@@ -6570,6 +6648,267 @@ BT_HD static float bt_enemy_death_gold_value(BT_DEVICE BtState* s, int slot, flo
         return (float)((unsigned int)s->emob_count[slot] * (unsigned int)(s->emob_evo[slot] + 1));
     return base;
 }
+/* ---- root scripts that drive extra behaviours ---------------------------- */
+
+/* spawning_attack_behavior.gd:40-69 shoot(): nb_to_spawn children at the
+ * position the exports select, in this precedence, each emitted with
+ * source = self (enemy.gd:333-334).  A Boss parent scales the count by
+ * number_of_enemies unless max_unit_to_spawn is 1 (:43-46).  Returns the
+ * children emitted (the behaviour's _current_nb_of_spawns increment). */
+BT_HD static int bt_spawn_attack_volley(BT_DEVICE BtState* s, int i, int kind, BT_CONST_PTR(BtAttack) A) {
+    int nb = (int)A->nproj;
+    if (A->boss_scale_spawns && bt_kind_class(kind) != 0)
+        nb = (int)bt_maxf(1.0f, bt_roundf((float)nb * (1.0f + bt_neutral_enemy_count_modifier(s))));
+    short sk = A->spawn_kind;
+    int n = 0;
+    for (int k2 = 0; k2 < nb; k2++) {
+        float sx = s->ex[i], sy = s->ey[i];
+        if (A->spawn_at_random_pos) bt_rand_pos(s, BT_EDGE_MAP_DIST, &sx, &sy);
+        else if ((int)A->spawn_area != -1)
+            bt_pos_in_area(s, s->ex[i], s->ey[i], (float)A->spawn_area, 0.0f, 0, &sx, &sy);
+        else if (A->spawn_at_player) {
+            float tgx = s->px, tgy = s->py;
+            if (s->e_charmed[i]) bt_enemy_charm_target(s, i, &tgx, &tgy);
+            float ang = bt_rand_range(s, 0.0f, 2.0f * BT_PI);
+            float dist = bt_rand_range(s, 0.0f, (float)A->spawn_player_radius);
+            sx = tgx + bt_cosf(ang) * dist;
+            sy = tgy + bt_sinf(ang) * dist;
+        }
+        else if ((int)A->spawn_radius != -1)
+            bt_pos_in_area(s, s->ex[i], s->ey[i], (float)A->spawn_radius, 0.0f, 0, &sx, &sy);
+        if (sk >= 0 && sk < BT_NKINDS) {
+            bt_queue_summon_src(s, (int)sk, sx, sy, i, bt_enemy_lifecycle_charmed_by(s, i));
+            n++;
+        }
+    }
+    return n;
+}
+
+/* Setting global_position: the body and the Node transform move together. */
+BT_HD static void bt_enemy_place(BT_DEVICE BtState* s, int i, float x, float y) {
+    s->ex[i] = s->ehx[i] = x; s->ey[i] = s->ehy[i] = y;
+    s->phys.bodies[i].pos = bt_v2(x, y);
+}
+
+#define BT_BR_FIRST    1u   /* first_attack_done */
+#define BT_BR_LASER    2u   /* is_laser_attack */
+#define BT_BR_DID_MOVE 4u   /* did_move_edge */
+#define BT_EDGE_APPEARING    1u
+#define BT_EDGE_DISAPPEARING 2u
+#define BT_EDGE_AT_EDGE      4u
+#define BT_EDGE_RESPAWN      8u   /* should_respawn: never cleared once set */
+#define BT_EDGE_LEFT        16u   /* _spawned_on_left */
+#define BT_EDGE_TWEEN       32u   /* << k: Tween k is running */
+
+/* interpolate_property(global_position, current, end, duration) + start() */
+BT_HD static void bt_brachio_tween_start(BT_DEVICE BtState* s, int i, int k, float x1, float y1) {
+    s->e_tw_x0[i][k] = s->ex[i]; s->e_tw_y0[i][k] = s->ey[i];
+    s->e_tw_x1[i][k] = x1; s->e_tw_y1[i][k] = y1;
+    s->e_tw_t[i][k] = 0;
+    s->e_edge_flags[i] = (unsigned char)(s->e_edge_flags[i] | (BT_EDGE_TWEEN << k));
+}
+
+/* stay_edges_of_map_movement_behavior.gd:164-195 get_edge_near_player: the
+ * left and right points border_offset outside the unit's movement bounds at
+ * the target's y kept corner_margin inside them; the nearer one, ties right. */
+BT_HD static int bt_brachio_edge_near_player(BT_DEVICE BtState* s, int i, BT_THREAD float* x, BT_THREAD float* y) {
+    int kind = (int)s->ekind[i];
+    float tgx = s->px, tgy = s->py;
+    if (s->e_charmed[i]) bt_enemy_charm_target(s, i, &tgx, &tgy);
+    float lo = bt_mov_min_y(kind) + BT_EDGE_CORNER_MARGIN, hi = bt_mov_max_y(kind) - BT_EDGE_CORNER_MARGIN;
+    float cy = tgy < lo ? lo : (tgy > hi ? hi : tgy);
+    float lx = bt_mov_min_x(kind) + BT_EDGE_BORDER_OFFSET, rx = bt_mov_max_x(kind) - BT_EDGE_BORDER_OFFSET;
+    float dl = (tgx - lx) * (tgx - lx) + (tgy - cy) * (tgy - cy);
+    float dr = (tgx - rx) * (tgx - rx) + (tgy - cy) * (tgy - cy);
+    int left = dl < dr;
+    *x = left ? lx : rx;
+    *y = cy;
+    return left;
+}
+
+/* move_away (:76-106): a Tween disappear_distance further out from where the
+ * unit stands; while one runs a second call does nothing. */
+BT_HD static void bt_brachio_move_away(BT_DEVICE BtState* s, int i) {
+    if (s->e_edge_flags[i] & BT_EDGE_DISAPPEARING) return;
+    s->e_edge_flags[i] = (unsigned char)(s->e_edge_flags[i] | BT_EDGE_DISAPPEARING);
+    float d = (s->e_edge_flags[i] & BT_EDGE_LEFT) ? -BT_EDGE_DISAPPEAR_DIST : BT_EDGE_DISAPPEAR_DIST;
+    bt_brachio_tween_start(s, i, 1, s->ex[i] + d, s->ey[i]);
+}
+
+/* move_to_new_edge (:33-66): at an edge it leaves first (should_respawn, and
+ * _on_disappear_finished comes back); otherwise it jumps appear_distance
+ * outside the edge point nearest the target and tweens onto it. */
+BT_HD static void bt_brachio_move_to_new_edge(BT_DEVICE BtState* s, int i) {
+    unsigned char f = s->e_edge_flags[i];
+    if (f & BT_EDGE_APPEARING) return;
+    if (f & BT_EDGE_AT_EDGE) {
+        s->e_edge_flags[i] = (unsigned char)(f | BT_EDGE_RESPAWN);
+        bt_brachio_move_away(s, i);
+        return;
+    }
+    float x, y;
+    int left = bt_brachio_edge_near_player(s, i, &x, &y);
+    f = (unsigned char)((f | BT_EDGE_APPEARING) & ~BT_EDGE_LEFT);
+    if (left) f = (unsigned char)(f | BT_EDGE_LEFT);
+    s->e_edge_flags[i] = f;
+    bt_enemy_place(s, i, left ? x - BT_EDGE_APPEAR_DIST : x + BT_EDGE_APPEAR_DIST, y);
+    bt_brachio_tween_start(s, i, 0, x, y);
+}
+
+/* The node's Tweens (Godot 3 Tween, IDLE process mode, linear): the previous
+ * idle frame's step lands before this physics frame's Timers and scripts.  The
+ * last step sets the end value and runs tween_all_completed: _on_tween_finished
+ * (at the edge) or _on_disappear_finished (gone; back again under
+ * should_respawn).  A Tween started inside a callback steps from the next
+ * frame on. */
+BT_HD static void bt_brachio_tween_step(BT_DEVICE BtState* s, int i) {
+    for (int k = 0; k < 2; k++) {
+        if (!(s->e_edge_flags[i] & (BT_EDGE_TWEEN << k))) continue;
+        int dur = k == 0 ? BT_EDGE_APPEAR_FRAMES : BT_EDGE_DISAPPEAR_FRAMES;
+        int t = (int)(++s->e_tw_t[i][k]);
+        if (t < dur) {
+            float p = (float)t / (float)dur;
+            bt_enemy_place(s, i, s->e_tw_x0[i][k] + (s->e_tw_x1[i][k] - s->e_tw_x0[i][k]) * p,
+                                 s->e_tw_y0[i][k] + (s->e_tw_y1[i][k] - s->e_tw_y0[i][k]) * p);
+            continue;
+        }
+        bt_enemy_place(s, i, s->e_tw_x1[i][k], s->e_tw_y1[i][k]);
+        unsigned char f = (unsigned char)(s->e_edge_flags[i] & ~(BT_EDGE_TWEEN << k));
+        if (k == 0) {
+            s->e_edge_flags[i] = (unsigned char)((f & ~BT_EDGE_APPEARING) | BT_EDGE_AT_EDGE);
+        } else {
+            s->e_edge_flags[i] = (unsigned char)(f & ~(BT_EDGE_DISAPPEARING | BT_EDGE_AT_EDGE));
+            if (f & BT_EDGE_RESPAWN) bt_brachio_move_to_new_edge(s, i);
+        }
+    }
+}
+
+/* brachiosaurus.gd:86-117: every CheckStateTimer timeout runs
+ * on_state_changed(current_state), then current_state += 1; the BossStates
+ * never become current.  0: the laser behaviour becomes current
+ * (force_evolution) and shoots at once.  1: the pivots scene joins the unit
+ * and the current (laser) behaviour's _current_cd is set to 75, which an
+ * animation in progress overwrites when it finishes.  reset_speed_stat is
+ * moot: the unit never moves. */
+BT_HD static void bt_brachio_state_changed(BT_DEVICE BtState* s, int i) {
+    short br = BT_KIND_BRACHIO[s->ekind[i]];
+    int n = (int)s->e_br_state_n[i];
+    bt_brachio_move_to_new_edge(s, i);
+    if (n == 0) {
+        s->e_br_flags[i] = (unsigned char)((s->e_br_flags[i] | BT_BR_LASER) & ~BT_BR_DID_MOVE);
+        bt_enemy_bank_switch(s, i, BT_BRACHIO_LASER);
+        bt_fire_shot(s, i, BT_BRACHIO_ROWS[br][0], 0.0f, 0.0f);
+        s->e_br_laser_cd[i] = BT_BRACHIO_LASER_CD0;
+    } else if (n == 1) {
+        s->e_br_flags[i] = (unsigned char)(s->e_br_flags[i] & ~(BT_BR_LASER | BT_BR_DID_MOVE));
+        bt_orbit_spawn_late(s, i);
+        if (s->ewind[i] == 0) s->eatk[i] = 75.0f;
+    }
+    if (n < 255) s->e_br_state_n[i] = (unsigned char)(n + 1);
+}
+
+/* brachiosaurus.gd:44-83, before Enemy._physics_process: the first frame's
+ * shoot() of the current behaviour (the root spawner: a foot at the target),
+ * laser_cd, the charging spawner every third laser cycle and the laser's
+ * forced shot every laser_cd.  The body's own Hurtbox, Hitbox and collision
+ * are not modelled (bt_enemy_hidden for its whole life): at the edges its
+ * capsule lies 135 px or more outside the arena. */
+BT_HD static void bt_brachio_script(BT_DEVICE BtState* s, int i, int kind) {
+    short br = BT_KIND_BRACHIO[kind];
+    if (br < 0) return;
+    if (!(s->e_br_flags[i] & BT_BR_FIRST)) {
+        s->e_br_flags[i] = (unsigned char)(s->e_br_flags[i] | BT_BR_FIRST);
+        if (s->e_cur_beh[i] == BT_BRACHIO_ROOT)
+            s->espawn_n[i] = (unsigned char)(s->espawn_n[i] +
+                                             bt_spawn_attack_volley(s, i, kind, &BT_ATTACKS[kind]));
+        else
+            bt_fire_shot(s, i, BT_BRACHIO_ROWS[br][0], 0.0f, 0.0f);
+    }
+    s->e_br_laser_cd[i] = bt_maxf(0.0f, s->e_br_laser_cd[i] - 1.0f);
+    unsigned char f = s->e_br_flags[i];
+    if ((f & BT_BR_LASER) && s->e_br_laser_cd[i] <= 50.0f && !(f & BT_BR_DID_MOVE)) {
+        s->e_br_flags[i] = (unsigned char)(f | BT_BR_DID_MOVE);
+        s->e_br_nb_move[i]++;
+        if (s->e_br_nb_move[i] > 2) {
+            (void)bt_spawn_attack_volley(s, i, kind, &BT_BRACHIO_ROWS[br][1]);
+            s->e_br_nb_move[i] = 0;
+        }
+    }
+    if ((s->e_br_flags[i] & BT_BR_LASER) && s->e_br_laser_cd[i] <= 0.0f) {
+        bt_enemy_bank_switch(s, i, BT_BRACHIO_LASER);
+        bt_fire_shot(s, i, BT_BRACHIO_ROWS[br][0], 0.0f, 0.0f);
+        s->e_br_laser_cd[i] = BT_BRACHIO_LASER_CD0;
+        s->e_br_flags[i] = (unsigned char)(s->e_br_flags[i] & ~BT_BR_DID_MOVE);
+    }
+}
+
+#define BT_FT_FROZEN    1u   /* is_frozen */
+#define BT_FT_RELEASE   2u   /* _sprite_release visible: the landing volley's latch */
+#define BT_FT_STOMP_END 4u   /* stomp_end_bool */
+#define BT_FT_SOUND     8u   /* _audiostream playing (the 1.2 s impact clip outlasts the stomp) */
+
+/* brachiosaurus_foot.gd:115-187, before Enemy._physics_process.  Returns 1
+ * when the foot despawned (dino_mom gone or dead, or the stomp over).  The
+ * timers are binary64 seconds.  While it chases, move_toward(target,
+ * follow_speed * delta) moves the node and Unit still integrates the
+ * avoid-forbidden movement; a frozen foot is pinned back every frame. */
+BT_HD static int bt_foot_script(BT_DEVICE BtState* s, int i, int kind) {
+    short fr = BT_KIND_FOOT[kind];
+    if (fr < 0) return 0;
+    if (bt_foot_mom(s, i) < 0) { bt_mark_enemy_dead(s, i, 0, 1); return 1; }
+    double dt = (double)BT_DT;
+    unsigned char f = s->e_ft_flags[i];
+    if (s->e_ft_state[i] == BT_FOOT_STOMP) {
+        s->e_ft_delay[i] -= dt;
+        if (s->e_ft_delay[i] <= 0.25) f = (unsigned char)(f | BT_FT_STOMP_END);
+        s->e_ft_flags[i] = f;
+        if (s->e_ft_delay[i] <= 0.0) { bt_mark_enemy_dead(s, i, 0, 1); return 1; }
+    }
+    if (f & BT_FT_FROZEN) { bt_enemy_place(s, i, s->e_ft_fx[i], s->e_ft_fy[i]); return 0; }
+    s->e_ft_timer[i] -= dt;
+    double t = s->e_ft_timer[i];
+    if (t <= BT_FOOT_LOCK_TIME && s->e_ft_state[i] == BT_FOOT_CHASE) s->e_ft_state[i] = BT_FOOT_LOCKED;
+    unsigned char box = (unsigned char)(s->e_box[i] | BT_EBOX_NO_HIT);
+    if (t <= 0.1 && !(f & BT_FT_STOMP_END)) {
+        if (!(f & BT_FT_RELEASE)) {
+            unsigned char shots = s->eshots[i];   /* the landing behaviour's own count */
+            bt_fire_shot(s, i, BT_FOOT_ROWS[fr], 0.0f, 0.0f);
+            s->eshots[i] = shots;
+        }
+        f = (unsigned char)(f | BT_FT_RELEASE);
+    }
+    if (t <= 0.25 && !(f & BT_FT_STOMP_END)) box = (unsigned char)(box & ~BT_EBOX_NO_HIT);
+    if (t <= 0.4 && s->e_ft_state[i] != BT_FOOT_STOMP && !(f & BT_FT_SOUND)) {
+        f = (unsigned char)(f | BT_FT_SOUND);
+        if (s->audio_rng) (void)bt_rng_global_range_float(&s->rng, 0.8f, 1.2f);   /* _audiostream.pitch_scale */
+    }
+    if (t <= 0.0 && s->e_ft_state[i] != BT_FOOT_STOMP) {
+        /* set_foot_state_stomp + _stomp: hitbox on, prevent_damage off, the
+         * collision back, frozen where it stands, and a Hole there */
+        s->e_ft_state[i] = BT_FOOT_STOMP;
+        s->e_box[i] = 0;
+        s->phys.bodies[i].layer = bt_enemy_body_layer(s, i);
+        s->phys.bodies[i].mask = bt_enemy_body_mask(s, i);
+        s->e_ft_flags[i] = (unsigned char)(f | BT_FT_FROZEN);
+        s->e_ft_fx[i] = s->ex[i]; s->e_ft_fy[i] = s->ey[i];
+        bt_add_hole(s, s->ex[i], s->ey[i]);
+        return 0;
+    }
+    s->e_box[i] = box;
+    s->e_ft_flags[i] = f;
+    if (s->e_ft_state[i] == BT_FOOT_CHASE) {
+        float tgx = s->px, tgy = s->py;
+        if (s->e_charmed[i]) bt_enemy_charm_target(s, i, &tgx, &tgy);
+        /* Vector2.move_toward (math/vector2.cpp): CMP_EPSILON 0.00001 */
+        float vx = tgx - s->ex[i], vy = tgy - s->ey[i];
+        float len = bt_sqrtf(vx * vx + vy * vy);
+        float d = (float)(BT_FOOT_FOLLOW_SPEED * dt);
+        if (len <= d || len < 0.00001f) bt_enemy_place(s, i, tgx, tgy);
+        else bt_enemy_place(s, i, s->ex[i] + vx / len * d, s->ey[i] + vy / len * d);
+    }
+    return 0;
+}
+
 #include "brotato_weapon_effects.h"
 #include "brotato_weapon_projectiles.h"
 #include "brotato_weapon_melee.h"
@@ -6621,6 +6960,7 @@ BT_HD static void bt_burn_tick_one(BT_DEVICE BtState* s, int i, BT_THREAD float*
      * resource default stat_elemental_damage), so a burn tick applies
      * and benefits from enemy_percent_damage_taken in the same tick. */
     bt_enemy_hit_burn_apply(s, i);
+    if (s->e_box[i] & BT_EBOX_NO_DAMAGE) return;   /* brachiosaurus_foot.gd:75-76 */
     /* get_damage_value (TakeDamageArgs.armor_applied == false for the
      * burn tick): round(dmg * (1 + total_bonus_damage/100)), no armor. */
     float burn_v = bt_enemy_incoming_damage(s, i, s->eburndmg[i]);
@@ -6650,6 +6990,20 @@ BT_HD static void bt_burn_tick_one(BT_DEVICE BtState* s, int i, BT_THREAD float*
          * area hits' own dies (see bt_queue_burn_kill). */
         bt_queue_burn_kill(s, i);
         *r += R_KILL;
+    }
+    /* brachiosaurus_foot.gd:79-80: the same tick value into dino_mom's
+     * take_damage (Boss G1, its own percent-taken bonus, no armor) */
+    int mom = bt_foot_mom(s, i);
+    if (mom >= 0 && !s->epend_die[mom]) {
+        float mv = bt_enemy_incoming_damage(s, mom, s->eburndmg[i]);
+        mv = bt_roundf(mv * (1.0f + (float)bt_enemy_hit_percent_taken(s, mom) * 0.01f));
+        s->ehp[mom] -= mv;
+        if (s->ehp[mom] < 0.0f) s->ehp[mom] = 0.0f;
+        if (s->ehp[mom] <= 0.0f) {
+            (void)bt_enemy_curse_player_kill_gold(s, mom);
+            bt_queue_burn_kill(s, mom);
+            *r += R_KILL;
+        }
     }
 }
 
@@ -6875,7 +7229,7 @@ BT_HD static void bt_eproj_phase(BT_DEVICE BtState* s, BT_THREAD float* r,
                  * the crit roll shifts the stored burn frame count by one
                  * (tests/test_brotato_curse_weapons.cpp); reordering needs the
                  * engine frame semantics of the burn tick, tracked separately. */
-                int is_crit = (s->prcrit_chance[i] > 0.0f &&
+                int is_crit = (!(s->e_box[j] & BT_EBOX_NO_DAMAGE) && s->prcrit_chance[i] > 0.0f &&
                                (float)bt_rng_bounded(&s->rng, 1000u) * 0.001f <
                                s->prcrit_chance[i]) ? 1 : 0;
                 int k = 0;
@@ -7046,6 +7400,7 @@ BT_HD static void bt_player_contact_phase(BT_DEVICE BtState* s, BT_THREAD float*
         /* EVERY reported pair, not just the lowest: each one gets its own
          * deferred handler next frame (see BtState.e_contact). */
         if (s->e_jump_flags[i] & 1u) continue;   /* hitbox disabled mid jump */
+        if (s->e_box[i] & BT_EBOX_NO_HIT) continue;
         if (!bt_player_contact_probe(s, i)) continue;
         s->e_contact[i] = 1;
         if (s->epend < 0) s->epend = (short)i;
@@ -7734,6 +8089,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * 1.0 s) increments elapsed_time by 1 -> the state clock is 1 Hz.  A
          * scene's own wait_time sets the period; carnotaurus.gd:10-13 replaces
          * the handler with the request flag. */
+        if (BT_KIND_BRACHIO[kind] >= 0) bt_brachio_tween_step(s, i);
         int check_state = 0;
         if (BT_NKIND_STATES[kind] > 0) {
             float period = BT_KIND_STATE_TIMER[kind].wait;
@@ -7742,6 +8098,8 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                 s->estate_timer[i] -= period;
                 if (BT_KIND_STATE_TIMER[kind].mode == BT_STATE_TIMER_LANDING) {
                     s->e_state_req[i] = 1;
+                } else if (BT_KIND_STATE_TIMER[kind].mode == BT_STATE_TIMER_BRACHIO) {
+                    bt_brachio_state_changed(s, i);
                 } else {
                     s->eelapsed[i] += 1.0f;
                     check_state = 1;
@@ -7767,6 +8125,8 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * tyranosaurus.gd) */
         bt_enemy_landing_state_switch(s, i, kind);
         bt_enemy_trex_script(s, i, kind);
+        bt_brachio_script(s, i, kind);
+        if (bt_foot_script(s, i, kind)) continue;
 
         /* unit.gd:214-215 get_movement(): the active MovementBehavior's vector
          * for the movement node selected AFTER this frame's state escalation
@@ -7796,6 +8156,11 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             int cb = (int)s->e_cur_beh[i];
             atk = cb == BT_TREX_ROOT ? &BT_ATTACKS[kind]
                 : &BT_TREX_ROWS[BT_KIND_TREX[kind]][cb == BT_TREX_CHANGE ? 0 : 2];
+            beh = (int)atk->beh;
+            s->ebeh[i] = (unsigned char)beh;
+        }
+        if (BT_KIND_BRACHIO[kind] >= 0 && s->e_cur_beh[i] == BT_BRACHIO_LASER) {
+            atk = &BT_BRACHIO_ROWS[BT_KIND_BRACHIO[kind]][0];
             beh = (int)atk->beh;
             s->ebeh[i] = (unsigned char)beh;
         }
@@ -8009,38 +8374,8 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                 if (s->eatk[i] <= 0.0f) {
                     int spawned = 0;
                     if (s->ewind[i] == 1) {
-                        BtAttack A = *atk;
-                        int nb = (int)A.nproj;
-                        /* spawning_attack_behavior.gd:41-46: a Boss parent
-                         * scales nb_to_spawn by number_of_enemies */
-                        if (A.boss_scale_spawns && bt_kind_class(kind) != 0)
-                            nb = (int)bt_maxf(1.0f, bt_roundf((float)nb *
-                                (1.0f + bt_neutral_enemy_count_modifier(s))));
-                        short sk = A.spawn_kind;
-                        for (int k2 = 0; k2 < nb; k2++) {
-                            float sx = s->ex[i], sy = s->ey[i];
-                            /* :49-63, in this precedence */
-                            if (A.spawn_at_random_pos) bt_rand_pos(s, BT_EDGE_MAP_DIST, &sx, &sy);
-                            else if ((int)A.spawn_area != -1)
-                                bt_pos_in_area(s, s->ex[i], s->ey[i], (float)A.spawn_area, 0.0f, 0, &sx, &sy);
-                            else if (A.spawn_at_player) {
-                                float tgx = s->px, tgy = s->py;
-                                if (s->e_charmed[i]) bt_enemy_charm_target(s, i, &tgx, &tgy);
-                                float ang = bt_rand_range(s, 0.0f, 2.0f * BT_PI);
-                                float dist = bt_rand_range(s, 0.0f, (float)A.spawn_player_radius);
-                                sx = tgx + bt_cosf(ang) * dist;
-                                sy = tgy + bt_sinf(ang) * dist;
-                            }
-                            else if ((int)A.spawn_radius != -1)
-                                bt_pos_in_area(s, s->ex[i], s->ey[i], (float)A.spawn_radius, 0.0f, 0, &sx, &sy);
-                            if (sk >= 0 && sk < BT_NKINDS) {
-                                /* enemy.gd:333-334 emits wanted_to_spawn_an_enemy with
-                                 * `source = self`: the spawner's live slot. */
-                                bt_queue_summon_src(s, (int)sk, sx, sy, i,
-                                                    bt_enemy_lifecycle_charmed_by(s, i));
-                                s->espawn_n[i]++;
-                            }
-                        }
+                        s->espawn_n[i] = (unsigned char)(s->espawn_n[i] +
+                                                         bt_spawn_attack_volley(s, i, kind, atk));
                         spawned = 1;
                     }
                     int tail = (int)atk->anim_len_f - (int)atk->shoot_at_f;

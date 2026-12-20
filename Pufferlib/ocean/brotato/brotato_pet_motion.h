@@ -251,6 +251,7 @@ BT_HD static int bt_pet_pick_enemy(BT_DEVICE BtState* s, BT_CONST_PTR(BtPetAI) A
     for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
         if (!s->ealive[j] || s->eneutral[j]) continue;
         if (s->e_jump_flags[j] & 1u) continue;   /* body collision off mid jump */
+        if (s->e_box[j] & BT_EBOX_NO_BODY) continue;   /* _collision.disabled */
         /* a charmed unit is on PETS_BIT: the source's `charmed` signal drops it
          * from ClosestEnemyTargetBehavior's target list (closest_enemy_target_
          * behavior.gd on_current_target_charmed/on_target_charmed). */

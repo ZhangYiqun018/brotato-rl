@@ -114,7 +114,13 @@ BT_HD static float bt_endless_hp_pct_divisor(int wave);
  * definition is static and lives in the same translation unit.  The
  * unit.gd:298-301 hurt/crit sound picks and their SoundManager2D submission. */
 BT_HD static void bt_combat_audio_enemy_hit(BT_DEVICE BtState* s, int kind, int neutral,
-                                            int is_crit);
+                                            int is_crit, int hide_feedback);
+/* brotato_weapon_effects.h: the OneShotOnHit roll and the current-health
+ * bonus a forwarded take_damage repeats on its own target. */
+BT_HD static int bt_wfx_one_shot(BT_DEVICE BtState* s, BT_CONST_PTR(unsigned short) rows, int n_rows);
+BT_HD static float bt_wfx_current_health_damage(BT_DEVICE BtState* s, int enemy_slot,
+                                                BT_CONST_PTR(unsigned short) rows, int n_rows,
+                                                float factor, float endless_factor);
 /* brotato_combat_audio.h: the player-centre explosion's own stats shooting sound
  * (player.gd:559-560), addressed by the effect's BT_ITEM_WSTATS row. */
 BT_HD static void bt_combat_audio_player_explosion_row(BT_DEVICE BtState* s, int stats_row);
@@ -467,12 +473,13 @@ BT_HD static void bt_fx_crit_particles(BT_DEVICE BtState* s) {
     (void)bt_math_randf(&s->rng);   /* lifetime randomness (:890)             */
 }
 
-BT_HD static float bt_item_expl_hit_enemy(BT_DEVICE BtState* s, int j, float base, int is_crit,
-                                          float crit_dmg,
-                                          float burn_chance, float burn_dmg, float burn_dur,
-                                          float proc_chance, float proc_dmg,
-                                          int from_player_index, int has_from,
-                                          BT_THREAD int* killed, BT_THREAD BtEnemyHitContext* ctx) {
+BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, float base, int is_crit,
+                                     float crit_dmg,
+                                     float burn_chance, float burn_dmg, float burn_dur,
+                                     float proc_chance, float proc_dmg,
+                                     int from_player_index, int has_from,
+                                     BT_THREAD int* killed, BT_THREAD BtEnemyHitContext* ctx,
+                                     int hide_feedback) {
     if (ctx) {
         if (bt_wfx_force_crit_when_burning(ctx->rows, ctx->count, s->eburn[j] > 0.0f))
             is_crit = 1;
@@ -488,7 +495,7 @@ BT_HD static float bt_item_expl_hit_enemy(BT_DEVICE BtState* s, int j, float bas
      * burning folded above); unit.gd:323 then submits to SoundManager2D's shared
      * positional pool with pitch_rand 0.2.  This is the source's position: after
      * the crit / OneShotOnHit rolls, before get_damage_value. */
-    bt_combat_audio_enemy_hit(s, (int)s->ekind[j], (int)s->eneutral[j], is_crit);
+    bt_combat_audio_enemy_hit(s, (int)s->ekind[j], (int)s->eneutral[j], is_crit, hide_feedback);
     BT_CONST_PTR(BtUnitKind) K = bt_kunit(s, j);
     float armor = K->armor + K->armor_grow * (float)(s->wave - 1);
     float pre_hp = s->ehp[j];
@@ -599,6 +606,48 @@ BT_HD static float bt_item_expl_hit_enemy(BT_DEVICE BtState* s, int j, float bas
     return taken;
 }
 
+/* The hit a target's take_damage receives.  brachiosaurus_foot.gd:74-82: under
+ * prevent_damage it returns [0, 0, false] at once; otherwise the foot takes the
+ * hit, then passes the same value and args to dino_mom.take_damage with
+ * hide_feedback.  The mom's Unit.take_damage rolls its own crit and
+ * OneShotOnHit (unit.gd:370-383) and reads its own health for the
+ * current-health bonus; the hitbox's burn was applied by the foot's hurt
+ * handler alone.  A hit without a context (explosions, pet shots) keeps the
+ * foot's crit for the mom. */
+BT_HD static float bt_item_expl_hit_enemy(BT_DEVICE BtState* s, int j, float base, int is_crit,
+                                          float crit_dmg,
+                                          float burn_chance, float burn_dmg, float burn_dur,
+                                          float proc_chance, float proc_dmg,
+                                          int from_player_index, int has_from,
+                                          BT_THREAD int* killed, BT_THREAD BtEnemyHitContext* ctx) {
+    if (s->e_box[j] & BT_EBOX_NO_DAMAGE) {
+        if (ctx) ctx->was_crit = 0;
+        return 0.0f;
+    }
+    int mom = bt_foot_mom(s, j);
+    float taken = bt_enemy_take_hit(s, j, base, is_crit, crit_dmg, burn_chance, burn_dmg, burn_dur,
+                                    proc_chance, proc_dmg, from_player_index, has_from,
+                                    killed, ctx, 0);
+    if (mom < 0) return taken;
+    int k = 0;
+    if (ctx) {
+        BtEnemyHitContext m = *ctx;
+        int mcrit = bt_chance(s, ctx->crit_chance) ? 1 : 0;
+        m.one_shot = bt_wfx_one_shot(s, ctx->rows, ctx->count);
+        if (m.one_shot) bt_combat_audio_one_shot(s);
+        float factor = (bt_kind_class(s->ekind[mom]) == 2) ? 1000.0f : 100.0f;
+        m.current_health_damage = bt_wfx_current_health_damage(s, mom, ctx->rows, ctx->count, factor, 1.0f);
+        m.was_crit = 0;
+        (void)bt_enemy_take_hit(s, mom, base, mcrit, crit_dmg, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                from_player_index, has_from, &k, &m, 1);
+    } else {
+        (void)bt_enemy_take_hit(s, mom, base, is_crit, crit_dmg, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                from_player_index, has_from, &k, 0, 1);
+    }
+    *killed += k;
+    return taken;
+}
+
 /* One step of every live explosion (call once per step, after the actor updates
  * and BEFORE the wave's end).  Age 0 is the spawn frame (the Hitbox collision is
  * enabled deferred, so nothing is tested then); ages 1..BT_EXPL_FRAMES each run
@@ -687,7 +736,7 @@ BT_HD static int bt_item_expl_tick_cand(BT_DEVICE BtState* s, BT_THREAD float* r
             /* unit.gd:285: is_crit = Utils.get_chance_success(hitbox.crit_chance)
              * -- an EXACT `randf() <= crit_chance` (bt_chance), rolled once per
              * target. */
-            int is_crit = bt_chance(s, e->crit_chance);
+            int is_crit = !(s->e_box[j] & BT_EBOX_NO_DAMAGE) && bt_chance(s, e->crit_chance);
             if (bt_uidset_set(&e->hit, word, bit) < 0) { e->hit_overflow = 1;          /* loud */
                 BT_CAP_LATCH(s, BT_CAP_EXPL_SET); }
             int k = 0;

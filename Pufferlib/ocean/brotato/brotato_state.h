@@ -93,6 +93,9 @@
 #define BT_BH_MAX_EMITTERS 64
 #define BT_BH_NOT_HELL 0xFFu   /* pr_bhgen of an ordinary enemy shot */
 #define BT_ENEMY_SCAN_HITTABLE 5 /* bt_enemy_next: live units with a Hurtbox/body */
+#define BT_EBOX_NO_BODY   1u
+#define BT_EBOX_NO_HIT    2u
+#define BT_EBOX_NO_DAMAGE 4u
 #define BT_GROUP_BIRTH_FRAMES 85 /* entity_group_birth.tscn time_before_spawn   */
 #define BT_BIRTH_RADIUS 72.0f  /* entity_birth.tscn CircleShape2D radius       */
 #define BT_QUEUE_LIMIT  100    /* entity_spawner.gd:15 QUEUE_LIMIT             */
@@ -1073,6 +1076,28 @@ typedef struct BtState {
     /* pivot.gd direction (get_rand_element([-1, 1])) the spawn-time _ready
      * replay draws for each of the unit's own Pivots */
     signed char e_pivot_dir[BT_MAX][BT_MAX_PIVOTS];
+    /* The node toggles a root script drives itself (brachiosaurus_foot.gd):
+     * BT_EBOX_NO_BODY _collision.disabled (no body, no Range entry),
+     * BT_EBOX_NO_HIT the contact Hitbox disabled, BT_EBOX_NO_DAMAGE
+     * prevent_damage (take_damage returns [0, 0, false] before any roll). */
+    unsigned char e_box[BT_MAX];
+    /* brachiosaurus.gd: first_attack_done / is_laser_attack / did_move_edge
+     * (BT_BR_*), nb_move_done, current_state and laser_cd (frames). */
+    unsigned char e_br_flags[BT_MAX], e_br_nb_move[BT_MAX], e_br_state_n[BT_MAX];
+    float e_br_laser_cd[BT_MAX];
+    /* Its StayEdgesOfMap node (BT_EDGE_* flags) and the node's two Tweens
+     * ([0] appear, [1] disappear): steps run and the start/end positions. */
+    unsigned char e_edge_flags[BT_MAX];
+    unsigned char e_tw_t[BT_MAX][2];
+    float e_tw_x0[BT_MAX][2], e_tw_y0[BT_MAX][2], e_tw_x1[BT_MAX][2], e_tw_y1[BT_MAX][2];
+    /* brachiosaurus_foot.gd: state (BT_FOOT_CHASE/LOCKED/STOMP), the BT_FT_*
+     * flags, timer / delay_after_shot (s), frozen_position and dino_mom
+     * (live slot + object uid, -1 when it was never found). */
+    unsigned char e_ft_state[BT_MAX], e_ft_flags[BT_MAX];
+    double e_ft_timer[BT_MAX], e_ft_delay[BT_MAX];
+    float e_ft_fx[BT_MAX], e_ft_fy[BT_MAX];
+    short e_ft_mom[BT_MAX];
+    unsigned int e_ft_mom_uid[BT_MAX];
     float e_jump_sx[BT_MAX], e_jump_sy[BT_MAX], e_jump_tx[BT_MAX], e_jump_ty[BT_MAX];
     float e_stuck_ax[BT_MAX], e_stuck_ay[BT_MAX];
     BtHotEalive ealive;
@@ -1088,6 +1113,7 @@ typedef struct BtState {
     float hole_x[BT_MAX_HOLES], hole_y[BT_MAX_HOLES];
     unsigned short valid_cells_n;
     unsigned char hole_layout;   /* BT_HOLE_LAYOUT_XY row of this wave's holes */
+    unsigned char hole_overflow; /* a Hole past BT_MAX_HOLES was dropped */
     unsigned int e_live_bits[(BT_MAX + 31) / 32];
     unsigned int e_dying_bits[(BT_MAX + 31) / 32];
     /* Live units whose Hurtbox, Hitbox and body Collision are all disabled
@@ -1988,6 +2014,9 @@ typedef struct BtState {
      * (its new Body2DSW starts at zero).  Like pool_shots this is per instance
      * and is only written for a poolable kind; a FRESH spawn never reads it. */
     float pool_lastvx[BT_POOL_ID_CAP], pool_lastvy[BT_POOL_ID_CAP];
+    /* brachiosaurus_foot.gd dino_mom of a pooled instance: _ready sets it once
+     * and respawn() keeps the node member (object uid, 0 = none). */
+    unsigned int pool_ft_mom_uid[BT_POOL_ID_CAP];
     /* Fixed-stride per-instance init values. Allocation is monotonically by id
      * and every run has BT_MAX_KIND_INIT_OPS words, so its offset is exactly
      * id*BT_MAX_KIND_INIT_OPS. Retain the dense table's placement (including

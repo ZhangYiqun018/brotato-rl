@@ -115,12 +115,12 @@ BT_HD static void bt_enemy_lifecycle_angry(BT_DEVICE BtState* s, int slot) {
 /* Body layer/mask: enemy.tscn root layer ENEMIES / mask 132
  * (ENEMIES|OBSTACLES); charmed = PETS / PETS|OBSTACLES (charm:86-87). */
 BT_HD static unsigned int bt_enemy_body_layer(BT_DEVICE BtState* s, int slot) {
-    /* _collision.disabled = true: hidden, or mid jump */
-    if (bt_enemy_hidden(s, slot) || (s->e_jump_flags[slot] & 1u)) return 0u;
+    /* _collision.disabled = true: hidden, mid jump, or by the root script */
+    if (bt_enemy_hidden(s, slot) || (s->e_jump_flags[slot] & 1u) || (s->e_box[slot] & BT_EBOX_NO_BODY)) return 0u;
     return s->e_charmed[slot] ? BT_LBIT_PETS : BT_KIND_BODY_LAYER[s->ekind[slot]];
 }
 BT_HD static unsigned int bt_enemy_body_mask(BT_DEVICE BtState* s, int slot) {
-    if (bt_enemy_hidden(s, slot) || (s->e_jump_flags[slot] & 1u)) return 0u;
+    if (bt_enemy_hidden(s, slot) || (s->e_jump_flags[slot] & 1u) || (s->e_box[slot] & BT_EBOX_NO_BODY)) return 0u;
     return s->e_charmed[slot]
            ? (unsigned int)(BT_LBIT_PETS | BT_LBIT_OBSTACLES) : BT_KIND_BODY_MASK[s->ekind[slot]];
 }

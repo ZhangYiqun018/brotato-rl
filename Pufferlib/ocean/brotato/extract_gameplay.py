@@ -1163,6 +1163,8 @@ def extract_lockshot(resolver, table, scene, attacks):
     script = table.get(".", {}).get("script")
     if not isinstance(script, tuple) or script[0] != "ext":
         return None
+    if script[1].endswith(_BRACHIO_SCRIPT):
+        return None   # its charging spawner is extract_brachio's
     text = open(resolver.find(script[1]), "r", encoding="utf-8", errors="replace").read()
     nodes = dict(_LOCKSHOT_VAR_RE.findall(text))
     if "_charging_shoot_projectiles_behavior" not in nodes or "_move_locked" not in text:
@@ -1262,6 +1264,8 @@ def parse_state_speed(resolver, table, scene):
         return out
     if script[1].endswith(("/enemy.gd", "/boss.gd")):
         return out          # the base definitions (boss.gd:130-132 is modelled)
+    if script[1].endswith(_BRACHIO_SCRIPT):
+        return out          # never moves (_move_locked); extract_brachio
     text = open(resolver.find(script[1]), "r", encoding="utf-8", errors="replace").read()
     lines = text.split("\n")
 
@@ -1318,6 +1322,7 @@ def parse_orbit_state_mul(resolver, table, scene):
 
 STATE_TIMER_BOSS = 0
 STATE_TIMER_LANDING = 1
+STATE_TIMER_BRACHIO = 2
 _CARNO_TIMEOUT = ("func _on_CheckStateTimer_timeout() -> void :\n\n"
                   "\t_should_start_nextState = true\n\treturn\n")
 _CARNO_SWITCH = (
@@ -1337,7 +1342,9 @@ def parse_state_timer(resolver, table, scene, root_attack, n_states):
     boss.gd:113-127 (elapsed_time += 1 per timeout, then the hp/timer test);
     STATE_TIMER_LANDING is carnotaurus.gd:10-30 (the timeout only raises
     _should_start_nextState, and State1 starts on the next frame the root
-    JumpAttack has landed and is not jumping)."""
+    JumpAttack has landed and is not jumping); STATE_TIMER_BRACHIO is
+    brachiosaurus.gd:86-89 (on_state_changed(current_state), then
+    current_state += 1, without the BossStates)."""
     if n_states == 0:
         return None
     node = table.get("CheckStateTimer", {})
@@ -1352,6 +1359,8 @@ def parse_state_timer(resolver, table, scene, root_attack, n_states):
         if not root_attack or root_attack["beh"] != BEH_JUMP:
             raise ExtractError("%s: landing state switch without a root JumpAttack" % scene)
         return wait, STATE_TIMER_LANDING
+    if script[1].endswith(_BRACHIO_SCRIPT):
+        return wait, STATE_TIMER_BRACHIO   # extract_brachio checks the handler
     record_gap("state_timer", script[1], scene)
     return wait, STATE_TIMER_BOSS
 
@@ -1412,6 +1421,284 @@ def extract_trex(resolver, table, scene):
     return {"rows": rows, "change_cd0": consts["shoot_on_change_phase_behavior_cd"],
             "last_cd0": consts["shoot_on_charge_last_phase_behavior_cd"],
             "max_count": consts["max_crocs_pattern"]}
+
+
+_BRACHIO_SCRIPT = "/brachiosaurus.gd"
+_FOOT_SCRIPT = "/brachiosaurus_foot.gd"
+_STAY_EDGES_SCRIPT = "res://entities/units/movement_behaviors/stay_edges_of_map_movement_behavior.gd"
+
+
+def _func_lines(text, name, where):
+    """The non-blank, right-stripped lines of ``func name(``'s body."""
+    lines = text.split("\n")
+    start = next((i for i, l in enumerate(lines) if l.startswith("func %s(" % name)), None)
+    if start is None:
+        raise ExtractError("%s: no func %s" % (where, name))
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("func ")), len(lines))
+    return [l.rstrip() for l in lines[start + 1:end] if l.strip()]
+
+
+def _require_lines(text, name, want, where):
+    """``want`` must appear, in order, among the body lines of ``name``: the
+    statements the core mirrors, checked verbatim so a drifted script fails."""
+    got = _func_lines(text, name, where)
+    k = 0
+    for line in got:
+        if k < len(want) and line == want[k]:
+            k += 1
+    if k != len(want):
+        raise ExtractError("%s: %s() drifted at %r" % (where, name, want[k]))
+
+
+# brachiosaurus.gd:44-117 (the statements brotato_core.h bt_brachio_* mirror;
+# the three cooldowns besides laser_cd are never read back)
+_BRACHIO_BODIES = {
+    "_ready": (
+        "\t_move_locked = true",
+        "\t_prevent_targeting = true",
+        "\t_prevent_contact_damage = true",
+    ),
+    "_physics_process": (
+        "\tif _current_attack_behavior != null and first_attack_done == false:",
+        "\t\tfirst_attack_done = true",
+        "\t\t_current_attack_behavior.shoot()",
+        "\tlaser_cd = max(0.0, laser_cd - 60 * delta * get_time_factor())",
+        "\tif is_laser_attack and laser_cd <= 50.0 and did_move_edge == false:",
+        "\t\tdid_move_edge = true",
+        "\t\tnb_move_done += 1",
+        "\t\tif nb_move_done > 2:",
+        "\t\t\t_charging_shoot_projectiles_behavior.shoot()",
+        "\t\t\tnb_move_done = 0",
+        "\tif is_laser_attack and laser_cd <= 0.0:",
+        "\t\t_current_movement_behavior.get_movement()",
+        "\t\t_laser_phase_behavior.force_evolution()",
+        "\t\t_current_attack_behavior.shoot()",
+        "\t\tlaser_cd = 200",
+        "\t\tdid_move_edge = false",
+    ),
+    "_on_CheckStateTimer_timeout": (
+        "\ton_state_changed(current_state)",
+        "\tcurrent_state += 1",
+    ),
+    "on_state_changed": (
+        "\t_current_movement_behavior.move_to_new_edge()",
+        "\tif new_state == 0:",
+        "\t\tis_laser_attack = true",
+        "\t\tdid_move_edge = false",
+        "\t\t_laser_phase_behavior.force_evolution()",
+        "\t\t_current_attack_behavior.shoot()",
+        "\t\tlaser_cd = 200",
+        "\telif new_state == 1:",
+        "\t\tis_laser_attack = false",
+        "\t\tdid_move_edge = false",
+        "\t\tpivots = pivots_scene.instance()",
+        "\t\t_current_attack_behavior._current_cd = 75.0",
+    ),
+    "die": (
+        "\tif pivots:",
+        "\t\tpivots.free_pivots()",
+    ),
+}
+
+# stay_edges_of_map_movement_behavior.gd:22-114, 164-195
+_STAY_EDGES_BODIES = {
+    "init": ("\t\t_parent._move_locked = true",),
+    "move_to_new_edge": (
+        "\tif is_appearing:", "\t\treturn",
+        "\tif is_at_edge:", "\t\tshould_respawn = true", "\t\tmove_away()", "\t\treturn",
+        "\tis_appearing = true",
+        "\t_spawn_position = get_edge_near_player()",
+        "\tvar start_position = _spawn_position",
+        "\tif _spawned_on_left:", "\t\tstart_position.x -= appear_distance",
+        "\telse:", "\t\tstart_position.x += appear_distance",
+        "\t_parent.global_position = start_position",
+        "\t\tstart_position,", "\t\t_spawn_position,", "\t\tappear_duration,",
+        "\t\tTween.TRANS_LINEAR,",
+        '\ttween.connect("tween_all_completed", self, "_on_tween_finished")',
+    ),
+    "_on_tween_finished": ("\tis_appearing = false", "\tis_at_edge = true"),
+    "move_away": (
+        "\tif is_disappearing:", "\t\treturn",
+        "\tis_disappearing = true",
+        "\tvar end_position = _parent.global_position",
+        "\tif _spawned_on_left:", "\t\tend_position.x -= disappear_distance",
+        "\telse:", "\t\tend_position.x += disappear_distance",
+        "\t\t_parent.global_position,", "\t\tend_position,", "\t\tdisappear_duration,",
+        "\t\tTween.TRANS_LINEAR,",
+        '\ttween.connect("tween_all_completed", self, "_on_disappear_finished")',
+    ),
+    "_on_disappear_finished": (
+        "\tis_disappearing = false", "\tis_at_edge = false",
+        "\tif should_respawn:", "\t\tmove_to_new_edge()",
+    ),
+    "get_edge_near_player": (
+        "\t\t_parent._min_pos.x + border_offset,",
+        "\t\t\tplayer_pos.y,",
+        "\t\t\t_parent._min_pos.y + corner_margin,",
+        "\t\t\t_parent._max_pos.y - corner_margin",
+        "\t\t_parent._max_pos.x - border_offset,",
+        "\tif player_pos.distance_squared_to(left_edge) < player_pos.distance_squared_to(right_edge):",
+        "\t\t_spawned_on_left = true",
+        "\t\treturn left_edge",
+        "\t\t_spawned_on_left = false",
+        "\t\treturn right_edge",
+    ),
+}
+
+# brachiosaurus_foot.gd:27-211
+_FOOT_BODIES = {
+    "_ready": (
+        '\tdino_mom = get_tree().current_scene.find_node("Brachiosaurus", true, false)',
+        "\tshoot()",
+        "\tif is_instance_valid(dino_mom):",
+        "\t\tdino_mom._current_movement_behavior.move_away()",
+        "\t_move_locked = false",
+        "\t_can_move = true",
+        "\t_hitbox.disable()",
+        "\t_collision.disabled = true",
+    ),
+    "respawn": (
+        "\ttimer = chase_time + lock_time",
+        "\tset_foot_state_chase()",
+        "\tis_frozen = false",
+        "\tstomp_end_bool = false",
+        "\t_move_locked = false",
+        "\t_can_move = true",
+        "\t_collision.disabled = true",
+        "\tshoot()",
+    ),
+    "take_damage": (
+        "\tif prevent_damage:",
+        "\t\treturn [0, 0, false]",
+        "\tvar damage_taken: = .take_damage(value, args)",
+        "\targs.hide_feedback = true",
+        "\tif is_instance_valid(dino_mom):",
+        "\t\tdino_mom.take_damage(value, args)",
+    ),
+    "shoot": (
+        "\tif is_frozen:", "\t\treturn",
+        "\ttimer = chase_time + lock_time",
+        "\tset_foot_state_chase()",
+        "\tdelay_after_shot = 1.5",
+        "\t_sprite_release.hide()",
+    ),
+    "_physics_process": (
+        "\tif not is_instance_valid(dino_mom) or dino_mom.dead:",
+        "\t\tdespawn()",
+        "\tif state == State.STOMP:",
+        "\t\tdelay_after_shot -= delta",
+        "\t\tif delay_after_shot <= 0.25 and stomp_end_bool == false:",
+        "\t\t\tstomp_end_bool = true",
+        "\t\tif delay_after_shot <= 0:",
+        "\t\t\tdespawn()",
+        "\tif is_frozen:",
+        "\t\tglobal_position = frozen_position",
+        "\t\treturn",
+        "\tif is_hidden:",
+        "\t\ttimer -= delta",
+        "\t\tif timer <= lock_time and state == State.CHASE:",
+        "\t\t\tstate = State.LOCKED",
+        "\t\t_hitbox.disable()",
+        "\t\tif timer <= 0.1 and stomp_end_bool == false:",
+        "\t\t\tif not _sprite_release.is_visible_in_tree():",
+        "\t\t\t\t\tlandShootNormal.shoot()",
+        "\t\t\t_sprite_release.show()",
+        "\t\tif timer <= 0.25 and stomp_end_bool == false:",
+        "\t\t\t_hitbox.enable()",
+        "\t\tif timer <= 0.4 and state != State.STOMP and not _audiostream.playing:",
+        "\t\t\t_audiostream.pitch_scale = rand_range(0.8, 1.2)",
+        "\t\tif timer <= 0 and state != State.STOMP:",
+        "\t\t\tset_foot_state_stomp()",
+        "\t\t\t_stomp()",
+        "\t\t\treturn",
+        "\t\tif state == State.CHASE:",
+        "\t\t\tglobal_position = global_position.move_toward(",
+        "\t\t\t\tfollow_speed * delta",
+    ),
+    "set_foot_state_chase": ("\t_hitbox.disable()", "\tprevent_damage = true"),
+    "set_foot_state_stomp": ("\t_hitbox.enable()", "\tprevent_damage = false"),
+    "_stomp": (
+        "\t_collision.disabled = false",
+        "\tfrozen_position = global_position",
+        "\tis_frozen = true",
+        "\tUtils.get_scene_node()._gpe_spawner.spawn_single_hole_at_position(frozen_position)",
+    ),
+}
+
+
+def _script_float(text, name, where):
+    m = re.search(r"^var %s: = (-?[0-9.]+)$" % name, text, re.M)
+    if not m:
+        raise ExtractError("%s: no float member %s" % (where, name))
+    return float(m.group(1))
+
+
+def extract_brachio(resolver, table, scene, kind_index):
+    """brachiosaurus.gd: the laser and charging behaviours its script drives,
+    laser_cd's member value and the StayEdges node's exports; None for any
+    other root script."""
+    script = table.get(".", {}).get("script")
+    if not isinstance(script, tuple) or not script[1].endswith(_BRACHIO_SCRIPT):
+        return None
+    text = _script_text(resolver, script[1])
+    for name, want in _BRACHIO_BODIES.items():
+        _require_lines(text, name, want, scene)
+    m = re.search(r"^var laser_cd = (\d+)$", text, re.M)
+    if not m:
+        raise ExtractError("%s: brachiosaurus.gd laser_cd member" % scene)
+    mov = table.get("MovementBehavior", {})
+    mscript = mov.get("script")
+    if not isinstance(mscript, tuple) or mscript[1] != _STAY_EDGES_SCRIPT:
+        raise ExtractError("%s: root MovementBehavior is not StayEdgesOfMap" % scene)
+    mtext = _script_text(resolver, mscript[1])
+    for name, want in _STAY_EDGES_BODIES.items():
+        _require_lines(mtext, name, want, mscript[1])
+    edge = {}
+    for key, default in (("corner_margin", 100.0), ("border_offset", -800.0),
+                         ("appear_distance", 800.0), ("appear_duration", 0.75),
+                         ("disappear_distance", 800.0), ("disappear_duration", 0.75)):
+        edge[key] = get_float(mov, key, default)
+    for key in ("appear_duration", "disappear_duration"):
+        frames = edge[key] * 60.0
+        if frames != int(frames):
+            raise ExtractError("%s: %s %s is not whole frames" % (scene, key, edge[key]))
+        edge[key + "_f"] = int(frames)
+    laser = extract_attack(resolver, table.get("LaserPhaseBehavior/AttackBehaviorNormal", {}), scene,
+                           "%s LaserPhaseBehavior/AttackBehaviorNormal" % scene)
+    if laser is None or laser["beh"] != BEH_SHOOT:
+        raise ExtractError("%s: LaserPhaseBehavior Normal is not a ShootingAttackBehavior" % scene)
+    charging = extract_attack(resolver, table.get("ChargingShootProjectilesBehavior", {}), scene,
+                              "%s ChargingShootProjectilesBehavior" % scene)
+    if charging is None or charging["beh"] != BEH_SPAWN or charging.get("proj_scene") not in kind_index:
+        raise ExtractError("%s: ChargingShootProjectilesBehavior is not a known-kind spawner" % scene)
+    charging["spawn_kind"] = kind_index[charging["proj_scene"]]
+    return {"rows": [laser, charging], "laser_cd0": int(m.group(1)), "edge": edge}
+
+
+def extract_foot(resolver, table, scene):
+    """brachiosaurus_foot.gd: its timings and the Normal landing volley; None
+    for any other root script."""
+    script = table.get(".", {}).get("script")
+    if not isinstance(script, tuple) or not script[1].endswith(_FOOT_SCRIPT):
+        return None
+    text = _script_text(resolver, script[1])
+    for name, want in _FOOT_BODIES.items():
+        _require_lines(text, name, want, scene)
+    consts = {k: _script_float(text, k, scene)
+              for k in ("chase_time", "lock_time", "delay_after_shot", "follow_speed")}
+    land = extract_attack(resolver, table.get("AttackBehaviorNormal", {}), scene,
+                          "%s AttackBehaviorNormal" % scene)
+    if land is None or land["beh"] != BEH_SHOOT:
+        raise ExtractError("%s: AttackBehaviorNormal is not a ShootingAttackBehavior" % scene)
+    if "register_attack_behavior" in text:
+        raise ExtractError("%s: brachiosaurus_foot.gd now registers a behaviour" % scene)
+    # _ready only init()s the landing behaviours: set_attack_behavior_damage
+    # (enemy.gd:206-219) never runs for them, so projectile_damage keeps its
+    # member default 0.
+    land["damage"] = 0.0
+    land["damage_grow"] = 0.0
+    consts["row"] = land
+    return consts
 
 
 def parse_skip_on_hurt(resolver, table, scene):
@@ -1879,10 +2166,11 @@ BT_INITBEH_MOV_STARGAZER = 13
 BT_INITBEH_MOV_ANTICIPATE = 14
 BT_INITBEH_MOV_BORDER_OPPOSITE = 15
 BT_INITBEH_MOV_ANTICIPATE_AVOID = 16
-BT_INITBEH_ATK_BASE = 16
-BT_INITBEH_ATK_SHOOTING = 17
-BT_INITBEH_ATK_CHARGING = 18
-BT_INITBEH_ATK_SPAWNING = 19
+BT_INITBEH_MOV_STAY_EDGES = 17
+BT_INITBEH_ATK_BASE = 32
+BT_INITBEH_ATK_SHOOTING = 33
+BT_INITBEH_ATK_CHARGING = 34
+BT_INITBEH_ATK_SPAWNING = 35
 
 BT_INITFLAG_NEG_LO = 1        # lo = -value[lo_ref]
 BT_INITFLAG_NEG_HI = 2        # hi = -value[hi_ref]
@@ -1923,6 +2211,7 @@ _INIT_BEH_NAMES = {
     BT_INITBEH_MOV_STARGAZER: "mov_stargazer",
     BT_INITBEH_MOV_ANTICIPATE: "mov_anticipate",
     BT_INITBEH_MOV_ANTICIPATE_AVOID: "mov_anticipate_avoid",
+    BT_INITBEH_MOV_STAY_EDGES: "mov_stay_edges",
     BT_INITBEH_MOV_BORDER_OPPOSITE: "mov_border_opposite",
     BT_INITBEH_ATK_BASE: "atk_base", BT_INITBEH_ATK_SHOOTING: "atk_shooting",
     BT_INITBEH_ATK_CHARGING: "atk_charging", BT_INITBEH_ATK_SPAWNING: "atk_spawning"}
@@ -2029,6 +2318,7 @@ _MOVEMENT_SPECS = {
     "anticipate_target_movement_behavior": {"code": BT_INITBEH_MOV_ANTICIPATE},
     "go_towards_border_opposite_movement_behavior": {"code": BT_INITBEH_MOV_BORDER_OPPOSITE},
     "follow_target_avoid_forbidden_zones_movement_behavior": {"code": BT_INITBEH_MOV_ANTICIPATE_AVOID},
+    "stay_edges_of_map_movement_behavior": {"code": BT_INITBEH_MOV_STAY_EDGES},
 }
 
 _ATTACK_INIT_CODE = {
@@ -2932,6 +3222,8 @@ def build(args):
     kind_death_shot = {}
     kind_lockshot = {}
     kind_trex_rows = {}
+    kind_brachio = {}
+    kind_foot = {}
     for scene in enemy_kinds:
         table = scene_info(scene)["table"]
         atk = extract_attack(resolver, attack_node(table, "AttackBehavior"), scene, scene)
@@ -3063,6 +3355,15 @@ def build(args):
             kind_trex_rows[scene] = trex_spec
             for row in trex_spec["rows"]:
                 row["proj_sweep"] = sweep_of(row)
+        br = extract_brachio(resolver, scene_info(scene)["table"], scene, kind_index)
+        if br:
+            kind_brachio[scene] = br
+            for row in br["rows"]:
+                row["proj_sweep"] = sweep_of(row)
+        ft = extract_foot(resolver, scene_info(scene)["table"], scene)
+        if ft:
+            kind_foot[scene] = ft
+            ft["row"]["proj_sweep"] = sweep_of(ft["row"])
         for st in kind_states[scene]:
             if st["attack"]:
                 st["attack"]["proj_sweep"] = sweep_of(st["attack"])
@@ -3106,6 +3407,8 @@ def build(args):
         "kind_state_speed": {s: parse_state_speed(resolver, scene_info(s)["table"], s)
                              for s in enemy_kinds},
         "kind_trex": kind_trex_rows,
+        "kind_brachio": kind_brachio,
+        "kind_foot": kind_foot,
         "kind_state_timer": {s: parse_state_timer(resolver, scene_info(s)["table"], s,
                                                   kind_attack[s], len(kind_states[s]))
                              for s in enemy_kinds},
@@ -3703,10 +4006,11 @@ def emit_waves(data, out_path):
     L.append("#define BT_INITBEH_MOV_ANTICIPATE       14")
     L.append("#define BT_INITBEH_MOV_ANTICIPATE_AVOID 16")
     L.append("#define BT_INITBEH_MOV_BORDER_OPPOSITE  15")
-    L.append("#define BT_INITBEH_ATK_BASE       16")
-    L.append("#define BT_INITBEH_ATK_SHOOTING   17")
-    L.append("#define BT_INITBEH_ATK_CHARGING   18")
-    L.append("#define BT_INITBEH_ATK_SPAWNING   19")
+    L.append("#define BT_INITBEH_MOV_STAY_EDGES       17")
+    L.append("#define BT_INITBEH_ATK_BASE       32")
+    L.append("#define BT_INITBEH_ATK_SHOOTING   33")
+    L.append("#define BT_INITBEH_ATK_CHARGING   34")
+    L.append("#define BT_INITBEH_ATK_SPAWNING   35")
     L.append("#define BT_INITFLAG_NEG_LO     1  /* lo = -value[lo_ref] */")
     L.append("#define BT_INITFLAG_NEG_HI     2  /* hi = -value[hi_ref] */")
     L.append("#define BT_INITFLAG_TRUNC      4  /* store trunc(value) (int dest) */")
@@ -4206,6 +4510,8 @@ def emit_attacks(data, out_path):
         for a in [data["kind_attack"].get(scene), data["kind_land_shot"].get(scene),
                   data["kind_death_shot"].get(scene)] + \
                  ((data["kind_trex"].get(scene) or {}).get("rows") or []) + \
+                 ((data["kind_brachio"].get(scene) or {}).get("rows") or []) + \
+                 ([data["kind_foot"][scene]["row"]] if scene in data["kind_foot"] else []) + \
                  data["kind_lockshot"].get(scene, {}).get("rows", []) + \
                  [s["attack"] for s in states[scene]]:
             if a is None:
@@ -4373,9 +4679,64 @@ def emit_attacks(data, out_path):
     L.append("BT_TABLE short BT_KIND_TREX[BT_NATTACKS] = {")
     L.append("    " + ", ".join(str(trex.index(s)) if s in trex else "-1" for s in kinds))
     L.append("};")
+    brachio = [s for s in kinds if s in data["kind_brachio"]]
+    if len({(data["kind_brachio"][s]["laser_cd0"], tuple(sorted(data["kind_brachio"][s]["edge"].items())))
+            for s in brachio}) > 1:
+        raise ExtractError("brachiosaurus variants disagree on laser_cd or the edge exports")
+    L.append("/* brachiosaurus.gd: LaserPhaseBehavior/AttackBehaviorNormal and")
+    L.append(" * ChargingShootProjectilesBehavior per kind (BT_KIND_BRACHIO, -1 none),")
+    L.append(" * laser_cd's member value and the StayEdgesOfMap exports (durations in")
+    L.append(" * frames of the Tween's 1/60 s idle steps). */")
+    L.append("#define BT_NBRACHIO %d" % max(1, len(brachio)))
+    if brachio:
+        b0 = data["kind_brachio"][brachio[0]]
+        e = b0["edge"]
+        L.append("#define BT_BRACHIO_LASER_CD0 %d.0f" % b0["laser_cd0"])
+        L.append("#define BT_EDGE_CORNER_MARGIN %sf" % fmt_float(e["corner_margin"]))
+        L.append("#define BT_EDGE_BORDER_OFFSET (%sf)" % fmt_float(e["border_offset"]))
+        L.append("#define BT_EDGE_APPEAR_DIST %sf" % fmt_float(e["appear_distance"]))
+        L.append("#define BT_EDGE_APPEAR_FRAMES %d" % e["appear_duration_f"])
+        L.append("#define BT_EDGE_DISAPPEAR_DIST %sf" % fmt_float(e["disappear_distance"]))
+        L.append("#define BT_EDGE_DISAPPEAR_FRAMES %d" % e["disappear_duration_f"])
+    L.append("BT_TABLE BtAttack BT_BRACHIO_ROWS[BT_NBRACHIO][2] = {")
+    for scene in brachio:
+        L.append("    { %s },  /* %s */" % (", ".join(_attack_row(r, stem(scene), inline=True)
+                                                  for r in data["kind_brachio"][scene]["rows"]),
+                                         stem(scene)))
+    if not brachio:
+        L.append("    { %s }," % ", ".join(_attack_row(None, "none", inline=True) for _ in range(2)))
+    L.append("};")
+    L.append("BT_TABLE short BT_KIND_BRACHIO[BT_NATTACKS] = {")
+    L.append("    " + ", ".join(str(brachio.index(s)) if s in brachio else "-1" for s in kinds))
+    L.append("};")
+    foot = [s for s in kinds if s in data["kind_foot"]]
+    if len({tuple(data["kind_foot"][s][k] for k in ("chase_time", "lock_time", "delay_after_shot",
+                                                    "follow_speed")) for s in foot}) > 1:
+        raise ExtractError("brachiosaurus_foot variants disagree on the script timings")
+    L.append("/* brachiosaurus_foot.gd: the AttackBehaviorNormal landing volley per kind")
+    L.append(" * (BT_KIND_FOOT, -1 none; never registered, so projectile_damage stays 0)")
+    L.append(" * and the script's member timings (s, binary64) and follow speed. */")
+    L.append("#define BT_NFOOT %d" % max(1, len(foot)))
+    if foot:
+        f0 = data["kind_foot"][foot[0]]
+        L.append("#define BT_FOOT_CHASE_TIME %s" % repr(f0["chase_time"]))
+        L.append("#define BT_FOOT_LOCK_TIME %s" % repr(f0["lock_time"]))
+        L.append("#define BT_FOOT_DELAY_AFTER_SHOT %s" % repr(f0["delay_after_shot"]))
+        L.append("#define BT_FOOT_FOLLOW_SPEED %s" % repr(f0["follow_speed"]))
+    L.append("BT_TABLE BtAttack BT_FOOT_ROWS[BT_NFOOT] = {")
+    for scene in foot:
+        L.append("    %s,  /* %s */" % (_attack_row(data["kind_foot"][scene]["row"], stem(scene), inline=True),
+                                      stem(scene)))
+    if not foot:
+        L.append("    %s," % _attack_row(None, "none", inline=True))
+    L.append("};")
+    L.append("BT_TABLE short BT_KIND_FOOT[BT_NATTACKS] = {")
+    L.append("    " + ", ".join(str(foot.index(s)) if s in foot else "-1" for s in kinds))
+    L.append("};")
     L.append("/* CheckStateTimer: wait_time (s) and the timeout handler. */")
     L.append("#define BT_STATE_TIMER_BOSS %d" % STATE_TIMER_BOSS)
     L.append("#define BT_STATE_TIMER_LANDING %d" % STATE_TIMER_LANDING)
+    L.append("#define BT_STATE_TIMER_BRACHIO %d" % STATE_TIMER_BRACHIO)
     L.append("typedef struct { float wait; unsigned char mode; } BtStateTimer;")
     L.append("BT_TABLE BtStateTimer BT_KIND_STATE_TIMER[BT_NATTACKS] = {")
     for scene in kinds:

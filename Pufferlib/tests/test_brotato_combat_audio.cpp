@@ -124,7 +124,7 @@ int main() {
         reset_state(101);
         BtRng probe = st.rng;
         unsigned int hi = bt_rng_bounded(&probe, BT_AUDIO_KIND_HURT_COUNT[7]);
-        bt_combat_audio_enemy_hit(&st, 7, 0, 0);
+        bt_combat_audio_enemy_hit(&st, 7, 0, 0, 0);
         if (st.rng.state != probe.state)
             return fail("a non-crit hit draws exactly one bounded sample");
         if (st.birth_audio_count != 1)
@@ -140,12 +140,24 @@ int main() {
         unsigned int h2 = bt_rng_bounded(&probe, BT_AUDIO_KIND_HURT_COUNT[7]);
         unsigned int c2 = bt_rng_bounded(&probe, BT_AUDIO_KIND_CRIT_COUNT[7]);
         (void)h2;
-        bt_combat_audio_enemy_hit(&st, 7, 0, 1);
+        bt_combat_audio_enemy_hit(&st, 7, 0, 1, 0);
         if (st.rng.state != probe.state)
             return fail("a crit hit draws the hurt pick AND the crit pick");
         if (st.birth_audio_dur[st.birth_audio_head] !=
             BT_AUDIO_CLIP_SECONDS[BT_AUDIO_KIND_CRIT_FIRST[7] + c2])
             return fail("unit.gd:301 replaces the hurt clip with the crit clip");
+
+        /* unit.gd:413-414: hide_feedback (a forwarded take_damage) keeps both
+         * picks and drops the submission */
+        reset_state(104);
+        probe = st.rng;
+        (void)bt_rng_bounded(&probe, BT_AUDIO_KIND_HURT_COUNT[7]);
+        (void)bt_rng_bounded(&probe, BT_AUDIO_KIND_CRIT_COUNT[7]);
+        bt_combat_audio_enemy_hit(&st, 7, 0, 1, 1);
+        if (st.rng.state != probe.state)
+            return fail("a hidden-feedback crit still draws both picks");
+        if (st.birth_audio_count != 0)
+            return fail("a hidden-feedback hit submits nothing");
     }
 
     /* ---- new burn (unit.gd:642) ------------------------------------------- */

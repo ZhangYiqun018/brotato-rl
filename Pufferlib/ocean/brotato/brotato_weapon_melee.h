@@ -378,6 +378,7 @@ BT_HD static int bt_melee_pick_target(BT_DEVICE BtState* s, float ox, float oy,
     for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
         if (!s->ealive[j]) continue;
         if (s->e_jump_flags[j] & 1u) continue;   /* body collision off mid jump */
+        if (s->e_box[j] & BT_EBOX_NO_BODY) continue;   /* _collision.disabled */
         float dx = s->ex[j] - ox, dy = s->ey[j] - oy;
         float d2 = dx * dx + dy * dy;
         /* Range-circle vs body-circle overlap (exact for two circles). */
@@ -747,8 +748,9 @@ BT_HD static int bt_melee_hit_enemy(BT_DEVICE BtState* s, int slot, unsigned sho
         /* (3) take_damage: stat_damage bonus, crit roll, one-shot roll, then the
          *     shared primitive. */
         float hp_bonus = bt_melee_health_stat_bonus(s, rows, n_rows);
-        int crit_roll = bt_chance(s, st->crit_chance) ? 1 : 0;
-        one_shot = bt_wfx_one_shot(s, rows, n_rows);
+        int shielded = (s->e_box[enemy] & BT_EBOX_NO_DAMAGE) != 0;   /* brachiosaurus_foot.gd:75-76 */
+        int crit_roll = (!shielded && bt_chance(s, st->crit_chance)) ? 1 : 0;
+        one_shot = shielded ? 0 : bt_wfx_one_shot(s, rows, n_rows);
         /* unit.gd:288-294: a successful OneShotOnHitEffect plays its own sound
          * (line 294, before take_damage's hurt/crit pick at 298) -- i.e. BEFORE
          * the shared primitive, which owns that pick. */
@@ -765,6 +767,7 @@ BT_HD static int bt_melee_hit_enemy(BT_DEVICE BtState* s, int slot, unsigned sho
         ctx.owner_uid = uid;
         ctx.attack_id = attack_id;
         ctx.was_crit = 0;
+        ctx.crit_chance = st->crit_chance;
 
         killing_blow = bt_melee_primitive_hit(s, enemy, base + hp_bonus, crit_roll, crit_dmg,
                                               &ctx, &killed);
