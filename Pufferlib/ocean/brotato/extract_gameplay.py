@@ -1137,6 +1137,7 @@ def parse_wave(resolver, res_path):
     return {
         "duration": get_int(rp, "wave_duration", 60),
         "max_enemies": get_int(rp, "max_enemies", 100),
+        "spawn_holes": get_bool(rp, "spawn_holes", False),
         "groups": groups,
         "conditional": conditional,
         "src": res_path,
@@ -2477,7 +2478,8 @@ def emit_waves(data, out_path):
                 cfirst = 0
             zone_wave_rows[zi].append((wave["duration"], wave["max_enemies"],
                                        gfirst, len(wave["groups"]), cfirst,
-                                       len(wave["conditional"])))
+                                       len(wave["conditional"]),
+                                       1 if wave["spawn_holes"] else 0))
         all_wave_idx[zi] = [add_group(zi, g) for g in zone["all_waves"]]
         horde_idx[zi] = [add_group(zi, g) for g in zone["hordes"]]
         loot_idx[zi] = [add_group(zi, g) for g in zone["loot"]]
@@ -3089,6 +3091,7 @@ def emit_waves(data, out_path):
     L.append("    unsigned short max_enemies;   /* 100 in every real wave */")
     L.append("    unsigned short group_first;  unsigned char n_groups;")
     L.append("    unsigned short cond_first;   unsigned char n_cond;")
+    L.append("    unsigned char spawn_holes;    /* wave_data.gd spawn_holes */")
     L.append("} BtWave;")
     L.append("")
     L.append("#define BT_NGROUPS %d" % len(groups))
@@ -3097,8 +3100,8 @@ def emit_waves(data, out_path):
     L.append("#define BT_MAX_GROUPS %d" % max(
         max((r[3] for r in rows), default=0)
         for rows in zone_wave_rows.values()))
-    L.append("#define BT_NCOND %d" % sum(r[5] for r in
-                                        zone_wave_rows[0] + zone_wave_rows[1]))
+    L.append("#define BT_NCOND %d" % sum(r[5] for rows in zone_wave_rows.values()
+                                        for r in rows))
     L.append("BT_TABLE BtSpawnGroup BT_GROUPS[BT_NGROUPS] = {")
     for e in groups:
         g = e["row"]
@@ -3133,10 +3136,10 @@ def emit_waves(data, out_path):
         for wi in range(nwaves):
             if wi < len(zone["waves"]):
                 r = zone_wave_rows[zi][wi]
-                L.append("    { %d, %d, %d, %d, %d, %d },  /* wave %d */"
-                         % (r[0], r[1], r[2], r[3], r[4], r[5], wi + 1))
+                L.append("    { %d, %d, %d, %d, %d, %d, %d },  /* wave %d */"
+                         % (r[0], r[1], r[2], r[3], r[4], r[5], r[6], wi + 1))
             else:
-                L.append("    { 0, 0, 0, 0, 0, 0 },")
+                L.append("    { 0, 0, 0, 0, 0, 0, 0 },")
         L.append("  },")
     L.append("};")
     L.append("")

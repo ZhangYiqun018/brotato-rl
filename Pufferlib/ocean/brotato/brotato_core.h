@@ -1913,6 +1913,8 @@ BT_HD static void bt_spawn_boss_group(BT_DEVICE BtState* s, int k0, int k1, int 
  * bounded to the two live decades).  D5 => 3 events; event 2 is always an ELITE;
  * wave numbers use Utils._rng and the elite pick uses the global stream, exactly
  * like bt_schedule_elites. */
+BT_HD static void bt_schedule_nightmare(BT_DEVICE BtState* s, int base_wave);
+
 BT_HD static void bt_schedule_elites_endless(BT_DEVICE BtState* s, int base_wave, float horde_chance) {
     /* run_data.gd:init_elites_spawn: `if check_elite_generation.has(base_wave):
      * return` -- a base already generated is a no-op (no draws).  A wave replay
@@ -1967,6 +1969,74 @@ BT_HD static void bt_schedule_elites_endless(BT_DEVICE BtState* s, int base_wave
         }
         s->oe_n++;
     }
+    bt_schedule_nightmare(s, base_wave);
+}
+
+BT_HD static int bt_nm_has(unsigned int mask, int origin, int wave) {
+    int i = wave - origin;
+    return i >= 0 && i < 32 && ((mask >> i) & 1u);
+}
+BT_HD static void bt_nm_set(BT_DEVICE unsigned int* mask, int origin, int wave) {
+    int i = wave - origin;
+    if (i >= 0 && i < 32) *mask |= 1u << i;
+}
+/* Utils.get_rand_element(list) then list.erase(it): Array.pick_random is one
+ * global draw; an empty list returns null without drawing (utils.gd:438-441). */
+BT_HD static int bt_nm_take(BT_DEVICE BtState* s, BT_THREAD int* list, BT_THREAD int* n) {
+    if (*n <= 0) return 0;
+    int k = (int)bt_rng_bounded(&s->rng, (unsigned int)*n);
+    int w = list[k];
+    for (int j = k + 1; j < *n; j++) list[j - 1] = list[j];
+    (*n)--;
+    return w;
+}
+
+/* run_data.gd:1067-1123 init_events_nightmare(base_wave).  Runs right after the
+ * elite schedule of the same base (run start: base 10; main.gd:1243-1245: the end
+ * of every wave % 10 == 0), because the candidate waves exclude every
+ * elites_spawn wave.  Only above Danger 5. */
+BT_HD static void bt_schedule_nightmare(BT_DEVICE BtState* s, int base_wave) {
+    if (base_wave == s->nm_last_base || s->difficulty <= 5) return;
+    s->nm_last_base = base_wave;
+    int origin = base_wave - 10;
+    int shift = origin - s->nm_origin;
+    s->nm_fog_mask = shift >= 32 ? 0u : s->nm_fog_mask >> shift;
+    s->nm_bh_mask = shift >= 32 ? 0u : s->nm_bh_mask >> shift;
+    s->nm_origin = origin;
+    if (base_wave <= 10) {
+        int fog1 = 5 + (int)bt_rng_bounded(&s->rng, 3u);        /* [5, 6, 7] */
+        s->nm_fog_mask = 0u;                                     /* events_fog_of_war = [fog1] */
+        bt_nm_set(&s->nm_fog_mask, origin, fog1);
+        if (s->constant_projectile == 1) {
+            int bh1 = 1 + (int)bt_rng_bounded(&s->rng, 2u);     /* [1, 2] */
+            int bh2 = 3 + (int)bt_rng_bounded(&s->rng, 2u);     /* [3, 4] */
+            int third[2], nt = 0;
+            for (int w = 5; w <= 7; w++) if (w != fog1) third[nt++] = w;
+            int bh3 = third[bt_rng_bounded(&s->rng, (unsigned int)nt)];
+            int bh4 = 8 + (int)bt_rng_bounded(&s->rng, 3u);     /* [8, 9, 10] */
+            s->nm_bh_mask = 0u;
+            bt_nm_set(&s->nm_bh_mask, origin, bh1);
+            bt_nm_set(&s->nm_bh_mask, origin, bh2);
+            bt_nm_set(&s->nm_bh_mask, origin, bh3);
+            bt_nm_set(&s->nm_bh_mask, origin, bh4);
+        }
+    }
+    int potential[9], np = 0;
+    for (int i = 0; i < 9; i++) {
+        int w = base_wave + i + 1;
+        if (bt_wave_has_elite_event(s, w, 0) || bt_wave_has_elite_event(s, w, 1)) continue;
+        potential[np++] = w;
+    }
+    for (int i = 0; i < 2; i++) {
+        int w = bt_nm_take(s, potential, &np);
+        if (w) bt_nm_set(&s->nm_fog_mask, origin, w);
+    }
+    if (s->constant_projectile == 1) {
+        for (int i = 0; i < 3; i++) {
+            int w = bt_nm_take(s, potential, &np);
+            if (w) bt_nm_set(&s->nm_bh_mask, origin, w);
+        }
+    }
 }
 
 /* Endless-wave boss/elite additions (wave_manager.gd:76-90 + run_data.gd:603-621,
@@ -2020,7 +2090,29 @@ BT_HD static void bt_spawn_wave_extras_endless(BT_DEVICE BtState* s) {
  * placement.  The new wave's main.tscn creates the player at the zone centre
  * before the WaveManager callback runs (entity_spawner.gd:89-101), so the
  * away-from-players geometry of that frame sees the centre. */
+/* main.gd:246-311: the fog flag and the bullet-hell decision of a new wave.
+ * fog_of_war_permanent (caveman) is a character effect the core does not model
+ * yet, so only the scheduled fog applies. */
+BT_HD static void bt_nightmare_wave_start(BT_DEVICE BtState* s) {
+    BT_CONST_PTR(BtDifficulty) D = &BT_DIFFICULTIES[s->difficulty];
+    int could_bh = D->bullet_hell_event && s->constant_projectile != 0;
+    s->wave_fog = (unsigned char)(D->fog_of_war_event &&
+                                  bt_nm_has(s->nm_fog_mask, s->nm_origin, s->wave));
+    int wi = s->wave - 1;
+    if (wi >= BT_WAVES_MAX) {
+        /* zone_service.gd:41-47: an endless wave reuses base index 10..19 */
+        wi = wi % BT_WAVES_MAX;
+        if (wi < 10) wi += 10;
+    }
+    if (wi < 0) wi = 0;
+    if (s->constant_projectile != 2 && BT_ZONE_WAVES[s->zone][wi].spawn_holes) could_bh = 0;
+    s->wave_bullet_hell = (unsigned char)(
+        (s->constant_projectile == 2 || bt_nm_has(s->nm_bh_mask, s->nm_origin, s->wave)) &&
+        could_bh && !s->wave_fog);
+}
+
 BT_HD static void bt_spawn_wave_extras(BT_DEVICE BtState* s) {
+    bt_nightmare_wave_start(s);
     s->is_horde_wave = (unsigned char)bt_wave_is_horde(s, s->wave);
     s->px = BT_ARENA_W * 0.5f;
     s->py = BT_ARENA_H * 0.5f;
@@ -2405,6 +2497,9 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
      * The host puf_init / puf_vec_create set it from the `endless` [env] key
      * AFTER bt_core_init, and bt_core_reset never clears it. */
     s->endless = 0;
+    /* constant_projectile_option (progress_data.gd:479 default 1); the host sets
+     * the optional [env] key after bt_core_init and bt_core_reset keeps it. */
+    s->constant_projectile = 1;
     /* Starting wave: campaign wave 1 by default (DebugService.starting_wave).
      * The host puf_init / puf_vec_create set it from the optional `start_wave`
      * [env] key AFTER bt_core_init, and bt_core_reset never clears it. */
@@ -2876,6 +2971,9 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     bt_schedule_elites(s);
     s->oe_n = 0; s->oe_overflow = 0;
     s->oe_last_base = 0;   /* bases are >= 20, so 0 never matches a real base */
+    s->nm_fog_mask = s->nm_bh_mask = 0u;
+    s->nm_origin = 0; s->nm_last_base = 0;
+    bt_schedule_nightmare(s, BT_ELITE_BASE_WAVE);   /* run_data.gd:955-956 */
     s->endless_max_wave = 0;
     bt_schedule_bosses(s);
     /* RunData.reset() enters the configured starting wave (run_data.gd:549);

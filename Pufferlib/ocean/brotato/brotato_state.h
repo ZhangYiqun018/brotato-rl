@@ -2000,6 +2000,17 @@ typedef struct BtState {
      * re-ends the same multiple-of-10 wave, so the guard stops a duplicate
      * schedule (which would also burn the source's draws a second time). */
     int oe_last_base;
+    /* RunData.events_fog_of_war / events_bullet_hell (run_data.gd:1067-1123): bit
+     * i of each mask is wave nm_origin + i.  A batch for base B covers B+1..B+9
+     * and is drawn at the end of wave B-10, so re-anchoring the window at that
+     * wave keeps every pending event inside 32 bits. */
+    unsigned int nm_fog_mask, nm_bh_mask;
+    int nm_origin, nm_last_base;
+    /* RunData.constant_projectile = settings constant_projectile_option
+     * (progress_data.gd:479 default 1): 0 off, 1 scheduled, 2 every wave. */
+    unsigned char constant_projectile;
+    /* main.gd:246-311: this wave's _is_fog_wave and whether a BulletHell starts. */
+    unsigned char wave_fog, wave_bullet_hell;
 
     float player_speed, danger_hp, danger_dmg, spawn_rate;
     /* danger_speed_factor (entity_service.gd:106) and get_value's base_inflation

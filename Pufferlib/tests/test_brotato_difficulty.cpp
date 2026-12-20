@@ -99,6 +99,96 @@ int main(void) {
         check(outside[1] > 0, "Danger 6 draws nightmare-only kinds");
     }
 
+    printf("[4] nightmare event schedule (run_data.gd:1067-1123)\n");
+    {
+        int ok_first = 1, ok_batch = 1, ok_disjoint = 1, ok_elite = 1, ok_tenth = 1;
+        int fog_counts[20] = { 0 };
+        for (int seed = 0; seed < 200; seed++) {
+            bt_core_init(&A, 900u + (bt_u64)seed, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+            A.difficulty = 6;
+            bt_core_reset(&A);
+            int fog_lo = 0, fog_hi = 0, bh_hi = 0, fog1 = 0;
+            for (int w = 1; w <= 19; w++) {
+                int fog = bt_nm_has(A.nm_fog_mask, A.nm_origin, w);
+                int bh = bt_nm_has(A.nm_bh_mask, A.nm_origin, w);
+                if (fog) fog_counts[w]++;
+                if (fog && w >= 5 && w <= 7) { fog_lo++; fog1 = w; }
+                if (fog && w >= 11) fog_hi++;
+                if (bh && w >= 11) bh_hi++;
+                if (w >= 11 && fog && bh) ok_disjoint = 0;
+                if (w >= 11 && (fog || bh) &&
+                    (bt_wave_has_elite_event(&A, w, 0) || bt_wave_has_elite_event(&A, w, 1))) ok_elite = 0;
+                if ((fog || bh) && w % 10 == 0 && w != 10) ok_tenth = 0;
+            }
+            int bh_groups[4][2] = { { 1, 2 }, { 3, 4 }, { 5, 7 }, { 8, 10 } };
+            for (int g = 0; g < 4; g++) {
+                int hits = 0;
+                for (int w = bh_groups[g][0]; w <= bh_groups[g][1]; w++)
+                    hits += bt_nm_has(A.nm_bh_mask, A.nm_origin, w);
+                if (hits != 1) ok_first = 0;
+            }
+            if (fog_lo != 1 || bt_nm_has(A.nm_bh_mask, A.nm_origin, fog1)) ok_first = 0;
+            if (fog_hi != 2 || bh_hi != 3) ok_batch = 0;
+        }
+        check(ok_first, "first batch: fog in 5-7, one bullet hell in each of 1-2, 3-4, 5-7 (not the fog wave), 8-10");
+        check(ok_batch, "decade batch: two fog and three bullet-hell waves in 11-19");
+        check(ok_disjoint, "a decade wave carries at most one event");
+        check(ok_elite, "no event on an elite or horde wave");
+        check(ok_tenth, "wave 20 never carries an event");
+        check(fog_counts[5] > 0 && fog_counts[6] > 0 && fog_counts[7] > 0, "every first fog wave occurs");
+
+        bt_core_init(&A, 77u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+        A.difficulty = 5;
+        bt_core_reset(&A);
+        check(A.nm_fog_mask == 0u && A.nm_bh_mask == 0u, "Danger 5 schedules no nightmare events");
+
+        bt_core_init(&A, 78u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+        A.difficulty = 6;
+        bt_core_reset(&A);
+        int pending = 0;
+        for (int w = 11; w <= 19; w++)
+            pending += bt_nm_has(A.nm_fog_mask, A.nm_origin, w) + bt_nm_has(A.nm_bh_mask, A.nm_origin, w);
+        A.wave = 10;
+        bt_schedule_elites_endless(&A, 20, 0.0f);
+        int kept = 0, next = 0;
+        for (int w = 11; w <= 19; w++)
+            kept += bt_nm_has(A.nm_fog_mask, A.nm_origin, w) + bt_nm_has(A.nm_bh_mask, A.nm_origin, w);
+        for (int w = 21; w <= 29; w++)
+            next += bt_nm_has(A.nm_fog_mask, A.nm_origin, w) + bt_nm_has(A.nm_bh_mask, A.nm_origin, w);
+        check(kept == pending && pending == 5, "the wave-10 reschedule keeps waves 11-19");
+        check(next == 5, "and adds two fog plus three bullet-hell waves in 21-29");
+        unsigned int fog_before = A.nm_fog_mask;
+        bt_schedule_elites_endless(&A, 20, 0.0f);
+        check(A.nm_fog_mask == fog_before, "a base already generated is a no-op");
+    }
+
+    printf("[5] wave start: fog excludes bullet hell, holes suppress it\n");
+    {
+        bt_core_init(&A, 79u, 2, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+        A.difficulty = 6;
+        bt_core_reset(&A);
+        A.nm_origin = 0;
+        A.nm_fog_mask = 1u << 3;
+        A.nm_bh_mask = (1u << 3) | (1u << 4) | (1u << 5);
+        A.wave = 3;
+        bt_nightmare_wave_start(&A);
+        check(A.wave_fog && !A.wave_bullet_hell, "a fog wave never starts a bullet hell");
+        A.wave = 5;
+        bt_nightmare_wave_start(&A);
+        check(!A.wave_fog && A.wave_bullet_hell, "a scheduled bullet-hell wave starts one");
+        check(BT_ZONE_WAVES[2][3].spawn_holes, "jungle wave 4 spawns holes");
+        A.wave = 4;
+        bt_nightmare_wave_start(&A);
+        check(!A.wave_bullet_hell, "a hole wave suppresses the scheduled bullet hell");
+        A.constant_projectile = 2;
+        bt_nightmare_wave_start(&A);
+        check(A.wave_bullet_hell, "constant_projectile 2 keeps it on a hole wave");
+        A.difficulty = 5;
+        A.constant_projectile = 1;
+        bt_nightmare_wave_start(&A);
+        check(!A.wave_bullet_hell && !A.wave_fog, "no nightmare events below Danger 6");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
