@@ -1070,6 +1070,10 @@ typedef struct BtState {
     unsigned short e_bank_rec[BT_MAX][4];
     float e_trex_change[BT_MAX], e_trex_last[BT_MAX];
     unsigned char e_trex_lock[BT_MAX], e_trex_count[BT_MAX];
+    /* pivot.gd: direction (get_rand_element([-1, 1])), rotation (rad) and
+     * rotation_speed of each of the unit's Pivots */
+    signed char e_pivot_dir[BT_MAX][BT_MAX_PIVOTS];
+    float e_pivot_rot[BT_MAX][BT_MAX_PIVOTS], e_pivot_w[BT_MAX][BT_MAX_PIVOTS];
     float e_jump_sx[BT_MAX], e_jump_sy[BT_MAX], e_jump_tx[BT_MAX], e_jump_ty[BT_MAX];
     float e_stuck_ax[BT_MAX], e_stuck_ay[BT_MAX];
     BtHotEalive ealive;
@@ -1226,6 +1230,12 @@ typedef struct BtState {
     float pr_sint_x[BT_MAX_PROJ], pr_sint_y[BT_MAX_PROJ];
     /* enemy_laser.gd offset_from_parent (global_position - from.global_position) */
     float pr_lox[BT_MAX_PROJ], pr_loy[BT_MAX_PROJ];
+    /* EnemyProjectileRotating (BT_SHAPE_ORBIT): its Pivot ordinal on the owner
+     * (prsrc), local position.x, target distance, radial speed, and whether it
+     * overlapped the player's Hurtbox last frame (area_entered fires once). */
+    unsigned char pr_orb_piv[BT_MAX_PROJ];
+    float pr_orb_r[BT_MAX_PROJ], pr_orb_target[BT_MAX_PROJ], pr_orb_speed[BT_MAX_PROJ];
+    unsigned char pr_orb_in[BT_MAX_PROJ];
     unsigned char prfriendly[BT_MAX_PROJ];   /* 1 = pet/turret shot (hits enemies) */
     /* 1 = the shot came from a PET whose scene sets shoot_projectiles=true
      * (pet.gd:6; only catling_gun.tscn and bot_o_mine.tscn do), which is what

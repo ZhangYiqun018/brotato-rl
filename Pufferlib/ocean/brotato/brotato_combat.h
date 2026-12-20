@@ -43,6 +43,10 @@
 #define BT_LASER_OFF_X 2000.0f
 #define BT_LASER_TRACKING 1.5f    /* enemy_laser_follow.tscn tracking_speed */
 #define BT_SHAPE_IS_LASER(sh) ((sh) >= BT_SHAPE_LASER && (sh) <= BT_SHAPE_LASER_FOLLOW)
+/* enemy_projectile_rotating.gd on a pivot.gd Pivot: carried around its owner,
+ * never stopped by a hit or the screen edge (the extractor requires
+ * destroy_on_hit and destroy_on_leaving_screen false). */
+#define BT_SHAPE_ORBIT 8
 
 /* The animated Hitbox/Collision sweep of a slash projectile at animation
  * position `pos` (seconds, AnimationPlayer.current_animation_position for

@@ -49,7 +49,7 @@ BT_HD static void bt_enemy_init_run(BT_DEVICE BtState* s, int slot, int kind,
                 bt_pool_val(s, id)[storage + (int)op->hi_ref - first];
             if (op->flags & BT_INITFLAG_NEG_LO) lo ^= (bt_u64)1 << 63;
             if (op->flags & BT_INITFLAG_NEG_HI) hi ^= (bt_u64)1 << 63;
-            bt_enemy_init_scene_extra(s, kind, (unsigned char)op->site, (unsigned char)op->dest,
+            bt_enemy_init_scene_extra(s, slot, kind, (unsigned char)op->site, (unsigned char)op->dest,
                                       (unsigned char)op->state, lo, hi);
             value = bt_rng_global_range_bits(&s->rng, lo, hi);
             s->draw_site[3] += 3u;   /* one rand_range = 3 global words */

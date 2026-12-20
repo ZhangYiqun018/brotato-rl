@@ -982,6 +982,7 @@ def _export_int_default(text, name, where):
 
 def kind_scene_ready(resolver, scene, table):
     ops = []
+    pivots = 0
     for path in _postorder(scene_child_order(resolver, scene)):
         node = table.get(path) or {}
         script = node.get("script")
@@ -997,11 +998,79 @@ def kind_scene_ready(resolver, scene, table):
                          _export_int_default(text, "min_target_distance", script[1]))
             hi = get_int(node, "max_target_distance",
                          _export_int_default(text, "max_target_distance", script[1]))
-            ops.append({"op": SCENE_READY_RANGE, "a": float(lo), "b": float(hi), "path": path})
+            ops.append({"op": SCENE_READY_RANGE, "a": float(lo), "b": float(hi), "path": path,
+                        "pivot": -1})
         elif cls in ("Pivot", "TyranosaurusPivots"):
             # pivot.gd / tyranosaurus_pivots.gd _ready: get_rand_element([-1, 1]).
-            ops.append({"op": SCENE_READY_PICK, "a": 2.0, "b": 0.0, "path": path})
+            ops.append({"op": SCENE_READY_PICK, "a": 2.0, "b": 0.0, "path": path,
+                        "pivot": pivots if cls == "Pivot" else -1})
+            if cls == "Pivot":
+                pivots += 1
+    # giant.gd:8-11 / jellyfish.gd:12-17: the root's own _ready (after its
+    # children) draws one direction and gives it to every pivot.
+    script = table.get(".", {}).get("script")
+    if isinstance(script, tuple) and script[0] == "ext":
+        text = _script_text(resolver, script[1])
+        if _ROOT_PIVOT_PICK in text:
+            if text.count(".direction = specific_direction") != pivots:
+                raise ExtractError("%s: specific_direction does not cover the %d pivots" % (scene, pivots))
+            ops.append({"op": SCENE_READY_PICK, "a": 2.0, "b": 0.0, "path": ".", "pivot": PIVOT_ALL})
     return ops
+
+
+_ROOT_PIVOT_PICK = "\tvar specific_direction = Utils.get_rand_element([ - 1, 1])\n"
+PIVOT_ALL = 255
+_PIVOT_SCRIPT = "res://entities/units/enemies/corrupted_tree/pivot.gd"
+_ROTATING_SCRIPT = "res://projectiles/bullet_enemy/enemy_projectile_rotating.gd"
+
+
+def kind_orbit(resolver, scene, table):
+    """pivot.gd Pivots and their EnemyProjectileRotating children, in the
+    post-order kind_scene_ready numbers the pivots in."""
+    children = scene_child_order(resolver, scene)
+    pivots = []
+    for path in _postorder(children):
+        node = table.get(path) or {}
+        script = node.get("script")
+        if not isinstance(script, tuple) or script[1] != _PIVOT_SCRIPT:
+            continue
+        if "/" in path:
+            raise ExtractError("%s: Pivot %s is not a root child" % (scene, path))
+        x, y = physics.parse_vec2(node.get("position"), scene)
+        piv = {"path": path, "x": x, "y": y,
+               "speed": get_float(node, "rotation_speed", 3.141592653589793),
+               "start": get_float(node, "start_rotation", 0.0), "bullets": []}
+        ptext = _script_text(resolver, _ROTATING_SCRIPT)
+        for child in children.get(path, []):
+            cnode = table.get(child) or {}
+            cscript = cnode.get("script")
+            if not isinstance(cscript, tuple) or cscript[1] != _ROTATING_SCRIPT:
+                raise ExtractError("%s: %s is not an EnemyProjectileRotating" % (scene, child))
+            lo = get_int(cnode, "min_target_distance", _export_int_default(ptext, "min_target_distance", child))
+            hi = get_int(cnode, "max_target_distance", _export_int_default(ptext, "max_target_distance", child))
+            if lo != hi:
+                raise ExtractError("%s: %s draws its target distance" % (scene, child))
+            if cnode.get("destroy_on_hit", "false") != "false" or \
+                    cnode.get("destroy_on_leaving_screen", "true") != "false":
+                raise ExtractError("%s: %s leaves on hit or off screen" % (scene, child))
+            cx, cy = physics.parse_vec2(cnode.get("position"), child)
+            if (cx, cy) != (0.0, 0.0):
+                raise ExtractError("%s: %s starts off the pivot" % (scene, child))
+            parsed = resolver.parse(scene)
+            leaf = child.split("/")[-1]
+            decl = [n for n in parsed.nodes if n["name"] == leaf and n["parent"] == path and n["instance"]]
+            if len(decl) != 1:
+                raise ExtractError("%s: %s is not an instanced projectile" % (scene, child))
+            proj = parsed.ext_path(decl[0]["instance"])
+            code, stype, radius, _hx, _hy = projectile_shape(resolver, proj, child)
+            if stype != "CircleShape2D":
+                raise ExtractError("%s: %s is not a circle" % (scene, child))
+            piv["bullets"].append({
+                "dist": float(lo), "speed": float(get_int(cnode, "speed", 100)),
+                "damage": get_float(cnode, "damage", 1.0),
+                "inc": get_float(cnode, "damage_increase_each_wave", 1.0), "radius": radius})
+        pivots.append(piv)
+    return pivots
 
 
 _LAND_SHOOT_RE = re.compile(r"^onready\s+var\s+landShoot\s*=\s*\$(\w+)\s*$", re.M)
@@ -1124,7 +1193,9 @@ def land_shoot_path(resolver, table):
     return m.group(1) if m else None
 
 
-_STATE_BRANCH_RE = re.compile(r"^\t(?:if|elif) new_state == (\d+):$")
+_STATE_BRANCH_RE = re.compile(
+    r"^\t(?:if|elif) new_state == (\d+)(?: and pivot != null and is_instance_valid\(pivot\))?:$")
+_STATE_ORBIT_RE = re.compile(r"^\t\tpivot\.rotation_speed \*= ([0-9.]+)$")
 _STATE_SPEED_RE = re.compile(r"^\t\treset_speed_stat\(\s*(-?\s*\d+)\)$")
 # on_state_changed statements the core models elsewhere: the Boss base call
 # and the lock-volley switch (extract_lockshot).
@@ -1169,12 +1240,33 @@ def parse_state_speed(resolver, table, scene):
         if m and branch is not None:
             out[branch] = int(m.group(1).replace(" ", ""))
             continue
+        if _STATE_ORBIT_RE.match(line) and branch is not None:
+            continue   # parse_orbit_state_mul
         if line not in _STATE_KNOWN:
             extra = True
     if extra:
         record_gap("on_state_changed", script[1], scene)
     if calls(lines[:start] + lines[end:]):
         record_gap("speed_reset", script[1], scene)
+    return out
+
+
+def parse_orbit_state_mul(resolver, table, scene):
+    """predator.gd:10-13: on_state_changed(n) multiplies $Pivot.rotation_speed."""
+    out = [1.0] * 8
+    script = table.get(".", {}).get("script")
+    if not isinstance(script, tuple) or script[0] != "ext" or script[1].endswith(("/enemy.gd", "/boss.gd")):
+        return out
+    lines = _script_text(resolver, script[1]).split("\n")
+    branch = None
+    for line in lines:
+        m = _STATE_BRANCH_RE.match(line.rstrip())
+        if m:
+            branch = int(m.group(1))
+            continue
+        m = _STATE_ORBIT_RE.match(line.rstrip())
+        if m and branch is not None:
+            out[branch] *= float(m.group(1))
     return out
 
 
@@ -2862,6 +2954,8 @@ def build(args):
         kind_selfboost[scene] = parse_self_boost(resolver, table, scene)
         kind_react[scene] = parse_react_chance(resolver, table, scene)
     kind_init_repeats = {scene: kind_init_repeat(resolver, scene) for scene in enemy_kinds}
+    kind_orbits = {scene: kind_orbit(resolver, scene, scene_info(scene)["table"])
+                   for scene in enemy_kinds}
     kind_scene_ready_ops = {scene: kind_scene_ready(resolver, scene, scene_info(scene)["table"])
                             for scene in enemy_kinds}
 
@@ -2979,6 +3073,9 @@ def build(args):
         "kind_selfboost": kind_selfboost,
         "kind_init_repeat": kind_init_repeats,
         "kind_scene_ready": kind_scene_ready_ops,
+        "kind_orbits": kind_orbits,
+        "kind_orbit_mul": {s: parse_orbit_state_mul(resolver, scene_info(s)["table"], s)
+                           for s in enemy_kinds},
         "kind_react": kind_react,
         "slash_rows": slash_rows,
         "slash_keys": slash_keys or [],
@@ -3315,12 +3412,61 @@ def emit_waves(data, out_path):
         ready_first.append(len(ready_rows))
         ready_rows.extend((scene, op) for op in data["kind_scene_ready"][scene])
     L.append("#define BT_NKIND_SCENE_READY %d" % max(1, len(ready_rows)))
-    L.append("BT_TABLE float BT_KIND_SCENE_READY[BT_NKIND_SCENE_READY][3] = {")
+    L.append("/* column 3: the pivot ordinal a pick sets (BT_PIVOT_ALL every pivot, -1 none) */")
+    L.append("#define BT_PIVOT_ALL %d" % PIVOT_ALL)
+    L.append("BT_TABLE float BT_KIND_SCENE_READY[BT_NKIND_SCENE_READY][4] = {")
     for scene, op in ready_rows:
-        L.append("    { %d.0f, %sf, %sf },  /* %s %s */"
-                 % (op["op"], fmt_float(op["a"]), fmt_float(op["b"]), stem(scene), op["path"]))
+        L.append("    { %d.0f, %sf, %sf, %d.0f },  /* %s %s */"
+                 % (op["op"], fmt_float(op["a"]), fmt_float(op["b"]), op["pivot"], stem(scene), op["path"]))
     if not ready_rows:
-        L.append("    { 0.0f, 0.0f, 0.0f },")
+        L.append("    { 0.0f, 0.0f, 0.0f, -1.0f },")
+    L.append("};")
+    # ---- orbiting bullets ---------------------------------------------------
+    piv_rows, bul_rows, orb_first, orb_n = [], [], [], []
+    for scene in kinds:
+        orb_first.append(len(piv_rows))
+        orb_n.append(len(data["kind_orbits"][scene]))
+        for piv in data["kind_orbits"][scene]:
+            piv_rows.append((scene, piv, len(bul_rows)))
+            bul_rows.extend((scene, b) for b in piv["bullets"])
+        mul = data["kind_orbit_mul"][scene]
+        if any(m != 1.0 for m in mul) and len(data["kind_orbits"][scene]) != 1:
+            raise ExtractError("%s: pivot.rotation_speed without exactly one pivot" % scene)
+    max_piv = max([1] + orb_n)
+    L.append("/* pivot.gd Pivots (root children) and their EnemyProjectileRotating bullets:")
+    L.append(" * pivot { offset x, y, rotation_speed, start_rotation (deg), first bullet, n };")
+    L.append(" * bullet { target distance, radial speed, damage, damage_increase_each_wave,")
+    L.append(" * hitbox radius }. */")
+    L.append("#define BT_MAX_PIVOTS %d" % max_piv)
+    L.append("#define BT_NORBIT_PIVOTS %d" % max(1, len(piv_rows)))
+    L.append("#define BT_NORBIT_BULLETS %d" % max(1, len(bul_rows)))
+    L.append("typedef struct { float x, y, speed, start_deg; unsigned short first, n; } BtOrbitPivot;")
+    L.append("typedef struct { float dist, speed, damage, inc, radius; } BtOrbitBullet;")
+    L.append("BT_TABLE BtOrbitPivot BT_ORBIT_PIVOTS[BT_NORBIT_PIVOTS] = {")
+    for scene, piv, first in piv_rows:
+        L.append("    { %sf, %sf, %sf, %sf, %d, %d },  /* %s %s */"
+                 % (fmt_float(piv["x"]), fmt_float(piv["y"]), fmt_float(piv["speed"]),
+                    fmt_float(piv["start"]), first, len(piv["bullets"]), stem(scene), piv["path"]))
+    if not piv_rows:
+        L.append("    { 0.0f, 0.0f, 0.0f, 0.0f, 0, 0 },")
+    L.append("};")
+    L.append("BT_TABLE BtOrbitBullet BT_ORBIT_BULLETS[BT_NORBIT_BULLETS] = {")
+    for scene, b in bul_rows:
+        L.append("    { %sf, %sf, %sf, %sf, %sf },  /* %s */"
+                 % (fmt_float(b["dist"]), fmt_float(b["speed"]), fmt_float(b["damage"]),
+                    fmt_float(b["inc"]), fmt_float(b["radius"]), stem(scene)))
+    if not bul_rows:
+        L.append("    { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },")
+    L.append("};")
+    L.append("BT_TABLE unsigned short BT_KIND_ORBIT_FIRST[BT_NKINDS] = { %s };"
+             % ", ".join(str(v) for v in orb_first))
+    L.append("BT_TABLE unsigned char BT_KIND_ORBIT_N[BT_NKINDS] = { %s };"
+             % ", ".join(str(v) for v in orb_n))
+    L.append("/* on_state_changed(n): rotation_speed *= this (predator.gd:10-13) */")
+    L.append("BT_TABLE float BT_KIND_ORBIT_MUL[BT_NKINDS][8] = {")
+    for scene in kinds:
+        L.append("    { %s },  /* %s */" % (", ".join("%sf" % fmt_float(m) for m in data["kind_orbit_mul"][scene]),
+                                         stem(scene)))
     L.append("};")
     L.append("BT_TABLE unsigned short BT_KIND_SCENE_READY_FIRST[BT_NKINDS] = {")
     L.append("    %s" % ", ".join(str(_check(v, "u16", "scene_ready_first")) for v in ready_first))

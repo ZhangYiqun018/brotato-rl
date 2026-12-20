@@ -121,7 +121,7 @@
 /* Replay one `_init` or `_ready` row's draws: `member` repeats a member-bound
  * rand_range, `speed` (the fresh Unit.init jitter row) runs the kind's scene
  * child draws first, exactly where the post-order `_ready` walk puts them. */
-BT_HD static void bt_enemy_init_scene_extra(BT_DEVICE BtState* s, int kind,
+BT_HD static void bt_enemy_init_scene_extra(BT_DEVICE BtState* s, int slot, int kind,
         unsigned char site, unsigned char dest, unsigned char state,
         bt_u64 lo, bt_u64 hi) {
     if (site == (unsigned char)BT_INITSITE_MEMBER && state == (unsigned char)BT_INIT_ROOT_STATE) {
@@ -132,9 +132,14 @@ BT_HD static void bt_enemy_init_scene_extra(BT_DEVICE BtState* s, int kind,
         int n = (int)BT_KIND_SCENE_READY_N[kind];
         for (int q = first; q < first + n; q++) {
             float op = BT_KIND_SCENE_READY[q][0];
-            if (op == 0.0f) (void)bt_rng_global_range_float(&s->rng, BT_KIND_SCENE_READY[q][1],
-                                                           BT_KIND_SCENE_READY[q][2]);
-            else (void)bt_rng_bounded(&s->rng, (unsigned int)BT_KIND_SCENE_READY[q][1]);
+            if (op == 0.0f) { (void)bt_rng_global_range_float(&s->rng, BT_KIND_SCENE_READY[q][1],
+                                                             BT_KIND_SCENE_READY[q][2]);
+                continue; }
+            /* pivot.gd:11 / giant.gd:8: get_rand_element([-1, 1]) */
+            int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)BT_KIND_SCENE_READY[q][1]);
+            int piv = (int)BT_KIND_SCENE_READY[q][3];
+            for (int k = 0; k < (int)BT_KIND_ORBIT_N[kind]; k++)
+                if (piv == BT_PIVOT_ALL || piv == k) s->e_pivot_dir[slot][k] = (signed char)(pick ? 1 : -1);
         }
     }
 }
@@ -508,6 +513,7 @@ BT_HD static float bt_enemy_final_speed(BT_DEVICE BtState* s, float from_value, 
 /* entity_spawner.gd:150-165 per-group-event perf cull (defined with the enemy
  * death machinery far below). */
 BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot, int cleaning_up);
+BT_HD static void bt_orbit_spawn(BT_DEVICE BtState* s, int slot);
 /* brotato_enemy_motion.h is included after this point; the live enemy pass and
  * the kill path both need the movement target. */
 BT_HD static int bt_enemy_force_target(BT_DEVICE BtState* s, int slot, BT_THREAD BtVec2* target);
@@ -977,6 +983,7 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
             -(float)K->speed_rand, (float)K->speed_rand);
     } else {
         bt_enemy_init_run(s, slot, kind, instance, fresh);
+        if (fresh) bt_orbit_spawn(s, slot);
         /* detect_evolution_attack_behavior.gd:11-14: a fresh node's first frame
          * runs the wrapper (force_evolution), so the variant's clock starts one
          * frame later; respawn() selects the variant directly. */
@@ -2270,6 +2277,80 @@ BT_HD static void bt_phys_holes(BT_DEVICE BtState* s) {
     bt_pet_world_holes(s);
 }
 
+BT_HD static int bt_spawn_projectile(BT_DEVICE BtState* s, float x, float y, float rot, float spd,
+                                     float dmg, int shape, float rad, float hx, float hy, float prot,
+                                     int friendly);
+
+/* The owner's Node pose plus the Pivot offset and rotation (Transform2D's
+ * float cos/sin) applied to the bullet's local (position.x, 0). */
+BT_HD static void bt_orbit_place(BT_DEVICE BtState* s, int i) {
+    int src = (int)s->prsrc[i], k = (int)s->pr_orb_piv[i];
+    BT_CONST_PTR(BtOrbitPivot) P = &BT_ORBIT_PIVOTS[(int)BT_KIND_ORBIT_FIRST[s->ekind[src]] + k];
+    float rot = s->e_pivot_rot[src][k], r = s->pr_orb_r[i];
+    s->prx[i] = s->ehx[src] + P->x + bt_cosf(rot) * r;
+    s->pry[i] = s->ehy[src] + P->y + bt_sinf(rot) * r;
+}
+
+/* Instancing the scene: each Pivot starts at deg2rad(start_rotation) with its
+ * scene rotation_speed and the direction the _ready replay drew; each bullet
+ * sits on its pivot (position.x 0) with the pre-final damage. */
+BT_HD static void bt_orbit_spawn(BT_DEVICE BtState* s, int slot) {
+    int kind = (int)s->ekind[slot];
+    for (int k = 0; k < (int)BT_KIND_ORBIT_N[kind]; k++) {
+        BT_CONST_PTR(BtOrbitPivot) P = &BT_ORBIT_PIVOTS[(int)BT_KIND_ORBIT_FIRST[kind] + k];
+        s->e_pivot_rot[slot][k] = P->start_deg * (3.14159265f / 180.0f);   /* deg2rad */
+        s->e_pivot_w[slot][k] = P->speed;
+        for (int b = 0; b < (int)P->n; b++) {
+            BT_CONST_PTR(BtOrbitBullet) B = &BT_ORBIT_BULLETS[(int)P->first + b];
+            int pj = bt_spawn_projectile(s, s->ehx[slot] + P->x, s->ehy[slot] + P->y, 0.0f, 0.0f,
+                                         B->damage + B->inc * (float)(s->wave - 1), BT_SHAPE_ORBIT,
+                                         B->radius, 0.0f, 0.0f, 0.0f, 0);
+            if (pj < 0) continue;
+            s->prsrc[pj] = (unsigned short)slot;
+            s->pr_orb_piv[pj] = (unsigned char)k;
+            s->pr_orb_r[pj] = 0.0f;
+            s->pr_orb_target[pj] = B->dist;
+            s->pr_orb_speed[pj] = B->speed;
+            s->pr_orb_in[pj] = 0;
+        }
+    }
+}
+
+/* predator.gd / giant.gd / jellyfish.gd die(): pivot.queue_free(). */
+BT_HD static void bt_orbit_free(BT_DEVICE BtState* s, int slot) {
+    if (BT_KIND_ORBIT_N[s->ekind[slot]] == 0) return;
+    for (int i = 0; i < (int)s->pr_used; i++)
+        if (s->pralive[i] && s->prshape[i] == BT_SHAPE_ORBIT && (int)s->prsrc[i] == slot) s->pralive[i] = 0;
+}
+
+/* pivot.gd:23-25 rotation += direction * rotation_speed * delta for every live
+ * owner, then enemy_projectile_rotating.gd:19-21 pushes each bullet out to its
+ * target distance (parents process before their children). */
+BT_HD static void bt_orbit_step(BT_DEVICE BtState* s) {
+    for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
+        if (!s->ealive[j] || s->eneutral[j]) continue;
+        for (int k = 0; k < (int)BT_KIND_ORBIT_N[s->ekind[j]]; k++) {
+#if BT_HAS_F64
+            s->e_pivot_rot[j][k] = (float)((double)s->e_pivot_rot[j][k] +
+                (double)s->e_pivot_dir[j][k] * (double)s->e_pivot_w[j][k] * (double)BT_DT);
+#else
+            s->e_pivot_rot[j][k] += (float)s->e_pivot_dir[j][k] * s->e_pivot_w[j][k] * BT_DT;
+#endif
+        }
+    }
+    for (int i = 0; i < (int)s->pr_used; i++) {
+        if (!s->pralive[i] || s->prshape[i] != BT_SHAPE_ORBIT) continue;
+        if (s->pr_orb_r[i] < s->pr_orb_target[i]) {
+#if BT_HAS_F64
+            s->pr_orb_r[i] = (float)((double)s->pr_orb_r[i] + (double)s->pr_orb_speed[i] * (double)BT_DT);
+#else
+            s->pr_orb_r[i] += s->pr_orb_speed[i] * BT_DT;
+#endif
+        }
+        bt_orbit_place(s, i);
+    }
+}
+
 /* main.gd:168-176: set_current_zone clears the forbidden circles; a
  * spawn_holes wave then instances one layout of the map-size set
  * (gpe_spawner.gd:151-163, one pick_random) whose Holes register their circles.
@@ -3395,6 +3476,7 @@ BT_HD static void bt_enemy_death_shot(BT_DEVICE BtState* s, int j, int cleaning_
 BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot, int cleaning_up) {
     if (!s->ealive[j]) return;
     bt_enemy_death_shot(s, j, cleaning_up);
+    if (!s->eneutral[j]) bt_orbit_free(s, j);
     int kind = s->ekind[j];
     BT_CONST_PTR(BtUnitKind) K = bt_kunit(s, j);
     /* main.gd's died handlers read enemy.global_position before the body step
@@ -5965,6 +6047,8 @@ BT_HD static void bt_enemy_enter_state(BT_DEVICE BtState* s, int i, int kind, in
         if (st == 0) s->e_trex_change[i] = 30.0f;
     }
     if (bt_kind_class(kind) != 0) s->e_cant_move[i] = 0;   /* boss.gd:131 */
+    if (BT_KIND_ORBIT_MUL[kind][st] != 1.0f)   /* predator.gd:10-13 */
+        s->e_pivot_w[i][0] *= BT_KIND_ORBIT_MUL[kind][st];
     s->estate[i] = (unsigned char)st;
     if (BT_KIND_STATE_SPEED[kind][st] != BT_STATE_SPEED_KEEP)
         s->espd[i] = bt_enemy_final_speed(s, (float)bt_kunit(s, i)->speed + s->espeed_rand[i],
@@ -6693,6 +6777,13 @@ BT_HD static void bt_eproj_phase(BT_DEVICE BtState* s, BT_THREAD float* r,
         int hell = s->pr_bhgen[i] != BT_BH_NOT_HELL;
         if (hell && bt_bh_projectile_out(s, i)) { s->pralive[i] = 0; continue; }
         int lsh = (int)s->prshape[i];
+        if (lsh == BT_SHAPE_ORBIT) {
+            /* moved by bt_orbit_step; Area2D area_entered: one report per entry */
+            int in = bt_proj_hits_player(s, i);
+            if (in && !s->pr_orb_in[i]) bt_player_hitq_enqueue(s, i);
+            s->pr_orb_in[i] = (unsigned char)in;
+            continue;
+        }
         if (hell) {
             bt_bh_projectile_move(s, i);
         } else if (lsh == BT_SHAPE_LASER || lsh == BT_SHAPE_LASER_CENTER) {
@@ -6833,7 +6924,18 @@ BT_HD static void bt_player_hitq_apply(BT_DEVICE BtState* s, BT_THREAD float* r)
         int i = (int)s->hitq.pa[q];
         if (i < 0 || i >= BT_MAX_PROJ) continue;
         if (!s->pralive[i]) continue;  /* `hitbox.active` false: stopped/returned */
-        float taken = bt_player_damage(s, s->prdmg[i], 1, (int)s->prsrc[i], r);
+        float dmg = s->prdmg[i];
+        if (s->prshape[i] == BT_SHAPE_ORBIT) {
+            /* enemy.gd:231-233 set_additional_projectile_damage tracks the
+             * owner's _damage_percent_modifier; the bullet stays (destroy_on_hit
+             * false, enemy_projectile_rotating.gd:24-26) */
+            int src = (int)s->prsrc[i];
+            dmg = bt_enemy_final_damage(s, s->prdmg[i], src < BT_MAX ? s->e_dmg_pct[src] : 0.0f);
+            float taken_o = bt_player_damage(s, dmg, 1, src, r);
+            if (taken_o > 0.0f) *r += R_DMG * taken_o;
+            continue;
+        }
+        float taken = bt_player_damage(s, dmg, 1, (int)s->prsrc[i], r);
         s->pralive[i] = 0;             /* enemy_projectile.gd:12-13: stop on hit */
         if (taken > 0.0f) *r += R_DMG * taken;
     }
@@ -8097,6 +8199,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
     });
 
     /* --- projectiles (projectile.gd:28-64; shapes from the attack table) --- */
+    BT_SERIAL( bt_orbit_step(s); );
     BT_COOP( BT_EPROJ_PHASE(s, &r); );
     BT_SERIAL( bt_bullet_hell_step(s); );
 

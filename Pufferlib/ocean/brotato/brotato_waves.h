@@ -940,46 +940,228 @@ BT_TABLE unsigned char BT_KIND_INIT_REPEAT[BT_NKINDS] = {
     2,  /* brachiosaurus */
     2,  /* tyranosaurus */
 };
-#define BT_NKIND_SCENE_READY 32
-BT_TABLE float BT_KIND_SCENE_READY[BT_NKIND_SCENE_READY][3] = {
-    { 0.0f, 350.0f, 350.0f },  /* giant Pivot/EnemyProjectile */
-    { 0.0f, 400.0f, 400.0f },  /* giant Pivot/EnemyProjectile2 */
-    { 0.0f, 450.0f, 450.0f },  /* giant Pivot/EnemyProjectile3 */
-    { 0.0f, 700.0f, 700.0f },  /* giant Pivot/EnemyProjectile4 */
-    { 0.0f, 750.0f, 750.0f },  /* giant Pivot/EnemyProjectile5 */
-    { 0.0f, 800.0f, 800.0f },  /* giant Pivot/EnemyProjectile6 */
-    { 1.0f, 2.0f, 0.0f },  /* giant Pivot */
-    { 0.0f, 350.0f, 350.0f },  /* giant Pivot2/EnemyProjectile */
-    { 0.0f, 400.0f, 400.0f },  /* giant Pivot2/EnemyProjectile2 */
-    { 0.0f, 450.0f, 450.0f },  /* giant Pivot2/EnemyProjectile3 */
-    { 0.0f, 700.0f, 700.0f },  /* giant Pivot2/EnemyProjectile4 */
-    { 0.0f, 750.0f, 750.0f },  /* giant Pivot2/EnemyProjectile5 */
-    { 0.0f, 800.0f, 800.0f },  /* giant Pivot2/EnemyProjectile6 */
-    { 1.0f, 2.0f, 0.0f },  /* giant Pivot2 */
-    { 0.0f, 350.0f, 350.0f },  /* jellyfish Pivot4/EnemyProjectile */
-    { 1.0f, 2.0f, 0.0f },  /* jellyfish Pivot4 */
-    { 0.0f, 350.0f, 350.0f },  /* jellyfish Pivot3/EnemyProjectile */
-    { 1.0f, 2.0f, 0.0f },  /* jellyfish Pivot3 */
-    { 0.0f, 350.0f, 350.0f },  /* jellyfish Pivot2/EnemyProjectile */
-    { 1.0f, 2.0f, 0.0f },  /* jellyfish Pivot2 */
-    { 0.0f, 350.0f, 350.0f },  /* jellyfish Pivot/EnemyProjectile */
-    { 1.0f, 2.0f, 0.0f },  /* jellyfish Pivot */
-    { 0.0f, 250.0f, 250.0f },  /* predator Pivot/EnemyProjectile */
-    { 0.0f, 300.0f, 300.0f },  /* predator Pivot/EnemyProjectile2 */
-    { 0.0f, 350.0f, 350.0f },  /* predator Pivot/EnemyProjectile3 */
-    { 0.0f, 600.0f, 600.0f },  /* predator Pivot/EnemyProjectile4 */
-    { 0.0f, 650.0f, 650.0f },  /* predator Pivot/EnemyProjectile5 */
-    { 0.0f, 700.0f, 700.0f },  /* predator Pivot/EnemyProjectile6 */
-    { 0.0f, 950.0f, 950.0f },  /* predator Pivot/EnemyProjectile7 */
-    { 0.0f, 1000.0f, 1000.0f },  /* predator Pivot/EnemyProjectile8 */
-    { 0.0f, 1050.0f, 1050.0f },  /* predator Pivot/EnemyProjectile9 */
-    { 1.0f, 2.0f, 0.0f },  /* predator Pivot */
+#define BT_NKIND_SCENE_READY 34
+/* column 3: the pivot ordinal a pick sets (BT_PIVOT_ALL every pivot, -1 none) */
+#define BT_PIVOT_ALL 255
+BT_TABLE float BT_KIND_SCENE_READY[BT_NKIND_SCENE_READY][4] = {
+    { 0.0f, 350.0f, 350.0f, -1.0f },  /* giant Pivot/EnemyProjectile */
+    { 0.0f, 400.0f, 400.0f, -1.0f },  /* giant Pivot/EnemyProjectile2 */
+    { 0.0f, 450.0f, 450.0f, -1.0f },  /* giant Pivot/EnemyProjectile3 */
+    { 0.0f, 700.0f, 700.0f, -1.0f },  /* giant Pivot/EnemyProjectile4 */
+    { 0.0f, 750.0f, 750.0f, -1.0f },  /* giant Pivot/EnemyProjectile5 */
+    { 0.0f, 800.0f, 800.0f, -1.0f },  /* giant Pivot/EnemyProjectile6 */
+    { 1.0f, 2.0f, 0.0f, 0.0f },  /* giant Pivot */
+    { 0.0f, 350.0f, 350.0f, -1.0f },  /* giant Pivot2/EnemyProjectile */
+    { 0.0f, 400.0f, 400.0f, -1.0f },  /* giant Pivot2/EnemyProjectile2 */
+    { 0.0f, 450.0f, 450.0f, -1.0f },  /* giant Pivot2/EnemyProjectile3 */
+    { 0.0f, 700.0f, 700.0f, -1.0f },  /* giant Pivot2/EnemyProjectile4 */
+    { 0.0f, 750.0f, 750.0f, -1.0f },  /* giant Pivot2/EnemyProjectile5 */
+    { 0.0f, 800.0f, 800.0f, -1.0f },  /* giant Pivot2/EnemyProjectile6 */
+    { 1.0f, 2.0f, 0.0f, 1.0f },  /* giant Pivot2 */
+    { 1.0f, 2.0f, 0.0f, 255.0f },  /* giant . */
+    { 0.0f, 350.0f, 350.0f, -1.0f },  /* jellyfish Pivot4/EnemyProjectile */
+    { 1.0f, 2.0f, 0.0f, 0.0f },  /* jellyfish Pivot4 */
+    { 0.0f, 350.0f, 350.0f, -1.0f },  /* jellyfish Pivot3/EnemyProjectile */
+    { 1.0f, 2.0f, 0.0f, 1.0f },  /* jellyfish Pivot3 */
+    { 0.0f, 350.0f, 350.0f, -1.0f },  /* jellyfish Pivot2/EnemyProjectile */
+    { 1.0f, 2.0f, 0.0f, 2.0f },  /* jellyfish Pivot2 */
+    { 0.0f, 350.0f, 350.0f, -1.0f },  /* jellyfish Pivot/EnemyProjectile */
+    { 1.0f, 2.0f, 0.0f, 3.0f },  /* jellyfish Pivot */
+    { 1.0f, 2.0f, 0.0f, 255.0f },  /* jellyfish . */
+    { 0.0f, 250.0f, 250.0f, -1.0f },  /* predator Pivot/EnemyProjectile */
+    { 0.0f, 300.0f, 300.0f, -1.0f },  /* predator Pivot/EnemyProjectile2 */
+    { 0.0f, 350.0f, 350.0f, -1.0f },  /* predator Pivot/EnemyProjectile3 */
+    { 0.0f, 600.0f, 600.0f, -1.0f },  /* predator Pivot/EnemyProjectile4 */
+    { 0.0f, 650.0f, 650.0f, -1.0f },  /* predator Pivot/EnemyProjectile5 */
+    { 0.0f, 700.0f, 700.0f, -1.0f },  /* predator Pivot/EnemyProjectile6 */
+    { 0.0f, 950.0f, 950.0f, -1.0f },  /* predator Pivot/EnemyProjectile7 */
+    { 0.0f, 1000.0f, 1000.0f, -1.0f },  /* predator Pivot/EnemyProjectile8 */
+    { 0.0f, 1050.0f, 1050.0f, -1.0f },  /* predator Pivot/EnemyProjectile9 */
+    { 1.0f, 2.0f, 0.0f, 0.0f },  /* predator Pivot */
+};
+/* pivot.gd Pivots (root children) and their EnemyProjectileRotating bullets:
+ * pivot { offset x, y, rotation_speed, start_rotation (deg), first bullet, n };
+ * bullet { target distance, radial speed, damage, damage_increase_each_wave,
+ * hitbox radius }. */
+#define BT_MAX_PIVOTS 4
+#define BT_NORBIT_PIVOTS 7
+#define BT_NORBIT_BULLETS 25
+typedef struct { float x, y, speed, start_deg; unsigned short first, n; } BtOrbitPivot;
+typedef struct { float dist, speed, damage, inc, radius; } BtOrbitBullet;
+BT_TABLE BtOrbitPivot BT_ORBIT_PIVOTS[BT_NORBIT_PIVOTS] = {
+    { 0.0f, -32.0f, 1.2f, 0.0f, 0, 6 },  /* giant Pivot */
+    { 0.0f, -32.0f, 1.2f, 180.0f, 6, 6 },  /* giant Pivot2 */
+    { 0.0f, 0.0f, 1.2f, 30.0f, 12, 1 },  /* jellyfish Pivot4 */
+    { 0.0f, 0.0f, 1.2f, 60.0f, 13, 1 },  /* jellyfish Pivot3 */
+    { 0.0f, 0.0f, 1.2f, 90.0f, 14, 1 },  /* jellyfish Pivot2 */
+    { 0.0f, 0.0f, 1.2f, 120.0f, 15, 1 },  /* jellyfish Pivot */
+    { 0.0f, -32.0f, 1.2f, 0.0f, 16, 9 },  /* predator Pivot */
+};
+BT_TABLE BtOrbitBullet BT_ORBIT_BULLETS[BT_NORBIT_BULLETS] = {
+    { 350.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* giant */
+    { 400.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* giant */
+    { 450.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* giant */
+    { 700.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* giant */
+    { 750.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* giant */
+    { 800.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* giant */
+    { 350.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* giant */
+    { 400.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* giant */
+    { 450.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* giant */
+    { 700.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* giant */
+    { 750.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* giant */
+    { 800.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* giant */
+    { 350.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* jellyfish */
+    { 350.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* jellyfish */
+    { 350.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* jellyfish */
+    { 350.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* jellyfish */
+    { 250.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* predator */
+    { 300.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* predator */
+    { 350.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* predator */
+    { 600.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* predator */
+    { 650.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* predator */
+    { 700.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* predator */
+    { 950.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* predator */
+    { 1000.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* predator */
+    { 1050.0f, 100.0f, 1.0f, 1.15f, 17.0294f },  /* predator */
+};
+BT_TABLE unsigned short BT_KIND_ORBIT_FIRST[BT_NKINDS] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 7, 7 };
+BT_TABLE unsigned char BT_KIND_ORBIT_N[BT_NKINDS] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0 };
+/* on_state_changed(n): rotation_speed *= this (predator.gd:10-13) */
+BT_TABLE float BT_KIND_ORBIT_MUL[BT_NKINDS][8] = {
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* anemone */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* anglerfish */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* bloated_pufferfish */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* blobfish */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* brainy_squid */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* clam */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* colossal_squid */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* cool_walrus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* crab */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* diplocaulus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* dragonfish */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* evil_mob_swimmer */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* firemane_anemone */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* goblin_shark */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* hermit */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* infected_blobfish */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* iron_lung */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* lobster */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* looting_pig */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* mad_dragonfish */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* narwhal */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* plankton */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* pufferfish */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* scaled_goblin_shark */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* scaled_stargazer */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* sea_pig */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* shielded_diplocaulus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* shrimp */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* spiky_lung */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* stargazer */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* stonefish */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* vampire_squid */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* viperfish */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* walrus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* baby_alien */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* bloated_spawner */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* bruiser */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* buffer */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* charger */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* chaser */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* corrupted_buffer */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* dire_junkie */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* evil_mob */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* fin_alien */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* fly */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* healer */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* helmet_alien */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* horned_bruiser */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* horned_charger */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* horned_fly */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* horned_spitter */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* infected_slasher_egg */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* junkie */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* lamprey */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* looter */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* mad_slasher */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* pursuer */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* slasher */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* slasher_egg */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* spawner */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* spitter */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* tentacle */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* alamosaurus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* ankylosaurus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* baby_pterosaur */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* baby_trex */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* baby_triceratops */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* carnivorus_plant_mother */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* carnivorus_plant */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* dilophosaurus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* dimetrodon */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* dino_egg */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* enigmacursor */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* evil_mob_jungle */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* gallimimus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* giant_dragonfly */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* graciliceratops */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* harpymimus_looter */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* hesperosaurus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* iguanodon */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* lystrosaurus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* oviraptor */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* pachycephalosaurus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* pachyrhinosaurus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* parasaurolorus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* pterosaur */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* pyroraptor */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* stegosaurus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* stintaosaurus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* triceratops */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* velociraptor */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* brachiosaurus_foot */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* bat */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* giant */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* giant_isopod */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* impaled_worm */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* jellyfish */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* megalodon */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* prisoner */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* spider_crab */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* turtle */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* butcher */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* colossus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* croc */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* gargoyle */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* mantis */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* mom */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* monk */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* rhino */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* baryonyx_meca */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* baryonyx_neutral */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* carnotaurus_meca */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* carnotaurus_neutral */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* diplodocus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* diplodocus_mutant */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* quetzalcoatlus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* silesaurus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* silesaurus_meca */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* silesaurus_mutant */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* spinosaurus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* spinosaurus_mutant */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* therizinosaurus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* dead_whale */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* eel */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* invoker */
+    { 1.25f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* predator */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* brachiosaurus */
+    { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f },  /* tyranosaurus */
 };
 BT_TABLE unsigned short BT_KIND_SCENE_READY_FIRST[BT_NKINDS] = {
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 14, 14, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 32, 32
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 15, 15, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 34, 34
 };
 BT_TABLE unsigned char BT_KIND_SCENE_READY_N[BT_NKINDS] = {
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 14, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 15, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0
 };
 
 #define BT_NSELFBOOST BT_NKINDS
