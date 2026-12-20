@@ -917,6 +917,7 @@ typedef struct BtState {
      * the same MessageQueue boundary the contact hit uses. */
     BtHitQueue hitq;
     unsigned char wrng_shoot[BT_SLOTS], wrng_phase[BT_SLOTS];
+    unsigned char wrng_carbon_next[BT_SLOTS];
     float wrng_anim[BT_SLOTS], wrng_spread[BT_SLOTS], wrng_rot[BT_SLOTS];
     int wrng_shots[BT_SLOTS], wrng_attack_id[BT_SLOTS];
     /* weapon.gd:192-194 call_deferred("deferred_shoot"): the FIRE DECISION is

@@ -1034,6 +1034,47 @@ int main(void) {
         }
     }
 
+    printf("[20] deflect rotates by source angle and preserves speed (projectile.gd:74-79, ankylosaurus.gd:12)\n");
+    {
+        BtState* s = &A; fresh(s, 71);
+        BtWProjArgs a = base_args(300.0f, 400.0f, 0.0f, 600.0f, 40.0f);
+        int i = bt_wproj_spawn(s, a);
+        int left = 0, right = 0;
+        for (int n = 0; n < 2000; n++) {
+            s->wproj.p[i].vx = 600.0f; s->wproj.p[i].vy = 0.0f;
+            bt_wproj_deflect(s, i, 45.0f);
+            if (s->wproj.p[i].vy < 0.0f) left++; else right++;
+            check_near(bt_sqrtf(s->wproj.p[i].vx * s->wproj.p[i].vx +
+                                s->wproj.p[i].vy * s->wproj.p[i].vy), 600.0f, 1e-3f,
+                       "deflect preserves velocity magnitude");
+            check_near(bt_fabsf(s->wproj.p[i].vx), 600.0f * 0.70710678f, 0.01f,
+                       "deflect rotates 45 degrees");
+        }
+        check(left > 900 && right > 900, "deflect sides are approximately uniform");
+    }
+
+    printf("[21] boomerang flies out, returns, and can hit again (boomerang_projectile.gd)\n");
+    {
+        BtState* s = &A; fresh(s, 73);
+        int enemy = place_enemy(s, 400.0f, 400.0f);
+        BtWProjArgs a = base_args(100.0f, 400.0f, 0.0f, 600.0f, 40.0f);
+        a.scene_istr = BT_ISTR_RES___PROJECTILES_BOOMERANG_BOOMERANG_PROJECTILE_TSCN;
+        a.max_range = 300.0f; a.target_distance = 300.0f; a.rad = 44.0f;
+        int i = bt_wproj_spawn(s, a);
+        float max_x = s->wproj.p[i].x;
+        int saw_back = 0; float reward = 0.0f;
+        for (int frame = 0; frame < 360 && s->wproj.p[i].alive; frame++) {
+            (void)bt_wproj_step(s, &reward);
+            if (s->wproj.p[i].x > max_x) max_x = s->wproj.p[i].x;
+            if (s->wproj.p[i].boomerang_phase == BT_BOOMERANG_BACK) saw_back = 1;
+        }
+        check(max_x > 350.0f, "boomerang reaches its outward apex");
+        check(saw_back, "boomerang enters the return phase");
+        check(s->wproj.p[i].n_hits >= 2, "boomerang can hit once outbound and once inbound");
+        check(s->wproj.p[i].alive == 0, "boomerang returns to the pool near carrier");
+        check(enemy >= 0, "boomerang behavior fixture enemy exists");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }
