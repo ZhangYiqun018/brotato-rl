@@ -319,6 +319,11 @@ _SHOOT_DEFAULTS = {
     "shoot_away_from_unit": False, "shoot_from_proj_pos_towards_player": False,
     "random_rotation": 0.0, "rotate_projectile": True,
     "delete_projectile_on_death": False,
+    # v1.2 exports (shooting_attack_behavior.gd:44-55)
+    "use_specific_angle": False, "parallel_slashes": False, "parallel_spacing": 40.0,
+    "parallel_angle_offset": 0.0, "scale_projectiles_with_count": False,
+    "min_projectile_scale": 0.5, "forward_spawn_offset": 0.0, "use_transform_offset": False,
+    "move_locked": False, "aim_from_unit": False, "recovery_cooldown": 0,
 }
 _CHARGE_DEFAULTS = {
     "cooldown": 60.0, "long_cooldown_every_x_shoots": 0, "long_cooldown": 0.0,
@@ -547,6 +552,7 @@ def extract_attack(resolver, node, kind_scene, where):
         "spawn_at_random_pos": 0, "spawn_radius": 0, "max_nb_spawns": 0,
         "spawn_kind": -1, "proj_scene": "",
         "n_degrees": 0, "degree_first": 0,
+        "use_specific_angle": 0, "parallel": 0, "scale_with_count": 0, "use_transform_offset": 0, "move_locked": 0, "aim_from_unit": 0, "recovery_cd": 0, "par_spacing": 0.0, "par_angle_off": 0.0, "fwd_off": 0.0, "min_scale": 0.0, "node_x": 0.0, "node_y": 0.0,
         "shoot_at_f": 0, "anim_len_f": 0, "kill_self_on_spawn": 0,
     }
 
@@ -583,6 +589,19 @@ def extract_attack(resolver, node, kind_scene, where):
         out["max_range"] = p["max_range"]
         out["damage"] = p["damage"]
         out["damage_grow"] = p["damage_increase_each_wave"]
+        out["use_specific_angle"] = int(p["use_specific_angle"])
+        out["parallel"] = int(p["parallel_slashes"])
+        out["par_spacing"] = p["parallel_spacing"]
+        out["par_angle_off"] = p["parallel_angle_offset"]
+        out["fwd_off"] = p["forward_spawn_offset"]
+        out["scale_with_count"] = int(p["scale_projectiles_with_count"])
+        out["min_scale"] = p["min_projectile_scale"]
+        out["use_transform_offset"] = int(p["use_transform_offset"])
+        # the behaviour node's own position (use_transform_offset reads `position`)
+        out["node_x"], out["node_y"] = physics.parse_vec2(node.get("position"), where)
+        out["move_locked"] = int(p["move_locked"])
+        out["aim_from_unit"] = int(p["aim_from_unit"])
+        out["recovery_cd"] = p["recovery_cooldown"]
         out["degrees"] = [float(x) for x in
                           _DEGREES_RE.findall(node.get("specific_degrees_spawns", ""))]
         proj = node.get("projectile_scene")
@@ -1895,11 +1914,17 @@ _ATTACK_INT_FIELDS = [
     ("proj_sweep", "unsigned char"),
     # ChargingAttackBehavior range_X / range_Y (-1 = off).
     ("range_x", "short"), ("range_y", "short"),
+    # v1.2 ShootingAttackBehavior flags; recovery_cooldown in frames.
+    ("use_specific_angle", "unsigned char"), ("parallel", "unsigned char"),
+    ("scale_with_count", "unsigned char"), ("use_transform_offset", "unsigned char"),
+    ("move_locked", "unsigned char"), ("aim_from_unit", "unsigned char"),
+    ("recovery_cd", "unsigned short"),
 ]
 _ATTACK_FLOAT_FIELDS = [
     "spread", "constant_spread_rand_base_pos", "base_dir_rand", "random_rotation", "proj_radius", "proj_half_x",
     "proj_half_y", "damage", "damage_grow", "charge_duration", "charge_speed",
     "scale_charge_with_range", "recovery_duration",
+    "par_spacing", "par_angle_off", "fwd_off", "min_scale", "node_x", "node_y",
 ]
 
 
@@ -1994,6 +2019,10 @@ def _validate_attack(a, where):
     _check(a["kill_self_on_spawn"], "u8", where + ".kill_self_on_spawn")
     _check(a["range_x"], "s16", where + ".range_x")
     _check(a["range_y"], "s16", where + ".range_y")
+    _check(a["recovery_cd"], "u16", where + ".recovery_cd")
+    for key in ("use_specific_angle", "parallel", "scale_with_count", "use_transform_offset",
+                "move_locked", "aim_from_unit"):
+        _check(a[key], "u8", "%s.%s" % (where, key))
     if a["beh"] == BEH_SHOOT and a["anim_len_f"] <= 0:
         raise ExtractError("%s: a shooting behaviour must have its shoot "
                            "animation frames" % where)
@@ -3522,6 +3551,7 @@ _ZERO_ATTACK = {
     "n_degrees": 0, "degree_first": 0,
     "shoot_at_f": 0, "anim_len_f": 0, "kill_self_on_spawn": 0,
     "range_x": -1, "range_y": -1, "recovery_duration": 0.0,
+    "use_specific_angle": 0, "parallel": 0, "scale_with_count": 0, "use_transform_offset": 0, "move_locked": 0, "aim_from_unit": 0, "recovery_cd": 0, "par_spacing": 0.0, "par_angle_off": 0.0, "fwd_off": 0.0, "min_scale": 0.0, "node_x": 0.0, "node_y": 0.0,
 }
 
 

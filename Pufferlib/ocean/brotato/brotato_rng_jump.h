@@ -321,7 +321,8 @@ BT_HD static unsigned int bt_rngcount_melee_swing(BT_DEVICE BtState* s, int slot
  *       rand_rot   bt_rand_range  3 (always)
  *       +3 when constant_spread_rand_base_pos > 0
  *       per projectile k: border case 3 (angle = rand_range) else (k != 0 ||
- *         !atleast_one_on_target) ? 6 : 0;  rot 3;  +3 random_dir;  +3 speed jit
+ *         !atleast_one_on_target) ? 9 : 0 (x, y, angle);  rot 3 unless
+ *         parallel_slashes;  +3 random_dir;  speed 3 (always drawn)
  *     `in_range` is d2 in [min_range^2, max_range^2]. `delayed_fresh` as 4a.
  *     `BT_BEH_SHOOT` and the per-kind state row are read exactly as the core's
  *     pre-escalation snapshot; the escalation's own init_cd draw is owned by
@@ -340,10 +341,10 @@ BT_HD static unsigned int bt_rngcount_enemy_fire(BT_CONST_PTR(BtAttack) A, int e
     if (nproj > 24) nproj = 24;
     for (int k = 0; k < nproj; k++) {
         if (A->spawn_only_borders) c += BT_RNG_JUMP_RANGE_DRAWS;      /* a = rand_range */
-        else if (!A->atleast_one_on_target || k != 0) c += 6u;        /* posx, posy */
-        c += BT_RNG_JUMP_RANGE_DRAWS;                                /* rot */
+        else if (!A->atleast_one_on_target || k != 0) c += 9u;        /* posx, posy, angle */
+        if (!A->parallel) c += BT_RNG_JUMP_RANGE_DRAWS;               /* rot */
         if (A->random_dir) c += BT_RNG_JUMP_RANGE_DRAWS;
-        if (A->proj_speed_rand > 0) c += BT_RNG_JUMP_RANGE_DRAWS;
+        c += BT_RNG_JUMP_RANGE_DRAWS;                                /* speed, always drawn */
     }
     if (delayed_fresh > 0) c += (unsigned int)delayed_fresh * BT_RNG_JUMP_RANGE_DRAWS;
     return c;

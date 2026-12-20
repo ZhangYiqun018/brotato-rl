@@ -186,6 +186,100 @@ int main(void) {
                    "the third dash arms long_cooldown + charge_duration * 60");
     }
 
+    printf("[3] v1.2 ShootingAttackBehavior: transform offset, scaling, parallel, aim origin, recovery\n");
+    {
+        int dilo = find_kind("dilophosaurus");
+        BtAttack D = BT_ATTACKS[dilo];
+        check(D.use_transform_offset && D.node_x == 20.0f && D.node_y == -30.0f &&
+              D.scale_with_count && D.nproj == 3, "dilophosaurus: offset (20,-30), 3 scaled shots");
+        reset_arena(51u);
+        bt_spawn_kind_at(&A, 0, dilo, 1000.0f, 800.0f, 0);
+        A.ex[0] = 1000.0f; A.ey[0] = 800.0f;
+        A.px = 1500.0f; A.py = 800.0f;
+        for (int q = 0; q < BT_MAX_PROJ; q++) A.pralive[q] = 0;
+        A.pr_used = 0;
+        bt_fire_shot(&A, 0, D, 0.0f, 0.0f);
+        int shots[3], n = 0;
+        for (int q = 0; q < (int)A.pr_used && n < 3; q++) if (A.pralive[q]) shots[n++] = q;
+        check(n == 3, "three shots");
+        float rad, hx, hy, ox, oy;
+        bt_proj_shape_geom((int)D.proj_shape, D.proj_radius, D.proj_half_x, D.proj_half_y, &rad, &hx, &hy, &ox, &oy);
+        for (int k = 0; k < n; k++) {
+            check_near(A.prx[shots[k]], 1020.0f, 0.0f, "target on the right: x + node.x");
+            check_near(A.pry[shots[k]], 770.0f, 0.0f, "y + node.y");
+            float want = (k == 1) ? rad : rad * D.min_scale;
+            check_near(A.prrad[shots[k]], want, 1e-5f, "outer shots shrink to min_projectile_scale");
+            float base = bt_atan2f(800.0f - 770.0f, 1500.0f - 1020.0f);
+            check(bt_fabsf(A.prrot[shots[k]] - base) <= D.spread + D.base_dir_rand + 1e-5f,
+                  "the base angle starts at the spawn point, not the unit");
+        }
+        A.px = 500.0f;
+        for (int q = 0; q < BT_MAX_PROJ; q++) A.pralive[q] = 0;
+        A.pr_used = 0;
+        bt_fire_shot(&A, 0, D, 0.0f, 0.0f);
+        check_near(A.prx[0], 980.0f, 0.0f, "target on the left mirrors node.x");
+
+        int pachy = find_kind("pachyrhinosaurus");
+        BtAttack P = BT_ATTACKS[pachy];
+        check(P.parallel && P.par_spacing == 60.0f, "pachyrhinosaurus fires parallel slashes 60 apart");
+        reset_arena(52u);
+        bt_spawn_kind_at(&A, 0, pachy, 1000.0f, 800.0f, 0);
+        A.ex[0] = 1000.0f; A.ey[0] = 800.0f;
+        A.px = 1600.0f; A.py = 800.0f;
+        for (int q = 0; q < BT_MAX_PROJ; q++) A.pralive[q] = 0;
+        A.pr_used = 0;
+        bt_fire_shot(&A, 0, P, 0.0f, 0.0f);
+        check(A.pralive[0] && A.pralive[1], "two slashes");
+        check_near(bt_fabsf(A.pry[0] - A.pry[1]), 60.0f, 1e-3f, "lanes 60 px apart across the aim");
+        check_near(A.prx[0], A.prx[1], 1e-3f, "side by side along the aim");
+
+        int mantis = find_kind("mantis");
+        BtAttack M = BT_ATTACKS[mantis];
+        check(M.aim_from_unit && M.spawn_spread > 0, "mantis aims from the unit");
+        reset_arena(53u);
+        bt_spawn_kind_at(&A, 0, mantis, 1000.0f, 800.0f, 0);
+        A.ex[0] = 1000.0f; A.ey[0] = 800.0f;
+        A.px = 1000.0f; A.py = 200.0f;
+        for (int q = 0; q < BT_MAX_PROJ; q++) A.pralive[q] = 0;
+        A.pr_used = 0;
+        bt_fire_shot(&A, 0, M, 0.0f, 0.0f);
+        float unit_base = bt_atan2f(200.0f - 800.0f, 0.0f);
+        int ok = 1;
+        for (int q = 0; q < (int)A.pr_used; q++)
+            if (A.pralive[q] && bt_fabsf(A.prrot[q] - unit_base) > M.spread + M.base_dir_rand + 1e-4f) ok = 0;
+        check(ok, "every mantis shot aims within its spread of the unit's line");
+
+        int bary = find_kind("baryonyx_neutral");
+        BT_CONST_PTR(BtAttack) B = &BT_ATTACKS[bary];
+        check(B->move_locked && B->recovery_cd == 35, "baryonyx: move_locked, recovery_cooldown 35");
+        reset_arena(54u);
+        A.invulnerable = 1;
+        A.px = 1000.0f; A.py = 700.0f;
+        bt_spawn_kind_at(&A, 0, bary, 1000.0f, 400.0f, 0);
+        A.e_hold_tick[0] = -1;
+        float obs[BT_OBS_SIZE], rew, term;
+        int frames = 0, recovering = 0, moved = 0, restarted = 0;
+        while (frames < 4000 && A.erecover[0] == 0) {
+            A.px = A.ex[0]; A.py = A.ey[0] + 300.0f;
+            bt_core_step(&A, 0, obs, &rew, &term);
+            frames++;
+        }
+        check(A.erecover[0] > 0, "the shot animation ends into the recovery cooldown");
+        while (A.erecover[0] > 0 && frames < 4000) {
+            A.px = A.ex[0]; A.py = A.ey[0] + 300.0f;
+            bt_core_step(&A, 0, obs, &rew, &term);
+            frames++;
+            if (A.erecover[0] > 0) {
+                recovering++;
+                if (A.e_cmdvx[0] != 0.0f || A.e_cmdvy[0] != 0.0f) moved = 1;
+                if (A.ewind[0] != 0) restarted = 1;
+            }
+        }
+        check(recovering == (int)B->recovery_cd - 1, "locked for recovery_cooldown - 1 frames after the one that armed it");
+        check(!moved, "no movement command while move_locked");
+        check(!restarted, "no new shot before the recovery ends");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

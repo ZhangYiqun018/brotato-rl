@@ -5573,6 +5573,11 @@ BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mv
     float dmg = bt_enemy_final_damage(s, A.damage + A.damage_grow * (float)(s->wave - 1), 0.0f);
     if (dmg < 1.0f) dmg = 1.0f;
 
+    /* shooting_attack_behavior.gd:111-307 shoot(), in source order.  target_pos
+     * is ONE function-scope variable: the shoot_away/towards/from_proj_pos
+     * branches overwrite it, and the next projectile's spawn position and
+     * base angle read the overwritten value. */
+    float tx = s->px, ty = s->py;
     float base_rand = bt_rand_range(s, -A.base_dir_rand, A.base_dir_rand);
     if (A.base_dir_const) {
         if (A.alt_base_dir_spread)
@@ -5581,9 +5586,6 @@ BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mv
             base_rand = (bt_rng_bounded(&s->rng, 2u) == 0u) ? -A.base_dir_rand : A.base_dir_rand;
         s->elastspread[i] = base_rand;
     }
-    float rand_rot = bt_rand_range(s, -A.random_rotation, A.random_rotation);
-
-    float tx = s->px, ty = s->py;
     if (A.shoot_in_unit_dir) { tx = ex + mvx; ty = ey + mvy; }
 
     int shape = (int)A.proj_shape;
@@ -5593,56 +5595,105 @@ BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mv
     float base_pos = 0.0f;
     if (A.constant_spread_rand_base_pos > 0.0f)
         base_pos = bt_rand_range(s, 0.0f, A.constant_spread_rand_base_pos);
+    float rand_rot = bt_rand_range(s, -A.random_rotation, A.random_rotation);
+    /* projectile_spawn_spread / 2 is an int division */
+    float half_spread = (float)((int)A.spawn_spread / 2);
 
     for (int k = 0; k < nproj; k++) {
-        /* get_projectile_spawn_pos */
+        int has_deg = A.n_degrees > 0 && k < (int)A.n_degrees &&
+                      (int)A.degree_first + k < BT_NDEGREES;
+        float deg = has_deg ? BT_ATTACK_DEGREES[(int)A.degree_first + k] * (BT_PI / 180.0f) : 0.0f;
+        /* get_projectile_spawn_pos (:240-279) */
         float posx = ex, posy = ey;
         if (A.spawn_target) { posx = tx; posy = ty; }
         if (A.spawn_only_borders) {
             float a = bt_rand_range(s, 0.0f, 2.0f * BT_PI);
-            if (A.spread_const && nproj > 1) a = base_pos + (float)k * (2.0f * BT_PI / (float)nproj);
-            if (A.n_degrees > 0 && k < (int)A.n_degrees &&
-                (int)A.degree_first + k < BT_NDEGREES) {
-                float deg = BT_ATTACK_DEGREES[(int)A.degree_first + k];
-                a = deg * (BT_PI / 180.0f) + bt_atan2f(ty - ey, tx - ex);
-            }
-            posx += bt_cosf(a) * (float)A.spawn_spread * 0.5f;
-            posy += bt_sinf(a) * (float)A.spawn_spread * 0.5f;
+            if (A.spread_const) a = base_pos + (float)k * (2.0f * BT_PI / (float)nproj);
+            if (has_deg) a = deg + bt_atan2f(ty - ey, tx - ex);
+            posx += bt_cosf(a) * half_spread;
+            posy += bt_sinf(a) * half_spread;
         } else if (!A.atleast_one_on_target || k != 0) {
-            float hs = (float)A.spawn_spread * 0.5f;
-            posx = bt_rand_range(s, posx - hs, posx + hs);
-            posy = bt_rand_range(s, posy - hs, posy + hs);
+            posx = bt_rand_range(s, posx - half_spread, posx + half_spread);
+            posy = bt_rand_range(s, posy - half_spread, posy + half_spread);
+            float a = bt_rand_range(s, 0.0f, 2.0f * BT_PI);
+            if (has_deg && A.use_specific_angle) {
+                a = deg + bt_atan2f(ty - ey, tx - ex);
+                posx += bt_cosf(a) * half_spread;
+                posy += bt_sinf(a) * half_spread;
+            }
         }
-
-        float base_rot = bt_atan2f(ty - ey, tx - ex) + base_rand;
-        float rot = bt_rand_range(s, base_rot - A.spread, base_rot + A.spread);
+        if (A.use_transform_offset) {
+            posy += A.node_y;
+            posx += tx < ex ? -A.node_x : A.node_x;
+        }
+        float base_rot = (A.aim_from_unit || (A.spawn_target && A.spawn_only_borders))
+            ? bt_atan2f(ty - ey, tx - ex) : bt_atan2f(ty - posy, tx - posx);
+        base_rot += base_rand;
+        float rot = base_rot;
+        if (A.parallel) {
+            /* :167-181: offset along the shot and across it, angle lerped */
+            float fx = bt_cosf(base_rot), fy = bt_sinf(base_rot);
+            posx += fx * A.fwd_off; posy += fy * A.fwd_off;
+            float sx = fy, sy = -fx;                       /* Vector2.tangent() */
+            float sl = bt_sqrtf(sx * sx + sy * sy);
+            if (sl > 0.0f) { sx /= sl; sy /= sl; }
+            float lane = ((float)k - (float)(nproj - 1) * 0.5f) * A.par_spacing;
+            posx += sx * lane; posy += sy * lane;
+            float tt = (float)k / (float)(nproj - 1 > 1 ? nproj - 1 : 1);
+            rot += -A.par_angle_off + (2.0f * A.par_angle_off) * tt;
+        } else {
+            rot = bt_rand_range(s, base_rot - A.spread, base_rot + A.spread);
+            if (has_deg && A.use_specific_angle) rot = deg;
+            if (A.spread_const && nproj > 1) {
+                float chunk = (2.0f * A.spread) / (float)(nproj - 1);
+                rot = (base_rot - A.spread) + (float)k * chunk;
+            }
+        }
         float spd = (float)A.pspeed;
         if (A.random_dir) rot = bt_rand_range(s, -BT_PI, BT_PI);
-        if (A.spread_const && nproj > 1) {
-            float chunk = (2.0f * A.spread) / (float)(nproj - 1);
-            rot = (base_rot - A.spread) + (float)k * chunk;
-        }
+        /* get_new_target_pos (:233-236): rotate target_pos about the unit */
         if (A.shoot_away_from_unit) {
-            rot = bt_atan2f(posy - ey, posx - ex);
-            if (rand_rot != 0.0f) rot += rand_rot;
+            tx = posx; ty = posy;
+            if (rand_rot != 0.0f) {
+                float ddx = tx - ex, ddy = ty - ey, len = bt_sqrtf(ddx * ddx + ddy * ddy);
+                float ang = bt_atan2f(ddy, ddx) + rand_rot;
+                tx = ex + bt_cosf(ang) * len; ty = ey + bt_sinf(ang) * len;
+            }
+            rot = bt_atan2f(ty - ey, tx - ex);
         }
-        if (A.shoot_towards_unit) rot = bt_atan2f(ey - posy, ex - posx);
+        if (A.shoot_towards_unit) {
+            tx = ex; ty = ey;          /* rotating the unit about itself keeps it */
+            rot = bt_atan2f(ty - posy, tx - posx);
+        }
         if (A.shoot_from_proj_pos) {
-            float dxp = s->px - ex, dyp = s->py - ey;
-            float len = bt_sqrtf(dxp * dxp + dyp * dyp);
-            float ang = bt_atan2f(dyp, dxp) + rand_rot;
-            float t2x = ex + bt_cosf(ang) * len;
-            float t2y = ey + bt_sinf(ang) * len;
-            rot = bt_atan2f(t2y - posy, t2x - posx);
+            tx = s->px; ty = s->py;
+            if (rand_rot != 0.0f) {
+                float ddx = tx - ex, ddy = ty - ey, len = bt_sqrtf(ddx * ddx + ddy * ddy);
+                float ang = bt_atan2f(ddy, ddx) + rand_rot;
+                tx = ex + bt_cosf(ang) * len; ty = ey + bt_sinf(ang) * len;
+            }
+            rot = bt_atan2f(ty - posy, tx - posx);
         }
         if (A.speed_change_each != 0) spd += (float)A.speed_change_each * (float)k;
+        /* rand_range(speed - r, speed + r) as int, drawn even when r == 0 */
         float jit = (float)A.proj_speed_rand;
-        if (jit > 0.0f) spd += bt_rand_range(s, -jit, jit);
+        spd = (float)(int)bt_rand_range(s, spd - jit, spd + jit);
+        /* :291-299 scale_projectiles_with_count scales the projectile node, i.e.
+         * its Hitbox shape. */
+        float scale = 1.0f;
+        if (A.scale_with_count) {
+            if (nproj > 1) {
+                float t = (float)k / (float)(nproj - 1);
+                float cd = bt_fabsf(t - 0.5f) * 2.0f;
+                scale = 1.0f + (A.min_scale - 1.0f) * cd;
+            }
+            if (A.min_scale > 1.0f) scale = A.min_scale;
+        }
         /* charm:88-91: a charmed unit's Hitbox/shots are on PET_PROJECTILES, so
          * its shots resolve on enemies (prfriendly). */
         int friendly = bt_enemy_hits_enemies(s, i);
-        int pjx = bt_spawn_projectile(s, posx, posy, rot, spd, dmg, shape, rad, hx, hy,
-                                      A.rotate_proj ? rot : 0.0f, friendly);
+        int pjx = bt_spawn_projectile(s, posx, posy, rot, spd, dmg, shape, rad * scale,
+                                      hx * scale, hy * scale, A.rotate_proj ? rot : 0.0f, friendly);
         if (pjx >= 0) s->prsrc[pjx] = (unsigned short)i;   /* dodge/riposte source */
     }
     s->eshots[i]++;
@@ -5656,11 +5707,16 @@ BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mv
 /* charging_attack_behavior.gd:78-93: range_X / range_Y short-circuit the
  * test (and return either way); otherwise Utils.is_between(int distance,
  * min_range, max_range), both ends included. */
+/* Utils.is_between(number: int, min, max) over a float distance: the argument
+ * truncates, both ends are included. */
+BT_HD static int bt_range_between(float d2, int min_range, int max_range) {
+    int d = (int)bt_sqrtf(d2);
+    return d >= min_range && d <= max_range;
+}
 BT_HD static int bt_charge_in_range(BT_CONST_PTR(BtAttack) A, float dx, float dy) {
     if (A->range_x != -1) return bt_fabsf(dx) < (float)A->range_x;
     if (A->range_y != -1) return bt_fabsf(dy) < (float)A->range_y;
-    int d = (int)bt_sqrtf(dx * dx + dy * dy);
-    return d >= (int)A->min_range && d <= (int)A->max_range;
+    return bt_range_between(dx * dx + dy * dy, (int)A->min_range, (int)A->max_range);
 }
 
 BT_HD static void bt_charge_target_dir(BT_DEVICE BtState* s, int i, BtAttack A,
@@ -7212,6 +7268,11 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
              * the Butcher use: shoot == length) arms the cooldown in the same
              * frame the method fires, exactly as the AnimationPlayer emits both
              * in that frame. */
+            /* :91-101: move_locked holds the unit while the shoot animation
+             * plays and until _recovery_cooldown has run out; the recovery also
+             * blocks the next shot (:103). */
+            if (s->erecover[i] > 0) s->erecover[i]--;
+            if (atk->move_locked && (s->ewind[i] != 0 || s->erecover[i] > 0)) can_move = 0;
             if (s->ewind[i] != 0) {
                 if (s->eatk[i] <= 0.0f) {
                     int fired = 0;
@@ -7236,9 +7297,11 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                         }
                         s->eatk[i] = cd_f;   /* frames */
                         s->ewind[i] = 0;
+                        s->erecover[i] = A.recovery_cd;   /* animation_finished (:282-289) */
                     }
                 }
-            } else if (s->eatk[i] <= 0.0f && d2 >= minr * minr && d2 <= maxr * maxr) {
+            } else if (s->eatk[i] <= 0.0f && s->erecover[i] == 0 &&
+                       bt_range_between(d2, (int)atk->min_range, (int)atk->max_range)) {
                 s->ewind[i] = 1;
                 s->eatk[i] = (float)atk->shoot_at_f - 0.5f;   /* frames (the -0.5 half-frame key window) */
             }
