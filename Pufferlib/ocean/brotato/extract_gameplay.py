@@ -2510,6 +2510,55 @@ _DIFFICULTY_MARKERS = {"EFFECT_NEW_ENEMIES", "effect_elites", "effect_more_elite
                        "effect_no_modifiers"}
 
 
+_HOLE_SETS = ("holes_scene", "holes_old_scene", "holes_explorer_scene")
+_HOLE_SCENE = "res://entities/gpe/hole/hole.tscn"
+_GPE_SCRIPT = "res://global/gpe_spawner.gd"
+
+
+def read_hole_layouts(resolver):
+    """main.tscn's GPESpawner layout arrays (gpe_spawner.gd:8-10, 151-163): per
+    set the layouts in array order, per layout its Hole children in scene order
+    (their _ready appends the forbidden circles in that order).  The layout
+    instance sits at Vector2.ONE.  hole.tscn's capsule is checked against the
+    constants the core carries."""
+    main = resolver.parse("res://main.tscn")
+    spawner = None
+    for node in main.nodes:
+        script = node["props"].get("script", "")
+        refs = _refs(main, script)
+        if refs == [_GPE_SCRIPT]:
+            spawner = node
+    if spawner is None:
+        raise ExtractError("main.tscn: no GPESpawner node")
+    sets = []
+    for name in _HOLE_SETS:
+        layouts = []
+        for path in _refs(main, spawner["props"].get(name, "")):
+            scene = resolver.parse(path)
+            holes = []
+            for node in scene.nodes:
+                if node["parent"] is None:
+                    continue
+                inst = node.get("instance")
+                if not inst or scene.ext_path(inst) != _HOLE_SCENE:
+                    raise ExtractError("%s: child %s is not a hole" % (path, node["name"]))
+                x, y = physics.parse_vec2(node["props"].get("position"), path)
+                holes.append((x + 1.0, y + 1.0))
+            layouts.append((path.split("/")[-1], holes))
+        if not layouts:
+            raise ExtractError("main.tscn: empty %s" % name)
+        sets.append(layouts)
+    hole = resolver.parse(_HOLE_SCENE)
+    shape = [b for b in hole.subs.values() if b["type"] == "CapsuleShape2D"]
+    col = [n for n in hole.nodes if n["name"] == "CollisionShape2D"]
+    if (len(shape) != 1 or get_float(shape[0]["props"], "radius", 0.0) != 70.0 or
+            get_float(shape[0]["props"], "height", 0.0) != 70.0 or len(col) != 1 or
+            col[0]["props"].get("rotation") != "1.5708" or
+            hole.nodes[0]["props"].get("collision_layer") != "192"):
+        raise ExtractError("hole.tscn: capsule or layer drifted")
+    return sets
+
+
 def read_difficulties(resolver, game_root):
     """ItemService.difficulties as rows indexed by DifficultyData.value."""
     svc, props = item_sets.item_service_props(game_root)
@@ -2540,6 +2589,7 @@ def build(args):
     resolver = physics.Resolver([args.game_root])
     sets = item_sets.read_item_sets(resolver, args.game_root)
     difficulties = read_difficulties(resolver, args.game_root)
+    hole_sets = read_hole_layouts(resolver)
     zone_res = zone_paths(resolver)
     zones = [parse_zone(resolver, path, z) for z, path in enumerate(zone_res)]
     zone_ids = range(len(zones))
@@ -2903,6 +2953,7 @@ def build(args):
         "kind_zone": kind_zone,
         "kind_prio": kind_prio,
         "difficulties": difficulties,
+        "hole_sets": hole_sets,
         "kind_body": kind_body,
         "kind_land_shot": kind_land_shot,
         "kind_death_shot": kind_death_shot,
@@ -3586,6 +3637,28 @@ def emit_waves(data, out_path):
                  % (row["enemy_health"], row["enemy_damage"], row["enemy_speed"],
                     row["inflation_modifier"], row["double_boss"], row["bullet_hell_event"],
                     row["fog_of_war_event"], d, row["src"].split("/")[-1]))
+    L.append("};")
+    sets = data["hole_sets"]
+    layouts = [lay for st in sets for lay in st]
+    max_holes = max(len(h) for _n, h in layouts)
+    L.append("/* gpe_spawner.gd:151-163 spawn_holes_full_scene: the layout sets (0")
+    L.append(" * standard, 1 old for map_size != 0, 2 explorer for map_size 33), each a")
+    L.append(" * pick_random over its layouts; hole centres in world coordinates (the")
+    L.append(" * layout instance sits at Vector2.ONE), in their scene order. */")
+    L.append("#define BT_NHOLE_LAYOUTS %d" % len(layouts))
+    L.append("#define BT_HOLE_LAYOUT_MAX %d" % max_holes)
+    firsts, first = [], 0
+    for st in sets:
+        firsts.append(first)
+        first += len(st)
+    L.append("BT_TABLE unsigned char BT_HOLE_SET_FIRST[3] = { %s };" % ", ".join(str(f) for f in firsts))
+    L.append("BT_TABLE unsigned char BT_HOLE_SET_N[3] = { %s };" % ", ".join(str(len(st)) for st in sets))
+    L.append("BT_TABLE unsigned char BT_HOLE_LAYOUT_N[BT_NHOLE_LAYOUTS] = { %s };"
+             % ", ".join(str(len(h)) for _n, h in layouts))
+    L.append("BT_TABLE float BT_HOLE_LAYOUT_XY[BT_NHOLE_LAYOUTS][BT_HOLE_LAYOUT_MAX][2] = {")
+    for name, holes in layouts:
+        pts = ", ".join("{ %sf, %sf }" % (fmt_float(x), fmt_float(y)) for x, y in holes)
+        L.append("    { %s },  /* %s */" % (pts, name))
     L.append("};")
     L.append("BT_TABLE unsigned char BT_ELITE_WAVE_LO[BT_ELITE_EVENTS] = { 1, 4, 7 };")
     L.append("BT_TABLE unsigned char BT_ELITE_WAVE_HI[BT_ELITE_EVENTS] = { 2, 5, 8 };")

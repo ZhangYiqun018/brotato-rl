@@ -1235,8 +1235,14 @@ BT_HD static void bt_pos_in_area(BT_DEVICE BtState* s, float bx, float by, float
     float min_x = edge + area * 0.5f, max_x = BT_ARENA_W - edge - area * 0.5f;
     float min_y = edge + area * 0.5f, max_y = BT_ARENA_H - edge - area * 0.5f;
     float cx = bt_clampf(bx, min_x, max_x), cy = bt_clampf(by, min_y, max_y);
-    *ox = bt_rand_range(s, cx - area * 0.5f, cx + area * 0.5f);
-    *oy = bt_rand_range(s, cy - area * 0.5f, cy + area * 0.5f);
+    /* zone_service.gd:273-282: five candidates, then the clamped base pushed out */
+    for (int t = 0; t < 5; t++) {
+        float x = bt_rand_range(s, cx - area * 0.5f, cx + area * 0.5f);
+        float y = bt_rand_range(s, cy - area * 0.5f, cy + area * 0.5f);
+        if (!bt_in_forbidden(s, x, y)) { *ox = x; *oy = y; return; }
+    }
+    bt_push_out_forbidden(s, &cx, &cy);
+    *ox = cx; *oy = cy;
 }
 
 /* ---------------------------------------------------------------------------
@@ -2252,7 +2258,33 @@ BT_HD static void bt_nightmare_wave_start(BT_DEVICE BtState* s) {
     if (s->wave_bullet_hell) bt_bullet_hell_start(s);
 }
 
+/* main.gd:168-176: set_current_zone clears the forbidden circles; a
+ * spawn_holes wave then instances one layout of the map-size set
+ * (gpe_spawner.gd:151-163, one pick_random) whose Holes register their circles.
+ * map_size is a character effect the core does not model yet: the standard set. */
+BT_HD static void bt_wave_holes(BT_DEVICE BtState* s) {
+    s->hole_n = 0;
+    int wi = s->wave - 1;
+    if (wi >= BT_WAVES_MAX) { wi = wi % BT_WAVES_MAX; if (wi < 10) wi += 10; }
+    if (wi < 0) wi = 0;
+    if (BT_ZONE_WAVES[s->zone][wi].spawn_holes) {
+        int set = 0;
+        int lay = (int)BT_HOLE_SET_FIRST[set] +
+                  (int)bt_rng_bounded(&s->rng, (unsigned int)BT_HOLE_SET_N[set]);
+        int n = (int)BT_HOLE_LAYOUT_N[lay];
+        if (n > BT_MAX_HOLES) n = BT_MAX_HOLES;
+        for (int k = 0; k < n; k++) {
+            s->hole_x[k] = BT_HOLE_LAYOUT_XY[lay][k][0];
+            s->hole_y[k] = BT_HOLE_LAYOUT_XY[lay][k][1];
+        }
+        s->hole_n = (unsigned char)n;
+        s->hole_layout = (unsigned char)lay;
+    }
+    bt_rebuild_valid_cells(s);
+}
+
 BT_HD static void bt_spawn_wave_extras(BT_DEVICE BtState* s) {
+    bt_wave_holes(s);
     bt_nightmare_wave_start(s);
     s->is_horde_wave = (unsigned char)bt_wave_is_horde(s, s->wave);
     s->px = BT_ARENA_W * 0.5f;

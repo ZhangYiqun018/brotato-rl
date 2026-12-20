@@ -2089,6 +2089,19 @@ BT_HD static BtVec2 bt_mov_rand_pos(BT_DEVICE BtState* s, int kind) {
     return bt_v2(x, y);
 }
 
+/* TargetRandPosMovementBehavior.get_new_target (target_rand_pos:24-33): up to
+ * eight redraws while the point lies in a forbidden circle, and the last one
+ * pushed out of them. */
+BT_HD static BtVec2 bt_mov_new_rand_target(BT_DEVICE BtState* s, int kind) {
+    BtVec2 t = bt_mov_rand_pos(s, kind);
+    for (int k = 0; k < 8; k++) {
+        if (!bt_in_forbidden(s, t.x, t.y)) return t;
+        t = bt_mov_rand_pos(s, kind);
+    }
+    bt_push_out_forbidden(s, &t.x, &t.y);
+    return t;
+}
+
 /* TargetRandPosAroundPlayerMovementBehavior.get_new_target (…around_player:37-44):
  * player + per-axis +-rand(_actual), clamped into [_min,_max]. */
 BT_HD static BtVec2 bt_mov_rand_around_player(BT_DEVICE BtState* s, int kind,
@@ -2098,6 +2111,18 @@ BT_HD static BtVec2 bt_mov_rand_around_player(BT_DEVICE BtState* s, int kind,
     x = bt_clampf(x, bt_mov_min_x(kind), bt_mov_max_x(kind));
     y = bt_clampf(y, bt_mov_min_y(kind), bt_mov_max_y(kind));
     return bt_v2(x, y);
+}
+
+/* …around_player:43-52: the same forbidden-circle retries */
+BT_HD static BtVec2 bt_mov_new_around_target(BT_DEVICE BtState* s, int kind,
+                                             float player_x, float player_y, float actual) {
+    BtVec2 t = bt_mov_rand_around_player(s, kind, player_x, player_y, actual);
+    for (int k = 0; k < 8; k++) {
+        if (!bt_in_forbidden(s, t.x, t.y)) return t;
+        t = bt_mov_rand_around_player(s, kind, player_x, player_y, actual);
+    }
+    bt_push_out_forbidden(s, &t.x, &t.y);
+    return t;
 }
 
 /* Utils.get_direction_from_side (utils.gd:340-347): the corner branches roll
@@ -2249,7 +2274,7 @@ BT_HD static BtVec2 bt_mov_stargazer(BT_DEVICE BtState* s, int slot, int node, i
         if (lung >= 0 && !s->pool_lungfull[linst]) {
             tx = s->ex[lung]; ty = s->ey[lung];
         } else {
-            BtVec2 nt = bt_mov_rand_pos(s, kind);
+            BtVec2 nt = bt_mov_new_rand_target(s, kind);
             tx = nt.x; ty = nt.y;
         }
         *bt_pool_mvtx(s, inst, node) = tx; *bt_pool_mvty(s, inst, node) = ty;
@@ -2272,16 +2297,16 @@ BT_HD static void bt_mov_force_new_target(BT_DEVICE BtState* s, int slot, int no
         unsigned short linst = s->mv_lung[slot];
         int lung = bt_mov_slot_of_instance(s, linst);
         nt = (lung >= 0 && !s->pool_lungfull[linst]) ? bt_v2(s->ex[lung], s->ey[lung])
-                                                      : bt_mov_rand_pos(s, kind);
+                                                      : bt_mov_new_rand_target(s, kind);
     } else if (beh == BT_INITBEH_MOV_TARGET_RAND_AROUND) {
         float tgt_x = s->px, tgt_y = s->py;
         if (s->e_charmed[slot]) bt_enemy_charm_target(s, slot, &tgt_x, &tgt_y);
-        nt = bt_mov_rand_around_player(s, kind, tgt_x, tgt_y,
+        nt = bt_mov_new_around_target(s, kind, tgt_x, tgt_y,
                                        bt_mov_val(s, slot, node, BT_INITDEST_MOV_ACTUAL));
     } else if (beh == BT_INITBEH_MOV_TARGET_RAND_GOLD) {
         nt = bt_mov_new_gold_target(s, kind);
     } else {
-        nt = bt_mov_rand_pos(s, kind);
+        nt = bt_mov_new_rand_target(s, kind);
     }
     *bt_pool_mvtx(s, inst, node) = nt.x;
     *bt_pool_mvty(s, inst, node) = nt.y;
@@ -2369,7 +2394,7 @@ BT_HD static BtVec2 bt_mov_target_rand_pos(BT_DEVICE BtState* s, int slot, int n
     unsigned short inst = s->e_instance[slot];
     float tx = *bt_pool_mvtx(s, inst, node), ty = *bt_pool_mvty(s, inst, node);
     if ((tx == 0.0f && ty == 0.0f) || bt_mov_approx(tx, ty, self_x, self_y)) {
-        BtVec2 nt = bt_mov_rand_pos(s, kind);
+        BtVec2 nt = bt_mov_new_rand_target(s, kind);
         tx = nt.x; ty = nt.y;
         *bt_pool_mvtx(s, inst, node) = tx; *bt_pool_mvty(s, inst, node) = ty;
     }
@@ -2548,7 +2573,7 @@ BT_HD static BtVec2 bt_mov_leaf(BT_DEVICE BtState* s, int slot, int node,
         if ((every != -1 && timer >= (float)every) ||
             (tx == 0.0f && ty == 0.0f) || bt_mov_approx(tx, ty, self_x, self_y)) {
             *bt_pool_mvtime(s, inst, node) = 0.0f;
-            BtVec2 nt = bt_mov_rand_around_player(s, kind, tgt_x, tgt_y, actual);
+            BtVec2 nt = bt_mov_new_around_target(s, kind, tgt_x, tgt_y, actual);
             tx = nt.x; ty = nt.y;
             *bt_pool_mvtx(s, inst, node) = tx; *bt_pool_mvty(s, inst, node) = ty;
         }

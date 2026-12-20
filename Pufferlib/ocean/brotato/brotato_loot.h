@@ -377,8 +377,14 @@ BT_HD static void bt_loot_rand_pos_in_area(BT_DEVICE BtState* s, float bx, float
     float min_y = extent, max_y = BT_ARENA_H - extent;
     float px = bt_clampf(bx, min_x, max_x);
     float py = bt_clampf(by, min_y, max_y);
-    *ox = bt_rand_range(s, px - extent, px + extent);
-    *oy = bt_rand_range(s, py - extent, py + extent);
+    /* zone_service.gd:273-282: five candidates, then the clamped base pushed out */
+    for (int t = 0; t < 5; t++) {
+        float x = bt_rand_range(s, px - extent, px + extent);
+        float y = bt_rand_range(s, py - extent, py + extent);
+        if (!bt_in_forbidden(s, x, y)) { *ox = x; *oy = y; return; }
+    }
+    bt_push_out_forbidden(s, &px, &py);
+    *ox = px; *oy = py;
 }
 
 /* item.gd:26-45: reset() then drop(), in that order.  Every pooled item is

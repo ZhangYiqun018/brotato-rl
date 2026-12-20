@@ -2700,6 +2700,26 @@ BT_TABLE BtDifficulty BT_DIFFICULTIES[BT_NDIFFICULTIES] = {
     { 40, 40, 0, 0, 1, 0, 0 },  /* 5: difficulty_5.tres */
     { 60, 60, 10, 10, 1, 1, 1 },  /* 6: difficulty_6.tres */
 };
+/* gpe_spawner.gd:151-163 spawn_holes_full_scene: the layout sets (0
+ * standard, 1 old for map_size != 0, 2 explorer for map_size 33), each a
+ * pick_random over its layouts; hole centres in world coordinates (the
+ * layout instance sits at Vector2.ONE), in their scene order. */
+#define BT_NHOLE_LAYOUTS 9
+#define BT_HOLE_LAYOUT_MAX 18
+BT_TABLE unsigned char BT_HOLE_SET_FIRST[3] = { 0, 5, 7 };
+BT_TABLE unsigned char BT_HOLE_SET_N[3] = { 5, 2, 2 };
+BT_TABLE unsigned char BT_HOLE_LAYOUT_N[BT_NHOLE_LAYOUTS] = { 9, 9, 9, 9, 10, 6, 6, 18, 16 };
+BT_TABLE float BT_HOLE_LAYOUT_XY[BT_NHOLE_LAYOUTS][BT_HOLE_LAYOUT_MAX][2] = {
+    { { 910.0f, 535.0f }, { 1097.0f, 851.0f }, { 585.0f, 1201.0f }, { 457.0f, 360.0f }, { 1226.0f, 282.0f }, { 860.0f, 167.0f }, { 243.0f, 924.0f }, { 1720.0f, 1072.0f }, { 1652.0f, 735.0f } },  /* holes_scene_01.tscn */
+    { { 910.0f, 535.0f }, { 665.0f, 1061.0f }, { 1097.0f, 851.0f }, { 1422.0f, 1281.0f }, { 311.0f, 284.0f }, { 1138.0f, 212.0f }, { 243.0f, 924.0f }, { 1720.0f, 424.0f }, { 1652.0f, 735.0f } },  /* holes_scene_02.tscn */
+    { { 928.0f, 720.0f }, { 1272.0f, 1133.0f }, { 742.0f, 1082.0f }, { 506.0f, 1331.0f }, { 1585.0f, 577.0f }, { 189.0f, 318.0f }, { 259.0f, 792.0f }, { 1725.0f, 261.0f }, { 1670.0f, 918.0f } },  /* holes_scene_03.tscn */
+    { { 910.0f, 535.0f }, { 1354.0f, 705.0f }, { 819.0f, 968.0f }, { 295.0f, 1054.0f }, { 1334.0f, 322.0f }, { 1037.0f, 167.0f }, { 378.0f, 338.0f }, { 1361.0f, 1216.0f }, { 1704.0f, 933.0f } },  /* holes_scene_04.tscn */
+    { { 1628.0f, 187.0f }, { 1414.0f, 1246.0f }, { 857.0f, 788.0f }, { 221.0f, 897.0f }, { 322.0f, 506.0f }, { 1228.0f, 315.0f }, { 846.0f, 120.0f }, { 396.0f, 1209.0f }, { 1698.0f, 507.0f }, { 1425.0f, 843.0f } },  /* holes_scene_05.tscn */
+    { { 910.0f, 535.0f }, { 1097.0f, 851.0f }, { 585.0f, 722.0f }, { 457.0f, 360.0f }, { 1226.0f, 282.0f }, { 898.0f, 142.0f } },  /* holes_old_scene_01.tscn */
+    { { 910.0f, 535.0f }, { 1097.0f, 851.0f }, { 311.0f, 284.0f }, { 444.0f, 621.0f }, { 898.0f, 142.0f }, { 243.0f, 924.0f } },  /* holes_old_scene_02.tscn */
+    { { 910.0f, 535.0f }, { 1338.0f, 617.0f }, { 1097.0f, 851.0f }, { 1788.0f, 1659.0f }, { 457.0f, 360.0f }, { 1226.0f, 282.0f }, { 898.0f, 142.0f }, { 243.0f, 924.0f }, { 1720.0f, 424.0f }, { 1652.0f, 735.0f }, { 701.0f, 1161.0f }, { 1499.0f, 1127.0f }, { 2112.0f, 852.0f }, { 2146.0f, 273.0f }, { 2394.0f, 1402.0f }, { 2581.0f, 615.0f }, { 312.0f, 1466.0f }, { 1172.0f, 1442.0f } },  /* holes_explorer_scene_01.tscn */
+    { { 861.0f, 429.0f }, { 1419.0f, 710.0f }, { 598.0f, 788.0f }, { 277.0f, 258.0f }, { 1355.0f, 238.0f }, { 1653.0f, 1632.0f }, { 279.0f, 600.0f }, { 1720.0f, 424.0f }, { 2118.0f, 279.0f }, { 692.0f, 1197.0f }, { 1440.0f, 1123.0f }, { 2044.0f, 1030.0f }, { 2430.0f, 676.0f }, { 1146.0f, 1462.0f }, { 258.0f, 1350.0f }, { 2207.0f, 1375.0f } },  /* holes_explorer_scene_02.tscn */
+};
 BT_TABLE unsigned char BT_ELITE_WAVE_LO[BT_ELITE_EVENTS] = { 1, 4, 7 };
 BT_TABLE unsigned char BT_ELITE_WAVE_HI[BT_ELITE_EVENTS] = { 2, 5, 8 };
 BT_TABLE unsigned char BT_ELITE_FORCED_ELITE[BT_ELITE_EVENTS] = { 0, 0, 1 };

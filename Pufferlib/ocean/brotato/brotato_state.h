@@ -1079,6 +1079,7 @@ typedef struct BtState {
     unsigned char hole_n;
     float hole_x[BT_MAX_HOLES], hole_y[BT_MAX_HOLES];
     unsigned short valid_cells_n;
+    unsigned char hole_layout;   /* BT_HOLE_LAYOUT_XY row of this wave's holes */
     unsigned int e_live_bits[(BT_MAX + 31) / 32];
     unsigned int e_dying_bits[(BT_MAX + 31) / 32];
     /* Live units whose Hurtbox, Hitbox and body Collision are all disabled

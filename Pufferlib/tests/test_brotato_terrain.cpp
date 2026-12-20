@@ -121,6 +121,44 @@ int main(void) {
         check_near(py, holes[1] + 0.8f * 138.0f, 1e-3f, "a point inside moves out along its direction (y)");
     }
 
+    printf("[4] spawn_holes waves: one layout pick, circles for the area/target redraws\n");
+    {
+        bt_core_init(&A, 11u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+        A.zone = 2;
+        struct { int wave; int holes; } waves[] = { { 4, 1 }, { 5, 0 }, { 10, 1 }, { 16, 1 },
+                                                    { 26, 1 }, { 27, 0 }, { 36, 1 }, { 24, 0 } };
+        for (unsigned c = 0; c < sizeof waves / sizeof waves[0]; c++) {
+            A.wave = waves[c].wave;
+            BtRng r0 = A.rng;
+            bt_wave_holes(&A);
+            check((A.hole_n > 0) == (waves[c].holes == 1), "spawn_holes follows the wave data");
+            check(draws_between(r0, &A.rng) == waves[c].holes, "one pick_random per hole wave");
+            if (A.hole_n)
+                check(A.hole_layout < BT_HOLE_SET_N[0] && A.hole_n == BT_HOLE_LAYOUT_N[A.hole_layout],
+                      "a standard layout with all its holes");
+        }
+        A.zone = 0; A.wave = 4;
+        bt_wave_holes(&A);
+        check(A.hole_n == 0, "no holes outside the jungle");
+
+        A.zone = 2; A.wave = 4;
+        bt_wave_holes(&A);
+        int kind = 0;
+        int in_area = 0, in_target = 0, in_loot = 0;
+        for (int i = 0; i < 5000; i++) {
+            float x, y;
+            bt_pos_in_area(&A, A.hole_x[0], A.hole_y[0], 400.0f, 0.0f, 0, &x, &y);
+            in_area += bt_in_forbidden(&A, x, y);
+            bt_loot_rand_pos_in_area(&A, A.hole_x[1], A.hole_y[1], 300.0f, &x, &y);
+            in_loot += bt_in_forbidden(&A, x, y);
+            BtVec2 t = bt_mov_new_rand_target(&A, kind);
+            in_target += bt_in_forbidden(&A, t.x, t.y);
+        }
+        check(in_area == 0, "get_rand_pos_in_area around a hole avoids its circle");
+        check(in_loot == 0, "loot drop points avoid the circles");
+        check(in_target == 0, "random movement targets avoid the circles");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
