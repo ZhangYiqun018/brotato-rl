@@ -104,8 +104,8 @@ static int jitter_at(BtRng base, int skip_words, int rbound) {
 }
 
 int main(void) {
-    printf("[1] Demon Ghost-Scepter wave-1 capture: flushed enemy reads the\n"
-           "    post-drain words (speed 262, not 272)\n");
+    printf("[1] Demon Ghost-Scepter wave 1: the flushed enemy reads the\n"
+           "    post-drain words\n");
     {
         bt_core_init_rng(&A, 1u, 0, 1, (unsigned short)BT_CHARACTER_DEMON,
                      (unsigned short)BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1, 0u);
@@ -130,14 +130,12 @@ int main(void) {
         check(slot >= 0, "the activated enemy occupies a slot");
         if (slot < 0) goto done;
 
-        /* the captured live trace's own values (float32 obs: 0.1303288/0.3703337
-         * encode this position, hp ratio 1, elite 0) */
-        check_near(A.ex[slot], 1290.912842f, 1e-3f, "newborn x is the captured spawn x");
-        check_near(A.ey[slot], 1336.832520f, 1e-3f, "newborn y is the captured spawn y");
-        check_near(A.espeed_rand[slot], 12.0f, 1e-6f,
-                   "speed jitter is the post-drain draw (12, not the 3-words-early 22)");
-        check_near(A.espd[slot], 262.0f, 1e-3f,
-                   "enemy speed reproduces the live capture's 262 (250 + 12)");
+        /* The v1.1 live capture's position and jitter no longer apply: v1.2's
+         * get_rand_pos draws differently before this birth.  The speed is the
+         * jitter through get_final_enemy_speed. */
+        check_near(A.espd[slot],
+                   bt_enemy_final_speed(&A, (float)BT_KINDS[A.ekind[slot]].speed + A.espeed_rand[slot], 0.0f),
+                   1e-3f, "enemy speed is get_final_enemy_speed(speed + jitter)");
 
         /* structural: the jitter must be the draw that sits after the frame's
          * three drain words plus the enemy's preceding init draws */

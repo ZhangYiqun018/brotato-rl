@@ -1098,25 +1098,112 @@ BT_HD static int bt_spawn_neutral(BT_DEVICE BtState* s, int kind, float x, float
 }
 
 /* --- placement (entity_spawner.gd + zone_service.gd) --- */
+/* zone_service.gd:296-301 _limit_dist_to_edge: int(smaller_side * 0.2) above
+ * the factor. */
 BT_HD static float bt_limit_edge(float edge) {
     float smaller = BT_ARENA_W < BT_ARENA_H ? BT_ARENA_W : BT_ARENA_H;
-    if (edge / smaller > BT_DIST_TO_EDGE_MAX) return smaller * BT_DIST_TO_EDGE_MAX;
+    if (edge / smaller > BT_DIST_TO_EDGE_MAX) return (float)(int)(smaller * BT_DIST_TO_EDGE_MAX);
     return edge;
 }
 
+/* zone_service.gd:83-88 */
+BT_HD static int bt_in_forbidden(BT_DEVICE BtState* s, float x, float y) {
+    for (int k = 0; k < (int)s->hole_n; k++) {
+        float dx = x - s->hole_x[k], dy = y - s->hole_y[k];
+        if (dx * dx + dy * dy <= BT_FORBID_R2) return 1;
+    }
+    return 0;
+}
+
+/* zone_service.gd:285-294: each circle in turn moves a point inside it to
+ * radius + 8 along its own direction ((1, 0) at the centre). */
+BT_HD static void bt_push_out_forbidden(BT_DEVICE BtState* s, BT_THREAD float* x, BT_THREAD float* y) {
+    for (int k = 0; k < (int)s->hole_n; k++) {
+        float dx = *x - s->hole_x[k], dy = *y - s->hole_y[k];
+        float d2 = dx * dx + dy * dy;
+        if (d2 > BT_FORBID_R2) continue;
+        if (d2 < 0.001f) { dx = 1.0f; dy = 0.0f; d2 = 1.0f; }
+        float l = bt_sqrtf(d2);
+        *x = s->hole_x[k] + dx / l * (BT_FORBID_R + 8.0f);
+        *y = s->hole_y[k] + dy / l * (BT_FORBID_R + 8.0f);
+    }
+}
+
+/* zone_service.gd:59-80: the cells scan x-major from the zone origin; a cell is
+ * valid while its centre lies outside every forbidden circle. */
+BT_HD static void bt_rebuild_valid_cells(BT_DEVICE BtState* s) {
+    int n = 0;
+    for (int xi = 0; xi < BT_CELLS_X; xi++)
+        for (int yi = 0; yi < BT_CELLS_Y; yi++)
+            if (!bt_in_forbidden(s, (float)xi * BT_SAMPLING_CELL + 0.5f * BT_SAMPLING_CELL,
+                                 (float)yi * BT_SAMPLING_CELL + 0.5f * BT_SAMPLING_CELL)) n++;
+    s->valid_cells_n = (unsigned short)n;
+}
+
+BT_HD static int bt_valid_cells_n(BT_DEVICE BtState* s) {
+    return s->hole_n ? (int)s->valid_cells_n : BT_CELLS_X * BT_CELLS_Y;
+}
+
+/* _valid_cells[k]: the cell origin. */
+BT_HD static void bt_valid_cell(BT_DEVICE BtState* s, int k, BT_THREAD float* cx, BT_THREAD float* cy) {
+    if (!s->hole_n) {
+        *cx = (float)(k / BT_CELLS_Y) * BT_SAMPLING_CELL;
+        *cy = (float)(k % BT_CELLS_Y) * BT_SAMPLING_CELL;
+        return;
+    }
+    int n = 0;
+    for (int xi = 0; xi < BT_CELLS_X; xi++)
+        for (int yi = 0; yi < BT_CELLS_Y; yi++) {
+            float x = (float)xi * BT_SAMPLING_CELL, y = (float)yi * BT_SAMPLING_CELL;
+            if (bt_in_forbidden(s, x + 0.5f * BT_SAMPLING_CELL, y + 0.5f * BT_SAMPLING_CELL)) continue;
+            if (n++ == k) { *cx = x; *cy = y; return; }
+        }
+    *cx = 0.0f; *cy = 0.0f;
+}
+
+/* zone_service.gd:202-225 get_rand_pos (v1.2): a uniform valid cell, accepted
+ * with probability (its area inside the bounds) / 64^2, then up to 3 uniform
+ * points in it that avoid the forbidden circles (else its centre).  Ten
+ * rejected cells fall back to a uniform point pushed out of the circles.  With
+ * no circles the result is uniform over the bounds; a call draws randi +
+ * randf + 2 randf at least.  `edge` is the int parameter. */
 BT_HD static void bt_rand_pos(BT_DEVICE BtState* s, float edge, BT_THREAD float* ox, BT_THREAD float* oy) {
-    edge = bt_limit_edge(edge);
-    float min_x = BT_ARENA_W * 0.5f - 1.0f;
-    float max_x = BT_ARENA_W * 0.5f + 1.0f;
-    float min_y = BT_ARENA_H * 0.5f - 1.0f;
-    float max_y = BT_ARENA_H * 0.5f + 1.0f;
-    float e_x = BT_ARENA_W - edge, e_y = BT_ARENA_H - edge;
-    if (edge < min_x) min_x = edge;
-    if (e_x > max_x) max_x = e_x;
-    if (edge < min_y) min_y = edge;
-    if (e_y > max_y) max_y = e_y;
-    *ox = bt_rand_range(s, min_x, max_x);
-    *oy = bt_rand_range(s, min_y, max_y);
+    float d = bt_limit_edge((float)(int)edge);
+    float bx0 = d, by0 = d;
+    float bx1 = d + (BT_ARENA_W - 2.0f * d), by1 = d + (BT_ARENA_H - 2.0f * d);
+    int n = bt_valid_cells_n(s);
+    if (n == 0) { *ox = BT_ARENA_W / 2.0f; *oy = BT_ARENA_H / 2.0f; return; }
+    for (int t = 0; t < BT_MAX_CELL_TRIES; t++) {
+        float cx, cy;
+        bt_valid_cell(s, (int)(bt_rng_next(&s->rng) % (unsigned int)n), &cx, &cy);
+        /* Rect2.clip: an empty Rect2 unless the cell intersects the bounds */
+        if (cx >= bx1 || cx + BT_SAMPLING_CELL <= bx0 || cy >= by1 || cy + BT_SAMPLING_CELL <= by0) continue;
+        float x0 = bt_maxf(bx0, cx), y0 = bt_maxf(by0, cy);
+        float w = bt_minf(bx1, cx + BT_SAMPLING_CELL) - x0;
+        float h = bt_minf(by1, cy + BT_SAMPLING_CELL) - y0;
+        if (w <= 0.0f || h <= 0.0f) continue;
+#if BT_HAS_F64
+        if ((double)bt_math_randf(&s->rng) * 64.0 * 64.0 > (double)w * (double)h) continue;
+#else
+        if (bt_math_randf(&s->rng) * 64.0f * 64.0f > w * h) continue;
+#endif
+        for (int r = 0; r < 3; r++) {   /* _resample_in_cell(cell, 3) */
+#if BT_HAS_F64
+            float px = (float)((double)x0 + (double)bt_math_randf(&s->rng) * (double)w);
+            float py = (float)((double)y0 + (double)bt_math_randf(&s->rng) * (double)h);
+#else
+            float px = x0 + bt_math_randf(&s->rng) * w;
+            float py = y0 + bt_math_randf(&s->rng) * h;
+#endif
+            if (!bt_in_forbidden(s, px, py)) { *ox = px; *oy = py; return; }
+        }
+        *ox = x0 + w * 0.5f; *oy = y0 + h * 0.5f;
+        return;
+    }
+    float x = bt_rand_range(s, bx0, bx1);
+    float y = bt_rand_range(s, by0, by1);
+    bt_push_out_forbidden(s, &x, &y);
+    *ox = x; *oy = y;
 }
 
 BT_HD static void bt_pos_in_area(BT_DEVICE BtState* s, float bx, float by, float area,
@@ -5648,6 +5735,7 @@ BT_HD static int bt_spawn_projectile(BT_DEVICE BtState* s, float x, float y, flo
 
 BT_HD static void bt_enemy_charm_target(BT_DEVICE BtState* s, int slot,
                                         BT_THREAD float* tx, BT_THREAD float* ty);
+BT_HD static BtVec2 bt_mov_rand_pos(BT_DEVICE BtState* s, int kind);
 
 /* shooting_attack_behavior.gd:83-155 shoot(), with every flag from the table.
  * `A` is taken BY VALUE so a thread-local state override and a constant table
@@ -5978,10 +6066,9 @@ BT_HD static void bt_charge_target_dir(BT_DEVICE BtState* s, int i, BtAttack A,
         float uy = dl > 0.0f ? dy / dl : 0.0f;
         *ddx = (s->px + ux * rs + rx) - s->ex[i];
         *ddy = (s->py + uy * rs + ry) - s->ey[i];
-    } else if (ctarget == 2) {          /* RAND_POINT */
-        float tx, ty;
-        bt_rand_pos(s, BT_EDGE_MAP_DIST, &tx, &ty);
-        *ddx = tx - s->ex[i]; *ddy = ty - s->ey[i];
+    } else if (ctarget == 2) {          /* RAND_POINT (charging:139-144): the unit's _min/_max_pos */
+        BtVec2 t = bt_mov_rand_pos(s, (int)s->ekind[i]);
+        *ddx = t.x - s->ex[i]; *ddy = t.y - s->ey[i];
     } else if (ctarget == 3) {          /* STRAIGHT_TO_PLAYER (charging:131-138) */
         *ddx = dx < 0.0f ? -100.0f : 100.0f;   /* sign(dx), 0 counts as +1 */
         *ddy = 0.0f;

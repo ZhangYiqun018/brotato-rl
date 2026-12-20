@@ -105,16 +105,15 @@ static void replay_edge_pos(BtState* s, float* x, float* y) {
  * Utils.get_chance_success(0.0) returns false with NO draw (utils.gd:397-401). */
 static void replay_elite_group(BtState* s, float* ox, float* oy) {
     (void)bt_chance(s, 1.0f);                     /* spawn_chance roll */
-    float bx = bt_rand_range(s, 0.0f, BT_ARENA_W);/* get_group_pos: get_rand_pos(0) */
-    float by = bt_rand_range(s, 0.0f, BT_ARENA_H);
+    float bx, by;
+    bt_rand_pos(s, 0.0f, &bx, &by);               /* get_group_pos: get_rand_pos(0) */
     int min_dist = (int)BT_SPAWN_MIN_DIST + (-1) / 2;   /* 300 + area/2, area == -1 */
     int half_zone = (int)((BT_ARENA_W > BT_ARENA_H ? BT_ARENA_W : BT_ARENA_H) * 0.5f);
     if (min_dist > half_zone) min_dist = half_zone;
     for (;;) {
         float dx = bx - s->px, dy = by - s->py;
         if (dx * dx + dy * dy >= (float)min_dist * (float)min_dist) break;
-        bx = bt_rand_range(s, 0.0f, BT_ARENA_W);
-        by = bt_rand_range(s, 0.0f, BT_ARENA_H);
+        bt_rand_pos(s, 0.0f, &bx, &by);
         min_dist = min_dist > 30 ? min_dist - 5 : 25;
         if (min_dist == 25) break;
     }
@@ -474,10 +473,12 @@ int main(void) {
            "     (wave_manager.gd:171-181 first reach vs :197-215 add/emit repeat)\n");
     {
         /* Wave 1's own group (zones/zone_1/001/group_1.tres) is timing 1,
-         * repeating 999, interval 3, spawn_chance 1.0, area -1, dist 0.  Both
-         * fires below run on an identically seeded stream, so they consume the
-         * same geometry/count draws; only the first-reach spawn_chance roll may
-         * differ -- it must be exactly one extra draw. */
+         * repeating 999, interval 3, spawn_chance 1.0, area -1, dist 0.  The
+         * repeat starts one word into the first fire's stream, i.e. where the
+         * first fire's geometry draws start after its spawn_chance roll, so both
+         * consume the same geometry/count draws (get_rand_pos's own count
+         * depends on the drawn values); the first reach must cost exactly that
+         * one extra draw. */
         bt_core_init(&A, 11u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         A.n_exg_active = 0;
         bt_build_live_groups(&A);
@@ -511,6 +512,7 @@ int main(void) {
         A.group_next_elapsed[0] = 0.0f;
         bt_rng_seed(&A.rng, 99u);
         bt_rng_seed(&A.utils_rng, 99u);
+        (void)bt_rng_next(&A.rng);
         g0 = A.rng;
         A.n_pend_enemy = 0;
         bt_fire_groups(&A, 1.0f);

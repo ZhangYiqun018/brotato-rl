@@ -254,7 +254,7 @@ static void call_lifesteal(BtState* s) {
 }
 static void call_chance_half(BtState* s) { (void)bt_chance(s, 0.5f); }
 static void call_chance_zero(BtState* s) { (void)bt_chance(s, 0.0f); }
-static void call_rand_pos(BtState* s) { float x, y; bt_rand_pos(s, 50.0f, &x, &y); }
+static void call_rand_pos(BtState* s) { float x, y; bt_rand_pos(s, 0.0f, &x, &y); }
 static void call_birth_advance(BtState* s) { bt_birth_advance(s); }
 static void call_pop_to_birth(BtState* s) { bt_pop_to_birth(s, s->pend_enemy, &s->n_pend_enemy, 0); }
 static void call_pos_in_area(BtState* s) {
@@ -416,11 +416,11 @@ static void test_counts_vs_core(void) {
     check_eq_u64(measure(&S, 0, call_consumable_arc), bt_rngcount_consumable_arc(),
                  "consumable arc draws");
     /* placement primitives the enemy spawn/charge branches compose from:
-     * bt_rand_pos and bt_pos_in_area each draw 2 rand_range = 6 */
+     * bt_rand_pos (edge 0) draws randi + 3 randf; bt_pos_in_area 2 rand_range = 6 */
     memset(&S, 0, sizeof(S));
     bt_rng_seed(&S.rng, 7ULL);
     bt_rng_seed(&S.utils_rng, 7ULL);
-    check_eq_u64(measure(&S, 0, call_rand_pos), 2ULL * BT_RNG_JUMP_RANGE_DRAWS, "bt_rand_pos draws");
+    check_eq_u64(measure(&S, 0, call_rand_pos), (bt_u64)BT_RNG_JUMP_RAND_POS_MIN, "bt_rand_pos draws");
     check_eq_u64(measure(&S, 0, call_pos_in_area), 2ULL * BT_RNG_JUMP_RANGE_DRAWS,
                  "bt_pos_in_area draws");
     check_eq_u64(bt_rngcount_enemy_charge_retarget(2), 6ULL, "charge RAND_POINT = 6");
@@ -472,14 +472,15 @@ static void test_counts_vs_core(void) {
                  "spawn poll 3 pops incl. structure cap");
     check_eq_u64(bt_rngcount_group_unit(1, 4, 2), 1ULL + 1ULL + 4ULL * 6ULL + 2ULL * 6ULL,
                  "group unit count");
-    check_eq_u64(bt_rngcount_group_pos(3), 4ULL * 6ULL, "group pos with retries");
+    check_eq_u64(bt_rngcount_group_pos(3), 4ULL * BT_RNG_JUMP_RAND_POS_MIN, "group pos with retries");
 
-    /* enemy spawn attack: cooldown 3 + 2*6 per spawned unit */
+    /* enemy spawn attack: cooldown 3 + per spawned unit the bt_rand_pos floor
+     * (random position) or 2 rand_range (in area) */
     {
         BtAttack A;
         memset(&A, 0, sizeof(A));
         A.nproj = 2; A.spawn_at_random_pos = 1;
-        check_eq_u64(bt_rngcount_enemy_spawn_attack(&A), 3ULL + 4ULL * BT_RNG_JUMP_RANGE_DRAWS,
+        check_eq_u64(bt_rngcount_enemy_spawn_attack(&A), 3ULL + 2ULL * BT_RNG_JUMP_RAND_POS_MIN,
                      "spawn attack random-pos count");
         A.spawn_at_random_pos = 0; A.spawn_radius = 30;
         check_eq_u64(bt_rngcount_enemy_spawn_attack(&A), 3ULL + 4ULL * BT_RNG_JUMP_RANGE_DRAWS,

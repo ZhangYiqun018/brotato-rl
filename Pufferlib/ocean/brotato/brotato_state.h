@@ -573,6 +573,15 @@ typedef struct {
 #define BT_TILE 64.0f
 #define BT_EDGE_MAP_DIST 64.0f   /* Utils.EDGE_MAP_DIST */
 #define BT_DIST_TO_EDGE_MAX 0.2f /* ZoneService.DIST_TO_EDGE_MAX_FACTOR */
+/* zone_service.gd:26-27 get_rand_pos sampling grid, and hole.gd:4-15's
+ * forbidden circle (radius 130) around every Hole. */
+#define BT_SAMPLING_CELL 64.0f
+#define BT_MAX_CELL_TRIES 10
+#define BT_CELLS_X 32            /* ceil(BT_ARENA_W / 64) */
+#define BT_CELLS_Y 24            /* ceil(BT_ARENA_H / 64) */
+#define BT_MAX_HOLES 32
+#define BT_FORBID_R 130.0f
+#define BT_FORBID_R2 16900.0f
 
 /* reward weights: TRAINING SHAPING, deliberately separate from source physics */
 #define R_KILL 1.0f
@@ -1064,6 +1073,12 @@ typedef struct BtState {
     /* Monotonic slot bounds until their pool is reset. Holes are retained:
      * ascending slot order (including dying nodes) is part of the simulation. */
     unsigned short e_used, pr_used, con_used, mat_used;
+    /* ZoneService.forbidden_circles: one per Hole this wave (centres), and the
+     * number of 64 px sampling cells whose centre lies outside every circle
+     * (zone_service.gd:59-80, rebuilt with the list). */
+    unsigned char hole_n;
+    float hole_x[BT_MAX_HOLES], hole_y[BT_MAX_HOLES];
+    unsigned short valid_cells_n;
     unsigned int e_live_bits[(BT_MAX + 31) / 32];
     unsigned int e_dying_bits[(BT_MAX + 31) / 32];
     /* Live units whose Hurtbox, Hitbox and body Collision are all disabled

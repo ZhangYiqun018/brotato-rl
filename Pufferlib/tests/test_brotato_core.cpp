@@ -71,6 +71,13 @@ static void spawn_settled_gold(BtState* s, float x, float y, int value) {
     s->mat_arc[slot][BT_LOOT_ARC_MON] = 1.0f;
 }
 
+/* The Godot probe behind case [44]'s expectations: two global rand_range over
+ * the whole zone right after the spawn redraws. */
+static void probe_next(BtState* s, float* x, float* y) {
+    *x = bt_rand_range(s, 0.0f, BT_ARENA_W);
+    *y = bt_rand_range(s, 0.0f, BT_ARENA_H);
+}
+
 int main(void) {
     float obs[BT_OBS_SIZE], rew, term;
 
@@ -1167,7 +1174,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
             bt_rng_seed(&A.rng, 71u);
             float x = A.px, y = A.py;
             bt_spawn_pos_away_from_player(&A, &group, additional[i], A.px, A.py, &x, &y);
-            bt_rand_pos(&A, 0.0f, &x, &y);
+            probe_next(&A, &x, &y);
             check_near(x, next_x[i], 1e-4f, "spawn redraws preserve the source next x");
             check_near(y, next_y[i], 1e-4f, "spawn redraws preserve the source next y");
         }
@@ -1175,7 +1182,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
         float x = A.px + BT_SPAWN_MIN_DIST, y = A.py;
         bt_spawn_pos_away_from_player(&A, &group, 0.0f, A.px, A.py, &x, &y);
         check_near(x, A.px + BT_SPAWN_MIN_DIST, 0.0f, "exact-radius position is accepted");
-        bt_rand_pos(&A, 0.0f, &x, &y);
+        probe_next(&A, &x, &y);
         check_near(x, 323.814758301f, 1e-4f, "accepted position consumes no redraw x");
         check_near(y, 1515.100830078f, 1e-4f, "accepted position consumes no redraw y");
     }
@@ -2990,8 +2997,8 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
         }
         /* Wave-20 group spawn (seed 1, Demon, ghost scepter, endless,
          * invulnerable, 4 s waves, the capture's scripted actions): the first
-         * group baby_alien is born on tick 123 and must carry the source's
-         * unit.gd:81 jitter (-47 -> get_final_enemy_speed 203), not the word a
+         * group baby_alien is born on tick 123.  The v1.1 capture also fixed its
+         * unit.gd:81 jitter (-47 -> get_final_enemy_speed 203) against the word a
          * 40-words-early stream read (-10 -> 240). */
         bt_core_init_rng(&A, 1u, 0, 1, BT_CHARACTER_DEMON, BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1, 0);
         A.particles_rng = 0; A.invulnerable = 1; A.endless = 1;
@@ -3010,12 +3017,17 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
                     slot = i;
             check(slot >= 0, "the wave-20 group's baby_alien is born on tick 123");
             if (slot >= 0) {
-                check_near(A.ex[slot], 1850.27625f, 0.01f, "at the group's rolled edge position");
-                check_near(A.ey[slot], 1472.0f, 0.01f, "at the group's rolled edge position");
-                check_near(A.espeed_rand[slot], -47.0f, 0.5f,
-                           "the baby_alien carries the source's speed jitter (-47)");
-                check_near(A.espd[slot], 203.0f, 0.5f,
-                           "and get_final_enemy_speed yields 203");
+                /* the v1.1 capture's edge point and jitter (-47) no longer
+                 * apply after v1.2's get_rand_pos; the structure does */
+                float ex0 = A.ex[slot], ey0 = A.ey[slot];
+                check(ex0 == BT_EDGE_MAP_DIST || ex0 == BT_ARENA_W - BT_EDGE_MAP_DIST ||
+                      ey0 == BT_EDGE_MAP_DIST || ey0 == BT_ARENA_H - BT_EDGE_MAP_DIST,
+                      "at an edge position of the group");
+                check(bt_fabsf(A.espeed_rand[slot]) <= (float)BT_KINDS[k_baby].speed_rand,
+                      "the speed jitter lies in the kind's range");
+                check_near(A.espd[slot],
+                           bt_enemy_final_speed(&A, (float)BT_KINDS[k_baby].speed + A.espeed_rand[slot], 0.0f),
+                           0.5f, "and get_final_enemy_speed applies it");
             }
         }
     }

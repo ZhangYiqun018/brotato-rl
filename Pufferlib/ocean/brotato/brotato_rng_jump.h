@@ -96,6 +96,13 @@
 #define BT_RNG_JUMP_RANGE_DRAWS 3u
 #endif
 
+/* bt_rand_pos (zone_service.gd:202-225, v1.2): randi + randf + 2 randf when the
+ * first cell is accepted -- exact for an edge of 0 with no forbidden circle.
+ * A cell clipped by the bounds can be rejected, and a forbidden circle adds
+ * resamples, so the count depends on the drawn values (class (c) SERIAL_SELF);
+ * the counts below use this floor. */
+#define BT_RNG_JUMP_RAND_POS_MIN 4u
+
 /* ===========================================================================
  * 1. PCG32 jump-ahead
  * ========================================================================= */
@@ -366,19 +373,20 @@ BT_HD static unsigned int bt_rngcount_enemy_shoot(BT_DEVICE BtState* s, int i,
 /* ENEMY charge retarget (brotato_core.h:4322-4349). Class (a): only the
  * telegraph-expiry branch samples a direction, and the draw count is fixed by
  * the table's charge_target (0 PLAYER = none, 1 AROUND_PLAYER = 2 rand_range,
- * 2 RAND_POINT = bt_rand_pos = 2 rand_range). */
+ * 2 RAND_POINT = bt_mov_rand_pos = 2 rand_range). */
 BT_HD static unsigned int bt_rngcount_enemy_charge_retarget(int ctarget) {
     return (ctarget == 1 || ctarget == 2) ? (2u * BT_RNG_JUMP_RANGE_DRAWS) : 0u;
 }
 
 /* ENEMY spawn attack (brotato_core.h:4350-4374). Class (a): cooldown 3, then
- * per spawned unit either bt_rand_pos (spawn_at_random_pos) or bt_pos_in_area
- * (spawn_radius != -1) = 2 rand_range each, else 0. */
+ * per spawned unit either bt_rand_pos (spawn_at_random_pos, counted at its
+ * BT_RNG_JUMP_RAND_POS_MIN floor) or bt_pos_in_area (spawn_radius != -1) = 2
+ * rand_range, else 0. */
 BT_HD static unsigned int bt_rngcount_enemy_spawn_attack(BT_CONST_PTR(BtAttack) A) {
     unsigned int c = BT_RNG_JUMP_RANGE_DRAWS;
     int nb = (int)A->nproj;
     for (int k = 0; k < nb; k++) {
-        if (A->spawn_at_random_pos) c += 2u * BT_RNG_JUMP_RANGE_DRAWS;
+        if (A->spawn_at_random_pos) c += BT_RNG_JUMP_RAND_POS_MIN;
         else if ((int)A->spawn_radius != -1) c += 2u * BT_RNG_JUMP_RANGE_DRAWS;
     }
     return c;
@@ -610,11 +618,11 @@ BT_HD static unsigned int bt_rngcount_spawn_poll(int popped_entries, int struct_
 }
 
 /* entity_birth.gd:83-106 -- a finished birth either RELOCATES its position with
- * ZoneService.get_rand_pos (2 rand_range = 6) or is marked ready; the ready
+ * ZoneService.get_rand_pos (BT_RNG_JUMP_RAND_POS_MIN) or is marked ready; the ready
  * branch draws NOTHING (its birth-audio enqueue stores a constant pitch). Chosen
  * from pre-phase geometry. */
 BT_HD static unsigned int bt_rngcount_birth_advance_finished(int relocated) {
-    return relocated ? (2u * BT_RNG_JUMP_RANGE_DRAWS) : 0u;
+    return relocated ? BT_RNG_JUMP_RAND_POS_MIN : 0u;
 }
 
 /* entity_spawner.gd:175-209 -- one group unit row: Utils.randi_range (1, U
@@ -630,10 +638,10 @@ BT_HD static unsigned int bt_rngcount_group_unit(int residual_nonzero, int units
     return c;
 }
 
-/* entity_spawner.gd:223-249 -- bt_group_pos: one bt_rand_pos (6) plus one more
+/* entity_spawner.gd:223-249 -- bt_group_pos: one bt_rand_pos plus one more
  * per away-from-player retry of the GROUP centre (own-value-dependent). */
 BT_HD static unsigned int bt_rngcount_group_pos(int retries) {
-    return (unsigned int)(1 + (retries > 0 ? retries : 0)) * (2u * BT_RNG_JUMP_RANGE_DRAWS);
+    return (unsigned int)(1 + (retries > 0 ? retries : 0)) * BT_RNG_JUMP_RAND_POS_MIN;
 }
 
 /* ---------------------------------------------------------------------------
