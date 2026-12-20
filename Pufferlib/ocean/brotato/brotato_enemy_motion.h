@@ -1195,6 +1195,7 @@ typedef struct {
                           * anticipate: anticipation_time */
     float p1;            /* detect: speed_bonus_on_target_detection;
                           * anticipate: distance_to_target */
+    float p2, p3;        /* border_opposite rand_range bounds */
 } BtMovSpec;
 
 /* Animation/Sprite texture half width (entity.gd:36-38 _min_pos inset). */
@@ -1462,531 +1463,531 @@ BT_TABLE float BT_KIND_HALF_H[BT_NKINDS] = {
 
 /* Kind root $MovementBehavior (Unit._ready / Enemy.init, state 0xFF). */
 BT_TABLE BtMovSpec BT_MOV_ROOT[BT_NKINDS] = {
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* anemone */
-    { 6u, 12u, 7u, 0u, 340.0f, 350.0f },  /* anglerfish */
-    { 4u, 0u, 0u, 0u, 0.0f, 0.0f },  /* bloated_pufferfish */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* blobfish */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* brainy_squid */
-    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* clam */
-    { 5u, 0u, 0u, 0u, 120.0f, 0.0f },  /* colossal_squid */
-    { 2u, 0u, 0u, 1u, 0.0f, 0.0f },  /* cool_walrus */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* crab */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* diplocaulus */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* dragonfish */
-    { 11u, 0u, 0u, 0u, 0.0f, 0.0f },  /* evil_mob_swimmer */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* firemane_anemone */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* goblin_shark */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* hermit */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* infected_blobfish */
-    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* iron_lung */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* lobster */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* looting_pig */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* mad_dragonfish */
-    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* narwhal */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* plankton */
-    { 4u, 0u, 0u, 0u, 0.0f, 0.0f },  /* pufferfish */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* scaled_goblin_shark */
-    { 13u, 0u, 0u, 0u, 0.0f, 0.0f },  /* scaled_stargazer */
-    { 4u, 0u, 0u, 0u, 0.0f, 0.0f },  /* sea_pig */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* shielded_diplocaulus */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* shrimp */
-    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* spiky_lung */
-    { 13u, 0u, 0u, 0u, 0.0f, 0.0f },  /* stargazer */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* stonefish */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* vampire_squid */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* viperfish */
-    { 2u, 0u, 0u, 1u, 0.0f, 0.0f },  /* walrus */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* baby_alien */
-    { 2u, 0u, 0u, 0u, 0.0f, 0.0f },  /* bloated_spawner */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* bruiser */
-    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* buffer */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* charger */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* chaser */
-    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* corrupted_buffer */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* dire_junkie */
-    { 11u, 0u, 0u, 0u, 0.0f, 0.0f },  /* evil_mob */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* fin_alien */
-    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* fly */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* healer */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* helmet_alien */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* horned_bruiser */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* horned_charger */
-    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* horned_fly */
-    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* horned_spitter */
-    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* infected_slasher_egg */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* junkie */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* lamprey */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* looter */
-    { 2u, 0u, 0u, 1u, 0.0f, 0.0f },  /* mad_slasher */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* pursuer */
-    { 2u, 0u, 0u, 1u, 0.0f, 0.0f },  /* slasher */
-    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* slasher_egg */
-    { 2u, 0u, 0u, 0u, 0.0f, 0.0f },  /* spawner */
-    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* spitter */
-    { 2u, 0u, 0u, 1u, 0.0f, 0.0f },  /* tentacle */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* alamosaurus */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* ankylosaurus */
-    { 14u, 0u, 0u, 0u, 0.3f, 30.0f },  /* baby_pterosaur */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* baby_trex */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* baby_triceratops */
-    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* carnivorus_plant_mother */
-    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* carnivorus_plant */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* dilophosaurus */
-    { 4u, 0u, 0u, 0u, 0.0f, 0.0f },  /* dimetrodon */
-    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* dino_egg */
-    { 1u, 0u, 0u, 0u, 0.0f, 0.0f },  /* enigmacursor */
-    { 11u, 0u, 0u, 0u, 0.0f, 0.0f },  /* evil_mob_jungle */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* gallimimus */
-    { 6u, 2u, 14u, 0u, 600.0f, 20.0f },  /* giant_dragonfly */
-    { 14u, 0u, 0u, 2u, 0.3f, 30.0f },  /* graciliceratops */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* harpymimus_looter */
-    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* hesperosaurus */
-    { 15u, 0u, 0u, 0u, 1.5f, 3.0f },  /* iguanodon */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* lystrosaurus */
-    { 15u, 0u, 0u, 0u, 0.35f, 3.0f },  /* oviraptor */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* pachycephalosaurus */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* pachyrhinosaurus */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* parasaurolorus */
-    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* pterosaur */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* pyroraptor */
-    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* stegosaurus */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* stintaosaurus */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* triceratops */
-    { 6u, 5u, 7u, 0u, 650.0f, 90.0f },  /* velociraptor */
-    { 16u, 0u, 0u, 4u, 0.3f, 30.0f },  /* brachiosaurus_foot */
-    { 5u, 0u, 0u, 0u, 120.0f, 0.0f },  /* bat */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* giant */
-    { 5u, 0u, 0u, 0u, 60.0f, 0.0f },  /* giant_isopod */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* impaled_worm */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* jellyfish */
-    { 5u, 0u, 0u, 0u, 60.0f, 0.0f },  /* megalodon */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* prisoner */
-    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* spider_crab */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* turtle */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* butcher */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* colossus */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* croc */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* gargoyle */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* mantis */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* mom */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* monk */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* rhino */
-    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* baryonyx_meca */
-    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* baryonyx_neutral */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* carnotaurus_meca */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* carnotaurus_neutral */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* diplodocus */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* diplodocus_mutant */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* quetzalcoatlus */
-    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* silesaurus */
-    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* silesaurus_meca */
-    { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* silesaurus_mutant */
-    { 5u, 0u, 0u, 0u, 60.0f, 0.0f },  /* spinosaurus */
-    { 5u, 0u, 0u, 0u, 60.0f, 0.0f },  /* spinosaurus_mutant */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* therizinosaurus */
-    { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* dead_whale */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* eel */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* invoker */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* predator */
-    { 17u, 0u, 0u, 0u, 0.0f, 0.0f },  /* brachiosaurus */
-    { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* tyranosaurus */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* anemone */
+    { 6u, 12u, 7u, 0u, 340.0f, 350.0f, 0.0f, 0.0f },  /* anglerfish */
+    { 4u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* bloated_pufferfish */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* blobfish */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* brainy_squid */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* clam */
+    { 5u, 0u, 0u, 0u, 120.0f, 0.0f, 0.0f, 0.0f },  /* colossal_squid */
+    { 2u, 0u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f },  /* cool_walrus */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* crab */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* diplocaulus */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* dragonfish */
+    { 11u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* evil_mob_swimmer */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* firemane_anemone */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* goblin_shark */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* hermit */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* infected_blobfish */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* iron_lung */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* lobster */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* looting_pig */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* mad_dragonfish */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* narwhal */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* plankton */
+    { 4u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* pufferfish */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* scaled_goblin_shark */
+    { 13u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* scaled_stargazer */
+    { 4u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* sea_pig */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* shielded_diplocaulus */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* shrimp */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* spiky_lung */
+    { 13u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* stargazer */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* stonefish */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* vampire_squid */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* viperfish */
+    { 2u, 0u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f },  /* walrus */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* baby_alien */
+    { 2u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* bloated_spawner */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* bruiser */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* buffer */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* charger */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* chaser */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* corrupted_buffer */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* dire_junkie */
+    { 11u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* evil_mob */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* fin_alien */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f, 0.0f, 0.0f },  /* fly */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* healer */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* helmet_alien */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* horned_bruiser */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* horned_charger */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f, 0.0f, 0.0f },  /* horned_fly */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* horned_spitter */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* infected_slasher_egg */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* junkie */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* lamprey */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* looter */
+    { 2u, 0u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f },  /* mad_slasher */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* pursuer */
+    { 2u, 0u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f },  /* slasher */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* slasher_egg */
+    { 2u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* spawner */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* spitter */
+    { 2u, 0u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f },  /* tentacle */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* alamosaurus */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* ankylosaurus */
+    { 14u, 0u, 0u, 0u, 0.3f, 30.0f, 0.0f, 0.0f },  /* baby_pterosaur */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* baby_trex */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* baby_triceratops */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* carnivorus_plant_mother */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* carnivorus_plant */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* dilophosaurus */
+    { 4u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* dimetrodon */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* dino_egg */
+    { 1u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* enigmacursor */
+    { 11u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* evil_mob_jungle */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* gallimimus */
+    { 6u, 2u, 14u, 0u, 600.0f, 20.0f, 0.0f, 0.0f },  /* giant_dragonfly */
+    { 14u, 0u, 0u, 2u, 0.3f, 30.0f, 0.0f, 0.0f },  /* graciliceratops */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* harpymimus_looter */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f, 0.0f, 0.0f },  /* hesperosaurus */
+    { 15u, 0u, 0u, 0u, 1.5f, 3.0f, 100.0f, 100.0f },  /* iguanodon */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* lystrosaurus */
+    { 15u, 0u, 0u, 0u, 0.35f, 3.0f, 100.0f, 100.0f },  /* oviraptor */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* pachycephalosaurus */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* pachyrhinosaurus */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* parasaurolorus */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f, 0.0f, 0.0f },  /* pterosaur */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* pyroraptor */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f, 0.0f, 0.0f },  /* stegosaurus */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* stintaosaurus */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* triceratops */
+    { 6u, 5u, 7u, 0u, 650.0f, 90.0f, 0.0f, 0.0f },  /* velociraptor */
+    { 16u, 0u, 0u, 4u, 0.3f, 30.0f, 0.0f, 0.0f },  /* brachiosaurus_foot */
+    { 5u, 0u, 0u, 0u, 120.0f, 0.0f, 0.0f, 0.0f },  /* bat */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* giant */
+    { 5u, 0u, 0u, 0u, 60.0f, 0.0f, 0.0f, 0.0f },  /* giant_isopod */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* impaled_worm */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* jellyfish */
+    { 5u, 0u, 0u, 0u, 60.0f, 0.0f, 0.0f, 0.0f },  /* megalodon */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* prisoner */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f, 0.0f, 0.0f },  /* spider_crab */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* turtle */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* butcher */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* colossus */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* croc */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* gargoyle */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* mantis */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* mom */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* monk */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* rhino */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f, 0.0f, 0.0f },  /* baryonyx_meca */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f, 0.0f, 0.0f },  /* baryonyx_neutral */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* carnotaurus_meca */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* carnotaurus_neutral */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* diplodocus */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* diplodocus_mutant */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* quetzalcoatlus */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f, 0.0f, 0.0f },  /* silesaurus */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f, 0.0f, 0.0f },  /* silesaurus_meca */
+    { 5u, 0u, 0u, 0u, -1.0f, 0.0f, 0.0f, 0.0f },  /* silesaurus_mutant */
+    { 5u, 0u, 0u, 0u, 60.0f, 0.0f, 0.0f, 0.0f },  /* spinosaurus */
+    { 5u, 0u, 0u, 0u, 60.0f, 0.0f, 0.0f, 0.0f },  /* spinosaurus_mutant */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* therizinosaurus */
+    { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* dead_whale */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* eel */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* invoker */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* predator */
+    { 17u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* brachiosaurus */
+    { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f },  /* tyranosaurus */
 };
 
 /* States/StateN/MovementBehavior (Boss._on_CheckStateTimer_timeout).
  * Slots >= BT_NKIND_STATES[kind] are unreachable (estate < ns guard). */
 BT_TABLE BtMovSpec BT_MOV_STATE[BT_NKINDS][BT_MAX_STATES] = {
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* anemone (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* anglerfish (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* bloated_pufferfish (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* blobfish (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* brainy_squid (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* clam (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* colossal_squid (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* cool_walrus (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* crab (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* diplocaulus (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* dragonfish (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* evil_mob_swimmer (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* firemane_anemone (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* goblin_shark (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* hermit (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* infected_blobfish (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* iron_lung (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* lobster (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* looting_pig (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* mad_dragonfish (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* narwhal (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* plankton (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* pufferfish (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* scaled_goblin_shark (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* scaled_stargazer (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* sea_pig (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* shielded_diplocaulus (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* shrimp (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* spiky_lung (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* stargazer (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* stonefish (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* vampire_squid (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* viperfish (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* walrus (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* baby_alien (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* bloated_spawner (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* bruiser (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* buffer (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* charger (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* chaser (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* corrupted_buffer (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* dire_junkie (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* evil_mob (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* fin_alien (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* fly (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* healer (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* helmet_alien (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* horned_bruiser (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* horned_charger (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* horned_fly (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* horned_spitter (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* infected_slasher_egg (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* junkie (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* lamprey (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* looter (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* mad_slasher (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* pursuer (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* slasher (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* slasher_egg (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* spawner (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* spitter (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* tentacle (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* alamosaurus (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* ankylosaurus (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* baby_pterosaur (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* baby_trex (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* baby_triceratops (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* carnivorus_plant_mother (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* carnivorus_plant (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* dilophosaurus (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* dimetrodon (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* dino_egg (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* enigmacursor (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* evil_mob_jungle (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* gallimimus (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* giant_dragonfly (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* graciliceratops (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* harpymimus_looter (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* hesperosaurus (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* iguanodon (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* lystrosaurus (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* oviraptor (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* pachycephalosaurus (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* pachyrhinosaurus (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* parasaurolorus (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* pterosaur (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* pyroraptor (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* stegosaurus (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* stintaosaurus (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* triceratops (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* velociraptor (0 states) */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* brachiosaurus_foot (0 states) */
-    { { 5u, 0u, 0u, 0u, 60.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* bat (1 states) */
-    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* giant (2 states) */
-    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* giant_isopod (1 states) */
-    { { 8u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* impaled_worm (1 states) */
-    { { 8u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* jellyfish (1 states) */
-    { { 5u, 0u, 0u, 0u, 60.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* megalodon (1 states) */
-    { { 5u, 0u, 0u, 0u, 120.0f, 0.0f }, { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* prisoner (2 states) */
-    { { 5u, 0u, 0u, 0u, 120.0f, 0.0f }, { 5u, 0u, 0u, 0u, 60.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* spider_crab (2 states) */
-    { { 5u, 0u, 0u, 0u, 120.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* turtle (1 states) */
-    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 5u, 0u, 0u, 0u, -1.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* butcher (2 states) */
-    { { 12u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* colossus (1 states) */
-    { { 1u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* croc (1 states) */
-    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 5u, 0u, 0u, 0u, -1.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* gargoyle (2 states) */
-    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* mantis (1 states) */
-    { { 1u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* mom (1 states) */
-    { { 12u, 0u, 0u, 0u, 0.0f, 0.0f }, { 12u, 0u, 0u, 0u, 0.0f, 0.0f }, { 12u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* monk (3 states) */
-    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* rhino (1 states) */
-    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* baryonyx_meca (1 states) */
-    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* baryonyx_neutral (1 states) */
-    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* carnotaurus_meca (1 states) */
-    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* carnotaurus_neutral (1 states) */
-    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* diplodocus (1 states) */
-    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* diplodocus_mutant (1 states) */
-    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* quetzalcoatlus (1 states) */
-    { { 5u, 0u, 0u, 0u, 120.0f, 0.0f }, { 5u, 0u, 0u, 0u, 60.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* silesaurus (2 states) */
-    { { 5u, 0u, 0u, 0u, 120.0f, 0.0f }, { 5u, 0u, 0u, 0u, 60.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* silesaurus_meca (2 states) */
-    { { 5u, 0u, 0u, 0u, 120.0f, 0.0f }, { 5u, 0u, 0u, 0u, 60.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* silesaurus_mutant (2 states) */
-    { { 5u, 0u, 0u, 0u, 60.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* spinosaurus (1 states) */
-    { { 5u, 0u, 0u, 0u, 60.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* spinosaurus_mutant (1 states) */
-    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* therizinosaurus (1 states) */
-    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 5u, 0u, 0u, 0u, 60.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* dead_whale (2 states) */
-    { { 12u, 0u, 0u, 0u, 0.0f, 0.0f }, { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* eel (2 states) */
-    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 12u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* invoker (2 states) */
-    { { 5u, 0u, 0u, 0u, -1.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* predator (1 states) */
-    { { 17u, 0u, 0u, 0u, 0.0f, 0.0f }, { 17u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* brachiosaurus (2 states) */
-    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* tyranosaurus (1 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* anemone (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* anglerfish (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* bloated_pufferfish (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* blobfish (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* brainy_squid (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* clam (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* colossal_squid (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* cool_walrus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* crab (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* diplocaulus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* dragonfish (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* evil_mob_swimmer (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* firemane_anemone (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* goblin_shark (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* hermit (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* infected_blobfish (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* iron_lung (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* lobster (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* looting_pig (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* mad_dragonfish (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* narwhal (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* plankton (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* pufferfish (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* scaled_goblin_shark (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* scaled_stargazer (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* sea_pig (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* shielded_diplocaulus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* shrimp (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* spiky_lung (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* stargazer (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* stonefish (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* vampire_squid (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* viperfish (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* walrus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* baby_alien (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* bloated_spawner (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* bruiser (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* buffer (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* charger (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* chaser (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* corrupted_buffer (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* dire_junkie (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* evil_mob (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* fin_alien (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* fly (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* healer (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* helmet_alien (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* horned_bruiser (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* horned_charger (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* horned_fly (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* horned_spitter (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* infected_slasher_egg (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* junkie (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* lamprey (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* looter (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* mad_slasher (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* pursuer (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* slasher (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* slasher_egg (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* spawner (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* spitter (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* tentacle (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* alamosaurus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* ankylosaurus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* baby_pterosaur (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* baby_trex (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* baby_triceratops (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* carnivorus_plant_mother (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* carnivorus_plant (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* dilophosaurus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* dimetrodon (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* dino_egg (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* enigmacursor (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* evil_mob_jungle (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* gallimimus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* giant_dragonfly (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* graciliceratops (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* harpymimus_looter (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* hesperosaurus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* iguanodon (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* lystrosaurus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* oviraptor (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* pachycephalosaurus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* pachyrhinosaurus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* parasaurolorus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* pterosaur (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* pyroraptor (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* stegosaurus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* stintaosaurus (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* triceratops (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* velociraptor (0 states) */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* brachiosaurus_foot (0 states) */
+    { { 5u, 0u, 0u, 0u, 60.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* bat (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* giant (2 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* giant_isopod (1 states) */
+    { { 8u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* impaled_worm (1 states) */
+    { { 8u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* jellyfish (1 states) */
+    { { 5u, 0u, 0u, 0u, 60.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* megalodon (1 states) */
+    { { 5u, 0u, 0u, 0u, 120.0f, 0.0f, 0.0f, 0.0f }, { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* prisoner (2 states) */
+    { { 5u, 0u, 0u, 0u, 120.0f, 0.0f, 0.0f, 0.0f }, { 5u, 0u, 0u, 0u, 60.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* spider_crab (2 states) */
+    { { 5u, 0u, 0u, 0u, 120.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* turtle (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 5u, 0u, 0u, 0u, -1.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* butcher (2 states) */
+    { { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* colossus (1 states) */
+    { { 1u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* croc (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 5u, 0u, 0u, 0u, -1.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* gargoyle (2 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* mantis (1 states) */
+    { { 1u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* mom (1 states) */
+    { { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* monk (3 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* rhino (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* baryonyx_meca (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* baryonyx_neutral (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* carnotaurus_meca (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* carnotaurus_neutral (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* diplodocus (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* diplodocus_mutant (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* quetzalcoatlus (1 states) */
+    { { 5u, 0u, 0u, 0u, 120.0f, 0.0f, 0.0f, 0.0f }, { 5u, 0u, 0u, 0u, 60.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* silesaurus (2 states) */
+    { { 5u, 0u, 0u, 0u, 120.0f, 0.0f, 0.0f, 0.0f }, { 5u, 0u, 0u, 0u, 60.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* silesaurus_meca (2 states) */
+    { { 5u, 0u, 0u, 0u, 120.0f, 0.0f, 0.0f, 0.0f }, { 5u, 0u, 0u, 0u, 60.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* silesaurus_mutant (2 states) */
+    { { 5u, 0u, 0u, 0u, 60.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* spinosaurus (1 states) */
+    { { 5u, 0u, 0u, 0u, 60.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* spinosaurus_mutant (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* therizinosaurus (1 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 5u, 0u, 0u, 0u, 60.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* dead_whale (2 states) */
+    { { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* eel (2 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* invoker (2 states) */
+    { { 5u, 0u, 0u, 0u, -1.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* predator (1 states) */
+    { { 17u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 17u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* brachiosaurus (2 states) */
+    { { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* tyranosaurus (1 states) */
 };
 
 /* detect_target children (before, after) of the root and of each state, as
  * full leaf specs so parameterised children keep their exports; beh 0xFF
  * marks a node that is not a detect_target. */
 BT_TABLE BtMovSpec BT_MOV_CHILD_ROOT[BT_NKINDS][2] = {
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* anemone */
-    { { 12u, 0u, 0u, 0u, 0.0f, 0.0f }, { 7u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* anglerfish */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* bloated_pufferfish */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* blobfish */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* brainy_squid */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* clam */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* colossal_squid */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* cool_walrus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* crab */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* diplocaulus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* dragonfish */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* evil_mob_swimmer */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* firemane_anemone */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* goblin_shark */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* hermit */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* infected_blobfish */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* iron_lung */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* lobster */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* looting_pig */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* mad_dragonfish */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* narwhal */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* plankton */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* pufferfish */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* scaled_goblin_shark */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* scaled_stargazer */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* sea_pig */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* shielded_diplocaulus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* shrimp */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* spiky_lung */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* stargazer */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* stonefish */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* vampire_squid */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* viperfish */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* walrus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* baby_alien */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* bloated_spawner */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* bruiser */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* buffer */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* charger */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* chaser */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* corrupted_buffer */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* dire_junkie */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* evil_mob */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* fin_alien */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* fly */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* healer */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* helmet_alien */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* horned_bruiser */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* horned_charger */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* horned_fly */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* horned_spitter */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* infected_slasher_egg */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* junkie */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* lamprey */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* looter */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* mad_slasher */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* pursuer */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* slasher */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* slasher_egg */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* spawner */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* spitter */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* tentacle */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* alamosaurus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* ankylosaurus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* baby_pterosaur */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* baby_trex */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* baby_triceratops */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* carnivorus_plant_mother */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* carnivorus_plant */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* dilophosaurus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* dimetrodon */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* dino_egg */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* enigmacursor */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* evil_mob_jungle */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* gallimimus */
-    { { 2u, 0u, 0u, 1u, 0.0f, 0.0f }, { 14u, 0u, 0u, 0u, 0.3f, 100.0f } },  /* giant_dragonfly */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* graciliceratops */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* harpymimus_looter */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* hesperosaurus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* iguanodon */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* lystrosaurus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* oviraptor */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* pachycephalosaurus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* pachyrhinosaurus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* parasaurolorus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* pterosaur */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* pyroraptor */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* stegosaurus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* stintaosaurus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* triceratops */
-    { { 5u, 0u, 0u, 0u, -1.0f, 0.0f }, { 7u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* velociraptor */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* brachiosaurus_foot */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* bat */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* giant */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* giant_isopod */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* impaled_worm */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* jellyfish */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* megalodon */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* prisoner */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* spider_crab */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* turtle */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* butcher */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* colossus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* croc */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* gargoyle */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* mantis */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* mom */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* monk */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* rhino */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* baryonyx_meca */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* baryonyx_neutral */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* carnotaurus_meca */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* carnotaurus_neutral */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* diplodocus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* diplodocus_mutant */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* quetzalcoatlus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* silesaurus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* silesaurus_meca */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* silesaurus_mutant */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* spinosaurus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* spinosaurus_mutant */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* therizinosaurus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* dead_whale */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* eel */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* invoker */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* predator */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* brachiosaurus */
-    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } },  /* tyranosaurus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* anemone */
+    { { 12u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* anglerfish */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* bloated_pufferfish */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* blobfish */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* brainy_squid */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* clam */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* colossal_squid */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* cool_walrus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* crab */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* diplocaulus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* dragonfish */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* evil_mob_swimmer */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* firemane_anemone */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* goblin_shark */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* hermit */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* infected_blobfish */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* iron_lung */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* lobster */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* looting_pig */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* mad_dragonfish */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* narwhal */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* plankton */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* pufferfish */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* scaled_goblin_shark */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* scaled_stargazer */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* sea_pig */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* shielded_diplocaulus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* shrimp */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* spiky_lung */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* stargazer */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* stonefish */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* vampire_squid */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* viperfish */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* walrus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* baby_alien */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* bloated_spawner */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* bruiser */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* buffer */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* charger */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* chaser */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* corrupted_buffer */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* dire_junkie */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* evil_mob */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* fin_alien */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* fly */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* healer */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* helmet_alien */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* horned_bruiser */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* horned_charger */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* horned_fly */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* horned_spitter */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* infected_slasher_egg */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* junkie */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* lamprey */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* looter */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* mad_slasher */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* pursuer */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* slasher */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* slasher_egg */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* spawner */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* spitter */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* tentacle */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* alamosaurus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* ankylosaurus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* baby_pterosaur */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* baby_trex */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* baby_triceratops */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* carnivorus_plant_mother */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* carnivorus_plant */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* dilophosaurus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* dimetrodon */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* dino_egg */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* enigmacursor */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* evil_mob_jungle */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* gallimimus */
+    { { 2u, 0u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f }, { 14u, 0u, 0u, 0u, 0.3f, 100.0f, 0.0f, 0.0f } },  /* giant_dragonfly */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* graciliceratops */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* harpymimus_looter */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* hesperosaurus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* iguanodon */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* lystrosaurus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* oviraptor */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* pachycephalosaurus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* pachyrhinosaurus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* parasaurolorus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* pterosaur */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* pyroraptor */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* stegosaurus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* stintaosaurus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* triceratops */
+    { { 5u, 0u, 0u, 0u, -1.0f, 0.0f, 0.0f, 0.0f }, { 7u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* velociraptor */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* brachiosaurus_foot */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* bat */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* giant */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* giant_isopod */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* impaled_worm */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* jellyfish */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* megalodon */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* prisoner */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* spider_crab */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* turtle */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* butcher */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* colossus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* croc */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* gargoyle */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* mantis */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* mom */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* monk */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* rhino */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* baryonyx_meca */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* baryonyx_neutral */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* carnotaurus_meca */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* carnotaurus_neutral */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* diplodocus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* diplodocus_mutant */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* quetzalcoatlus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* silesaurus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* silesaurus_meca */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* silesaurus_mutant */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* spinosaurus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* spinosaurus_mutant */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* therizinosaurus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* dead_whale */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* eel */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* invoker */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* predator */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* brachiosaurus */
+    { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } },  /* tyranosaurus */
 };
 BT_TABLE BtMovSpec BT_MOV_CHILD_STATE[BT_NKINDS][BT_MAX_STATES][2] = {
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* anemone */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* anglerfish */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* bloated_pufferfish */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* blobfish */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* brainy_squid */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* clam */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* colossal_squid */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* cool_walrus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* crab */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* diplocaulus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* dragonfish */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* evil_mob_swimmer */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* firemane_anemone */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* goblin_shark */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* hermit */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* infected_blobfish */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* iron_lung */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* lobster */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* looting_pig */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* mad_dragonfish */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* narwhal */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* plankton */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* pufferfish */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* scaled_goblin_shark */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* scaled_stargazer */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* sea_pig */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* shielded_diplocaulus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* shrimp */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* spiky_lung */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* stargazer */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* stonefish */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* vampire_squid */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* viperfish */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* walrus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* baby_alien */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* bloated_spawner */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* bruiser */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* buffer */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* charger */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* chaser */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* corrupted_buffer */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* dire_junkie */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* evil_mob */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* fin_alien */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* fly */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* healer */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* helmet_alien */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* horned_bruiser */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* horned_charger */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* horned_fly */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* horned_spitter */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* infected_slasher_egg */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* junkie */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* lamprey */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* looter */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* mad_slasher */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* pursuer */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* slasher */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* slasher_egg */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* spawner */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* spitter */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* tentacle */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* alamosaurus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* ankylosaurus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* baby_pterosaur */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* baby_trex */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* baby_triceratops */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* carnivorus_plant_mother */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* carnivorus_plant */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* dilophosaurus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* dimetrodon */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* dino_egg */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* enigmacursor */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* evil_mob_jungle */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* gallimimus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* giant_dragonfly */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* graciliceratops */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* harpymimus_looter */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* hesperosaurus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* iguanodon */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* lystrosaurus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* oviraptor */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* pachycephalosaurus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* pachyrhinosaurus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* parasaurolorus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* pterosaur */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* pyroraptor */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* stegosaurus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* stintaosaurus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* triceratops */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* velociraptor */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* brachiosaurus_foot */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* bat */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* giant */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* giant_isopod */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* impaled_worm */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* jellyfish */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* megalodon */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* prisoner */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* spider_crab */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* turtle */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* butcher */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* colossus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* croc */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* gargoyle */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* mantis */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* mom */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* monk */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* rhino */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* baryonyx_meca */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* baryonyx_neutral */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* carnotaurus_meca */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* carnotaurus_neutral */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* diplodocus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* diplodocus_mutant */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* quetzalcoatlus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* silesaurus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* silesaurus_meca */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* silesaurus_mutant */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* spinosaurus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* spinosaurus_mutant */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* therizinosaurus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* dead_whale */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* eel */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* invoker */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* predator */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* brachiosaurus */
-    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f } } },  /* tyranosaurus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* anemone */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* anglerfish */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* bloated_pufferfish */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* blobfish */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* brainy_squid */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* clam */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* colossal_squid */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* cool_walrus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* crab */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* diplocaulus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* dragonfish */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* evil_mob_swimmer */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* firemane_anemone */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* goblin_shark */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* hermit */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* infected_blobfish */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* iron_lung */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* lobster */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* looting_pig */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* mad_dragonfish */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* narwhal */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* plankton */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* pufferfish */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* scaled_goblin_shark */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* scaled_stargazer */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* sea_pig */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* shielded_diplocaulus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* shrimp */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* spiky_lung */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* stargazer */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* stonefish */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* vampire_squid */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* viperfish */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* walrus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* baby_alien */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* bloated_spawner */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* bruiser */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* buffer */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* charger */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* chaser */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* corrupted_buffer */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* dire_junkie */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* evil_mob */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* fin_alien */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* fly */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* healer */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* helmet_alien */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* horned_bruiser */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* horned_charger */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* horned_fly */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* horned_spitter */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* infected_slasher_egg */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* junkie */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* lamprey */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* looter */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* mad_slasher */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* pursuer */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* slasher */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* slasher_egg */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* spawner */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* spitter */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* tentacle */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* alamosaurus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* ankylosaurus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* baby_pterosaur */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* baby_trex */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* baby_triceratops */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* carnivorus_plant_mother */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* carnivorus_plant */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* dilophosaurus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* dimetrodon */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* dino_egg */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* enigmacursor */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* evil_mob_jungle */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* gallimimus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* giant_dragonfly */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* graciliceratops */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* harpymimus_looter */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* hesperosaurus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* iguanodon */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* lystrosaurus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* oviraptor */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* pachycephalosaurus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* pachyrhinosaurus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* parasaurolorus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* pterosaur */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* pyroraptor */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* stegosaurus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* stintaosaurus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* triceratops */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* velociraptor */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* brachiosaurus_foot */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* bat */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* giant */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* giant_isopod */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* impaled_worm */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* jellyfish */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* megalodon */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* prisoner */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* spider_crab */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* turtle */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* butcher */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* colossus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* croc */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* gargoyle */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* mantis */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* mom */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* monk */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* rhino */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* baryonyx_meca */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* baryonyx_neutral */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* carnotaurus_meca */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* carnotaurus_neutral */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* diplodocus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* diplodocus_mutant */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* quetzalcoatlus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* silesaurus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* silesaurus_meca */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* silesaurus_mutant */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* spinosaurus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* spinosaurus_mutant */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* therizinosaurus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* dead_whale */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* eel */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* invoker */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* predator */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* brachiosaurus */
+    { { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } }, { { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }, { 255u, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f } } },  /* tyranosaurus */
 };
 /* ====================== END GENERATED ====================== */
 
@@ -2534,7 +2535,7 @@ BT_HD static BtVec2 bt_mov_border_opposite(BT_DEVICE BtState* s, int slot, int n
     if (!(*fl & BT_MOVBO_STARTED)) return bt_v2zero();
     bt_enemy_set_hidden(s, slot, 0);
     if (!(*fl & BT_MOVBO_VECTOR)) {
-        self_y += bt_rand_range(s, -100.0f, 100.0f);
+        self_y += bt_rand_range(s, -spec->p2, spec->p3);
         s->ey[slot] = self_y; s->ehy[slot] = self_y;
         s->phys.bodies[slot].pos = bt_v2(self_x, self_y);
         float reach = BT_ARENA_H * 0.5f / spec->p1;
@@ -2706,6 +2707,7 @@ BT_HD static BtVec2 bt_mov_beh(BT_DEVICE BtState* s, int slot, int node,
             *bt_pool_mvflag(s, inst, node) |= 1u;
             /* RunData.current_run_accessibility_settings.speed == 1.0 */
             s->ebonus[slot] += spec->p1;
+            bt_anglerfish_on_detected_player(s, slot, kind);
         }
         BT_CONST_PTR(BtMovSpec) child =
             bt_mov_child_spec(kind, node, (*bt_pool_mvflag(s, inst, node) & 1u) ? 1 : 0);

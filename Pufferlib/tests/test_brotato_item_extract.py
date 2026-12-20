@@ -274,12 +274,11 @@ def test_real_pool_is_complete(tmp_path):
                                   ("new_dawn_set", 8), ("paws_n_claws_set", 9),
                                   ("primal_dread_set", 47)]
     assert len(data["legacy"]) > 255          # the old 8-bit pool overflowed
-    assert data["builder"].unsupported == [
-        {"class": "DinoEgg", "source": "res://entities/units/pet/dino_egg/dino_egg.tscn",
-         "reason": "pet scene subclass of Pet"},
-        {"class": "Ammosaurus", "source": "res://entities/units/pet/ammosaurus/ammosaurus.tscn",
-         "reason": "pet scene subclass of Pet"},
-    ]
+    # extract_items.py:563-571 maps the two pet scene subclasses to supported rows.
+    assert data["builder"].unsupported == []
+    rows = {row["source"]: row for row in data["items"]}
+    assert rows["res://items/all/04_primal_dread/dino_egg/dino_egg.tres"]["special"] == 2
+    assert rows["res://items/all/04_primal_dread/ammosaurus/ammosaurus.tres"]["special"] == 2
     resolver = extract_items.physics.Resolver([GAME_ROOT])
     for row in data["items"]:
         assert row["source"].startswith("res://")

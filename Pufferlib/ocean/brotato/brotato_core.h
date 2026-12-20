@@ -395,8 +395,11 @@ BT_HD static void bt_egeom_refresh(BT_DEVICE BtState* s, int slot) {
     BtBodyPhysics R = *K;
     if (scale != 1.0f) {
         R.body_radius = K->body_radius * scale;
+        R.body_height = K->body_height * scale;
         R.hurt_radius = K->hurt_radius * scale;
+        R.hurt_height = K->hurt_height * scale;
         R.hit_radius = K->hit_radius * scale;
+        R.hit_height = K->hit_height * scale;
     }
     s->egeom[slot] = R;
     s->egeom_kind[slot] = s->ekind[slot];
@@ -407,6 +410,8 @@ BT_HD static void bt_pet_world_init(BT_DEVICE BtState* s);
 /* defined later (brotato_enemy_motion.h); resets a spawned instance's movement
  * node state on a fresh spawn and Unit.bonus_speed on every spawn */
 BT_HD static void bt_enemy_motion_spawn(BT_DEVICE BtState* s, int slot, int fresh);
+BT_HD static void bt_anglerfish_spawn(BT_DEVICE BtState* s, int slot, int kind);
+BT_HD static void bt_anglerfish_on_detected_player(BT_DEVICE BtState* s, int slot, int kind);
 /* defined later (brotato_enemy_motion.h): links a freshly spawned iron_lung to
  * the stargazer whose source_spawner emitted it (stargazer.gd:46-54) */
 BT_HD static void bt_enemy_motion_link_spawner(BT_DEVICE BtState* s, int spawned);
@@ -982,7 +987,17 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     s->e_jump_flags[slot] = 0; s->e_jump_t[slot] = 0.0;
     s->e_deflect[slot] = 0;   /* pachycephalosaurus.gd:26-28 respawn */
     s->e_death_shot[slot] = 1;   /* dimetrodon.gd:9,21 / pufferfish.gd:8,16 */
+    s->e_death_cross_shot[slot] = 1;
+    s->e_death_shot_delay[slot] = 0;
+    s->e_death_shot_x[slot] = x; s->e_death_shot_y[slot] = y;
     s->e_lockshot_cd[slot] = 0.0f; s->e_lockshot_done[slot] = 0;
+    s->e_change_phase_cd[slot] = 0.0f;
+    s->e_lockshot_phase[slot] = 0;
+    s->e_lockshot_extra_cd[slot] = 0.0f;
+    if (!neutral) s->e_lockshot_extra_cd[slot] = BT_KIND_LOCKSHOT[kind].extra_initial_cd;
+    if (!neutral) s->e_change_phase_cd[slot] = BT_KIND_LOCKSHOT[kind].change_initial_cd;
+    s->e_finish_shot[slot] = 0;
+    s->e_speed_event_long[slot] = 0;
     s->e_state_req[slot] = 0; s->e_move_locked[slot] = 0; s->e_cant_move[slot] = 0;
     s->e_box[slot] = 0;
     s->e_chg_frames[slot] = 0;
@@ -1061,6 +1076,7 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
          * member defaults, a pooled respawn() keeps it.  Unit.bonus_speed is
          * reset on every spawn (unit.gd:85). */
         bt_enemy_motion_spawn(s, slot, fresh);
+        bt_anglerfish_spawn(s, slot, kind);
         /* brachiosaurus.gd member values; StayEdgesOfMap init() hides the
          * unit with its boxes off and sets _move_locked
          * (stay_edges_of_map_movement_behavior.gd:22-30).  The laser
@@ -1091,8 +1107,9 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     bt_egeom_refresh(s, slot);
     BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, slot);
     s->emass[slot] = G->mass > 0.0f ? G->mass : 1.0f;
-    s->phys.bodies[slot] = bt_phys_body_circle(bt_v2(x, y), bt_v2(G->body_x, G->body_y),
-                          G->body_radius, s->emass[slot],
+    s->phys.bodies[slot] = bt_phys_body_geometry(bt_v2(x, y), bt_v2(G->body_x, G->body_y),
+                          G->body_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE,
+                          G->body_radius, G->body_height, G->body_rotation, s->emass[slot],
                           neutral ? 1u : bt_enemy_body_layer(s, slot),
                           neutral ? 2177u : bt_enemy_body_mask(s, slot), /* neutral.tscn root filters */
                           BT_PHYS_MODE_CHARACTER);
@@ -1550,6 +1567,7 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
  * (unit.gd:63-76 Unit.init -> MovementBehavior.init; pet.gd:32-40 Pet.init ->
  * init_current_stats/update_target), never lazily on its first _physics_process. */
 BT_HD static int bt_pet_ai_index(int opcode);
+BT_HD static int bt_pet_ai_index_row(int opcode, int row);
 BT_HD static unsigned short bt_pet_pick_fx(BT_DEVICE BtState* s, int p);
 BT_HD static void bt_pet_slot_init(BT_DEVICE BtState* s, int p, BT_CONST_PTR(BtPetAI) A);
 
@@ -3465,12 +3483,16 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
         s->pet_fx[i] = 0xFFFFu; s->pet_ai_row[i] = 0xFFFFu; s->pet_ai_init[i] = 0;
         s->pet_dead[i] = 0; s->pet_zone_in[i] = 0; s->pet_tree_in[i] = 0;
         s->pet_melee[i] = 0; s->pet_mad[i] = 0;
+        s->pet_subclass[i] = 0; s->pet_weapon_ready[i] = 0;
+        s->pet_weapon_ranged[i] = 0;
+        s->pet_weapon_slot[i] = -1; s->pet_invulnerable_cd[i] = 0.0f;
         s->pet_speed[i] = 0.0f; s->pet_hp[i] = 0.0f; s->pet_maxhp[i] = 0.0f;
         s->pet_float_hp[i] = 0.0f; s->pet_hurt_cd[i] = 0.0f; s->pet_revive_dur[i] = 0.0f;
         s->pet_melee_cd[i] = 0.0f;
         s->pet_tx[i] = 0.0f; s->pet_ty[i] = 0.0f;
         s->pet_pangle[i] = 0.0f; s->pet_pphase[i] = 0.0f; s->pet_pradius[i] = 0.0f;
     }
+    for (int i = 0; i < 4; i++) s->dino_egg_destroyed[i] = 0;
     for (int i = 0; i < (int)s->mat_used; i++) s->mat_by[i] = 0;
     /* the dropped-item lifecycle vectors (mat_arc/con_arc).  bt_core_reset is
      * defined above brotato_loot.h, so the row width is taken from the array
@@ -3808,18 +3830,35 @@ BT_HD static void bt_last_wave_boss_transition(BT_DEVICE BtState* s) {
  * item_drop_chance damped by items spawned this wave. */
 BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mvx, float mvy);
 
-/* dimetrodon.gd:39-55 / pufferfish.gd:33-42 die(): with more than 0.5 s on the
- * wave timer and no cleaning_up, a unit whose last Hurtbox entry left
- * shoot_projs_on_death set fires its death behaviour before Enemy.die.  The
- * charmed path follows bt_fire_shot's friendly layer (dimetrodon.gd:49-50
- * charm()).  The behaviour keeps its own _shots_taken. */
-BT_HD static void bt_enemy_death_shot(BT_DEVICE BtState* s, int j, int cleaning_up) {
-    if (s->eneutral[j] || cleaning_up || !s->e_death_shot[j]) return;
-    short ds = BT_KIND_DEATH_SHOT[s->ekind[j]];
-    if (ds < 0 || !(s->time_left > (bt_clock_t)0.5)) return;
+BT_HD static void bt_enemy_death_fire_at(BT_DEVICE BtState* s, int j, BtAttack A,
+                                          float x, float y) {
+    float old_x = s->ex[j], old_y = s->ey[j];
     unsigned char shots = s->eshots[j];
-    bt_fire_shot(s, j, BT_DEATH_SHOTS[ds], 0.0f, 0.0f);
+    s->ex[j] = x; s->ey[j] = y;
+    bt_fire_shot(s, j, A, 0.0f, 0.0f);
     s->eshots[j] = shots;
+    s->ex[j] = old_x; s->ey[j] = old_y;
+}
+
+/* dimetrodon.gd:39-55 / pufferfish.gd:33-42 die(): with more than 0.5 s on the
+ * wave timer and no cleaning_up, a unit fires its configured immediate death
+ * rounds before Enemy.die.  bloated_pufferfish.gd:62-79 queues a third round
+ * after PENDING_BEFORE_DIE_DURATION and keeps its death position. */
+BT_HD static void bt_enemy_death_shot(BT_DEVICE BtState* s, int j, int cleaning_up) {
+    if (s->eneutral[j] || cleaning_up) return;
+    int kind = s->ekind[j];
+    short ds = BT_KIND_DEATH_SHOT[kind];
+    short dc = BT_KIND_DEATH_CROSS_SHOT[kind];
+    short dd = BT_KIND_DEATH_DELAYED_SHOT[kind];
+    if ((ds < 0 && dc < 0) || !(s->time_left > (bt_clock_t)0.5)) return;
+    s->e_death_shot_x[j] = s->ex[j];
+    s->e_death_shot_y[j] = s->ey[j];
+    if (s->e_death_shot[j] && ds >= 0)
+        bt_enemy_death_fire_at(s, j, BT_DEATH_SHOTS[ds], s->ex[j], s->ey[j]);
+    if (s->e_death_cross_shot[j] && dc >= 0)
+        bt_enemy_death_fire_at(s, j, BT_DEATH_SHOTS[dc], s->ex[j], s->ey[j]);
+    if (s->e_death_shot[j] && !s->e_death_cross_shot[j] && dd >= 0)
+        s->e_death_shot_delay[j] = BT_KIND_DEATH_DELAY_FRAMES[kind];
 }
 
 BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot, int cleaning_up) {
@@ -4761,7 +4800,7 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
          * the pet's movement-behaviour/health/patrol fields must exist before its
          * first _physics_process, exactly as for the shooting path below. */
         {
-            int pai = bt_pet_ai_index(op);
+            int pai = bt_pet_ai_index_row(op, row);
             if (pai >= 0) { s->pet_fx[p] = bt_pet_pick_fx(s, p); bt_pet_slot_init(s, p, &BT_PET_AI[pai]); }
         }
         return p;
@@ -4889,7 +4928,7 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
     /* Pet.init/Unit.init at instantiation (see the inert path above): resolve the
      * owned instance's curse-transformed fields BEFORE deriving health/patrol. */
     {
-        int pai = bt_pet_ai_index(op);
+        int pai = bt_pet_ai_index_row(op, row);
         if (pai >= 0) { s->pet_fx[p] = bt_pet_pick_fx(s, p); bt_pet_slot_init(s, p, &BT_PET_AI[pai]); }
     }
     return p;
@@ -5092,6 +5131,11 @@ BT_HD static void bt_pet_compact(BT_DEVICE BtState* s) {
             s->pet_body_r[w] = s->pet_body_r[i]; s->pet_proj_r[w] = s->pet_proj_r[i];
             s->pet_isstruct[w] = s->pet_isstruct[i]; s->pet_perm[w] = s->pet_perm[i];
             s->pet_opcode[w] = s->pet_opcode[i]; s->pet_row[w] = s->pet_row[i];
+            s->pet_subclass[w] = s->pet_subclass[i];
+            s->pet_weapon_ready[w] = s->pet_weapon_ready[i];
+            s->pet_weapon_ranged[w] = s->pet_weapon_ranged[i];
+            s->pet_weapon_slot[w] = s->pet_weapon_slot[i];
+            s->pet_invulnerable_cd[w] = s->pet_invulnerable_cd[i];
             s->pet_double[w] = s->pet_double[i];
             s->pet_lm_cd[w] = s->pet_lm_cd[i]; s->pet_lm_timer[w] = s->pet_lm_timer[i];
             s->pet_burn_chance[w] = s->pet_burn_chance[i];
@@ -6269,9 +6313,11 @@ BT_HD static int bt_proj_hits_enemy_at(BT_DEVICE BtState* s, int p, int j, float
     }
     float ox = (sh == BT_SHAPE_PILLAR) ? BT_PILLAR_OFF_X : 0.0f;
     float oy = (sh == BT_SHAPE_PILLAR) ? BT_PILLAR_OFF_Y : 0.0f;
-    float dx = (cx + ox) - px, dy = (cy + oy) - py;
-    float rr = s->prrad[p] + G->hurt_radius;
-    return (dx * dx + dy * dy) <= rr * rr ? 1 : 0;
+    return bt_phys_shape_overlap(bt_v2(cx + ox, cy + oy), s->prrad[p], 0.0f, 0.0f,
+                                BT_PHYS_SHAPE_CIRCLE,
+                                bt_v2(px, py), G->hurt_radius, G->hurt_height, G->hurt_rotation,
+                                G->hurt_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE,
+                                0);
 }
 
 BT_HD static int bt_proj_hits_enemy(BT_DEVICE BtState* s, int p, int j) {
@@ -6333,6 +6379,12 @@ BT_HD static BtVec2 bt_mov_rand_pos(BT_DEVICE BtState* s, int kind);
  * `A` is taken BY VALUE so a thread-local state override and a constant table
  * row share one code path without mixing MSL address spaces. */
 BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mvx, float mvy) {
+    if (s->e_speed_event_long[i]) {
+        BT_CONST_PTR(BtSpeedEvents) V = &BT_KIND_SPEED_EVENTS[s->ekind[i]];
+        short pct = s->estate[i] == 0xFF ? V->idle_pct : V->state_pct;
+        s->espd[i] = bt_enemy_final_speed(s, (float)bt_kunit(s, i)->speed + s->espeed_rand[i], (float)pct);
+        s->e_speed_event_long[i] = 0;
+    }
     int nproj = A.nproj ? (int)A.nproj : 1;
     if (nproj > 24) nproj = 24;
     float ex = s->ex[i], ey = s->ey[i];
@@ -6526,11 +6578,21 @@ BT_HD static void bt_enemy_bank_switch(BT_DEVICE BtState* s, int i, int to) {
 
 BT_HD static void bt_enemy_enter_state(BT_DEVICE BtState* s, int i, int kind, int st) {
     BT_CONST_PTR(BtAtkState) ss = &BT_ATTACK_STATES[kind][st];
+    BT_CONST_PTR(BtLockShot) lock = &BT_KIND_LOCKSHOT[kind];
+    if (lock->phase_state >= 0 && st >= (int)lock->phase_state) {
+        s->e_lockshot_phase[i] = 1;
+        s->e_lockshot_cd[i] = lock->phase_cd;
+    }
+    if (BT_KIND_STATE_CHANGED[kind][st].lock_cd >= 0.0f)
+        s->e_lockshot_cd[i] = BT_KIND_STATE_CHANGED[kind][st].lock_cd;
+    if (BT_KIND_STATE_CHANGED[kind][st].change_cd >= 0.0f)
+        s->e_change_phase_cd[i] = BT_KIND_STATE_CHANGED[kind][st].change_cd;
     if (BT_KIND_TREX[kind] >= 0) {
         bt_enemy_bank_switch(s, i, BT_TREX_STATE);
         /* tyranosaurus.gd:85-87 on_state_changed(0) */
         if (st == 0) s->e_trex_change[i] = 30.0f;
     }
+    if (st == 0 && BT_KIND_FINISH_SHOT[kind] >= 0) s->e_finish_shot[i] = 1;
     if (bt_kind_class(kind) != 0) s->e_cant_move[i] = 0;   /* boss.gd:131 */
     if (BT_KIND_ORBIT_MUL[kind][st] != 1.0f) {   /* predator.gd:10-13: $Pivot only */
         for (int q = 0; q < (int)s->pr_used; q++)
@@ -6554,6 +6616,8 @@ BT_HD static void bt_enemy_enter_state(BT_DEVICE BtState* s, int i, int kind, in
     if (bt_enemy_init_find(s, i, cd_dest, st, &sampled_cd))
         initial_cd += bt_rng_f64_to_float_bits(sampled_cd);
     s->eatk[i] = initial_cd;   /* frames */
+    if (BT_KIND_STATE_CHANGED[kind][st].attack_cd >= 0.0f)
+        s->eatk[i] = BT_KIND_STATE_CHANGED[kind][st].attack_cd;
 }
 
 /* carnotaurus.gd:15-30, before Enemy._physics_process: with the request
@@ -6622,7 +6686,17 @@ BT_HD static void bt_enemy_trex_script(BT_DEVICE BtState* s, int i, int kind) {
 BT_HD static void bt_enemy_lockshot(BT_DEVICE BtState* s, int i) {
     BT_CONST_PTR(BtLockShot) L = &BT_KIND_LOCKSHOT[s->ekind[i]];
     if (L->mode == 0 || s->eneutral[i]) return;
+    if (L->change_row >= 0) {
+        s->e_change_phase_cd[i] = bt_maxf(0.0f, s->e_change_phase_cd[i] - 1.0f);
+        if (s->e_change_phase_cd[i] <= 0.0f && s->ealive[i]) {
+            s->e_change_phase_cd[i] = L->change_initial_cd;
+            unsigned char shots = s->eshots[i];
+            bt_fire_shot(s, i, BT_LOCK_SHOTS[L->change_row], 0.0f, 0.0f);
+            s->eshots[i] = shots;
+        }
+    }
     int locked = s->echarge[i] > 0.0f;
+    int phase = L->phase_state >= 0 && s->e_lockshot_phase[i];
     int sel = (L->switch_state >= 0 && s->estate[i] != 0xFF &&
                (int)s->estate[i] >= (int)L->switch_state) ? 1 : 0;
     if (L->mode == BT_LOCKSHOT_ONCE) {
@@ -6631,12 +6705,21 @@ BT_HD static void bt_enemy_lockshot(BT_DEVICE BtState* s, int i) {
         s->e_lockshot_done[i] = 1;
     } else {
         s->e_lockshot_cd[i] = bt_maxf(0.0f, s->e_lockshot_cd[i] - 1.0f);
-        if (!locked || s->e_lockshot_cd[i] > 0.0f) return;
+        if ((!locked && !phase) || s->e_lockshot_cd[i] > 0.0f) return;
         s->e_lockshot_cd[i] = L->cd[sel];
     }
     unsigned char shots = s->eshots[i];
     bt_fire_shot(s, i, BT_LOCK_SHOTS[L->row[sel]], s->echarge_dx[i], s->echarge_dy[i]);
     s->eshots[i] = shots;
+    if (L->extra_row >= 0) {
+        s->e_lockshot_extra_cd[i] = bt_maxf(0.0f, s->e_lockshot_extra_cd[i] - 1.0f);
+        if (locked && s->e_lockshot_extra_cd[i] <= 0.0f) {
+            s->e_lockshot_extra_cd[i] = L->extra_cd;
+            shots = s->eshots[i];
+            bt_fire_shot(s, i, BT_LOCK_SHOTS[L->extra_row], s->echarge_dx[i], s->echarge_dy[i]);
+            s->eshots[i] = shots;
+        }
+    }
 }
 
 /* charging_attack_behavior.gd:77-107 set_target: the locked dash vector for one
@@ -6842,8 +6925,15 @@ BT_HD static int bt_hit_from_weapon(int wid) {
 /* One Hurtbox area entry, before the deferred hurt (unit.gd:610-611). */
 BT_HD static void bt_enemy_hurtbox_entered(BT_DEVICE BtState* s, int j, int from) {
     if (!s->eneutral[j] && BT_KIND_DEATH_SHOT[s->ekind[j]] >= 0) {
-        if (from == BT_HIT_FROM_RANGED || from == BT_HIT_FROM_PET_SHOOTER) s->e_death_shot[j] = 1;
-        else if (from == BT_HIT_FROM_MELEE) s->e_death_shot[j] = 0;
+        if (from == BT_HIT_FROM_RANGED) {
+            s->e_death_shot[j] = 1;
+            s->e_death_cross_shot[j] = 0;
+        } else if (from == BT_HIT_FROM_MELEE) {
+            s->e_death_shot[j] = 0;
+            s->e_death_cross_shot[j] = 1;
+        } else if (from == BT_HIT_FROM_PET_SHOOTER) {
+            s->e_death_shot[j] = 1;
+        }
     }
     bt_enemy_fly_react(s, j, from == BT_HIT_FROM_RANGED || from == BT_HIT_FROM_PET_SHOOTER);
 }
@@ -7019,6 +7109,7 @@ BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dod
  * the source get_movement() vectors, driven by BT_MOV_ROOT/BT_MOV_STATE and the
  * retained BT_ENEMY_INIT_OPS draws. */
 #include "brotato_enemy_motion.h"
+#include "brotato_anglerfish.h"
 #include "brotato_scalar_events.h"
 #include "brotato_temporal_events.h"
 #include "brotato_enemy_modifiers.h"
@@ -7607,6 +7698,28 @@ BT_HD static void bt_eproj_phase(BT_DEVICE BtState* s, BT_THREAD float* r,
             continue;
         }
         if (!bt_proj_shape_active(sh, s->prage[i])) continue;
+        if (!s->prfriendly[i]) {
+            for (int p = 0; p < s->pet_n; p++) {
+                if (!s->pet_alive[p] || s->pet_subclass[p] != 1 ||
+                    s->pet_invulnerable_cd[p] > 0.0f) continue;
+                int ai = bt_pet_ai_index_row((int)s->pet_opcode[p], (int)s->pet_row[p]);
+                int g = bt_pet_scene_geom((int)s->pet_row[p]);
+                if (ai < 0 || g < 0) continue;
+                float dx = s->prx[i] - s->pet_x[p], dy = s->pry[i] - s->pet_y[p];
+                float rr = s->prrad[i] + BT_ITEM_SCENES[g].hurt_radius;
+                if (dx * dx + dy * dy > rr * rr) continue;
+                s->pet_invulnerable_cd[p] = BT_PET_AI[ai].invulnerable_cooldown;
+                s->pet_hp[p] -= s->prdmg[i];
+                s->pralive[i] = 0;
+                if (s->pet_hp[p] <= 0.0f) {
+                    s->pet_alive[p] = 0;
+                    s->pet_ai_init[p] = 0;
+                    s->dino_egg_destroyed[0] = 1;
+                }
+                break;
+            }
+            if (!s->pralive[i]) continue;
+        }
         if (s->prfriendly[i]) {
             /* pet/turret shot: damage enemies */
             int jstart = first_hit ? first_hit[i] : 0;
@@ -7763,6 +7876,7 @@ BT_HD static void bt_player_contact_apply(BT_DEVICE BtState* s, BT_THREAD float*
             s->enboost[j] = 0;
             s->ebonus[j] = 0.0f;
         }
+        bt_anglerfish_hit(s, j, s->ekind[j]);
     }
 }
 
@@ -7793,9 +7907,11 @@ BT_HD static int bt_player_contact_probe(BT_DEVICE BtState* s, int i) {
     if (!G->has_hitbox) return 0;
     float hurt_x = s->px, hurt_y = s->py + BT_PLAYER_HURT_Y;
     float hx = s->ehx[i] + G->hit_x, hy = s->ehy[i] + G->hit_y;
-    float dx = hx - hurt_x, dy = hy - hurt_y;
-    float rr = G->hit_radius + BT_PLAYER_HURT_R;
-    return (dx * dx + dy * dy <= rr * rr);
+    return bt_phys_shape_overlap(bt_v2(hurt_x, hurt_y), BT_PLAYER_HURT_R, 0.0f, 0.0f,
+                                 BT_PHYS_SHAPE_CIRCLE,
+                                 bt_v2(hx, hy), G->hit_radius, G->hit_height, G->hit_rotation,
+                                 G->hit_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE,
+                                 0);
 }
 
 BT_HD static void bt_player_contact_phase(BT_DEVICE BtState* s, BT_THREAD float* r) {
@@ -7868,6 +7984,15 @@ BT_HD static int bt_death_frames_left(float pos, float speed) {
 BT_HD static void bt_enemy_dying_step(BT_DEVICE BtState* s) {
     for (int j = bt_enemy_next(s, 0, 2); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 2)) {
         if (s->edying[j] == 0) continue;
+        if (s->e_death_shot_delay[j] > 0) {
+            s->e_death_shot_delay[j]--;
+            if (s->e_death_shot_delay[j] == 0) {
+                short dd = BT_KIND_DEATH_DELAYED_SHOT[s->ekind[j]];
+                if (dd >= 0)
+                    bt_enemy_death_fire_at(s, j, BT_DEATH_SHOTS[dd],
+                                           s->e_death_shot_x[j], s->e_death_shot_y[j]);
+            }
+        }
         /* this frame's displacement: the velocity cached last frame (for the
          * death frame that is still the live body's cached velocity, which is
          * why the node moves exactly like a live unit one more step). */
@@ -8584,6 +8709,12 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             beh = (int)atk->beh;
             s->ebeh[i] = (unsigned char)beh;
         }
+        BtAttack angler_attack;
+        if (bt_anglerfish_enabled(kind)) {
+            angler_attack = *atk;
+            bt_anglerfish_apply_attack(s, i, kind, &angler_attack);
+            atk = &angler_attack;
+        }
 
         if (beh == BT_BEH_SHOOT) {
             float minr = (float)atk->min_range;
@@ -8627,6 +8758,11 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                         float cd_f;
                         if (A.long_cd_every != 0 && (int)s->eshots[i] >= (int)A.long_cd_every) {
                             s->eshots[i] = 0;
+                            BT_CONST_PTR(BtSpeedEvents) V = &BT_KIND_SPEED_EVENTS[s->ekind[i]];
+                            if (V->long_pct != BT_STATE_SPEED_KEEP) {
+                                s->espd[i] = bt_enemy_final_speed(s, (float)bt_kunit(s, i)->speed + s->espeed_rand[i], (float)V->long_pct);
+                                s->e_speed_event_long[i] = 1;
+                            }
                             cd_f = (float)A.long_cooldown;
                         } else {
                             float cd_r = (float)A.max_cd_rand;
@@ -8635,6 +8771,8 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                         }
                         s->eatk[i] = cd_f;   /* frames */
                         s->ewind[i] = 0;
+                        if (s->e_finish_shot[i] && BT_KIND_FINISH_SHOT[s->ekind[i]] >= 0)
+                            bt_fire_shot(s, i, BT_FINISH_SHOTS[BT_KIND_FINISH_SHOT[s->ekind[i]]], movement.x, movement.y);
                         s->erecover[i] = A.recovery_cd;   /* animation_finished (:282-289) */
                         if (A.move_locked && A.recovery_cd == 0) { s->e_move_locked[i] = 0; s->e_cant_move[i] = 0; }
                     }
@@ -8672,6 +8810,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                      * starts the recovery Timer. */
                     s->ebonus[i] = 0.0f;
                     s->erecover[i] = (unsigned short)bt_timer_frames(atk->recovery_duration);
+                    bt_anglerfish_finished_charging(s, i, kind);
                 }
             } else if (s->ewind[i] == 1) {
                 /* telegraph prep: movement input suppressed, mass x5, knockback stays */
@@ -8692,6 +8831,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                     float ccd_f;
                     if (atk->long_cd_every != 0 && (int)s->eshots[i] >= (int)atk->long_cd_every) {
                         s->eshots[i] = 0;
+                        bt_anglerfish_entered_long_cooldown(s, i, kind);
                         ccd_f = (float)atk->long_cooldown;
                     } else {
                         float ccd_r = (float)atk->max_cd_rand;
@@ -8719,6 +8859,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                  * THIS frame, not at the dash. */
                 s->ewind[i] = 1;
                 s->eatk[i] = (float)atk->shoot_at_f - 0.5f;   /* frames (the -0.5 half-frame key window) */
+                bt_anglerfish_started_charging(s, i, kind);
                 if (atk->charge_timing == 0)
                     bt_charge_target_dir(s, i, *atk, dx, dy,
                                          &s->echarge_dx[i], &s->echarge_dy[i]);
@@ -8852,7 +8993,9 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * nb_times_boosted < max_boosts and the unit is alive.  The timer
          * reloads BEFORE the handler runs (Godot's Timer adds wait_time before
          * emitting timeout), so the next fire is one cooldown later either way. */
-        if (BT_KIND_SELFBOOST[kind].max_boosts > 0) {
+        if (bt_anglerfish_enabled(kind)) {
+            bt_anglerfish_tick(s, i, kind);
+        } else if (BT_KIND_SELFBOOST[kind].max_boosts > 0) {
             s->ebtimer[i] -= 1.0f;   /* frames (bt_timer_frames) */
             if (s->ebtimer[i] <= 0.0f) {
                 s->ebtimer[i] = bt_timer_frames((float)BT_KIND_SELFBOOST[kind].cooldown);
@@ -8968,10 +9111,13 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             if (j == i || !s->ealive[j] || s->eneutral[j]) continue;
             BT_CONST_PTR(BtBodyPhysics) H = bt_kgeom(s, j);
             if (!H->has_hurtbox) continue;
-            if (!bt_circle_overlap_offset(bt_v2(s->ex[i], s->ey[i]), bt_v2(G->hit_x, G->hit_y),
-                                          G->hit_radius,
-                                          bt_v2(s->ex[j], s->ey[j]), bt_v2(H->hurt_x, H->hurt_y),
-                                          H->hurt_radius)) continue;
+            if (!bt_phys_shape_overlap(bt_v2(s->ex[i] + G->hit_x, s->ey[i] + G->hit_y),
+                                       G->hit_radius, G->hit_height, G->hit_rotation,
+                                       G->hit_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE,
+                                       bt_v2(s->ex[j] + H->hurt_x, s->ey[j] + H->hurt_y),
+                                       H->hurt_radius, H->hurt_height, H->hurt_rotation,
+                                       H->hurt_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE,
+                                       0)) continue;
             int k = 0;
             /* unit.gd:348: the enemy contact Hitbox leaves knockback_direction
              * (0,0) and amount 0, so a killed target still drifts on the
@@ -9061,6 +9207,51 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
      * positions and zones this frame's shots use are the current ones. */
     BT_SERIAL( bt_step_pet_motion(s); );
 
+    /* Ammosaurus.update_data copies the best owned WeaponData, selected by tier
+     * and then DPS, and falls back to its scene default.  The copied Weapon node
+     * is represented by the same resolved stats used by the player weapon. */
+    BT_SERIAL({
+    for (int p = 0; p < s->pet_n; p++) {
+        if (!s->pet_alive[p] || s->pet_weapon_ready[p]) continue;
+        int ai = bt_pet_ai_index_row((int)s->pet_opcode[p], (int)s->pet_row[p]);
+        if (ai < 0 || (BT_PET_AI[ai].subclass != 2 && BT_PET_AI[ai].subclass != 3)) continue;
+        int best = -1, best_tier = -1;
+        float best_dps = -1.0f;
+        BtPlayerWeaponStats best_stats;
+        for (int q = 0; q < (int)s->wpn_count && q < BT_SLOTS; q++) {
+            BtPlayerWeaponStats current;
+            if (!bt_weapon_stats(s, q, &current)) continue;
+            float dps = (float)current.damage * (float)(current.nb_projectiles > 0 ? current.nb_projectiles : 1) /
+                        (float)(current.cooldown > 0 ? current.cooldown : 1);
+            int tier = (int)s->wpn_tier[q];
+            if (best < 0 || tier > best_tier || (tier == best_tier && dps > best_dps)) {
+                best = q; best_tier = tier; best_dps = dps; best_stats = current;
+            }
+        }
+        if (best < 0) {
+            BtPlayerWeaponStats current;
+            BT_CONST_PTR(BtPetAI) A = &BT_PET_AI[ai];
+            bt_ws_resolve_core(s, A->default_wstats < BT_NITEM_WSTATS
+                                  ? &BT_ITEM_WSTATS[A->default_wstats] : 0,
+                              1, 0, 0.0f, 0, 0, BT_ITEM_SCALING, BT_NITEM_SCALING,
+                              BT_ITEM_SCALING, BT_NITEM_SCALING, 0, 0, &current);
+            best_stats = current;
+        }
+        s->pet_weapon_slot[p] = (short)best;
+        s->pet_weapon_ranged[p] = (unsigned char)(best_stats.kind == BT_WEAPON_KIND_RANGED);
+        s->pet_dmg[p] = (float)(best_stats.damage > 0 ? best_stats.damage : 1);
+        s->pet_cd[p] = (float)(best_stats.cooldown > 0 ? best_stats.cooldown : 2) / 60.0f;
+        s->pet_timer[p] = s->pet_cd[p];
+        if (BT_PET_AI[ai].subclass == 3)
+            s->pet_timer[p] = bt_rand_range(s, s->pet_cd[p] * 15.0f, s->pet_cd[p] * 60.0f);
+        s->pet_range[p] = (float)(best_stats.max_range > 0 ? best_stats.max_range : 25);
+        s->pet_pspeed[p] = (float)(best_stats.projectile_speed > 0 ? best_stats.projectile_speed : 500);
+        s->pet_nproj[p] = (unsigned char)(best_stats.nb_projectiles > 0 ? best_stats.nb_projectiles : 1);
+        s->pet_spread[p] = best_stats.projectile_spread;
+        s->pet_weapon_ready[p] = 1;
+    }
+    });
+
     /* pets/turrets fire on their real WeaponStats cooldown at the nearest enemy
      * in range (BT_ITEM_WSTATS damage/cooldown/range; no scalar DPS). */
     BT_SERIAL({
@@ -9129,13 +9320,22 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         int is_turret_shoot = (s->pet_opcode[p] == BT_ITEMEFF_TURRET ||
                                s->pet_opcode[p] == BT_ITEMEFF_BUILDER_TURRET);
         float next_rot = bt_atan2f(s->ey[tgt] - oy, s->ex[tgt] - ox);
-        if (is_turret_shoot) {
+        if (is_turret_shoot || s->pet_subclass[p] == 3) {
             BT_CONST_PTR(BtItemWeaponStats) W =
                 &BT_ITEM_WSTATS[BT_ITEM_EFF_ROWS[s->pet_row[p]].stats];
             next_rot += bt_rand_range(s, -1.0f + W->accuracy, 1.0f - W->accuracy);
-            (void)bt_rng_bounded(&s->rng, 1u);   /* shooting_sounds pick (1 draw) */
+            if (is_turret_shoot) (void)bt_rng_bounded(&s->rng, 1u);   /* shooting_sounds pick (1 draw) */
         } else {
             s->pet_timer[p] = s->pet_cd[p];
+        }
+        if (s->pet_subclass[p] == 2 && !s->pet_weapon_ranged[p]) {
+            bt_enemy_hurtbox_entered(s, tgt, BT_HIT_FROM_PET_SHOOTER);
+            int melee_kill = 0;
+            (void)bt_item_expl_hit_enemy(s, tgt, s->pet_dmg[p], 0, 1.0f,
+                                         0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1,
+                                         0, &melee_kill, 0);
+            if (melee_kill) r += R_KILL;
+            continue;
         }
         /* real projectile, not direct damage: pet fires at the target on its
          * WeaponStats speed/spread/count (player-style, hits enemies). The
@@ -9144,7 +9344,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         int np = s->pet_nproj[p] ? (int)s->pet_nproj[p] : 1;
         for (int k = 0; k < np && k < 12; k++) {
             float a;
-            if (is_turret_shoot) {
+            if (is_turret_shoot || s->pet_subclass[p] == 3) {
                 a = bt_rand_range(s, next_rot - s->pet_spread[p], next_rot + s->pet_spread[p]);
             } else {
                 a = next_rot;
@@ -9200,7 +9400,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
     BT_SERIAL({
     for (int p = 0; p < s->pet_n; p++) {
         if (!s->pet_alive[p]) continue;
-        if (bt_pet_ai_index((int)s->pet_opcode[p]) >= 0) continue;   /* not a structure */
+        if (bt_pet_ai_index_row((int)s->pet_opcode[p], (int)s->pet_row[p]) >= 0) continue;   /* not a structure */
         if (BT_ITEM_EFF_ROWS[s->pet_row[p]].key != BT_ISTR_WANDERING_BOT) continue;
         s->pet_wb_angle[p] += BT_DT * s->pet_wb_rots[p];
         s->pet_x[p] = s->px + bt_cosf(s->pet_wb_angle[p]) * s->pet_wb_dist[p];

@@ -13,11 +13,11 @@ value is resolved from the recovered v1.2 item-set resources.
 | legacy stat pool `BT_ITEM_EFFECTS` | 360 |
 | effect rows `BT_ITEM_EFF_ROWS` | 1095 |
 | effect index `BT_ITEM_EFF_INDEX` | 715 |
-| weapon stats `BT_ITEM_WSTATS` | 47 |
+| weapon stats `BT_ITEM_WSTATS` | 48 |
 | scaling rows `BT_ITEM_SCALING` | 72 |
 | burning rows `BT_ITEM_BURNING` | 27 |
 | scene geometry `BT_ITEM_SCENES` | 63 |
-| pet behaviour `BT_PET_AI` | 8 |
+| pet behaviour `BT_PET_AI` | 11 |
 | interned strings `BT_ITEM_STR_NAMES` | 778 |
 | dynamic stat links `BT_ITEM_STAT_LINKS` | 27 |
 

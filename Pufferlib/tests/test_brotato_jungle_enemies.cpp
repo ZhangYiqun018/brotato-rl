@@ -455,12 +455,13 @@ int main(void) {
               "ankylosaurus deflect hit is counted without damage");
     }
 
-    printf("[8] death volley: dimetrodon.gd / pufferfish.gd die() and the Hurtbox source\n");
+    printf("[8] death volley: dimetrodon.gd / pufferfish.gd / bloated_pufferfish.gd die()\n");
     {
         int dim = find_kind("dimetrodon"), puff = find_kind("pufferfish");
+        int bloated = find_kind("bloated_pufferfish");
         short dd = BT_KIND_DEATH_SHOT[dim], pd = BT_KIND_DEATH_SHOT[puff];
-        check(dd >= 0 && pd >= 0 && BT_KIND_DEATH_SHOT[find_kind("bloated_pufferfish")] < 0 &&
-              BT_KIND_DEATH_SHOT[find_kind("chaser")] < 0, "death rows: dimetrodon, pufferfish only");
+        check(dd >= 0 && pd >= 0 && BT_KIND_DEATH_SHOT[bloated] >= 0 &&
+              BT_KIND_DEATH_SHOT[find_kind("chaser")] < 0, "death rows: dimetrodon, pufferfish, bloated_pufferfish");
         BT_CONST_PTR(BtAttack) D = &BT_DEATH_SHOTS[dd];
         check(D->beh == BT_BEH_SHOOT && D->nproj == 8 && D->pspeed == 300 && D->spawn_spread == 25 &&
               D->spawn_only_borders && D->spread_const && D->shoot_away_from_unit,
@@ -515,12 +516,58 @@ int main(void) {
         }
         check_near(min_d, 12.0f, 0.01f, "the shots spawn on the int(25 / 2) px border (near)");
         check_near(max_d, 12.0f, 0.01f, "the shots spawn on the int(25 / 2) px border (far)");
+
+        short b0 = BT_KIND_DEATH_SHOT[bloated];
+        short b1 = BT_KIND_DEATH_CROSS_SHOT[bloated];
+        short b2 = BT_KIND_DEATH_DELAYED_SHOT[bloated];
+        check(b1 >= 0 && b2 >= 0 && BT_KIND_DEATH_DELAY_FRAMES[bloated] == 30,
+              "bloated_pufferfish.gd:11,62: cross row and 0.5 s delay become 30 frames");
+        check(BT_DEATH_SHOTS[b0].nproj == 8 && BT_DEATH_SHOTS[b1].nproj == 4 &&
+              BT_DEATH_SHOTS[b2].nproj == 3,
+              "bloated_pufferfish.gd:45,51,78: death rounds have 8, 4 and 3 projectiles");
+
+        reset_arena(121u);
+        A.time_left = 30.0;
+        bt_spawn_kind_at(&A, 0, bloated, 800.0f, 700.0f, 0);
+        bt_enemy_hurtbox_entered(&A, 0, BT_HIT_FROM_RANGED);
+        float bx = A.ex[0], by = A.ey[0];
+        bt_mark_enemy_dead(&A, 0, 1, 0);
+        check(A.pr_used == 8, "bloated_pufferfish.gd:45: first ranged death volley fires on the death frame");
+        float obs[BT_OBS_SIZE], rew = 0.0f, term = 0.0f;
+        for (int frame = 0; frame < 29; frame++) bt_core_step(&A, 0, obs, &rew, &term);
+        check(A.pr_used == 8, "bloated_pufferfish.gd:62: delayed volley waits through the first 29 frames");
+        bt_core_step(&A, 0, obs, &rew, &term);
+        check(A.pr_used == 11, "bloated_pufferfish.gd:78: second volley fires at death + 30 frames");
+        for (int q = 8; q < 11; q++)
+            check_near((A.prx[q] - A.prvx[q] * BT_DT - bx) *
+                       (A.prx[q] - A.prvx[q] * BT_DT - bx) +
+                       (A.pry[q] - A.prvy[q] * BT_DT - by) *
+                       (A.pry[q] - A.prvy[q] * BT_DT - by), 144.0f, 0.01f,
+                       "delayed volley starts from the captured death position");
+
+        reset_arena(122u);
+        A.time_left = 30.0;
+        bt_spawn_kind_at(&A, 0, bloated, 800.0f, 700.0f, 0);
+        bt_enemy_hurtbox_entered(&A, 0, BT_HIT_FROM_MELEE);
+        bt_mark_enemy_dead(&A, 0, 1, 0);
+        check(A.pr_used == 4 && A.e_death_shot_delay[0] == 0,
+              "bloated_pufferfish.gd:48-52: melee death uses the 4-shot cross volley without queuing round two");
+
+        reset_arena(123u);
+        A.time_left = 0.5;
+        bt_spawn_kind_at(&A, 0, bloated, 800.0f, 700.0f, 0);
+        bt_enemy_hurtbox_entered(&A, 0, BT_HIT_FROM_RANGED);
+        bt_mark_enemy_dead(&A, 0, 1, 0);
+        check(A.pr_used == 0,
+              "bloated_pufferfish.gd:39-42: death shooting is gated by more than 0.5 s remaining");
     }
 
     printf("[9] lock volley: _physics_process shoot() while _move_locked\n");
     {
         int spino = find_kind("spinosaurus"), quetz = find_kind("quetzalcoatlus");
         int narw = find_kind("narwhal"), crab = find_kind("crab");
+        int whale = find_kind("dead_whale");
+        int eel = find_kind("eel");
         BT_CONST_PTR(BtLockShot) SP = &BT_KIND_LOCKSHOT[spino];
         check(SP->mode == BT_LOCKSHOT_PERIODIC && SP->switch_state == 0 && SP->row[1] >= 0 &&
               SP->cd[0] == 20.0f && SP->cd[1] == 20.0f, "spinosaurus: two behaviours, 20 frames, switch at state 0");
@@ -570,6 +617,123 @@ int main(void) {
         A.eatk[0] = 1.0e6f;
         for (int f = 0; f < 5; f++) { bt_core_step(&A, 0, obs, &rew, &term); A.eatk[0] = 1.0e6f; }
         check(A.e_lockshot_done[0] == 0, "narwhal: `shot` clears once the lock ends");
+
+        reset_arena(145u);
+        A.invulnerable = 1;
+        bt_spawn_kind_at(&A, 0, whale, 600.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        A.px = 1500.0f; A.py = 700.0f;
+        A.eatk[0] = 1.0e6f;
+        A.echarge[0] = 45.0f;
+        A.echarge_dx[0] = 1.0f; A.echarge_dy[0] = 0.0f;
+        int locked_fired = 0;
+        for (int f = 0; f < 46; f++) {
+            int before = 0;
+            for (int q = 0; q < (int)A.pr_used; q++) before += A.pralive[q] && !A.prfriendly[q];
+            bt_core_step(&A, 0, obs, &rew, &term);
+            A.eatk[0] = 1.0e6f;
+            int after = 0;
+            for (int q = 0; q < (int)A.pr_used; q++) after += A.pralive[q] && !A.prfriendly[q];
+            locked_fired += after - before;
+        }
+        check(locked_fired == 24, "dead_whale: locked volley repeats at 45 frames (dead_whale.gd:27-29)");
+
+        reset_arena(146u);
+        A.invulnerable = 1;
+        bt_spawn_kind_at(&A, 0, whale, 600.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        A.px = 1500.0f; A.py = 700.0f;
+        A.eatk[0] = 1.0e6f;
+        bt_enemy_enter_state(&A, 0, whale, 0);
+        check_near(A.e_lockshot_cd[0], 30.0f, 1e-5f,
+                   "dead_whale: State1 entry arms 30-frame cooldown (dead_whale.gd:35-36)");
+        check(A.e_lockshot_phase[0] == 0,
+              "dead_whale: State1 entry keeps the last-phase flag clear (dead_whale.gd:35-38)");
+        bt_enemy_enter_state(&A, 0, whale, 1);
+        check_near(A.e_lockshot_cd[0], 30.0f, 1e-5f,
+                   "dead_whale: last phase resets cooldown to 30 (dead_whale.gd:35-40)");
+        int phase_fired = 0;
+        for (int f = 0; f < 30; f++) {
+            int before = 0;
+            for (int q = 0; q < (int)A.pr_used; q++) before += A.pralive[q] && !A.prfriendly[q];
+            bt_core_step(&A, 0, obs, &rew, &term);
+            A.eatk[0] = 1.0e6f;
+            int after = 0;
+            for (int q = 0; q < (int)A.pr_used; q++) after += A.pralive[q] && !A.prfriendly[q];
+            phase_fired += after - before;
+        }
+        check(phase_fired == 24, "dead_whale: last phase fires while unlocked at 75 frames (dead_whale.gd:27,35-40)");
+        int phase_second_frame = -1;
+        for (int f = 0; f < 75; f++) {
+            float cooldown_before = A.e_lockshot_cd[0];
+            bt_core_step(&A, 0, obs, &rew, &term);
+            A.eatk[0] = 1.0e6f;
+            if (cooldown_before <= 1.0f && A.e_lockshot_cd[0] > 70.0f && phase_second_frame < 0)
+                phase_second_frame = f;
+        }
+        check(phase_second_frame == 74,
+              "dead_whale: second last-phase volley is 75 frames later (dead_whale.gd:27-29)");
+
+        reset_arena(147u);
+        A.invulnerable = 1;
+        bt_spawn_kind_at(&A, 0, eel, 600.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        A.px = 1500.0f; A.py = 700.0f;
+        A.eatk[0] = 1.0e6f;
+        A.echarge[0] = 60.0f;
+        A.echarge_dx[0] = 1.0f; A.echarge_dy[0] = 0.0f;
+        int eel_fired = 0;
+        for (int f = 0; f < 60; f++) {
+            int before = 0;
+            for (int q = 0; q < (int)A.pr_used; q++) before += A.pralive[q] && !A.prfriendly[q];
+            bt_core_step(&A, 0, obs, &rew, &term);
+            A.eatk[0] = 1.0e6f;
+            int after = 0;
+            for (int q = 0; q < (int)A.pr_used; q++) after += A.pralive[q] && !A.prfriendly[q];
+            eel_fired += after - before;
+        }
+        check(eel_fired == 12, "eel: charging lock volley fires 12 projectiles at its 60-frame cooldown (eel.tscn:95-107, eel.gd:31-34)");
+
+        reset_arena(148u);
+        A.invulnerable = 1;
+        bt_spawn_kind_at(&A, 0, eel, 600.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        float eel_base = (float)bt_kunit(&A, 0)->speed + A.espeed_rand[0];
+        bt_enemy_enter_state(&A, 0, eel, 0);
+        check_near(A.espd[0], bt_enemy_final_speed(&A, eel_base, 50.0f), 1e-4f,
+                   "eel: State1 reset_speed_stat(50) (eel.gd:47-49)");
+        check_near(A.e_change_phase_cd[0], 30.0f, 1e-5f,
+                   "eel: State1 arms phase-change shooting at 30 frames (eel.gd:47-49)");
+        A.eatk[0] = 1.0e6f;
+        int phase_change_before = 0;
+        for (int q = 0; q < (int)A.pr_used; q++) phase_change_before += A.pralive[q] && !A.prfriendly[q];
+        for (int f = 0; f < 30; f++) {
+            float obs[BT_OBS_SIZE], rew, term;
+            bt_core_step(&A, 0, obs, &rew, &term);
+            A.eatk[0] = 1.0e6f;
+        }
+        int phase_change_after = 0;
+        for (int q = 0; q < (int)A.pr_used; q++) phase_change_after += A.pralive[q] && !A.prfriendly[q];
+        check(phase_change_after > phase_change_before && A.e_change_phase_cd[0] == 99999999.0f,
+              "eel: phase-change behavior fires once and resets to LARGE_NUMBER (eel.gd:35-37, singletons/utils.gd:40)");
+
+        reset_arena(149u);
+        A.invulnerable = 1;
+        bt_spawn_kind_at(&A, 0, eel, 600.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        eel_base = (float)bt_kunit(&A, 0)->speed + A.espeed_rand[0];
+        bt_enemy_enter_state(&A, 0, eel, 1);
+        check_near(A.espd[0], bt_enemy_final_speed(&A, eel_base, 0.0f), 1e-4f,
+                   "eel: State2 reset_speed_stat(0) (eel.gd:50-51)");
+        check_near(A.e_change_phase_cd[0], 30.0f, 1e-5f,
+                   "eel: State2 arms phase-change shooting at 30 frames (eel.gd:50-56)");
+        check(A.eatk[0] == 75.0f,
+              "eel: State2 overrides current attack cooldown to 75 (eel.gd:56-57)");
+        int eel_orbit_count = 0;
+        for (int q = 0; q < (int)A.pr_used; q++)
+            eel_orbit_count += A.pralive[q] && A.prshape[q] == BT_SHAPE_ORBIT && A.prsrc[q] == 0;
+        check(eel_orbit_count == 16,
+              "eel: State2 adds all 16 pivots as additional projectiles (eel.gd:52-55, eel_pivots.tscn)");
     }
 
     printf("[10] on_state_changed -> reset_speed_stat(percent)\n");
@@ -607,6 +771,54 @@ int main(void) {
                 spd0 = A.espd[0];
             }
         }
+    }
+
+    {
+        int jelly = find_kind("jellyfish");
+        float obs[BT_OBS_SIZE], rew, term;
+        reset_arena(153u);
+        A.invulnerable = 1;
+        bt_spawn_kind_at(&A, 0, jelly, 600.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        check(A.e_pivot_dir[0][0] == A.e_pivot_dir[0][1] &&
+              A.e_pivot_dir[0][1] == A.e_pivot_dir[0][2] &&
+              A.e_pivot_dir[0][2] == A.e_pivot_dir[0][3],
+              "jellyfish: all four pivots share one random direction (jellyfish.gd:13-22)");
+        float jelly_base = (float)bt_kunit(&A, 0)->speed + A.espeed_rand[0];
+        bt_enemy_enter_state(&A, 0, jelly, 0);
+        check_near(A.espd[0], bt_enemy_final_speed(&A, jelly_base, -50.0f), 1e-4f,
+                   "jellyfish: State1 resets speed by -50% (jellyfish.gd:42-43)");
+        A.eatk[0] = 0.0f; A.ewind[0] = 1;
+        int jelly_before = 0;
+        for (int q = 0; q < (int)A.pr_used; q++) jelly_before += A.pralive[q] && !A.prfriendly[q];
+        bt_core_step(&A, 0, obs, &rew, &term);
+        int jelly_after = 0;
+        for (int q = 0; q < (int)A.pr_used; q++) jelly_after += A.pralive[q] && !A.prfriendly[q];
+        check(jelly_after - jelly_before >= 4,
+              "jellyfish: finished State1 shooting triggers second-phase volley (jellyfish.gd:20-22)");
+    }
+
+    {
+        int bat = find_kind("bat");
+        float obs[BT_OBS_SIZE], rew, term;
+        reset_arena(154u);
+        A.invulnerable = 1;
+        bt_spawn_kind_at(&A, 0, bat, 600.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        float bat_base = (float)bt_kunit(&A, 0)->speed + A.espeed_rand[0];
+        bt_enemy_enter_state(&A, 0, bat, 0);
+        check_near(A.espd[0], bt_enemy_final_speed(&A, bat_base, 30.0f), 1e-4f,
+                   "bat: entering state 0 resets speed to 30% (bat.gd:18-23)");
+        A.eatk[0] = 0.0f; A.ewind[0] = 1; A.eshots[0] = 3;
+        for (int f = 0; f < 25; f++) {
+            bt_core_step(&A, 0, obs, &rew, &term);
+        }
+        check_near(A.espd[0], bt_enemy_final_speed(&A, bat_base, -35.0f), 1e-4f,
+                   "bat: entered_long_cooldown resets speed to -35% (bat.gd:26-27)");
+        A.eatk[0] = 0.0f; A.ewind[0] = 1;
+        bt_core_step(&A, 0, obs, &rew, &term);
+        check_near(A.espd[0], bt_enemy_final_speed(&A, bat_base, 30.0f), 1e-4f,
+                   "bat: on_shot restores state speed 30% (bat.gd:31-35)");
     }
 
     printf("[11] carnotaurus.gd: 20 s request, State1 on a landed frame, carried _move_locked\n");

@@ -590,7 +590,7 @@ int main(void) {
         float r2 = bt_mov_val(&A, 0, BT_MAX_STATES, BT_INITDEST_MOV_ACTUAL_RANGE);
         check_near(r2, r1, 0.0f, "reuse keeps the init-time _actual_target_range");
 
-        /* detect_target flag survives, Unit.bonus_speed resets (Unit.respawn) */
+        /* anglerfish.respawn clears detect_target and resets Unit.bonus_speed */
         reset_all(&A, 155u);
         put(&A, 1, angler, 100.0f, 100.0f);
         unsigned short id1 = A.e_instance[1];
@@ -602,11 +602,12 @@ int main(void) {
         put(&A, 1, angler, 100.0f, 100.0f);
         check(A.e_instance[1] == id1, "anglerfish instance reused");
         check(A.ebonus[1] == 0.0f, "bonus_speed reset on respawn");
-        check(*bt_pool_mvflag(&A, A.e_instance[1], BT_MAX_STATES) == 1,
-              "detected flag survives the respawn");
+        check(*bt_pool_mvflag(&A, A.e_instance[1], BT_MAX_STATES) == 0,
+              "detected flag clears on respawn");
+        A.px = 1200.0f; A.py = 1200.0f;
         BtVec2 d = bt_enemy_move(&A, 1);
-        check_near(d.x, 100.0f, 0.0f, "respawned anglerfish still chases (flag kept)");
-        check(A.ebonus[1] == 0.0f, "no re-detection bonus after respawn");
+        check(d.x != 100.0f, "respawned anglerfish wanders before redetection");
+        check_near(A.ebonus[1], 0.0f, 0.0f, "no bonus before redetection");
     }
 
     printf("[13] core-step integration: movement vector drives the body\n");
@@ -1263,6 +1264,53 @@ int main(void) {
         }
         check(armed_at > 0 && dash_end == armed_at + (int)chg_dash,
               "the charger's dash holds exactly the unlock Timer's frames");
+    }
+
+    printf("[28] anglerfish state machine: detect, boost, charge, cooldown, finish\n");
+    {
+        /* anglerfish.gd:3,6-10,50-63,66-84,86-124,127-152 and
+         * anglerfish.tscn:33-37,61,72-79 are the independent oracle literals. */
+        reset_all(&A, 281u);
+        put(&A, 0, angler, 100.0f, 100.0f);
+        A.px = 200.0f; A.py = 200.0f;
+        (void)bt_enemy_move(&A, 0);
+        check(A.eangler_state[0] == BT_ANGLER_CHASING, "detection enters CHASING");
+        check_near(A.ebonus[0], 350.0f, 0.0f, "detection speed bonus is 350");
+        check_near(A.eangler_delay[0], 0.0f, 0.0f, "initial detection keeps the source delay member");
+
+        A.eangler_delay[0] = -1.0f;
+        A.ebtimer[0] = 1.0f;
+        bt_anglerfish_tick(&A, 0, angler);
+        check(A.enboost[0] == 1, "CHASING timer triggers one boost");
+        check_near(A.ebtimer[0], 60.0f, 0.0f, "boost timer reloads to BOOST_CD");
+        check_near(A.ebonus[0], 370.0f, 0.0f, "boost adds speed_on_boost 20");
+        BtAttack attack = BT_ATTACKS[angler];
+        bt_anglerfish_apply_attack(&A, 0, angler, &attack);
+        check_near(attack.max_range, 290.0f, 1e-5f, "boost max_range += speed_on_boost * 2");
+        check_near(attack.charge_duration, 0.3f + 20.0f / 300.0f, 1e-5f,
+                   "boost charge_duration += speed_on_boost / 300");
+        check_near(attack.charge_speed, 1100.0f, 1e-5f,
+                   "boost charge_speed += speed_on_boost * 5");
+        check(A.eboost_n[0] == 1, "boost updates the live size counter");
+        bt_anglerfish_reset_attack_data(&A, 0, angler);
+        check(A.eboost_n[0] == 0, "reset_attack_data clears the size boost");
+
+        bt_anglerfish_started_charging(&A, 0, angler);
+        check(A.eangler_state[0] == BT_ANGLER_CHARGING, "started_charging enters CHARGING");
+        check_near(A.eangler_delay[0], 30.0f, 0.0f, "CHARGING resets delay");
+        bt_anglerfish_entered_long_cooldown(&A, 0, angler);
+        bt_anglerfish_finished_charging(&A, 0, angler);
+        check(A.eangler_state[0] == BT_ANGLER_RECOVERING, "long cooldown enters RECOVERING");
+        check_near(A.eangler_state_timer[0], 45.0f, 0.0f, "RECOVERING timer uses long_cooldown 45 frames");
+        for (int f = 0; f < 45; f++) bt_anglerfish_tick(&A, 0, angler);
+        check(A.eangler_state[0] == BT_ANGLER_CHASING, "recovery returns to CHASING");
+        check_near(A.ebtimer[0], 60.0f, 0.0f, "recovery keeps the self boost timer at BOOST_CD");
+        bt_anglerfish_switch_state(&A, 0, angler, BT_ANGLER_DECIDING);
+        check_near(A.eangler_state_timer[0], 120.0f, 0.0f, "DECIDING timer uses create_timer 2.0 seconds");
+        for (int f = 0; f < 120; f++) bt_anglerfish_tick(&A, 0, angler);
+        check(A.eangler_state[0] == BT_ANGLER_CHILLING, "deciding returns to CHILLING");
+        check(*bt_pool_mvflag(&A, A.e_instance[0], BT_MAX_STATES) == 0,
+              "CHILLING clears detected movement");
     }
 
     printf("[force callback] snap instead of overshooting a nearby movement target\n");
