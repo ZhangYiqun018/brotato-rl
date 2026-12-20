@@ -664,6 +664,9 @@ BT_HD static int bt_melee_hit_enemy(BT_DEVICE BtState* s, int slot, unsigned sho
     int attack_id = (int)s->wpn_melee_attack_id[slot];
     int is_elem = st->is_elemental ? 1 : 0;
 
+    /* weapon.gd:166 `_hitbox.from = self`: the MeleeWeapon's Hurtbox entry */
+    bt_enemy_hurtbox_entered(s, enemy, BT_HIT_FROM_MELEE);
+
     /* (0) unit.gd:548-556: EVERY hurt first runs the enemy effect behaviors'
      *     on_hurt, so the charm_on_hit behavior rolls ONCE per hurt BEFORE the
      *     exploding / damage rolls.  The behavior only exists while a charm
@@ -722,7 +725,8 @@ BT_HD static int bt_melee_hit_enemy(BT_DEVICE BtState* s, int slot, unsigned sho
             int eslot = bt_weapon_slot_from_uid(s, uid);
             if (eslot >= 0)
                 bt_item_expl_set_source(s, pj, uid, (int)BT_WEAPONS[wid].fx_first,
-                                        (int)BT_WEAPONS[wid].fx_count, eslot);
+                                        (int)BT_WEAPONS[wid].fx_count, eslot,
+                                        BT_HIT_FROM_MELEE);
             exploding = 1;
         }
     }

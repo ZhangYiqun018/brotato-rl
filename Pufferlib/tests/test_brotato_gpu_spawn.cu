@@ -193,7 +193,7 @@ static void check_deaths(Ctx& c, BtState* h, int env, int tick) {
     phase_check(c, h, env, tick, "deaths",
         [mask](BtState* s) {
             for (int i = 0; i < BT_MAX; i++)
-                if (mask[i] && s->ealive[i]) bt_mark_enemy_dead(s, i, 1);
+                if (mask[i] && s->ealive[i]) bt_mark_enemy_dead(s, i, 1, 0);
         },
         [](Ctx& c, int env) {
             btg_deaths_kernel<<<1, BTG_LANES>>>(c.dstate + env, c.stride, 1,

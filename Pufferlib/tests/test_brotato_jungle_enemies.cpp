@@ -434,6 +434,68 @@ int main(void) {
         check(i >= 0 && A.hitq.n == 1, "outside the deflect window the shot hurts");
     }
 
+    printf("[8] death volley: dimetrodon.gd / pufferfish.gd die() and the Hurtbox source\n");
+    {
+        int dim = find_kind("dimetrodon"), puff = find_kind("pufferfish");
+        short dd = BT_KIND_DEATH_SHOT[dim], pd = BT_KIND_DEATH_SHOT[puff];
+        check(dd >= 0 && pd >= 0 && BT_KIND_DEATH_SHOT[find_kind("bloated_pufferfish")] < 0 &&
+              BT_KIND_DEATH_SHOT[find_kind("chaser")] < 0, "death rows: dimetrodon, pufferfish only");
+        BT_CONST_PTR(BtAttack) D = &BT_DEATH_SHOTS[dd];
+        check(D->beh == BT_BEH_SHOOT && D->nproj == 8 && D->pspeed == 300 && D->spawn_spread == 25 &&
+              D->spawn_only_borders && D->spread_const && D->shoot_away_from_unit,
+              "dimetrodon: AttackBehaviorNormal, 8 shots at 300, spawn spread 25 on the border");
+        check(BT_DEATH_SHOTS[pd].nproj == 8, "pufferfish: die() sets number_projectiles = 8");
+        check(count_ops(dim, 1, BT_INITSITE_ATK_READY, BT_INITDEST_DISCARD) >= 4,
+              "the wrapper children's _ready draws are discarded with the land shot's");
+
+        struct { int from; int cleaning; double left; int want; const char* msg; } cases[] = {
+            { -1,                      0, 30.0, 8, "a fresh unit fires on death" },
+            { BT_HIT_FROM_MELEE,       0, 30.0, 0, "a MeleeWeapon entry clears shoot_projs_on_death" },
+            { BT_HIT_FROM_RANGED,      0, 30.0, 8, "a RangedWeapon entry sets it" },
+            { BT_HIT_FROM_PET_SHOOTER, 0, 30.0, 8, "a shooting Pet entry sets it" },
+            { BT_HIT_FROM_OTHER,       0, 30.0, 8, "any other source leaves it" },
+            { -1,                      1, 30.0, 0, "cleaning_up fires nothing" },
+            { -1,                      0, 0.4,  0, "nothing with <= 0.5 s on the wave timer" },
+        };
+        for (int c = 0; c < (int)(sizeof cases / sizeof cases[0]); c++) {
+            for (int k = 0; k < 2; k++) {
+                reset_arena(100u + (bt_u64)c);
+                A.time_left = cases[c].left;
+                bt_spawn_kind_at(&A, 0, k ? puff : dim, 800.0f, 700.0f, 0);
+                if (cases[c].from == BT_HIT_FROM_OTHER) bt_enemy_hurtbox_entered(&A, 0, BT_HIT_FROM_MELEE);
+                if (cases[c].from == BT_HIT_FROM_OTHER) bt_enemy_hurtbox_entered(&A, 0, BT_HIT_FROM_RANGED);
+                if (cases[c].from >= 0) bt_enemy_hurtbox_entered(&A, 0, cases[c].from);
+                unsigned char shots = A.eshots[0];
+                bt_mark_enemy_dead(&A, 0, 1, cases[c].cleaning);
+                int n = 0;
+                for (int q = 0; q < (int)A.pr_used; q++) n += A.pralive[q] && !A.prfriendly[q];
+                check(n == cases[c].want, cases[c].msg);
+                check(A.eshots[0] == shots, "the volley keeps the unit's own shot count");
+            }
+        }
+
+        reset_arena(120u);
+        A.time_left = 30.0;
+        bt_spawn_kind_at(&A, 0, dim, 800.0f, 700.0f, 0);
+        bt_enemy_hurtbox_entered(&A, 0, BT_HIT_FROM_MELEE);
+        float dx = A.ex[0], dy = A.ey[0];
+        kill_slot(0);
+        bt_spawn_kind_at(&A, 0, dim, dx, dy, 0);
+        check(A.e_death_shot[0] == 1, "respawn sets shoot_projs_on_death again");
+        bt_mark_enemy_dead(&A, 0, 1, 0);
+        float min_d = 1e9f, max_d = 0.0f;
+        for (int q = 0; q < (int)A.pr_used; q++) {
+            if (!A.pralive[q] || A.prfriendly[q]) continue;
+            float d = bt_sqrtf((A.prx[q] - dx) * (A.prx[q] - dx) + (A.pry[q] - dy) * (A.pry[q] - dy));
+            if (d < min_d) min_d = d;
+            if (d > max_d) max_d = d;
+            float out = (A.prx[q] - dx) * A.prvx[q] + (A.pry[q] - dy) * A.prvy[q];
+            check(out > 0.0f, "each shot flies away from the unit");
+        }
+        check_near(min_d, 12.0f, 0.01f, "the shots spawn on the int(25 / 2) px border (near)");
+        check_near(max_d, 12.0f, 0.01f, "the shots spawn on the int(25 / 2) px border (far)");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

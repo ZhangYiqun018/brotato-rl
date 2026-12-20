@@ -503,7 +503,7 @@ BT_HD static float bt_enemy_final_health(BT_DEVICE BtState* s, float from_value,
 BT_HD static float bt_enemy_final_speed(BT_DEVICE BtState* s, float from_value, float percent_modifier);
 /* entity_spawner.gd:150-165 per-group-event perf cull (defined with the enemy
  * death machinery far below). */
-BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot);
+BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot, int cleaning_up);
 /* brotato_enemy_motion.h is included after this point; the live enemy pass and
  * the kill path both need the movement target. */
 BT_HD static int bt_enemy_force_target(BT_DEVICE BtState* s, int slot, BT_THREAD BtVec2* target);
@@ -904,6 +904,7 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     s->e_stuck_t[slot] = 0.0; s->e_stuck_ax[slot] = 0.0f; s->e_stuck_ay[slot] = 0.0f;
     s->e_jump_flags[slot] = 0; s->e_jump_t[slot] = 0.0;
     s->e_deflect[slot] = 0;   /* pachycephalosaurus.gd:26-28 respawn */
+    s->e_death_shot[slot] = 1;   /* dimetrodon.gd:9,21 / pufferfish.gd:8,16 */
     s->e_jump_timer[slot] = 0.0; s->e_land_timer[slot] = 0.0;   /* member defaults */
     s->echarge_dx[slot] = 0.0f; s->echarge_dy[slot] = 0.0f;
     s->echarge_spd[slot] = 0.0f;
@@ -1014,7 +1015,7 @@ BT_HD static int bt_reserve_slot(BT_DEVICE BtState* s) {
      *   - a plain/neutral spawn evicting is the plain-list cull shape ->
      *     pool_cull_fallback (the game-defined class of the capacity contract). */
     s->pool_cull_fallback = 1;
-    bt_mark_enemy_dead(s, pick, 0);
+    bt_mark_enemy_dead(s, pick, 0, 0);
     return pick;
 }
 
@@ -1461,8 +1462,8 @@ BT_HD static void bt_group_perf_cull(BT_DEVICE BtState* s) {
             n--;
         }
         if (!s->ealive[slot]) continue;   /* a death effect already removed it */
-        /* can_drop_loot = false -> bt_mark_enemy_dead(..., allow_loot = 0) */
-        bt_mark_enemy_dead(s, slot, 0);
+        /* can_drop_loot = false; die() keeps the default (not cleaning_up) args */
+        bt_mark_enemy_dead(s, slot, 0, 0);
     }
 }
 
@@ -3215,8 +3216,25 @@ BT_HD static void bt_last_wave_boss_transition(BT_DEVICE BtState* s) {
  * are 1:1 at pickup (main.gd:844-854) and derive from stats.value with the
  * kill drop chance (main.gd:604-620). Consumable rolls use the per-kind
  * item_drop_chance damped by items spawned this wave. */
-BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot) {
+BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mvx, float mvy);
+
+/* dimetrodon.gd:39-55 / pufferfish.gd:33-42 die(): with more than 0.5 s on the
+ * wave timer and no cleaning_up, a unit whose last Hurtbox entry left
+ * shoot_projs_on_death set fires its death behaviour before Enemy.die.  The
+ * charmed path follows bt_fire_shot's friendly layer (dimetrodon.gd:49-50
+ * charm()).  The behaviour keeps its own _shots_taken. */
+BT_HD static void bt_enemy_death_shot(BT_DEVICE BtState* s, int j, int cleaning_up) {
+    if (s->eneutral[j] || cleaning_up || !s->e_death_shot[j]) return;
+    short ds = BT_KIND_DEATH_SHOT[s->ekind[j]];
+    if (ds < 0 || !(s->time_left > (bt_clock_t)0.5)) return;
+    unsigned char shots = s->eshots[j];
+    bt_fire_shot(s, j, BT_DEATH_SHOTS[ds], 0.0f, 0.0f);
+    s->eshots[j] = shots;
+}
+
+BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot, int cleaning_up) {
     if (!s->ealive[j]) return;
+    bt_enemy_death_shot(s, j, cleaning_up);
     int kind = s->ekind[j];
     BT_CONST_PTR(BtUnitKind) K = bt_kunit(s, j);
     /* main.gd's died handlers read enemy.global_position before the body step
@@ -3408,7 +3426,7 @@ BT_HD static void bt_enemy_clean_up_room(BT_DEVICE BtState* s) {
     int pb = s->n_pend_boss, ps = s->n_pend_summons;
     for (int i = bt_enemy_next(s, 0, 1); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, 1)) {
         if (!s->ealive[i]) continue;
-        bt_mark_enemy_dead(s, i, 0);   /* allow_loot = 0 == args.cleaning_up */
+        bt_mark_enemy_dead(s, i, 0, 1);
         /* this death came from the idle pass: its node misses the kill frame's
          * AnimationPlayer advance and stays observable one frame longer. */
         if (s->edying[i] == (unsigned char)BT_POOL_DEATH_FRAMES) {
@@ -3427,7 +3445,7 @@ BT_HD static void bt_enemy_clean_up_room(BT_DEVICE BtState* s) {
 }
 
 BT_HD static void bt_credit_kill(BT_DEVICE BtState* s, int j, int allow_loot) {
-    bt_mark_enemy_dead(s, j, allow_loot);
+    bt_mark_enemy_dead(s, j, allow_loot, 0);
     bt_drain_death_events(s);
 }
 
@@ -3481,7 +3499,7 @@ BT_HD static void bt_drain_kill_q(BT_DEVICE BtState* s) {
     s->n_kill_tq = 0;
     for (int i = 0; i < tn; i++) {
         int j = (int)s->ekill_tq[i];
-        bt_mark_enemy_dead(s, j, 1);
+        bt_mark_enemy_dead(s, j, 1, 0);
         if (!s->eneutral[j]) bt_burning_kill_stats(s);
         bt_drain_death_events(s);
     }
@@ -5897,6 +5915,32 @@ BT_HD static void bt_enemy_fly_react(BT_DEVICE BtState* s, int i, int from_range
     if (bt_chance(s, chance)) s->eflypend[i] = 1;
 }
 
+/* The class of hitbox.from the Hurtbox area_entered overrides test
+ * (fly.gd:9-10, dimetrodon.gd:26-36, pufferfish.gd:21-29).  A weapon hitbox and
+ * the explosion its ExplodingEffect spawns carry the Weapon (weapon.gd:166,
+ * unit.gd:706); pet shots carry the Pet; turrets, landmines, item explosions
+ * and charmed enemies carry no weapon or pet. */
+#define BT_HIT_FROM_OTHER   0
+#define BT_HIT_FROM_RANGED  1
+#define BT_HIT_FROM_MELEE   2
+#define BT_HIT_FROM_PET_SHOOTER 3
+
+BT_HD static int bt_hit_from_weapon(int wid) {
+    if (wid == (int)BT_WEAPON_NONE || wid < 0 || wid >= BT_NWEAPONS) return BT_HIT_FROM_OTHER;
+    if ((int)BT_WEAPONS[wid].kind == BT_WEAPON_KIND_RANGED) return BT_HIT_FROM_RANGED;
+    if ((int)BT_WEAPONS[wid].kind == BT_WEAPON_KIND_MELEE) return BT_HIT_FROM_MELEE;
+    return BT_HIT_FROM_OTHER;
+}
+
+/* One Hurtbox area entry, before the deferred hurt (unit.gd:610-611). */
+BT_HD static void bt_enemy_hurtbox_entered(BT_DEVICE BtState* s, int j, int from) {
+    if (!s->eneutral[j] && BT_KIND_DEATH_SHOT[s->ekind[j]] >= 0) {
+        if (from == BT_HIT_FROM_RANGED || from == BT_HIT_FROM_PET_SHOOTER) s->e_death_shot[j] = 1;
+        else if (from == BT_HIT_FROM_MELEE) s->e_death_shot[j] = 0;
+    }
+    bt_enemy_fly_react(s, j, from == BT_HIT_FROM_RANGED || from == BT_HIT_FROM_PET_SHOOTER);
+}
+
 /* Deferred boundary for the queued reactions: the attack behavior's shoot(),
  * i.e. the same volley path the animation's method key takes, with the unit's
  * current movement vector (shoot_in_unit_direction reads it). */
@@ -6352,7 +6396,7 @@ BT_HD static void bt_eproj_phase(BT_DEVICE BtState* s, BT_THREAD float* r,
                  * BEFORE the deferred damage (unit.gd:610-611 defers the hurt),
                  * so a shooting Pet's shot rolls the reaction chance here,
                  * ahead of every damage draw below. */
-                bt_enemy_fly_react(s, j, (int)s->pr_pet[i]);
+                bt_enemy_hurtbox_entered(s, j, s->pr_pet[i] ? BT_HIT_FROM_PET_SHOOTER : BT_HIT_FROM_OTHER);
                 /* unit.gd:552-578: a hitbox carrying an ExplodingEffect (the
                  * rocket turret's shot, turret.gd:115) spawns the explosion
                  * AT THE TARGET and deals no direct damage. */
@@ -7256,7 +7300,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         BtVec2 movement = bt_enemy_move(s, i);
         if (bt_mov_despawn_requested(s, i)) {
             /* entity.gd:83-100 despawn(): cleaning_up die-args, no loot or credit */
-            bt_mark_enemy_dead(s, i, 0);
+            bt_mark_enemy_dead(s, i, 0, 1);
             continue;
         }
 

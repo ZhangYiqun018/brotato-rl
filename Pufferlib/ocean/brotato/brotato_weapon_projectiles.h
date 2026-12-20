@@ -726,13 +726,7 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
      * child inherits the parent weapon's canonical id
      * (bt_wproj_spawn_onhit_n), so it triggers exactly when its own
      * weapon is a RangedWeapon. */
-    {
-        int src_wid = (int)p->src_weapon_id;
-        int from_ranged = (src_wid != (int)BT_WEAPON_NONE &&
-                           src_wid >= 0 && src_wid < BT_NWEAPONS &&
-                           (int)BT_WEAPONS[src_wid].kind == BT_WEAPON_KIND_RANGED);
-        bt_enemy_fly_react(s, j, from_ranged);
-    }
+    bt_enemy_hurtbox_entered(s, j, bt_hit_from_weapon((int)p->src_weapon_id));
     int exploded = 0;
     int is_crit = 0;
     float taken = 0.0f;
@@ -793,7 +787,8 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
             int eslot = bt_weapon_slot_from_uid(s, p->owner_uid);
             if (eslot >= 0)
                 bt_item_expl_set_source(s, pj, p->owner_uid, (int)p->fx_first,
-                                        (int)p->fx_count, eslot);
+                                        (int)p->fx_count, eslot,
+                                        bt_hit_from_weapon((int)p->src_weapon_id));
             exploded = 1;
         }
     }

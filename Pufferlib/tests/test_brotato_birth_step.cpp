@@ -250,7 +250,7 @@ int main(void) {
         BtVec2 dkb = bt_death_knockback(bt_v2(0.0f, 1.0f), 0.0f);
         S.edkbx[slot] = dkb.x;
         S.edkby[slot] = dkb.y;
-        bt_mark_enemy_dead(&S, slot, 0);
+        bt_mark_enemy_dead(&S, slot, 0, 0);
         float obs[BT_OBS_SIZE], reward = 0.0f, terminal = 0.0f;
         int frames = 0;
         while (S.edying[slot] > 0 && frames < 200) {

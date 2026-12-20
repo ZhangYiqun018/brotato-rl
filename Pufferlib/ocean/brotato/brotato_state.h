@@ -506,6 +506,7 @@ typedef struct {
     unsigned int src_uid;
     unsigned short src_fx_first, src_fx_count, src_slot;
     unsigned char has_src;
+    unsigned char src_from;     /* BT_HIT_FROM_* of the firing weapon */
 } BtExplosion;
 typedef struct {
     BtExplosion e[BT_MAX_EXPL];
@@ -1025,6 +1026,9 @@ typedef struct BtState {
     /* pachycephalosaurus.gd _is_during_deflect_charge: set by the deflect
      * charge's shoot(), cleared once _current_cd <= deflect_stop_before_CD. */
     unsigned char e_deflect[BT_MAX];
+    /* dimetrodon.gd / pufferfish.gd shoot_projs_on_death: true at (re)spawn,
+     * rewritten by every Hurtbox entry (bt_enemy_hurtbox_entered). */
+    unsigned char e_death_shot[BT_MAX];
     float e_jump_sx[BT_MAX], e_jump_sy[BT_MAX], e_jump_tx[BT_MAX], e_jump_ty[BT_MAX];
     float e_stuck_ax[BT_MAX], e_stuck_ay[BT_MAX];
     BtHotEalive ealive;

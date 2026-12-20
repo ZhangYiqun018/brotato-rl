@@ -243,7 +243,7 @@ BT_HD static void bt_item_expl_reset(BT_DEVICE BtState* s) {
         e->hit.n = 0;
         e->hit_overflow = 0;
         e->alive = 0;
-        e->has_src = 0; e->src_uid = 0u;
+        e->has_src = 0; e->src_uid = 0u; e->src_from = BT_HIT_FROM_OTHER;
         e->src_fx_first = 0; e->src_fx_count = 0; e->src_slot = 0;
         /* a fresh main.tscn starts with an EMPTY scene-keyed node cache: every
          * node is instantiated on demand again, so each one sounds again. */
@@ -353,7 +353,7 @@ BT_HD static int bt_item_expl_spawn_geom(BT_DEVICE BtState* s, int scene_row, fl
      * of this 3-frame window is therefore hit.  Only the words this explosion
      * actually touched are cleared before reuse (bt_wproj_clear_targets). */
     e->hit.n = 0;
-    e->has_src = 0; e->src_uid = 0u;
+    e->has_src = 0; e->src_uid = 0u; e->src_from = BT_HIT_FROM_OTHER;
     e->src_fx_first = 0; e->src_fx_count = 0; e->src_slot = 0;
     e->alive = 1;
     s->expl.n_spawned++;
@@ -368,13 +368,14 @@ BT_HD static int bt_item_expl_spawn_geom(BT_DEVICE BtState* s, int scene_row, fl
  * `fx_first`/`fx_count` index BT_WEAPON_EFF_INDEX exactly like bt_wproj's
  * rows/n_rows, and `slot` is the firing weapon's slot in s->wpn_fxcurse. */
 BT_HD static void bt_item_expl_set_source(BT_DEVICE BtState* s, int pj, unsigned int uid,
-                                          int fx_first, int fx_count, int slot) {
+                                          int fx_first, int fx_count, int slot, int from) {
     if (pj < 0 || pj >= BT_MAX_EXPL) return;
     BT_DEVICE BtExplosion* e = &s->expl.e[pj];
     e->src_uid = uid;
     e->src_fx_first = (unsigned short)fx_first;
     e->src_fx_count = (unsigned short)fx_count;
     e->src_slot = (unsigned short)slot;
+    e->src_from = (unsigned char)from;
     e->has_src = 1;
 }
 
@@ -680,6 +681,7 @@ BT_HD static int bt_item_expl_tick_cand(BT_DEVICE BtState* s, BT_THREAD float* r
              * order: burn roll + burn sound, then the per-target crit roll, then
              * the hit sound inside the primitive.  burn is passed 0 below so the
              * primitive does not roll it a second time. */
+            bt_enemy_hurtbox_entered(s, j, (int)e->src_from);
             if (bt_chance(s, e->burn_chance))
                 bt_apply_enemy_burn(s, j, e->burn_dmg, e->burn_dur);
             /* unit.gd:285: is_crit = Utils.get_chance_success(hitbox.crit_chance)

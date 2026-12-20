@@ -808,7 +808,7 @@ int main(void) {
         bt_wproj_step(s, &reward);  /* the next flush: the hurt runs */
         check(s->ehp[first] < hp, "first object takes projectile damage");
         check(s->edecay[first] < 0.0f, "first object takes the separate slow");
-        bt_mark_enemy_dead(s, first, 0);
+        bt_mark_enemy_dead(s, first, 0, 0);
         int replacement = place_enemy(s, 100.0f, 400.0f);
         /* A dying node cannot supply a new identity before it enters the pool. */
         check(bt_wproj_eid(s, replacement) != original, "fresh node has a different identity");
@@ -821,7 +821,7 @@ int main(void) {
             bt_enemy_pool_step(s);
             bt_enemy_dying_step(s);
         }
-        bt_mark_enemy_dead(s, replacement, 0);
+        bt_mark_enemy_dead(s, replacement, 0, 0);
         int respawned = place_enemy(s, 100.0f, 400.0f);
         check(bt_wproj_eid(s, respawned) == original, "mature pooled node retains its identity");
         hp = s->ehp[respawned];
@@ -874,7 +874,7 @@ int main(void) {
             bt_wproj_step(s, &reward);   /* this frame's step pairs the overlap */
             bt_wproj_step(s, &reward);   /* the next frame's flush runs the hurt */
             damaged += s->ehp[enemy] < hp;
-            bt_mark_enemy_dead(s, enemy, 0);
+            bt_mark_enemy_dead(s, enemy, 0, 0);
         }
         check_eq_int(damaged, BT_MAX + 10, "each distinct source object receives its hit");
         check(s->wproj.p[shot].alive && !s->wproj.p[shot].ign_overflow,

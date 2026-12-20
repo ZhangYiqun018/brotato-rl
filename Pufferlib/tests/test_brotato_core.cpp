@@ -3083,7 +3083,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
             bt_spawn_kind_at(&A, 0, k, A.px + 100.0f, A.py, 0);
             bt_spawn_kind_at(&A, 3, k, A.px - 100.0f, A.py, 0);
             bt_spawn_kind_at(&A, 9, k, A.px + 200.0f, A.py, 0);
-            bt_mark_enemy_dead(&A, 9, 0);
+            bt_mark_enemy_dead(&A, 9, 0, 0);
             check(A.e_used == 10 && A.edying[9] != 0,
                   "the highest dying node stays inside the enemy bound");
         }

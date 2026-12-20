@@ -539,7 +539,7 @@ int main() {
             return fail("a target is hit at most ONCE per explosion");
         /* kill it and put a FRESH object into the same slot */
         st.ehp[0] = 0.0f;
-        bt_mark_enemy_dead(&st, 0, 0);
+        bt_mark_enemy_dead(&st, 0, 0, 0);
         bt_spawn_kind_at(&st, 0, ky, st.px, st.py, 0);
         st.emax[0] = 1000.0f; st.ehp[0] = 1000.0f;
         if (bt_object_uid(&st, 0) == uid_a)
@@ -562,7 +562,7 @@ int main() {
         (void)bt_item_expl_tick(&st, &reward);
         if (st.ehp[0] >= 1000.0f) return fail("the pooled target must be hit once first");
         st.ehp[0] = 0.0f;
-        bt_mark_enemy_dead(&st, 0, 0);
+        bt_mark_enemy_dead(&st, 0, 0, 0);
         for (int t = 0; t < BT_POOL_DEATH_FRAMES; t++) bt_enemy_pool_step(&st);
         bt_spawn_kind_at(&st, 0, kx, st.px, st.py, 0);            /* same kind -> pooled */
         st.emax[0] = 1000.0f; st.ehp[0] = 1000.0f;

@@ -966,6 +966,27 @@ def kind_scene_ready(resolver, scene, table):
 
 
 _LAND_SHOOT_RE = re.compile(r"^onready\s+var\s+landShoot\s*=\s*\$(\w+)\s*$", re.M)
+_DEATH_SHOOT_RE = re.compile(
+    r"^onready\s+var\s+_death_shoot_projectiles_behavior\s*=\s*\$(\w+)\s*$", re.M)
+_DEATH_SHOOT_NPROJ_RE = re.compile(
+    r"_death_shoot_projectiles_behavior\.number_projectiles\s*=\s*(\d+)")
+# Root scripts whose die() fires the death behaviour once, gated on
+# shoot_projs_on_death (dimetrodon.gd:39-55, pufferfish.gd:33-42).
+# bloated_pufferfish.gd adds a second, delayed volley and stays a gap.
+_DEATH_SHOOT_SCRIPTS = ("/dimetrodon.gd", "/pufferfish.gd")
+
+
+def death_shoot_node(resolver, table):
+    """``(path, script_text)`` of the node a root script binds to
+    ``_death_shoot_projectiles_behavior``, or ``(None, None)``."""
+    script = table.get(".", {}).get("script")
+    if not isinstance(script, tuple) or script[0] != "ext":
+        return None, None
+    text = open(resolver.find(script[1]), "r", encoding="utf-8", errors="replace").read()
+    m = _DEATH_SHOOT_RE.search(text)
+    if not m:
+        return None, None
+    return m.group(1), text
 
 
 def land_shoot_path(resolver, table):
@@ -1867,6 +1888,7 @@ def extract_kind_init(resolver, scene, table, is_boss, speed_rand):
         "entities/units/enemies/enemy.gd:25", lo=1.0, hi=3.0))
 
     # 2. Every behavior node's `_ready`, in the scene's final post-order.
+    death_path, _death_text = death_shoot_node(resolver, table)
     for path in _postorder(children):
         node = table.get(path)
         if node is None:
@@ -1898,6 +1920,8 @@ def extract_kind_init(resolver, scene, table, is_boss, speed_rand):
         elif is_evolution_wrapper(table.get(parent)):
             if re.match(r"^(States/State\d+/)?AttackBehavior$", parent) and leaf in EVOLUTION_VARIANT_DEST:
                 dest = EVOLUTION_VARIANT_DEST[leaf]
+            elif parent == death_path:
+                dest = BT_INITDEST_DISCARD
             else:
                 record_gap("evolution_wrapper", parent, scene)
                 dest = BT_INITDEST_DISCARD
@@ -2432,6 +2456,7 @@ def build(args):
         kind_stats[scene] = parse_stats(resolver, root.get("stats"), scene)
 
     kind_land_shot = {}
+    kind_death_shot = {}
     for scene in enemy_kinds:
         table = scene_info(scene)["table"]
         atk = extract_attack(resolver, attack_node(table, "AttackBehavior"), scene, scene)
@@ -2444,6 +2469,22 @@ def build(args):
             kind_land_shot[scene] = land
         elif atk and atk["beh"] == BEH_JUMP:
             raise ExtractError("%s: JumpAttackBehavior without a landShoot node" % scene)
+        dpath, dtext = death_shoot_node(resolver, table)
+        if dpath is not None:
+            script = table["."]["script"][1]
+            if not script.endswith(_DEATH_SHOOT_SCRIPTS):
+                record_gap("death_shoot", script, scene)
+            else:
+                death = extract_attack(resolver, attack_node(table, dpath), scene,
+                                       "%s %s" % (scene, dpath))
+                if death is None or death["beh"] != BEH_SHOOT:
+                    raise ExtractError("%s: %s is not a ShootingAttackBehavior" % (scene, dpath))
+                nums = set(_DEATH_SHOOT_NPROJ_RE.findall(dtext))
+                if len(nums) > 1:
+                    raise ExtractError("%s: several death number_projectiles %s" % (scene, sorted(nums)))
+                if nums:
+                    death["nproj"] = int(nums.pop())
+                kind_death_shot[scene] = death
         kind_states[scene] = scene_states(resolver, scene, table)
         if atk and atk.get("proj_scene"):
             attack_scene[scene] = atk["proj_scene"]
@@ -2532,6 +2573,8 @@ def build(args):
             kind_attack[scene]["proj_sweep"] = sweep_of(kind_attack[scene])
         if scene in kind_land_shot:
             kind_land_shot[scene]["proj_sweep"] = sweep_of(kind_land_shot[scene])
+        if scene in kind_death_shot:
+            kind_death_shot[scene]["proj_sweep"] = sweep_of(kind_death_shot[scene])
         for st in kind_states[scene]:
             if st["attack"]:
                 st["attack"]["proj_sweep"] = sweep_of(st["attack"])
@@ -2567,6 +2610,7 @@ def build(args):
         "difficulties": difficulties,
         "kind_body": kind_body,
         "kind_land_shot": kind_land_shot,
+        "kind_death_shot": kind_death_shot,
         "kind_speed_cap": {s: parse_speed_cap(resolver, scene_info(s)["table"], s)
                            for s in enemy_kinds},
         "kind_skip_on_hurt": {s: parse_skip_on_hurt(resolver, scene_info(s)["table"], s)
@@ -3556,7 +3600,8 @@ def emit_attacks(data, out_path):
         return first, len(a["degrees"])
 
     for scene in kinds:
-        for a in [data["kind_attack"].get(scene), data["kind_land_shot"].get(scene)] + \
+        for a in [data["kind_attack"].get(scene), data["kind_land_shot"].get(scene),
+                  data["kind_death_shot"].get(scene)] + \
                  [s["attack"] for s in states[scene]]:
             if a is None:
                 continue
@@ -3628,6 +3673,20 @@ def emit_attacks(data, out_path):
     L.append("};")
     L.append("BT_TABLE short BT_KIND_LAND_SHOT[BT_NATTACKS] = {")
     L.append("    " + ", ".join(str(land.index(s)) if s in land else "-1" for s in kinds))
+    L.append("};")
+    death = [s for s in kinds if s in data["kind_death_shot"]]
+    L.append("/* The root script's die() fires _death_shoot_projectiles_behavior.shoot()")
+    L.append(" * (the Normal child of a DetectEvolutionAttackBehavior); the per-kind row")
+    L.append(" * index into BT_DEATH_SHOTS, -1 for none. */")
+    L.append("#define BT_NDEATH_SHOTS %d" % max(1, len(death)))
+    L.append("BT_TABLE BtAttack BT_DEATH_SHOTS[BT_NDEATH_SHOTS] = {")
+    for scene in death:
+        L.append(_attack_row(data["kind_death_shot"][scene], stem(scene)))
+    if not death:
+        L.append(_attack_row(None, "none"))
+    L.append("};")
+    L.append("BT_TABLE short BT_KIND_DEATH_SHOT[BT_NATTACKS] = {")
+    L.append("    " + ", ".join(str(death.index(s)) if s in death else "-1" for s in kinds))
     L.append("};")
     L.append("")
     L.append("BT_TABLE unsigned char BT_NKIND_STATES[BT_NATTACKS] = {")
