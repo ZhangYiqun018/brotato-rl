@@ -758,9 +758,11 @@ BT_HD static int bt_item_expl_tick_cand(BT_DEVICE BtState* s, BT_THREAD float* r
                     continue;
             } else {
                 BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, j);
-                if (!bt_circle_overlap_offset(bt_v2(s->ex[j], s->ey[j]), bt_v2(G->hurt_x, G->hurt_y),
-                                              G->hurt_radius,
-                                              bt_v2(e->x, e->y), bt_v2(e->ox, e->oy), e->rad))
+                if (!bt_phys_shape_overlap(bt_v2(s->ex[j] + G->hurt_x, s->ey[j] + G->hurt_y),
+                                           G->hurt_radius, G->hurt_height, G->hurt_rotation,
+                                           G->hurt_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE,
+                                           bt_v2(e->x + e->ox, e->y + e->oy), e->rad, 0.0f, 0.0f,
+                                           BT_PHYS_SHAPE_CIRCLE, 0))
                     continue;
             }
             /* unit.gd:536-600: the source hurt handler rolls the hitbox's
@@ -869,9 +871,11 @@ BT_HD static void bt_item_expl_scan_range(BT_DEVICE BtState* s, BT_DEVICE unsign
             unsigned int word = uid >> 5, bit = 1u << (uid & 31u);
             if (bt_uidset_has(&e->hit, word, bit)) continue;
             BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, j);
-            if (!bt_circle_overlap_offset(bt_v2(s->ex[j], s->ey[j]), bt_v2(G->hurt_x, G->hurt_y),
-                                          G->hurt_radius,
-                                          bt_v2(e->x, e->y), bt_v2(e->ox, e->oy), e->rad))
+            if (!bt_phys_shape_overlap(bt_v2(s->ex[j] + G->hurt_x, s->ey[j] + G->hurt_y),
+                                       G->hurt_radius, G->hurt_height, G->hurt_rotation,
+                                       G->hurt_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE,
+                                       bt_v2(e->x + e->ox, e->y + e->oy), e->rad, 0.0f, 0.0f,
+                                       BT_PHYS_SHAPE_CIRCLE, 0))
                 continue;
             cand[(size_t)i * BT_EXPL_CAND_WORDS + (j >> 5)] |= 1u << (j & 31u);
         }

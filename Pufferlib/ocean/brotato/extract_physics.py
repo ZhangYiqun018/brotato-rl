@@ -8,7 +8,7 @@ hand-authored.  The generator resolves:
   * PackedScene inheritance (``[node ... instance=ExtResource(n)]``) across the
     recovered single-pack v1.2 project, following every ``ExtResource`` /
     ``SubResource`` reference and every node property override;
-  * ``CollisionShape2D`` -> ``CircleShape2D`` radii, including the engine
+  * ``CollisionShape2D`` -> circle/capsule geometry, including the engine
     constructor default (10.0) when ``radius`` is not stored in the scene;
   * root-local circle centres by composing the ``position`` of every node on
     the path from the scene root down to the shape node;
@@ -119,6 +119,9 @@ def parse_file(path):
             parsed.kind = "scene"
         elif line.startswith("[gd_resource"):
             parsed.kind = "resource"
+            attrs = _attrs(line[len("[gd_resource"):].rstrip("]"))
+            if attrs.get("type"):
+                parsed.root_props["__type"] = attrs["type"]
         elif _EXT_RE.match(line):
             attrs = _attrs(_EXT_RE.match(line).group(1))
             parsed.ext[int(attrs["id"])] = (attrs["path"], attrs.get("type", ""))
@@ -280,8 +283,8 @@ def as_float(value, where):
         raise ExtractError("%s: expected a number, got %r" % (where, value))
 
 
-def shape_circle(resolver, shape_ref, where):
-    """Resolve a ``shape`` property to a CircleShape2D radius."""
+def shape_geometry(resolver, shape_ref, where):
+    """Resolve a shape resource to its type and dimensions."""
     if not isinstance(shape_ref, tuple):
         raise ExtractError("%s: shape is not a resource reference (%r)" % (where, shape_ref))
     tag = shape_ref[0]
@@ -291,38 +294,63 @@ def shape_circle(resolver, shape_ref, where):
         block = parsed.subs.get(sub_id)
         if block is None:
             raise ExtractError("%s: missing SubResource( %d )" % (file_path, sub_id))
-        if block["type"] != "CircleShape2D":
-            if block["type"] != "CapsuleShape2D":
-                raise ExtractError("%s: shape SubResource( %d ) is %s, expected CircleShape2D"
-                                   % (file_path, sub_id, block["type"]))
-            record_gap("shape", "CapsuleShape2D (radius used as circle radius)",
-                       "%s SubResource( %d )" % (file_path, sub_id))
+        if block["type"] not in ("CircleShape2D", "CapsuleShape2D"):
+            raise ExtractError("%s: shape SubResource( %d ) is %s, expected CircleShape2D or CapsuleShape2D"
+                               % (file_path, sub_id, block["type"]))
         radius = block["props"].get("radius")
-        return CIRCLE_DEFAULT_RADIUS if radius is None else as_float(radius, file_path)
+        result = {"type": block["type"],
+                  "radius": CIRCLE_DEFAULT_RADIUS if radius is None else as_float(radius, file_path),
+                  "height": 0.0}
+        if block["type"] == "CapsuleShape2D":
+            height = block["props"].get("height")
+            if height is None:
+                raise ExtractError("%s: CapsuleShape2D has no height" % file_path)
+            result["height"] = as_float(height, file_path)
+        return result
     # tag == "ext": an external shape resource
     res_path = shape_ref[1]
     parsed = resolver.parse(res_path)
     if parsed.kind == "resource":
         radius = parsed.root_props.get("radius")
-        return CIRCLE_DEFAULT_RADIUS if radius is None else as_float(radius, parsed.path)
+        shape_type = parsed.root_props.get("__type", "CircleShape2D")
+        result = {"type": shape_type,
+                  "radius": CIRCLE_DEFAULT_RADIUS if radius is None else as_float(radius, parsed.path),
+                  "height": 0.0}
+        if shape_type == "CapsuleShape2D":
+            height = parsed.root_props.get("height")
+            if height is None:
+                raise ExtractError("%s: CapsuleShape2D has no height" % parsed.path)
+            result["height"] = as_float(height, parsed.path)
+        return result
     table = flatten_scene(resolver, res_path, {})
     radius = table.get(".", {}).get("radius")
     if radius is None:
         raise ExtractError("%s: external shape has no radius" % res_path)
-    return as_float(radius, parsed.path)
+    shape_type = table.get(".", {}).get("__type", "CircleShape2D")
+    result = {"type": shape_type, "radius": as_float(radius, parsed.path), "height": 0.0}
+    if shape_type == "CapsuleShape2D":
+        height = table.get(".", {}).get("height")
+        if height is None:
+            raise ExtractError("%s: CapsuleShape2D has no height" % parsed.path)
+        result["height"] = as_float(height, parsed.path)
+    return result
 
 
-def _require_upright(props, path, where):
+def shape_circle(resolver, shape_ref, where):
+    return shape_geometry(resolver, shape_ref, where)["radius"]
+
+
+def _require_upright(props, path, where, allow_rotation=False):
     """Circles are only composed for rotation-free transforms."""
     if props is None:
         return
     for key in ("rotation", "rotation_degrees"):
         value = props.get(key)
-        if value is not None and as_float(value, where) != 0.0:
+        if not allow_rotation and value is not None and as_float(value, where) != 0.0:
             record_gap("rotated_shape_path", "%s %s=%s" % (path, key, value), where)
 
 
-def compose_circle(resolver, table, node_paths, where):
+def compose_circle(resolver, table, node_paths, where, allow_rotation=False):
     """Compose the root-local centre and radius scale of a shape node.
 
     Each node's position is expressed in its parent's (already scaled) frame,
@@ -331,7 +359,7 @@ def compose_circle(resolver, table, node_paths, where):
     radius scale = product of all scales.  Non-uniform scales abort.
     """
     root = table.get(".")
-    _require_upright(root, ".", where)
+    _require_upright(root, ".", where, allow_rotation)
     rx, ry = parse_vec2(root.get("scale") if root else None,
                         "%s .scale" % where, default=(1.0, 1.0))
     if abs(rx - ry) > 1e-6:
@@ -346,7 +374,7 @@ def compose_circle(resolver, table, node_paths, where):
         px, py = parse_vec2(props.get("position"), "%s %s.position" % (where, path))
         cx += scale * px
         cy += scale * py
-        _require_upright(props, path, where)
+        _require_upright(props, path, where, allow_rotation)
         sx, sy = parse_vec2(props.get("scale"), "%s %s.scale" % (where, path),
                             default=(1.0, 1.0))
         if abs(sx - sy) > 1e-6:
@@ -368,6 +396,27 @@ def circle_from_path(resolver, table, root_node, shape_node, where):
     parts = [root_node] if root_node == shape_node else [root_node, shape_node]
     cx, cy, scale = compose_circle(resolver, table, parts, where)
     return (radius * scale, cx, cy)
+
+
+def shape_from_path(resolver, table, root_node, shape_node, where):
+    if table.get(root_node) is None:
+        return None
+    props = table.get(shape_node)
+    if props is None:
+        raise ExtractError("%s: node %r exists but shape node %r is missing"
+                           % (where, root_node, shape_node))
+    shape = shape_geometry(resolver, props.get("shape"), "%s %s.shape" % (where, shape_node))
+    parts = [root_node] if root_node == shape_node else [root_node, shape_node]
+    cx, cy, scale = compose_circle(resolver, table, parts, where, allow_rotation=True)
+    rotation = as_float(props.get("rotation", 0.0), "%s %s.rotation" % (where, shape_node))
+    if shape["type"] == "CircleShape2D" and rotation != 0.0:
+        record_gap("rotated_shape_path", "%s rotation=%s" % (shape_node, rotation), where)
+    shape["radius"] *= scale
+    shape["height"] *= scale
+    shape["x"] = cx
+    shape["y"] = cy
+    shape["rotation"] = rotation
+    return shape
 
 
 def stats_knockback(resolver, stats_ref, where):
@@ -532,11 +581,11 @@ def extract_body(resolver, cache, scene_res, label, require_hitbox=True, require
     if "mass" in root:
         mass = as_float(root["mass"], "%s mass" % scene_res)
 
-    body = circle_from_path(resolver, table, "Collision", "Collision", label)
+    body = shape_from_path(resolver, table, "Collision", "Collision", label)
     if body is None:
         raise ExtractError("%s: body 'Collision' shape node is missing" % scene_res)
-    hurt = circle_from_path(resolver, table, "Hurtbox", "Hurtbox/Collision", label)
-    hit = circle_from_path(resolver, table, "Hitbox", "Hitbox/Collision", label)
+    hurt = shape_from_path(resolver, table, "Hurtbox", "Hurtbox/Collision", label)
+    hit = shape_from_path(resolver, table, "Hitbox", "Hitbox/Collision", label)
     if require_hurtbox and hurt is None:
         raise ExtractError("%s: %s has no 'Hurtbox' Area2D (Hurtbox/Collision)"
                            % (scene_res, label))
@@ -595,18 +644,23 @@ def row_comment(row):
 
 def body_init(row):
     """One ``BtBodyPhysics`` initializer from an extracted body dict."""
-    def circle(ref):
+    def shape(ref):
         if ref is None:
-            return (fmt(0), fmt(0), fmt(0))
-        return (fmt(ref[0]), fmt(ref[1]), fmt(ref[2]))
+            return (fmt(0), fmt(0), fmt(0), fmt(0), fmt(0), 0)
+        return (fmt(ref["radius"]), fmt(ref["x"]), fmt(ref["y"]),
+                fmt(ref["height"]), fmt(ref["rotation"]),
+                1 if ref["type"] == "CapsuleShape2D" else 0)
 
-    b = circle(row["body"])
-    hu = circle(row["hurt"])
-    hi = circle(row["hit"])
-    return ("{ %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %d, %d, %d }"
-            % (b[0], b[1], b[2], hu[0], hu[1], hu[2], hi[0], hi[1], hi[2],
-               fmt(row["mass"]), fmt(row["knockback"]),
-               row["mode"], 1 if row["hit"] else 0, 1 if row["hurt"] else 0))
+    b = shape(row["body"])
+    hu = shape(row["hurt"])
+    hi = shape(row["hit"])
+    return ("{ %s, %s, %s, %s, %s, %d, %s, %s, %s, %s, %s, %d, "
+            "%s, %s, %s, %s, %s, %d, %s, %s, %d, %d, %d }"
+            % (b[0], b[1], b[2], b[3], b[4], b[5],
+               hu[0], hu[1], hu[2], hu[3], hu[4], hu[5],
+               hi[0], hi[1], hi[2], hi[3], hi[4], hi[5],
+               fmt(row["mass"]), fmt(row["knockback"]), row["mode"],
+               1 if row["hit"] else 0, 1 if row["hurt"] else 0))
 
 
 def emit(rows, player, neutrals, kinds, out_path, game_root, waves_path):
@@ -651,9 +705,12 @@ def emit(rows, player, neutrals, kinds, out_path, game_root, waves_path):
     lines.append("")
     lines.append("")
     lines.append("typedef struct {")
-    lines.append("    float body_radius, body_x, body_y; /* RigidBody2D body CollisionShape2D (CircleShape2D), root-local */")
-    lines.append("    float hurt_radius, hurt_x, hurt_y; /* damage Hurtbox Area2D circle, root-local */")
-    lines.append("    float hit_radius, hit_x, hit_y;    /* contact Hitbox Area2D circle, root-local (0 if !has_hitbox) */")
+    lines.append("    float body_radius, body_x, body_y, body_height, body_rotation;")
+    lines.append("    unsigned char body_shape;          /* 0 CircleShape2D, 1 CapsuleShape2D */")
+    lines.append("    float hurt_radius, hurt_x, hurt_y, hurt_height, hurt_rotation;")
+    lines.append("    unsigned char hurt_shape;")
+    lines.append("    float hit_radius, hit_x, hit_y, hit_height, hit_rotation;")
+    lines.append("    unsigned char hit_shape;            /* 0 if !has_hitbox */")
     lines.append("    float mass;                        /* RigidBody2D.mass (engine default %g) */" % RIGIDBODY_DEFAULT_MASS)
     lines.append("    float knockback_resistance;        /* Stats.knockback_resistance (Stats.gd default 0.0) */")
     lines.append("    unsigned char body_mode;           /* RigidBody2D.mode: 2 character, 3 kinematic */")

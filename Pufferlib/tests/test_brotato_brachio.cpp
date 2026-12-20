@@ -62,12 +62,59 @@ static void step(int n) {
     for (int t = 0; t < n; t++) bt_core_step(&A, 0, obs, &rew, &term);
 }
 
+static void test_brachio_capsule_circle(void) {
+    /* brachiosaurus.tscn:40-50 defines r=60, h=440 and hit r=50, h=337.44.
+     * CapsuleShape2D uses a +/-height/2 centre segment with rounded radius.
+     * rotation=1.5708 at lines 298, 306 and 311 turns that segment horizontal. */
+    const BtVec2 center = bt_v2(0.0f, 65.0f);
+    const float rotation = 1.5708f;
+    float separation = 0.0f;
+    check(bt_phys_shape_overlap(bt_v2(-300.0f, 65.0f), 20.0f, 0.0f, 0.0f,
+                                BT_PHYS_SHAPE_CIRCLE, center, 60.0f, 440.0f, rotation,
+                                BT_PHYS_SHAPE_CAPSULE, &separation) == 1,
+          "long-axis endpoint at 80 px touches");
+    check_near(separation, 0.0f, 1e-3f, "endpoint contact distance");
+    check(bt_phys_shape_overlap(bt_v2(0.0f, 135.0f), 20.0f, 0.0f, 0.0f,
+                                BT_PHYS_SHAPE_CIRCLE, center, 60.0f, 440.0f, rotation,
+                                BT_PHYS_SHAPE_CAPSULE, &separation) == 1,
+          "side contact at 70 px touches the capsule");
+    check_near(separation, 10.0f, 1e-3f, "side contact penetration");
+    check(bt_phys_shape_overlap(bt_v2(-280.0f, 65.0f), 20.0f, 0.0f, 0.0f,
+                                BT_PHYS_SHAPE_CIRCLE, center, 60.0f, 440.0f, rotation,
+                                BT_PHYS_SHAPE_CAPSULE, &separation) == 1,
+          "circle inside the endpoint semicircle contacts");
+    check_near(separation, 20.0f, 1e-3f, "endpoint semicircle penetration");
+    {
+        BtPhysPointPair points[BT_PHYS_MAX_CONTACTS];
+        int collided = 0;
+        int count = bt_phys_narrowphase(BT_PHYS_SHAPE_CIRCLE, bt_v2(0.0f, 135.0f), 20.0f,
+                                        0.0f, 0.0f, BT_PHYS_SHAPE_CAPSULE, center, 60.0f,
+                                        440.0f, rotation, bt_v2zero(), 0, 1, 0, 0.0f, 0.0f,
+                                        0, &collided, points);
+        check(collided && count == 1, "narrowphase reports the side contact");
+        check_near(bt_v2len(bt_v2sub(points[0].a, points[0].b)), 10.0f, 1e-2f,
+                   "narrowphase side separation vector");
+    }
+    check(bt_phys_shape_overlap(bt_v2(-301.0f, 65.0f), 20.0f, 0.0f, 0.0f,
+                                BT_PHYS_SHAPE_CIRCLE, center, 60.0f, 440.0f, rotation,
+                                BT_PHYS_SHAPE_CAPSULE, &separation) == 0,
+          "circle one pixel beyond endpoint is separated");
+}
+
 int main(void) {
     int brachio = find_kind("brachiosaurus"), foot = find_kind("brachiosaurus_foot");
     check(brachio >= 0 && foot >= 0, "both kinds exist");
+    test_brachio_capsule_circle();
 
     printf("[1] extracted tables\n");
     {
+        BT_CONST_PTR(BtBodyPhysics) geometry = &BT_PHYSICS[bt_geom_index(brachio)];
+        check(geometry->body_shape && geometry->hurt_shape && geometry->hit_shape,
+              "brachiosaurus body, hitbox and hurtbox are capsules");
+        check_near(geometry->body_radius, 60.0f, 1e-4f, "body radius from brachiosaurus.tscn:41");
+        check_near(geometry->body_height, 440.0f, 1e-4f, "body height from brachiosaurus.tscn:42");
+        check_near(geometry->hit_height, 337.44f, 1e-4f, "hit height from brachiosaurus.tscn:50");
+        check_near(geometry->body_rotation, 1.5708f, 1e-6f, "body rotation from brachiosaurus.tscn:298");
         check(BT_KIND_BRACHIO[brachio] >= 0 && BT_KIND_FOOT[foot] >= 0, "script rows present");
         check(BT_KIND_STATE_TIMER[brachio].mode == BT_STATE_TIMER_BRACHIO &&
               BT_KIND_STATE_TIMER[brachio].wait == 20.0f, "CheckStateTimer 20 s, brachiosaurus handler");

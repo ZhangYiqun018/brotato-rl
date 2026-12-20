@@ -644,6 +644,107 @@ int main(void) {
         }
     }
 
+    printf("[5] DinoEgg and Ammosaurus subclass behaviour\n");
+    {
+        bt_core_init(&A, 97u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+        A.n_live_groups = 0;
+        bt_apply_item(&A, BT_ITEM_IDX_DINO_EGG);
+        bt_structure_timer(&A);
+        bt_birth_flush(&A);
+        for (int t = 0; t < 70; t++) step1(&A, 0, obs, &rew, &term);
+        check(A.item_owned[BT_ITEM_IDX_DINO_EGG] == 1, "DinoEgg item remains before destruction");
+        check(A.pet_n > 0 && A.pet_alive[0] && A.pet_subclass[0] == 1,
+              "DinoEgg item creates the DinoEgg subclass pet");
+        /* dino_egg_stats.tres:8 sets health = 40. */
+        check_near(A.pet_maxhp[0], 40.0f, 1e-4f,
+                   "DinoEgg health uses dino_egg_stats.tres:8 health = 40");
+        check(A.pet_x[0] == A.pet_x[0], "DinoEgg state remains finite while static");
+        /* dino_egg.gd:7 INVULNERABLE_COOLDOWN = 0.6 and :74 marks the run
+         * flag on death.  The wave-end callback then follows run_data.gd:601-616. */
+        A.pet_alive[0] = 0;
+        A.dino_egg_destroyed[0] = 1;
+        A.end_wave_active = 1;
+        A.end_wave_timer = 1;
+        step1(&A, 0, obs, &rew, &term);
+        check(A.item_owned[BT_ITEM_IDX_DINO_EGG] == 0 &&
+              A.item_owned[BT_ITEM_IDX_DINO_EGG_2] == 1,
+              "DinoEgg advances to replaced_by item at wave end");
+    }
+    {
+        bt_core_init(&A, 98u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+        A.n_live_groups = 0;
+        int ranged = -1;
+        for (int w = 0; w < BT_NWEAPONS; w++)
+            if (BT_WEAPONS[w].kind == BT_WEAPON_KIND_RANGED) { ranged = w; break; }
+        check(ranged >= 0 && bt_weapon_add(&A, (unsigned short)ranged, 0, 0.0f) >= 0,
+              "a real ranged weapon is added for Ammosaurus selection");
+        bt_apply_item(&A, BT_ITEM_IDX_AMMOSAURUS);
+        bt_structure_timer(&A);
+        bt_birth_flush(&A);
+        for (int t = 0; t < 70; t++) step1(&A, 0, obs, &rew, &term);
+        check(A.pet_n > 0 && A.pet_alive[0] && A.pet_subclass[0] == 2,
+              "Ammosaurus item creates the Ammosaurus subclass pet");
+        /* ammosaurus.gd:63-69 selects by tier then DPS, and :54 applies 0.5. */
+        check(A.pet_weapon_ready[0] && A.pet_weapon_slot[0] == 0,
+              "Ammosaurus copies the highest-tier player weapon from ammosaurus.gd:63-69");
+        check(A.pet_weapon_ranged[0] && A.pet_speed[0] == 200.0f,
+              "Ammosaurus ranged speed uses ammosaurus.gd:54 factor 0.5");
+        A.pet_timer[0] = 0.0f;
+        int ek = plain_enemy_kind();
+        check(ek >= 0, "an enemy kind exists for the Ammosaurus attack");
+        if (ek >= 0) bt_spawn_kind(&A, ek, A.pet_x[0], A.pet_y[0]);
+        step1(&A, 0, obs, &rew, &term);
+        check(A.pr_used > 0 && A.prfriendly[0],
+              "Ammosaurus performs the copied ranged weapon projectile attack");
+    }
+
+    printf("[8] Mosquitor: orbit initialisation, cooldown draw, and ranged spread\n");
+    {
+        bt_core_init(&A, 99u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+        A.n_live_groups = 0;
+        A.px = 1000.0f; A.py = 700.0f;
+        int row = eff_row(BT_ITEMEFF_MOSQUITOR);
+        check(row >= 0, "Mosquitor effect row exists");
+        int p = bt_spawn_summon_row(&A, (unsigned short)row, 1150.0f, 700.0f,
+                                    0, 0.0f, 0.0f, 0.0f, 0);
+        check(p == 0 && A.pet_alive[0] && A.pet_subclass[0] == 3,
+              "Mosquitor item creates the ranged subclass pet");
+        int ai = bt_pet_ai_index_row((int)A.pet_opcode[0], (int)A.pet_row[0]);
+        check(ai >= 0 && BT_PET_AI[ai].move == BT_PET_MOVE_ORBIT,
+              "mosquitor.tscn MovementBehavior uses OrbitOwnerMovementBehavior");
+        if (ai >= 0) {
+            /* mosquitor.tscn: radius=150, radius_randomization=25,
+             * angular_speed=0.6, anchor_follow_speed=2.5,
+             * wobble_amplitude=16, wobble_speed=2.4. */
+            check_near(BT_PET_AI[ai].stop_dist, 150.0f, 1e-5f,
+                       "OrbitOwner radius from mosquitor.tscn");
+            check_near(BT_PET_AI[ai].rand_rand, 25.0f, 1e-5f,
+                       "OrbitOwner radius randomisation from mosquitor.tscn");
+            check_near(BT_PET_AI[ai].orbit_wobble_speed, 2.4f, 1e-5f,
+                       "OrbitOwner wobble speed from mosquitor.tscn");
+        }
+        check(A.pet_pradius[0] >= 125.0f && A.pet_pradius[0] <= 175.0f,
+              "mosquitor.gd:35 orbit radius draw stays within source bounds");
+        check(A.pet_mad[0] == 0, "orbit anchor starts uninitialised");
+        float x0 = A.pet_x[0], y0 = A.pet_y[0];
+        step1(&A, 0, obs, &rew, &term);
+        check(A.pet_mad[0] == 1, "OrbitOwner initialises its player anchor");
+        check(bt_fabsf(A.pet_x[0] - x0) + bt_fabsf(A.pet_y[0] - y0) > 0.01f,
+              "OrbitOwner moves after its init angle and phase draws");
+        int ek = plain_enemy_kind();
+        check(ek >= 0, "an enemy kind exists for the Mosquitor attack");
+        if (ek >= 0) {
+            bt_spawn_kind(&A, ek, A.pet_x[0] + 50.0f, A.pet_y[0]);
+            A.pet_timer[0] = 0.0f;
+            unsigned long long state0 = A.rng.state;
+            step1(&A, 0, obs, &rew, &term);
+            check(A.pr_used > 0 && A.prfriendly[0],
+                  "mosquitor.gd:83,91 performs accuracy and per-projectile spread draws");
+            check(A.rng.state != state0,
+                  "Mosquitor ranged shot advances the global RNG stream");
+        }
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

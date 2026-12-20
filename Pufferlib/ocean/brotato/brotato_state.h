@@ -1112,10 +1112,22 @@ typedef struct BtState {
     /* dimetrodon.gd / pufferfish.gd shoot_projs_on_death: true at (re)spawn,
      * rewritten by every Hurtbox entry (bt_enemy_hurtbox_entered). */
     unsigned char e_death_shot[BT_MAX];
+    /* bloated_pufferfish.gd shoot_cross_projs_on_death: the immediate cross
+     * volley gate, rewritten by the same Hurtbox entry. */
+    unsigned char e_death_cross_shot[BT_MAX];
+    /* bloated_pufferfish.gd delayed death volley: remaining physics frames and
+     * the fixed global position captured by die(). */
+    unsigned short e_death_shot_delay[BT_MAX];
+    float e_death_shot_x[BT_MAX], e_death_shot_y[BT_MAX];
     /* crab.gd-style current_projectiles_cooldown (frames) and narwhal.gd `shot`;
      * both reset by respawn (crab.gd:9-11, narwhal.gd:14-16). */
     float e_lockshot_cd[BT_MAX];
+    float e_change_phase_cd[BT_MAX];
     unsigned char e_lockshot_done[BT_MAX];
+    unsigned char e_lockshot_phase[BT_MAX]; /* root script phase flag such as dead_whale.is_in_last_phase */
+    float e_lockshot_extra_cd[BT_MAX];
+    unsigned char e_finish_shot[BT_MAX];
+    unsigned char e_speed_event_long[BT_MAX];
     /* carnotaurus.gd _should_start_nextState */
     unsigned char e_state_req[BT_MAX];
     /* Unit._move_locked / not Unit._can_move as the move_locked
@@ -1256,6 +1268,10 @@ typedef struct BtState {
      * Buffer's BoostZone timer or as the Pursuer's self-boost timer, never
      * both: buffer-like kinds have no boost_self and vice versa). */
     unsigned char enboost[BT_MAX];
+    unsigned char eangler_state[BT_MAX];
+    float eangler_delay[BT_MAX];
+    float eangler_state_timer[BT_MAX];
+    unsigned char eangler_long[BT_MAX];
     /* pursuer.gd:59,75-83 boost_self -> set_size: every boost adds
      * 0.25*size_on_boost to the Collision/Hurtbox/Hitbox shape SCALES, and
      * set_size is never undone (reset_size is called by the DLC anglerfish's
@@ -1504,6 +1520,11 @@ typedef struct BtState {
     unsigned char pet_tree_in[BT_MAX_PET];  /* Lootworm: TreeArea2D holds >=1 tree */
     unsigned char pet_melee[BT_MAX_PET];    /* Lootworm: melee swing in progress */
     unsigned char pet_mad[BT_MAX_PET];      /* CatlingGun: player/pet inside PlayerTriggerZone */
+    unsigned char pet_subclass[BT_MAX_PET]; /* Pet subclass behaviour selector */
+    unsigned char pet_weapon_ready[BT_MAX_PET]; /* Ammosaurus copied weapon initialised */
+    unsigned char pet_weapon_ranged[BT_MAX_PET]; /* Ammosaurus copied weapon kind */
+    short pet_weapon_slot[BT_MAX_PET];      /* Ammosaurus selected player weapon slot */
+    float pet_invulnerable_cd[BT_MAX_PET];  /* DinoEgg Hurtbox cooldown */
     float pet_speed[BT_MAX_PET];            /* current_stats.speed */
     float pet_hp[BT_MAX_PET], pet_maxhp[BT_MAX_PET];  /* Scapegoat health */
     float pet_float_hp[BT_MAX_PET];         /* Scapegoat _floating_health */
@@ -1523,6 +1544,7 @@ typedef struct BtState {
     float zone_hp_regen_bonus;              /* DocMoth BoostZone hp_regen_bonus in force */
     int   zone_hp_regen_threshold;          /* its value2: percent of max_hp threshold  */
     unsigned char zone_double_lifesteal;    /* DocMoth BoostZone double_lifesteal_bonus in force */
+    unsigned char dino_egg_destroyed[4];    /* RunData.dino_egg_destroyed per player */
     /* --- item-granted structures/pets: the entity_spawner.gd lifecycle -----
      * Registered (not instantiated) on acquisition, created by the emulated
      * StructureTimer. `summon_fx[]` is Keys.structures_hash + stat_pets_hash;

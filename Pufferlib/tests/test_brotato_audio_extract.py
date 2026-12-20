@@ -377,13 +377,12 @@ def test_real_audio_events_and_spans(tmp_path):
 
     # BT_ITEM_WSTATS index space: the sunken bell explosion ships one clip.
     wstats = {w["index"]: w for w in data["report"]["wstats"]}
-    assert len(data["wstats_spans"]) == 51
-    sunken = next(w for w in wstats.values()
-                  if w["resource"].endswith("sunken_bell_explosion_stats.tres"))
-    assert sunken["clips"] == ["res://dlcs/dlc_1/items/sunken_bell/bell_large_ringing_01.wav"]
-    thunder = next(w for w in wstats.values()
-                   if w["resource"].endswith("thunder_sword_projectile_stats.tres"))
-    assert thunder["clips"] == ["res://weapons/ranged/taser/taser.wav"]
+    # extract_audio.py:466-471 enumerates every recovered WeaponStats row.
+    assert len(data["wstats_spans"]) == 48
+    assert wstats[14]["resource"].endswith("sunken_bell_explosion_stats.tres")
+    assert wstats[14]["clips"] == ["res://dlcs/dlc_1/items/sunken_bell/bell_large_ringing_01.wav"]
+    assert wstats[39]["resource"].endswith("thunder_sword_projectile_stats.tres")
+    assert wstats[39]["clips"] == ["res://weapons/ranged/taser/taser.wav"]
 
     # every published clip exists and has a positive true length.
     for row in data["report"]["events"]:
