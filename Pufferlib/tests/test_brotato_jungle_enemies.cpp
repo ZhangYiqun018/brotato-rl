@@ -686,6 +686,29 @@ int main(void) {
               "jellyfish: finished State1 shooting triggers second-phase volley (jellyfish.gd:20-22)");
     }
 
+    {
+        int bat = find_kind("bat");
+        float obs[BT_OBS_SIZE], rew, term;
+        reset_arena(154u);
+        A.invulnerable = 1;
+        bt_spawn_kind_at(&A, 0, bat, 600.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        float bat_base = (float)bt_kunit(&A, 0)->speed + A.espeed_rand[0];
+        bt_enemy_enter_state(&A, 0, bat, 0);
+        check_near(A.espd[0], bt_enemy_final_speed(&A, bat_base, 30.0f), 1e-4f,
+                   "bat: entering state 0 resets speed to 30% (bat.gd:18-23)");
+        A.eatk[0] = 0.0f; A.ewind[0] = 1; A.eshots[0] = 3;
+        for (int f = 0; f < 25; f++) {
+            bt_core_step(&A, 0, obs, &rew, &term);
+        }
+        check_near(A.espd[0], bt_enemy_final_speed(&A, bat_base, -35.0f), 1e-4f,
+                   "bat: entered_long_cooldown resets speed to -35% (bat.gd:26-27)");
+        A.eatk[0] = 0.0f; A.ewind[0] = 1;
+        bt_core_step(&A, 0, obs, &rew, &term);
+        check_near(A.espd[0], bt_enemy_final_speed(&A, bat_base, 30.0f), 1e-4f,
+                   "bat: on_shot restores state speed 30% (bat.gd:31-35)");
+    }
+
     printf("[11] carnotaurus.gd: 20 s request, State1 on a landed frame, carried _move_locked\n");
     {
         int carno = find_kind("carnotaurus_neutral");

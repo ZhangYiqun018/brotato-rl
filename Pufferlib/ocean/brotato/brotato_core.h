@@ -985,6 +985,7 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     s->e_lockshot_extra_cd[slot] = 0.0f;
     if (!neutral) s->e_lockshot_extra_cd[slot] = BT_KIND_LOCKSHOT[kind].extra_initial_cd;
     s->e_finish_shot[slot] = 0;
+    s->e_speed_event_long[slot] = 0;
     s->e_state_req[slot] = 0; s->e_move_locked[slot] = 0; s->e_cant_move[slot] = 0;
     s->e_box[slot] = 0;
     s->e_chg_frames[slot] = 0;
@@ -6170,6 +6171,12 @@ BT_HD static BtVec2 bt_mov_rand_pos(BT_DEVICE BtState* s, int kind);
  * `A` is taken BY VALUE so a thread-local state override and a constant table
  * row share one code path without mixing MSL address spaces. */
 BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mvx, float mvy) {
+    if (s->e_speed_event_long[i]) {
+        BT_CONST_PTR(BtSpeedEvents) V = &BT_KIND_SPEED_EVENTS[s->ekind[i]];
+        short pct = s->estate[i] == 0xFF ? V->idle_pct : V->state_pct;
+        s->espd[i] = bt_enemy_final_speed(s, (float)bt_kunit(s, i)->speed + s->espeed_rand[i], (float)pct);
+        s->e_speed_event_long[i] = 0;
+    }
     int nproj = A.nproj ? (int)A.nproj : 1;
     if (nproj > 24) nproj = 24;
     float ex = s->ex[i], ey = s->ey[i];
@@ -8480,6 +8487,11 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                         float cd_f;
                         if (A.long_cd_every != 0 && (int)s->eshots[i] >= (int)A.long_cd_every) {
                             s->eshots[i] = 0;
+                            BT_CONST_PTR(BtSpeedEvents) V = &BT_KIND_SPEED_EVENTS[s->ekind[i]];
+                            if (V->long_pct != BT_STATE_SPEED_KEEP) {
+                                s->espd[i] = bt_enemy_final_speed(s, (float)bt_kunit(s, i)->speed + s->espeed_rand[i], (float)V->long_pct);
+                                s->e_speed_event_long[i] = 1;
+                            }
                             cd_f = (float)A.long_cooldown;
                         } else {
                             float cd_r = (float)A.max_cd_rand;

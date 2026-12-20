@@ -1332,9 +1332,25 @@ def parse_state_speed(resolver, table, scene):
             extra = True
     if extra and parse_finish_shot(resolver, table, scene) is None and extract_trex(resolver, table, scene) is None:
         record_gap("on_state_changed", script[1], scene)
-    if calls(lines[:start] + lines[end:]):
+    if calls(lines[:start] + lines[end:]) and parse_speed_events(resolver, table, scene) is None:
         record_gap("speed_reset", script[1], scene)
     return out
+
+
+def parse_speed_events(resolver, table, scene):
+    script = table.get(".", {}).get("script")
+    if not isinstance(script, tuple) or script[0] != "ext":
+        return None
+    text = open(resolver.find(script[1]), "r", encoding="utf-8", errors="replace").read()
+    if "func on_entered_long_cooldown" not in text or "func on_shot" not in text:
+        return None
+    entered = re.search(r"func on_entered_long_cooldown\(\).*?\n\s*reset_speed_stat\(\s*(-?\s*\d+)\s*\)", text, re.S)
+    shot = re.search(r"func on_shot\(\).*?\n\s*if is_on_long_cooldown:.*?\n\s*if _current_state\s*==\s*-\s*1:\n\s*reset_speed_stat\(\s*(-?\s*\d+)\s*\).*?\n\s*else:\n\s*reset_speed_stat\(\s*(-?\s*\d+)\s*\)", text, re.S)
+    if not entered or not shot:
+        return None
+    return {"long": int(entered.group(1).replace(" ", "")),
+            "idle": int(shot.group(1).replace(" ", "")),
+            "state": int(shot.group(2).replace(" ", ""))}
 
 
 def parse_orbit_state_mul(resolver, table, scene):
@@ -3297,6 +3313,7 @@ def build(args):
 
     kind_land_shot = {}
     kind_death_shot = {}
+    kind_finish_shot = {}
     kind_lockshot = {}
     kind_trex_rows = {}
     kind_evo_atk = {}
@@ -3331,6 +3348,7 @@ def build(args):
                     death["nproj"] = int(nums.pop())
                 kind_death_shot[scene] = death
         kind_states[scene] = scene_states(resolver, scene, table)
+        kind_finish_shot[scene] = parse_finish_shot(resolver, table, scene)
         kind_evo_atk[scene] = {
             "root": evo_variant_rows(resolver, table, "AttackBehavior", scene),
             "states": [evo_variant_rows(resolver, table, st["path"], scene)
@@ -3434,6 +3452,8 @@ def build(args):
             kind_land_shot[scene]["proj_sweep"] = sweep_of(kind_land_shot[scene])
         if scene in kind_death_shot:
             kind_death_shot[scene]["proj_sweep"] = sweep_of(kind_death_shot[scene])
+        if kind_finish_shot.get(scene):
+            kind_finish_shot[scene]["proj_sweep"] = sweep_of(kind_finish_shot[scene])
         for row in kind_lockshot.get(scene, {}).get("rows", []):
             row["proj_sweep"] = sweep_of(row)
         extra_row = kind_lockshot.get(scene, {}).get("extra_row")
@@ -3457,6 +3477,8 @@ def build(args):
         for st in kind_states[scene]:
             if st["attack"]:
                 st["attack"]["proj_sweep"] = sweep_of(st["attack"])
+        if kind_finish_shot.get(scene):
+            kind_finish_shot[scene]["proj_sweep"] = sweep_of(kind_finish_shot[scene])
         for ev in [kind_evo_atk[scene]["root"]] + kind_evo_atk[scene]["states"]:
             for row in (ev[:2] if ev else []):
                 row["proj_sweep"] = sweep_of(row)
@@ -3499,8 +3521,9 @@ def build(args):
                            for s in enemy_kinds},
         "kind_state_speed": {s: parse_state_speed(resolver, scene_info(s)["table"], s)
                              for s in enemy_kinds},
-        "kind_finish_shot": {s: parse_finish_shot(resolver, scene_info(s)["table"], s)
-                             for s in enemy_kinds},
+        "kind_speed_events": {s: parse_speed_events(resolver, scene_info(s)["table"], s)
+                              for s in enemy_kinds},
+        "kind_finish_shot": kind_finish_shot,
         "kind_trex": kind_trex_rows,
         "kind_evo_atk": kind_evo_atk,
         "kind_brachio": kind_brachio,
@@ -4771,6 +4794,15 @@ def emit_attacks(data, out_path):
         vals = data["kind_state_speed"][scene][:n] + [STATE_SPEED_KEEP] * (max_states - n)
         L.append("    { %s },  /* %s */" % (", ".join(
             "BT_STATE_SPEED_KEEP" if v == STATE_SPEED_KEEP else str(v) for v in vals), stem(scene)))
+    L.append("};")
+    L.append("typedef struct { short long_pct, idle_pct, state_pct; } BtSpeedEvents;")
+    L.append("BT_TABLE BtSpeedEvents BT_KIND_SPEED_EVENTS[BT_NATTACKS] = {")
+    for scene in kinds:
+        row = data["kind_speed_events"].get(scene)
+        if row is None:
+            L.append("    { BT_STATE_SPEED_KEEP, BT_STATE_SPEED_KEEP, BT_STATE_SPEED_KEEP },  /* %s */" % stem(scene))
+        else:
+            L.append("    { %d, %d, %d },  /* %s */" % (row["long"], row["idle"], row["state"], stem(scene)))
     L.append("};")
     finish = [s for s in kinds if data["kind_finish_shot"].get(s) is not None]
     L.append("#define BT_NFINISH_SHOTS %d" % max(1, len(finish)))
