@@ -1088,6 +1088,7 @@ typedef struct BtState {
     float e_lockshot_cd[BT_MAX];
     unsigned char e_lockshot_done[BT_MAX];
     unsigned char e_lockshot_phase[BT_MAX]; /* root script phase flag such as dead_whale.is_in_last_phase */
+    float e_lockshot_extra_cd[BT_MAX];
     /* carnotaurus.gd _should_start_nextState */
     unsigned char e_state_req[BT_MAX];
     /* Unit._move_locked / not Unit._can_move as the move_locked

@@ -982,6 +982,8 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     s->e_death_shot[slot] = 1;   /* dimetrodon.gd:9,21 / pufferfish.gd:8,16 */
     s->e_lockshot_cd[slot] = 0.0f; s->e_lockshot_done[slot] = 0;
     s->e_lockshot_phase[slot] = 0;
+    s->e_lockshot_extra_cd[slot] = 0.0f;
+    if (!neutral) s->e_lockshot_extra_cd[slot] = BT_KIND_LOCKSHOT[kind].extra_initial_cd;
     s->e_state_req[slot] = 0; s->e_move_locked[slot] = 0; s->e_cant_move[slot] = 0;
     s->e_box[slot] = 0;
     s->e_chg_frames[slot] = 0;
@@ -6477,6 +6479,15 @@ BT_HD static void bt_enemy_lockshot(BT_DEVICE BtState* s, int i) {
     unsigned char shots = s->eshots[i];
     bt_fire_shot(s, i, BT_LOCK_SHOTS[L->row[sel]], s->echarge_dx[i], s->echarge_dy[i]);
     s->eshots[i] = shots;
+    if (L->extra_row >= 0) {
+        s->e_lockshot_extra_cd[i] = bt_maxf(0.0f, s->e_lockshot_extra_cd[i] - 1.0f);
+        if (locked && s->e_lockshot_extra_cd[i] <= 0.0f) {
+            s->e_lockshot_extra_cd[i] = L->extra_cd;
+            shots = s->eshots[i];
+            bt_fire_shot(s, i, BT_LOCK_SHOTS[L->extra_row], s->echarge_dx[i], s->echarge_dy[i]);
+            s->eshots[i] = shots;
+        }
+    }
 }
 
 /* charging_attack_behavior.gd:77-107 set_target: the locked dash vector for one

@@ -1132,6 +1132,10 @@ _DEATH_SHOOT_SCRIPTS = ("/dimetrodon.gd", "/pufferfish.gd")
 
 _LOCKSHOT_VAR_RE = re.compile(
     r"^onready\s+var\s+(_charging_shoot_projectiles_behavior(?:_2)?)\s*=\s*\$(\w+)\s*$", re.M)
+_LOCKSHOT_EXTRA_VAR_RE = re.compile(
+    r"^onready\s+var\s+(_shoot_on_charge_last_phase_behavior)\s*=\s*\$(\w+)\s*$", re.M)
+_LOCKSHOT_EXTRA_INIT_RE = re.compile(
+    r"^var\s+shoot_on_charge_last_phase_behavior_cd\s*=\s*([0-9.]+)\s*$", re.M)
 _LOCKSHOT_CONST_RE = re.compile(r"^var\s+CHARGING_PROJECTILES_COOLDOWN\s*=\s*([0-9.]+)\s*$", re.M)
 _LOCKSHOT_DECAY = ("current_projectiles_cooldown = max(0.0, current_projectiles_cooldown"
                    " - 60 * delta * get_time_factor())")
@@ -1180,9 +1184,7 @@ def extract_lockshot(resolver, table, scene, attacks):
     nodes = dict(_LOCKSHOT_VAR_RE.findall(text))
     if "_charging_shoot_projectiles_behavior" not in nodes or "_move_locked" not in text:
         return None   # walrus.gd / cool_walrus.gd register the node and never fire it
-    if "_shoot_on_charge_last_phase_behavior.shoot()" in text:
-        record_gap("lockshot", script[1], scene)
-        return None
+    extra = _LOCKSHOT_EXTRA_VAR_RE.search(text)
     once = _LOCKSHOT_ONCE_RE.search(text)
     periodic = _LOCKSHOT_PERIODIC_RE.search(text) or _LOCKSHOT_LAST_PHASE_RE.search(text)
     n_reads = text.count("_move_locked")
@@ -1231,8 +1233,24 @@ def extract_lockshot(resolver, table, scene, attacks):
             raise ExtractError("%s: lock volley cooldown %s" % (scene, cd_expr))
     phase_state = int(phase.group(1)) if phase else -1
     phase_cd = float(phase.group(2)) if phase else 0.0
+    extra_row = None
+    extra_cd = 0.0
+    extra_initial = 0.0
+    if extra and ("%s.shoot()" % extra.group(1)) in text:
+        extra_node = table.get(extra.group(2), {})
+        extra_row = extract_attack(resolver, extra_node, scene,
+                                   "%s %s" % (scene, extra.group(2)))
+        if extra_row is None or extra_row["beh"] != BEH_SHOOT:
+            raise ExtractError("%s: %s is not a ShootingAttackBehavior" % (scene, extra.group(2)))
+        extra_cd = float(extra_node.get("cooldown", _SHOOT_DEFAULTS["cooldown"]))
+        initial = _LOCKSHOT_EXTRA_INIT_RE.search(text)
+        if not initial:
+            raise ExtractError("%s: second lockshot timer has no initial value" % scene)
+        extra_initial = float(initial.group(1))
     return {"mode": mode, "switch": switch, "rows": rows, "cds": cds,
-            "phase_state": phase_state, "phase_cd": phase_cd}
+            "phase_state": phase_state, "phase_cd": phase_cd,
+            "extra_row": extra_row, "extra_cd": extra_cd,
+            "extra_initial": extra_initial}
 
 
 def death_shoot_node(resolver, table):
@@ -3402,6 +3420,9 @@ def build(args):
             kind_death_shot[scene]["proj_sweep"] = sweep_of(kind_death_shot[scene])
         for row in kind_lockshot.get(scene, {}).get("rows", []):
             row["proj_sweep"] = sweep_of(row)
+        extra_row = kind_lockshot.get(scene, {}).get("extra_row")
+        if extra_row is not None:
+            extra_row["proj_sweep"] = sweep_of(extra_row)
         trex_spec = extract_trex(resolver, scene_info(scene)["table"], scene)
         if trex_spec:
             kind_trex_rows[scene] = trex_spec
@@ -4581,6 +4602,7 @@ def emit_attacks(data, out_path):
                  [r for ev in [data["kind_evo_atk"][scene]["root"]] + data["kind_evo_atk"][scene]["states"]
                   for r in (ev[:2] if ev else [])] + \
                  data["kind_lockshot"].get(scene, {}).get("rows", []) + \
+                 ([data["kind_lockshot"][scene]["extra_row"]] if data["kind_lockshot"].get(scene, {}).get("extra_row") else []) + \
                  [s["attack"] for s in states[scene]]:
             if a is None:
                 continue
@@ -4675,6 +4697,8 @@ def emit_attacks(data, out_path):
             continue
         first = len(lock_rows)
         lock_rows.extend((r, stem(scene)) for r in lk["rows"])
+        if lk["extra_row"] is not None:
+            lock_rows.append((lk["extra_row"], stem(scene) + " extra"))
         lock_specs.append((lk, first))
     L.append("/* The root script's _physics_process fires a ShootingAttackBehavior while")
     L.append(" * _move_locked: mode 1 every cd[sel] frames (current_projectiles_cooldown),")
@@ -4696,18 +4720,23 @@ def emit_attacks(data, out_path):
     L.append("    float cd[2];            /* frames */")
     L.append("    signed char phase_state; /* state that sets is_in_last_phase */")
     L.append("    float phase_cd;         /* current_projectiles_cooldown on phase entry */")
+    L.append("    short extra_row;        /* second lock-only behavior, -1 if none */")
+    L.append("    float extra_cd;         /* second behavior cooldown */")
+    L.append("    float extra_initial_cd; /* second behavior timer at spawn */")
     L.append("} BtLockShot;")
     L.append("BT_TABLE BtLockShot BT_KIND_LOCKSHOT[BT_NATTACKS] = {")
     for scene, spec in zip(kinds, lock_specs):
         if spec is None:
-            L.append("    { 0, -1, { -1, -1 }, { 0.0f, 0.0f }, -1, 0.0f },  /* %s */" % stem(scene))
+            L.append("    { 0, -1, { -1, -1 }, { 0.0f, 0.0f }, -1, 0.0f, -1, 0.0f, 0.0f },  /* %s */" % stem(scene))
             continue
         lk, first = spec
         r1 = first + 1 if len(lk["rows"]) > 1 else -1
         c1 = lk["cds"][1] if len(lk["cds"]) > 1 else 0.0
-        L.append("    { %d, %d, { %d, %d }, { %sf, %sf }, %d, %sf },  /* %s */"
+        extra_row = first + len(lk["rows"]) if lk["extra_row"] is not None else -1
+        L.append("    { %d, %d, { %d, %d }, { %sf, %sf }, %d, %sf, %d, %sf, %sf },  /* %s */"
                  % (lk["mode"], lk["switch"], first, r1, fmt_float(lk["cds"][0]), fmt_float(c1),
-                    lk["phase_state"], fmt_float(lk["phase_cd"]), stem(scene)))
+                    lk["phase_state"], fmt_float(lk["phase_cd"]), extra_row,
+                    fmt_float(lk["extra_cd"]), fmt_float(lk["extra_initial"]), stem(scene)))
     L.append("};")
     L.append("")
     L.append("BT_TABLE unsigned char BT_NKIND_STATES[BT_NATTACKS] = {")

@@ -501,6 +501,7 @@ int main(void) {
         int spino = find_kind("spinosaurus"), quetz = find_kind("quetzalcoatlus");
         int narw = find_kind("narwhal"), crab = find_kind("crab");
         int whale = find_kind("dead_whale");
+        int eel = find_kind("eel");
         BT_CONST_PTR(BtLockShot) SP = &BT_KIND_LOCKSHOT[spino];
         check(SP->mode == BT_LOCKSHOT_PERIODIC && SP->switch_state == 0 && SP->row[1] >= 0 &&
               SP->cd[0] == 20.0f && SP->cd[1] == 20.0f, "spinosaurus: two behaviours, 20 frames, switch at state 0");
@@ -591,6 +592,26 @@ int main(void) {
             phase_fired += after - before;
         }
         check(phase_fired == 24, "dead_whale: last phase fires while unlocked at 75 frames (dead_whale.gd:27,35-40)");
+
+        reset_arena(147u);
+        A.invulnerable = 1;
+        bt_spawn_kind_at(&A, 0, eel, 600.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        A.px = 1500.0f; A.py = 700.0f;
+        A.eatk[0] = 1.0e6f;
+        A.echarge[0] = 60.0f;
+        A.echarge_dx[0] = 1.0f; A.echarge_dy[0] = 0.0f;
+        int eel_fired = 0;
+        for (int f = 0; f < 60; f++) {
+            int before = 0;
+            for (int q = 0; q < (int)A.pr_used; q++) before += A.pralive[q] && !A.prfriendly[q];
+            bt_core_step(&A, 0, obs, &rew, &term);
+            A.eatk[0] = 1.0e6f;
+            int after = 0;
+            for (int q = 0; q < (int)A.pr_used; q++) after += A.pralive[q] && !A.prfriendly[q];
+            eel_fired += after - before;
+        }
+        check(eel_fired == 12, "eel: charging lock volley fires 12 projectiles at its 60-frame cooldown (eel.tscn:95-107, eel.gd:31-34)");
     }
 
     printf("[10] on_state_changed -> reset_speed_stat(percent)\n");
