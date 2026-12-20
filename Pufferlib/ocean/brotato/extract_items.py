@@ -1274,6 +1274,7 @@ def build(args):
         "curse": read_curse(args.game_root, item_sets.dlc_data_path(sets, "abyssal_terrors")),
         "id_to_index": id_to_index,
         "item_sets": sets,
+        "game_root": args.game_root,
         "set_counts": set_counts(sets, item_sets.pool_items),
     }
 
@@ -1371,9 +1372,46 @@ def emit_items(data, out_path, game_root):
         lines.append("    { %d, %s }," % (sid, cfloat(value)))
     lines.append("};")
     lines.append("")
+    _append_evo_camps(lines, data)
+    lines.append("")
     _append_bans(lines, data)
     lines.append("")
     return _write("\n".join(lines), out_path)
+
+
+_EVO_CAMP_LISTS = (("items", 0), ("meca_items", 1), ("mutant_items", 2), ("evolution_items", 3))
+
+
+def _append_evo_camps(lines, data):
+    """item_service.gd:225-248 init_unlocked_pool puts a set's ``items`` in the
+    tier pools; update_pools (:427-447) appends the Primal Dread camp lists
+    while the evolution passes +-EVOLUTION_CAMP_LOCK_THRESHOLD.  The appended
+    position does not change the uniform pick's distribution."""
+    camp = {}
+    for item_set in data["item_sets"]:
+        for attr, code in _EVO_CAMP_LISTS:
+            for path in getattr(item_set, attr):
+                camp[path] = code
+    req = {}
+    for row in data["items"]:
+        path = row["source"]
+        if path not in camp:
+            raise ExtractError("%s: in no item set list" % path)
+        props = physics.parse_file(os.path.join(data["game_root"], path[len("res://"):])).root_props
+        stat = get_str(props, "required_dlc_stat", "")
+        # "curse" (Abyssal Terrors) is always active in the run this core models
+        if stat not in ("", "curse", "evolution"):
+            raise ExtractError("%s: required_dlc_stat %r" % (path, stat))
+        req[path] = 1 if stat == "evolution" else 0
+    lines.append("/* Item pool camp: 0 = a set's regular items, 1 meca_items, 2 mutant_items,")
+    lines.append(" * 3 evolution_items (item_service.gd:427-447 update_pools). */")
+    lines.append("BT_TABLE unsigned char BT_ITEM_EVO_CAMP[BT_NITEMS] = {")
+    lines.append("    " + ", ".join(str(camp[row["source"]]) for row in data["items"]))
+    lines.append("};")
+    lines.append("/* item_parent_data.gd:25 required_dlc_stat == \"evolution\" (item_service.gd:242). */")
+    lines.append("BT_TABLE unsigned char BT_ITEM_REQ_EVO[BT_NITEMS] = {")
+    lines.append("    " + ", ".join(str(req[row["source"]]) for row in data["items"]))
+    lines.append("};")
 
 
 def _append_bans(lines, data):

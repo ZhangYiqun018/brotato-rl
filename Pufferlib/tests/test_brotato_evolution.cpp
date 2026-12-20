@@ -335,6 +335,25 @@ int main(void) {
               bt_evo_wave_end_attract(&A, BT_CONS_MECA_PARTS) == 0, "mutation fruit to a mutant player only");
     }
 
+    printf("[15] camp item pools\n");
+    {
+        int meca = BT_ITEM_IDX_MECA_EVOLVED_LEAP, mut = BT_ITEM_IDX_MUT_EVOLVED_LEAP;
+        int boots = BT_ITEM_IDX_PLASTIC_BOOTS, flare = BT_ITEM_IDX_FLARE;
+        check(BT_ITEM_EVO_CAMP[meca] == 1 && BT_ITEM_EVO_CAMP[mut] == 2 && BT_ITEM_EVO_CAMP[boots] == 3,
+              "dlc2_primal_dread_set camp lists");
+        check(BT_ITEM_REQ_EVO[flare] && BT_ITEM_EVO_CAMP[flare] == 0, "flare: a regular item that needs evolution");
+        reset_arena(97u, 0);
+        check(!bt_loot_item_pool_ok(&A, meca) && !bt_loot_item_pool_ok(&A, boots) && bt_loot_item_pool_ok(&A, flare),
+              "evolution 0: no camp item");
+        A.stat_raw[BT_STAT_EVOLUTION] = 3.0f;
+        check(bt_loot_item_pool_ok(&A, meca) && !bt_loot_item_pool_ok(&A, mut) && bt_loot_item_pool_ok(&A, boots),
+              "evolution 3: meca and evolution lists");
+        A.stat_raw[BT_STAT_EVOLUTION] = -3.0f;
+        check(!bt_loot_item_pool_ok(&A, meca) && bt_loot_item_pool_ok(&A, mut), "evolution -3: mutant list");
+        A.evo_active = 0;
+        check(!bt_loot_item_pool_ok(&A, mut) && !bt_loot_item_pool_ok(&A, flare), "inactive: none of them");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

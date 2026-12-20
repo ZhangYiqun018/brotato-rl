@@ -581,6 +581,18 @@ BT_HD static int bt_evo_mutant_only(BT_DEVICE BtState* s) {
 #endif
 }
 
+/* item_service.gd:427-447 update_pools: is an item of this BT_ITEM_EVO_CAMP
+ * list in the tier pools now? */
+BT_HD static int bt_evo_item_camp_ok(BT_DEVICE BtState* s, int camp) {
+    if (camp == 0) return 1;
+    if (!s->evo_active) return 0;
+    float evo = s->stat_raw[BT_STAT_EVOLUTION];
+    if (camp == 1) return evo > BT_EVO_CAMP_LOCK_THRESHOLD;
+    if (camp == 2) return evo < -BT_EVO_CAMP_LOCK_THRESHOLD ||
+                          (bt_evo_dual(s) && evo > BT_EVO_CAMP_LOCK_THRESHOLD);
+    return evo > BT_EVO_CAMP_LOCK_THRESHOLD || evo < -BT_EVO_CAMP_LOCK_THRESHOLD;
+}
+
 /* RunData.is_consumable_banned for one DLC 2 consumable kind. */
 BT_HD static int bt_evo_banned(BT_DEVICE BtState* s, int kind) {
     if ((int)s->character >= BT_NCHARACTERS) return 0;

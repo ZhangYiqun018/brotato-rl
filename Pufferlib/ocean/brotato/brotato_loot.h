@@ -549,6 +549,8 @@ BT_HD static void bt_loot_spawn_gold(BT_DEVICE BtState* s, float value, float x,
  * BT_ITEMS' order, so a filtered walk over BT_ITEMS reproduces
  * Array.pick_random's index map.
  * ------------------------------------------------------------------------- */
+/* brotato_enemy_evolution.h, included after this header. */
+BT_HD static int bt_evo_item_camp_ok(BT_DEVICE BtState* s, int camp);
 BT_HD static int bt_loot_item_pool_ok(BT_DEVICE BtState* s, unsigned short it) {
     BT_CONST_PTR(BtItem) item = &BT_ITEMS[it];
     /* progress_data.gd:884-895 add_unlocked_by_default + unlock_all_items: the
@@ -556,7 +558,11 @@ BT_HD static int bt_loot_item_pool_ok(BT_DEVICE BtState* s, unsigned short it) {
      * items_unlocked.has(my_id_hash).  lock_default_items selects the fresh-save
      * profile (only unlocked_by_default items); 0 is the fully unlocked one. */
     if (s->lock_default_items && !item->unlocked_by_default) return 0;
-    return item->can_be_looted && item->max_nb != 0;
+    if (!(item->can_be_looted && item->max_nb != 0)) return 0;
+    /* item_service.gd:242 required_dlc_stat; :427-447 update_pools adds the
+     * Primal Dread camp lists past the camp-lock threshold */
+    if (BT_ITEM_REQ_EVO[it] && !s->evo_active) return 0;
+    return bt_evo_item_camp_ok(s, (int)BT_ITEM_EVO_CAMP[it]);
 }
 
 /* item_service.gd:441-448 get_limited_items: a finite-max_nb item is dropped
