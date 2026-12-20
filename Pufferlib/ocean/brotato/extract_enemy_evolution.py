@@ -64,6 +64,40 @@ CONSTS = (
 )
 
 
+DLC2_KEYS = (
+    "base_item_meca_chance", "max_meca_item_chance", "meca_item_chance_scale",
+    "dismantle_base_price", "evolution_fruit_base_chance", "mutation_fruit_chance",
+    "meca_parts_chance", "mutation_fruit_pity_scale", "mutation_fruit_chance_decrease",
+    "mutation_fruit_chance_decrease_every_x_waves", "mutation_fruit_min_chance",
+    "mutation_fruit_min_items", "evolution_drop_diminishing",
+)
+# my_id -> core consumable kind (brotato_loot.h BT_CONS_*)
+EVO_CONSUMABLES = (
+    ("meca_consumable_fruit", "items/consumables/meca_fruit/meca_fruit_data.tres"),
+    ("mutant_consumable_fruit", "items/consumables/mutant_fruit/mutant_fruit_data.tres"),
+    ("mutation_consumable_fruit", "items/consumables/mutation_fruit/mutation_fruit_data.tres"),
+    ("meca_parts_consumable", "items/consumables/meca_parts/meca_parts_data.tres"),
+)
+
+
+def read_dlc2(game_root):
+    """dlc_2_data.gd export defaults overridden by the shipped dlc_2_data.tres
+    (a stored property wins over the script default it shadows)."""
+    text = _read(os.path.join(game_root, "dlcs/dlc_2/dlc_2_data.gd"))
+    out = {}
+    for key in DLC2_KEYS:
+        m = re.search(r"^export[^\n]*var[ \t]+%s[ \t]*:?[^\n=]*=[ \t]*(-?[0-9.]+)" % key, text, re.M)
+        if not m:
+            raise G.ExtractError("dlc_2_data.gd: export %s" % key)
+        out[key] = float(m.group(1))
+    props = physics.parse_file(os.path.join(game_root, "dlcs/dlc_2/dlc_2_data.tres")).root_props
+    for key in DLC2_KEYS:
+        raw = props.get(key)
+        if raw is not None:
+            out[key] = float(raw)
+    return out
+
+
 def extract(args):
     data = G.build(args)
     resolver = data["resolver"]
@@ -102,6 +136,25 @@ def extract(args):
                                "MECA_ENEMIES_BONUS_GOLD", "meca_enemy_effect_behavior.gd")
     out["mutant_gold"] = _scalar(_read(os.path.join(eb, "enemies", "mutant_enemy_effect_behavior.gd")),
                                  "MUTANT_ENEMIES_BONUS_GOLD", "mutant_enemy_effect_behavior.gd")
+    out["dlc2"] = read_dlc2(args.game_root)
+    out["camp_lock"] = _scalar(_read(os.path.join(args.game_root, "singletons", "item_service.gd")),
+                               "EVOLUTION_CAMP_LOCK_THRESHOLD", "item_service.gd")
+    sounds = []
+    for cid, path in EVO_CONSUMABLES:
+        props = physics.parse_file(os.path.join(args.game_root, path)).root_props
+        if G.get_str(props, "my_id", "") != cid:
+            raise G.ExtractError("%s: my_id is not %s" % (path, cid))
+        sounds.append((cid, len(re.findall(r"ExtResource", props.get("pickup_sounds", "") or ""))))
+    out["sounds"] = sounds
+    values = []
+    for name, path, key in (("MECA_FRUIT", "items/consumables/meca_fruit/meca_fruit_effect.tres", "stat_evolution"),
+                            ("MUTANT_FRUIT", "items/consumables/mutant_fruit/mutant_fruit_effect.tres", "stat_evolution"),
+                            ("MECA_PARTS", "items/consumables/meca_parts/meca_parts_effect.tres", "meca_parts")):
+        props = physics.parse_file(os.path.join(args.game_root, path)).root_props
+        if G.get_str(props, "key", "") != key:
+            raise G.ExtractError("%s: key is not %s" % (path, key))
+        values.append((name, G.get_int(props, "value", 0)))
+    out["values"] = values
     out["elite_mult"] = _scalar(_read(os.path.join(args.game_root, "global", "team_evolution.gd")),
                                 "ELITE_CHANCE_MULTIPLIER", "team_evolution.gd")
     return out
@@ -128,6 +181,18 @@ def render(data):
     L.append("#define BT_EVO_MECA_BONUS_GOLD %sf" % f(data["meca_gold"]))
     L.append("#define BT_EVO_MUTANT_BONUS_GOLD %sf" % f(data["mutant_gold"]))
     L.append("#define BT_EVO_ELITE_CHANCE_MULT %sf" % f(data["elite_mult"]))
+    L.append("")
+    L.append("/* dlc_2_data.gd exports as the shipped dlc_2_data.tres sets them, and")
+    L.append(" * item_service.gd EVOLUTION_CAMP_LOCK_THRESHOLD. */")
+    for key in DLC2_KEYS:
+        L.append("#define BT_DLC2_%s %sf" % (key.upper(), f(data["dlc2"][key])))
+    L.append("#define BT_EVO_CAMP_LOCK_THRESHOLD %sf" % f(data["camp_lock"]))
+    L.append("/* pickup_sounds sizes (consumable.gd:9 get_rand_element). */")
+    for cid, n in data["sounds"]:
+        L.append("#define BT_EVO_SOUNDS_%s %du" % (cid.upper(), n))
+    L.append("/* the consumables' effect values (stat_evolution / meca_parts). */")
+    for name, v in data["values"]:
+        L.append("#define BT_EVO_VALUE_%s %d" % (name, v))
     L.append("")
     L.append("/* The scene's _is_meca / _is_mutant exports: 0 none, 1 meca, 2 mutant. */")
     L.append("BT_TABLE unsigned char BT_KIND_EVO_SCENE[BT_NKINDS] = {")

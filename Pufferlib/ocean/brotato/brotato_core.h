@@ -533,6 +533,7 @@ BT_HD static void bt_enemy_curse_roll(BT_DEVICE BtState* s, int slot, int kind);
 /* brotato_enemy_evolution.h, included after the curse slice. */
 BT_HD static void bt_enemy_evo_roll(BT_DEVICE BtState* s, int slot, int kind, int inherited);
 BT_HD static float bt_enemy_evo_gold_modifier(BT_DEVICE BtState* s, int slot);
+BT_HD static void bt_evo_loot(BT_DEVICE BtState* s, int j, float x, float y, int gold_spread);
 BT_HD static int bt_evo_dual(BT_DEVICE BtState* s);
 BT_HD static float bt_enemy_curse_gold_value_mult(BT_DEVICE BtState* s, int slot);
 /* brotato_item_explosions.h (included after the other slices): the shared
@@ -2918,6 +2919,7 @@ __attribute__((noinline))
 BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
     s->wave = w;
     if (w > s->endless_max_wave) s->endless_max_wave = w;
+    s->evo_mut_dropped = 0; s->evo_meca_dropped = 0;   /* run_data.gd:627-628 */
     /* player.gd:110 Player._ready: the per-wave hit_protection charges are
      * re-armed from the owned effect value (tardigrade; a run can own more
      * than one copy, max_nb -1). */
@@ -3222,7 +3224,9 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     bt_player_stats_reset(s);   /* fresh player: LiveStats == stat layer, full HP */
     s->hp = s->max_hp;
     s->regen_timer = bt_regen_period(s->regen);
-    for (int i = 0; i < BT_NITEMS; i++) s->item_owned[i] = 0;
+    for (int i = 0; i < BT_NITEMS; i++) { s->item_owned[i] = 0; s->item_cursed_owned[i] = 0; }
+    s->meca_parts = 0; s->pending_mutations = 0;
+    s->evo_mut_misses = 0; s->evo_meca_misses = 0;   /* run_data.gd:967-968 */
     for (int i = 0; i < BT_MAX_PET; i++) {
         s->pet_alive[i] = 0; s->pet_perm[i] = 0; s->pet_isstruct[i] = 0;
         s->pet_double[i] = 0.0f; s->pet_lm_cd[i] = 0.0f; s->pet_lm_timer[i] = 0.0f;
@@ -3734,6 +3738,7 @@ BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot
                 bt_loot_consumable_arc(s, x, y, (int)K->gold_spread, s->con_arc[slot]);
             }
         }
+        bt_evo_loot(s, j, x, y, (int)K->gold_spread);
     }
     if (bt_loot_gold_drop(s, K, s->eneutral[j], s->wave, s->is_horde_wave)) {
         float base_value = bt_enemy_death_gold_value(s, j, (float)K->value);
@@ -5270,7 +5275,10 @@ BT_HD static void bt_apply_item(BT_DEVICE BtState* s, unsigned short it) {
     /* ItemData pool bookkeeping: one owned copy per acquisition. A counter that
      * would wrap sets curse_overflow (explicit, never a silent loss). */
     if (s->item_owned[it] == 65535u) s->curse_overflow = 1;
-    else s->item_owned[it]++;
+    else {
+        s->item_owned[it]++;
+        if (s->curse_apply) s->item_cursed_owned[it]++;
+    }
     /* Ordered dispatch over the top-level effect graph (BT_ITEM_EFF_INDEX order
      * == the source `effects` array order). Under curse each top-level effect
      * draws its own modifier (dlc_1_data.gd:82), exactly like the source. */
@@ -5775,6 +5783,7 @@ BT_HD static void bt_item_remove(BT_DEVICE BtState* s, unsigned short it) {
     s->shop_copy_head[type] = (s->shop_copy_head[type] + 1) % BT_MAX_PENDING;
     s->shop_copy_count[type]--;
     s->item_owned[it]--;
+    if (s->item_cursed_owned[it] > s->item_owned[it]) s->item_cursed_owned[it] = s->item_owned[it];
     s->scalar_effect[BT_ISTR_ITEMS_PRICE] -= (float)copy.price;
     s->scalar_effect[BT_ISTR_HP_START_NEXT_WAVE] -= (float)copy.hp_start;
     bt_core_stat_add(s, 13, -(float)copy.curse);
@@ -7701,13 +7710,18 @@ BT_HD static void bt_item_callback_pass(BT_DEVICE BtState* s) {
          * (item.gd:26-45 reset() -> set_deferred("monitorable", false)), and an
          * Area2D only reports peers that are monitorable, so before that step
          * neither the player's magnet nor its pickup can see the item. */
+        /* player.gd:1192-1201 attracts healing consumables only */
         if (s->con_arc[i][BT_LOOT_ARC_MON] != 0.0f && s->hp < s->p_max_hp &&
+            s->conkind[i] < BT_CONS_MECA_FRUIT &&
             bt_loot_player_attract_overlap(s->px, s->py, attract, s->conx[i], s->cony[i], 0.0f))
             s->con_attr[i] = 1;
         if (s->con_arc[i][BT_LOOT_ARC_MON] != 0.0f &&
             (s->con_attr[i] == 0 || s->con_attr[i] == 1) &&
-            bt_loot_player_pickup_overlap(s->px, s->py, s->conx[i], s->cony[i], 0.0f))
-            bt_loot_consumable_take(s, i);
+            bt_loot_player_pickup_overlap(s->px, s->py, s->conx[i], s->cony[i], 0.0f)) {
+            /* player.gd:1208-1212 can_pick_up_consumable */
+            if (bt_evo_can_pick_up(s, (int)s->conkind[i])) bt_loot_consumable_take(s, i);
+            else if (s->con_attr[i] == 1) s->con_attr[i] = 0;
+        }
     }
 
     /* 2. evil_mob gold areas (the claim and the eat). */

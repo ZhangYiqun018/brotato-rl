@@ -1510,6 +1510,7 @@ typedef struct BtState {
     /* Owned multiplicity per item index (ItemData pool bookkeeping: max_nb
      * limits, recycling, ...). Exact, so a purchase is never lost. */
     unsigned short item_owned[BT_NITEMS];
+    unsigned short item_cursed_owned[BT_NITEMS];   /* the cursed copies among them */
     /* --- source stat layering (run_data.gd:1305-1313 get_stat/get_stat_gain,
      * temp_stats.gd:37-42, linked_stats.gd:12-78) -------------------------------
      * Every stat is stored raw (no gain, no cap) in three sources, exactly like
@@ -1713,6 +1714,11 @@ typedef struct BtState {
      * run: 0 skips every evolution rule and draw.  spawn_evo is the camp the
      * spawn being activated inherits (bt_spawn_kind_src). */
     unsigned char evo_active, spawn_evo;
+    /* PlayerRunData.meca_parts / pending_mutations, the run-wide pity counters
+     * (run_data.gd:220-221) and this wave's drops (run_data.gd:222-223). */
+    int meca_parts, pending_mutations;
+    unsigned short evo_mut_misses, evo_meca_misses;
+    unsigned char evo_mut_dropped, evo_meca_dropped;
     /* Particle-RNG model for the CPUParticles2D per-particle draws the RL
      * bridge can suppress (brotato_player_visual.h models the source's
      * running-smoke node: Particle.seed + 9 randf per restarted particle).

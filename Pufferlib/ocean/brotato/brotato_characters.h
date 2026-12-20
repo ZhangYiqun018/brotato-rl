@@ -77,7 +77,13 @@ typedef struct BtCharacterDef {
     float explode_crit_chance;
     float explode_crit_damage;
     float explode_dmg_scale;          /* scaling per stat_*_damage entry */
+    unsigned char ban_consumables;    /* BT_CONS_BAN_* of banned_consumables */
 } BtCharacterDef;
+/* RunData.is_consumable_banned (run_data.gd:401-416) for the DLC 2 consumables. */
+#define BT_CONS_BAN_MECA_CONSUMABLE_FRUIT 1u
+#define BT_CONS_BAN_MUTANT_CONSUMABLE_FRUIT 2u
+#define BT_CONS_BAN_MUTATION_CONSUMABLE_FRUIT 4u
+#define BT_CONS_BAN_MECA_PARTS_CONSUMABLE 8u
 
 /* kind 0 = stat_raw += value, kind 1 = stat_gain += value/100. */
 BT_TABLE BtCharacterStat BT_CHARACTER_STATS[7] = {
@@ -112,19 +118,19 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 0, 4,
       0x0010u, 0, 8, 0, 3, 0, 0,
       0, 0, 0, 0, 0, 30, 150,
-      1.0f, 1.0f, 0.03f, 1.5f, 3.0f },  /* res://items/characters/bull/bull_data.tres */
+      1.0f, 1.0f, 0.03f, 1.5f, 3.0f, 1u },  /* res://items/characters/bull/bull_data.tres */
     { BT_HOST_ONLY("character_knight", "knight",)
       6, 0, 1, 1, 99, 0, 0, 0,
       6, 2, 0, 255, 255, 0, 4, 3,
       0x0005u, 8, 1, 3, 1, 0, 21,
       2, 1, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f },  /* res://items/characters/knight/knight_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u },  /* res://items/characters/knight/knight_data.tres */
     { BT_HOST_ONLY("character_demon", "demon",)
       6, 0, 0, 0, 99, 1, 0, 0,
       255, 255, 0, 255, 0, 50, 7, 0,
       0x0000u, 9, 0, 4, 0, 21, 20,
       0, 0, 13, 1, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f },  /* res://items/characters/demon/demon_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u },  /* res://items/characters/demon/demon_data.tres */
 };
 
 /* Config token (or source my_id) -> canonical character index.  Host-only

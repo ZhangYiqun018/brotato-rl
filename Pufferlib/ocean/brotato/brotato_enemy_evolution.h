@@ -60,6 +60,32 @@
 #define BT_EVO_MUTANT_BONUS_GOLD 0.33f
 #define BT_EVO_ELITE_CHANCE_MULT 4.0f
 
+/* dlc_2_data.gd exports as the shipped dlc_2_data.tres sets them, and
+ * item_service.gd EVOLUTION_CAMP_LOCK_THRESHOLD. */
+#define BT_DLC2_BASE_ITEM_MECA_CHANCE 0.0f
+#define BT_DLC2_MAX_MECA_ITEM_CHANCE 0.81f
+#define BT_DLC2_MECA_ITEM_CHANCE_SCALE 70.0f
+#define BT_DLC2_DISMANTLE_BASE_PRICE 11.0f
+#define BT_DLC2_EVOLUTION_FRUIT_BASE_CHANCE 0.02f
+#define BT_DLC2_MUTATION_FRUIT_CHANCE 0.04f
+#define BT_DLC2_MECA_PARTS_CHANCE 0.025f
+#define BT_DLC2_MUTATION_FRUIT_PITY_SCALE 20.0f
+#define BT_DLC2_MUTATION_FRUIT_CHANCE_DECREASE 0.01f
+#define BT_DLC2_MUTATION_FRUIT_CHANCE_DECREASE_EVERY_X_WAVES 10.0f
+#define BT_DLC2_MUTATION_FRUIT_MIN_CHANCE 0.01f
+#define BT_DLC2_MUTATION_FRUIT_MIN_ITEMS 3.0f
+#define BT_DLC2_EVOLUTION_DROP_DIMINISHING 0.5f
+#define BT_EVO_CAMP_LOCK_THRESHOLD 2.0f
+/* pickup_sounds sizes (consumable.gd:9 get_rand_element). */
+#define BT_EVO_SOUNDS_MECA_CONSUMABLE_FRUIT 3u
+#define BT_EVO_SOUNDS_MUTANT_CONSUMABLE_FRUIT 3u
+#define BT_EVO_SOUNDS_MUTATION_CONSUMABLE_FRUIT 1u
+#define BT_EVO_SOUNDS_MECA_PARTS_CONSUMABLE 1u
+/* the consumables' effect values (stat_evolution / meca_parts). */
+#define BT_EVO_VALUE_MECA_FRUIT 1
+#define BT_EVO_VALUE_MUTANT_FRUIT -1
+#define BT_EVO_VALUE_MECA_PARTS 2
+
 /* The scene's _is_meca / _is_mutant exports: 0 none, 1 meca, 2 mutant. */
 BT_TABLE unsigned char BT_KIND_EVO_SCENE[BT_NKINDS] = {
     0u,  /* anemone */
@@ -530,3 +556,190 @@ BT_HD static void bt_enemy_evo_player_kill(BT_DEVICE BtState* s, int slot) {
     float g = s->scalar_effect[BT_ISTR_MATERIAL_ON_EVOLVED_ENEMY_KILL];
     if (g > 0.0f) s->materials += (float)(int)g;
 }
+/* ---------------------------------------------------------------------------
+ * DLC 2 consumables: spawn_loot's evolution drops (main.gd:675-682, 763-856;
+ * dlc_2_data.gd:336-435), the pickup gate (run_data.gd:419-445), the pickup
+ * effects and the wave-end hand-off (main.gd:874-909, 1320-1345).
+ * ------------------------------------------------------------------------- */
+
+/* RunData.is_meca_only / is_mutant_only: REPLACE bool character effects; 0
+ * while no extracted character carries the key. */
+BT_HD static int bt_evo_meca_only(BT_DEVICE BtState* s) {
+#if defined(BT_ISTR_MECA_ONLY)
+    return s->scalar_effect[BT_ISTR_MECA_ONLY] > 0.0f;
+#else
+    (void)s;
+    return 0;
+#endif
+}
+BT_HD static int bt_evo_mutant_only(BT_DEVICE BtState* s) {
+#if defined(BT_ISTR_MUTANT_ONLY)
+    return s->scalar_effect[BT_ISTR_MUTANT_ONLY] > 0.0f;
+#else
+    (void)s;
+    return 0;
+#endif
+}
+
+/* RunData.is_consumable_banned for one DLC 2 consumable kind. */
+BT_HD static int bt_evo_banned(BT_DEVICE BtState* s, int kind) {
+    if ((int)s->character >= BT_NCHARACTERS) return 0;
+    unsigned int bit = kind == BT_CONS_MECA_FRUIT ? BT_CONS_BAN_MECA_CONSUMABLE_FRUIT
+                     : kind == BT_CONS_MUTANT_FRUIT ? BT_CONS_BAN_MUTANT_CONSUMABLE_FRUIT
+                     : kind == BT_CONS_MUTATION_FRUIT ? BT_CONS_BAN_MUTATION_CONSUMABLE_FRUIT
+                     : kind == BT_CONS_MECA_PARTS ? BT_CONS_BAN_MECA_PARTS_CONSUMABLE : 0u;
+    return (BT_CHARACTERS[s->character].ban_consumables & bit) != 0u;
+}
+
+/* run_data.gd:419-445 can_pick_up_consumable; every older kind passes. */
+BT_HD static int bt_evo_can_pick_up(BT_DEVICE BtState* s, int kind) {
+    if (kind < BT_CONS_MECA_FRUIT) return 1;
+    if (bt_evo_banned(s, kind)) return 0;
+    float evo = s->stat_raw[BT_STAT_EVOLUTION];
+    int dual = bt_evo_dual(s), meca_only = bt_evo_meca_only(s), mutant_only = bt_evo_mutant_only(s);
+    if (kind == BT_CONS_MECA_PARTS || kind == BT_CONS_MUTATION_FRUIT) {
+        if (dual) return evo != 0.0f;
+        if (kind == BT_CONS_MECA_PARTS) return meca_only || (!mutant_only && evo > 0.0f);
+        return mutant_only || (!meca_only && evo < 0.0f);
+    }
+    if (dual) return 1;
+    if (kind == BT_CONS_MECA_FRUIT) return !mutant_only && evo >= -BT_EVO_CAMP_LOCK_THRESHOLD;
+    return !meca_only && evo <= BT_EVO_CAMP_LOCK_THRESHOLD;
+}
+
+/* consumable.gd:9 get_rand_element(pickup_sounds) size of a DLC 2 kind. */
+BT_HD static unsigned int bt_evo_pickup_sounds(int kind) {
+    if (kind == BT_CONS_MECA_FRUIT) return BT_EVO_SOUNDS_MECA_CONSUMABLE_FRUIT;
+    if (kind == BT_CONS_MUTANT_FRUIT) return BT_EVO_SOUNDS_MUTANT_CONSUMABLE_FRUIT;
+    if (kind == BT_CONS_MUTATION_FRUIT) return BT_EVO_SOUNDS_MUTATION_CONSUMABLE_FRUIT;
+    return BT_EVO_SOUNDS_MECA_PARTS_CONSUMABLE;
+}
+
+/* The pickup's own effects: player.gd:1116-1117 queues a mutation unless
+ * meca_only; apply_item_effects (main.gd:973) adds the fruit's
+ * stat_evolution (its absolute value under dual_evolution, effect.gd:93-97)
+ * or the parts' GainMecaPartsEffect. */
+BT_HD static void bt_evo_consumable_effects(BT_DEVICE BtState* s, int kind) {
+    if (kind == BT_CONS_MUTATION_FRUIT) {
+        if (!bt_evo_meca_only(s)) s->pending_mutations++;
+    } else if (kind == BT_CONS_MECA_FRUIT || kind == BT_CONS_MUTANT_FRUIT) {
+        int v = kind == BT_CONS_MECA_FRUIT ? BT_EVO_VALUE_MECA_FRUIT : BT_EVO_VALUE_MUTANT_FRUIT;
+        if (bt_evo_dual(s) && v < 0) v = -v;
+        bt_core_stat_add(s, BT_STAT_EVOLUTION, (float)v);
+    } else if (kind == BT_CONS_MECA_PARTS) {
+        s->meca_parts += BT_EVO_VALUE_MECA_PARTS;
+    }
+}
+
+/* player_run_data.gd:753-760 get_list_of_items_that_can_get_mutated minus the
+ * character entry: owned item copies that item_service.gd:1362-1366
+ * can_item_be_mutated accepts (no builder turret, evolved leap, tumor or
+ * axolotl, no cursed copy). */
+BT_HD static int bt_evo_mutable_items(BT_DEVICE BtState* s) {
+    int n = 0;
+    for (int it = 0; it < BT_NITEMS; it++) {
+        if (!s->item_owned[it]) continue;
+        if ((it >= BT_ITEM_IDX_BUILDER_TURRET_0 && it <= BT_ITEM_IDX_BUILDER_TURRET_3) ||
+            it == BT_ITEM_IDX_MECA_EVOLVED_LEAP || it == BT_ITEM_IDX_MUT_EVOLVED_LEAP ||
+            it == BT_ITEM_IDX_TUMOR || it == BT_ITEM_IDX_AXOLOTL) continue;
+        n += (int)s->item_owned[it] - (int)s->item_cursed_owned[it];
+    }
+    return n;
+}
+
+/* dlc_2_data.gd:336-344 get_mutation_fruit_base_chance */
+BT_HD static float bt_evo_mutation_base_chance(int wave) {
+    int after = wave - BT_WAVES;
+    if (after <= 0) return BT_DLC2_MUTATION_FRUIT_CHANCE;
+    int steps = after / (int)BT_DLC2_MUTATION_FRUIT_CHANCE_DECREASE_EVERY_X_WAVES;
+    float lo = bt_minf(BT_DLC2_MUTATION_FRUIT_MIN_CHANCE, BT_DLC2_MUTATION_FRUIT_CHANCE);
+    return bt_maxf(lo, BT_DLC2_MUTATION_FRUIT_CHANCE - BT_DLC2_MUTATION_FRUIT_CHANCE_DECREASE * (float)steps);
+}
+
+/* main.gd:784-786 (and its two siblings): dist = rand_range(50, 100 +
+ * gold_spread), pos = get_rand_pos_in_area(unit, dist, 0), then
+ * consumable.drop(pos, 0, pos) -- placed on its destination, no flight. */
+BT_HD static void bt_evo_drop(BT_DEVICE BtState* s, int kind, float x, float y, int gold_spread) {
+    float dist = bt_rand_range(s, 50.0f, 100.0f + (float)gold_spread);
+    float px, py;
+    bt_loot_rand_pos_in_area(s, x, y, dist, &px, &py);
+    int slot = -1;
+    for (int c = 0; c < BT_MAX_CONS; c++) if (!s->conalive[c]) { slot = c; break; }
+    if (slot < 0) { s->pend_overflow = 1; s->pend_drop_cons++; return; }
+    s->conx[slot] = px; s->cony[slot] = py;
+    s->conkind[slot] = (unsigned char)kind;
+    s->conalive[slot] = 1;
+    if (slot >= (int)s->con_used) s->con_used = (unsigned short)(slot + 1);
+    s->con_seq[slot] = s->con_seq_next++;
+    s->conspd[slot] = BT_ATTRACT_SPEED;
+    s->con_attr[slot] = 0;
+    bt_loot_item_place(s->con_arc[slot], px, py);
+}
+
+/* spawn_evolution_fruit, spawn_mutation_fruit, spawn_meca_parts for a dying
+ * enemy that can drop consumables, after spawn_consumables. */
+BT_HD static void bt_evo_loot(BT_DEVICE BtState* s, int j, float x, float y, int gold_spread) {
+    if (!s->evo_active || s->eneutral[j]) return;
+    if (!s->eevo[j] && bt_chance(s, BT_DLC2_EVOLUTION_FRUIT_BASE_CHANCE)) {
+        /* dlc_2_data.gd:400-435 get_evolution_fruit_to_drop */
+        int mb = bt_evo_banned(s, BT_CONS_MECA_FRUIT), ub = bt_evo_banned(s, BT_CONS_MUTANT_FRUIT);
+        float evo = s->stat_raw[BT_STAT_EVOLUTION];
+        int kind = -1;
+        if (mb && ub) kind = -1;
+        else if (mb) kind = BT_CONS_MUTANT_FRUIT;
+        else if (ub) kind = BT_CONS_MECA_FRUIT;
+        else if (bt_evo_meca_only(s)) kind = BT_CONS_MECA_FRUIT;
+        else if (bt_evo_mutant_only(s)) kind = BT_CONS_MUTANT_FRUIT;
+        else if (bt_evo_dual(s)) kind = bt_rng_bounded(&s->rng, 2u) ? BT_CONS_MUTANT_FRUIT : BT_CONS_MECA_FRUIT;
+        else if (evo > BT_EVO_CAMP_LOCK_THRESHOLD) kind = BT_CONS_MECA_FRUIT;
+        else if (evo < -BT_EVO_CAMP_LOCK_THRESHOLD) kind = BT_CONS_MUTANT_FRUIT;
+        else kind = bt_rng_bounded(&s->rng, 2u) ? BT_CONS_MUTANT_FRUIT : BT_CONS_MECA_FRUIT;
+        if (kind >= 0) bt_evo_drop(s, kind, x, y, gold_spread);
+    }
+    if (s->eevo[j] == BT_EVO_MUTANT && bt_evo_mutable_items(s) >= (int)BT_DLC2_MUTATION_FRUIT_MIN_ITEMS) {
+        /* dlc_2_data.gd:347-362; the pity counter is run-wide */
+        float bonus = s->scalar_effect[BT_ISTR_MUTATION_FRUIT_CHANCE] / 100.0f;
+        float pity = 1.0f + (float)s->evo_mut_misses / BT_DLC2_MUTATION_FRUIT_PITY_SCALE;
+        float chance = bt_minf(1.0f, bt_evo_mutation_base_chance(s->wave) * pity * (1.0f + bonus)) /
+                       (1.0f + BT_DLC2_EVOLUTION_DROP_DIMINISHING * (float)s->evo_mut_dropped);
+        if (!bt_chance(s, chance)) {
+            s->evo_mut_misses++;
+        } else {
+            s->evo_mut_misses = 0;
+            s->evo_mut_dropped++;
+            bt_evo_drop(s, BT_CONS_MUTATION_FRUIT, x, y, gold_spread);
+        }
+    }
+    if (s->eevo[j] == BT_EVO_MECA) {
+        /* dlc_2_data.gd:365-379 */
+        float pity = 1.0f + (float)s->evo_meca_misses / BT_DLC2_MUTATION_FRUIT_PITY_SCALE;
+        float chance = bt_minf(1.0f, BT_DLC2_MECA_PARTS_CHANCE * pity) /
+                       (1.0f + BT_DLC2_EVOLUTION_DROP_DIMINISHING * (float)s->evo_meca_dropped);
+        if (!bt_chance(s, chance)) {
+            s->evo_meca_misses++;
+        } else {
+            s->evo_meca_misses = 0;
+            s->evo_meca_dropped++;
+            bt_evo_drop(s, BT_CONS_MECA_PARTS, x, y, gold_spread);
+        }
+    }
+}
+
+/* clean_up_room's hand-off for the DLC 2 kinds (main.gd:1326-1341): a meca /
+ * mutant fruit stays unless _try_attract_evolution_fruit's instant chance
+ * lands (one roll, then the receiver's randf), mutation fruits and parts go to
+ * a player able to pick them up.  Returns 1 when the consumable flies to the
+ * player. */
+BT_HD static int bt_evo_wave_end_attract(BT_DEVICE BtState* s, int kind) {
+    if (kind == BT_CONS_MECA_FRUIT || kind == BT_CONS_MUTANT_FRUIT) {
+        float c = s->scalar_effect[kind == BT_CONS_MECA_FRUIT ? BT_ISTR_INSTANT_MECA_FRUIT_ATTRACTING
+                                                             : BT_ISTR_INSTANT_MUTANT_FRUIT_ATTRACTING] / 100.0f;
+        c = c < 0.0f ? 0.0f : (c > 1.0f ? 1.0f : c);
+        if (c <= 0.0f || !bt_evo_can_pick_up(s, kind)) return 0;
+        if (!bt_chance(s, 1.0f - (1.0f - c))) return 0;
+        (void)bt_math_randf(&s->rng);   /* roll * total_chance picks the one candidate */
+        return 1;
+    }
+    return bt_evo_can_pick_up(s, kind);
+}
+

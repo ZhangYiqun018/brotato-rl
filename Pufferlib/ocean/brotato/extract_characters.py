@@ -121,6 +121,21 @@ WEAPON_TYPE_RANGED = 1
 # --------------------------------------------------------------------------
 # Source discovery
 # --------------------------------------------------------------------------
+
+_BAN_CONSUMABLE_BITS = {"meca_consumable_fruit": 1, "mutant_consumable_fruit": 2,
+                        "mutation_consumable_fruit": 4, "meca_parts_consumable": 8}
+
+
+def _ban_consumables(res_path, props):
+    """banned_consumables as BT_CONS_BAN_* bits; an id outside the DLC 2 set
+    has no core consumable to ban."""
+    mask = 0
+    for cid in _STR_RE.findall(props.get("banned_consumables", "") or ""):
+        if cid not in _BAN_CONSUMABLE_BITS:
+            raise ExtractError("%s: banned consumable %r has no core kind" % (res_path, cid))
+        mask |= _BAN_CONSUMABLE_BITS[cid]
+    return mask
+
 def _script_class(resolver, pf, class_by_path):
     """Class name of a resource's `script` ExtResource (effects are scripts)."""
     script = pf.root_props.get("script")
@@ -231,6 +246,7 @@ def read_character(resolver, class_by_path, res_path):
         "explode": None,
         "ban_groups": _STR_RE.findall(props.get("banned_item_groups", "") or ""),
         "ban_items": _STR_RE.findall(props.get("banned_items", "") or ""),
+        "ban_consumables": _ban_consumables(res_path, props),
         "want_tags": _STR_RE.findall(props.get("wanted_tags", "") or ""),
         "starting_weapons": read_starting_weapons(resolver, pf, props),
     }
@@ -505,7 +521,11 @@ def emit_characters(data, out_path, game_root):
     lines.append("    float explode_crit_chance;")
     lines.append("    float explode_crit_damage;")
     lines.append("    float explode_dmg_scale;          /* scaling per stat_*_damage entry */")
+    lines.append("    unsigned char ban_consumables;    /* BT_CONS_BAN_* of banned_consumables */")
     lines.append("} BtCharacterDef;")
+    lines.append("/* RunData.is_consumable_banned (run_data.gd:401-416) for the DLC 2 consumables. */")
+    for cid, bit in _BAN_CONSUMABLE_BITS.items():
+        lines.append("#define BT_CONS_BAN_%s %du" % (cid.upper(), bit))
     lines.append("")
 
     lines.append("/* kind 0 = stat_raw += value, kind 1 = stat_gain += value/100. */")
@@ -570,14 +590,14 @@ def emit_characters(data, out_path, game_root):
                         conv.get("value", 0), conv.get("to_value", 0),
                         char["next_level_xp_pct"],
                         ex.get("damage", 0), ex.get("max_range", 0)))
-        lines.append("      %s, %s, %s, %s, %s },  /* %s */"
+        lines.append("      %s, %s, %s, %s, %s, %du },  /* %s */"
                      % (cfloat(ex.get("chance", 0.0) if ex else 0.0),
                         cfloat(ex.get("scale", 0.0) if ex else 0.0),
                         cfloat(ex.get("crit_chance", 0.0) if ex else 0.0),
                         cfloat(ex.get("crit_damage", 0.0) if ex else 0.0),
                         cfloat(ex["scaling"][0][1] if ex and all(
                             r == ex["scaling"][0][1] for _k, r in ex["scaling"]) else 0.0),
-                        char["source"]))
+                        char["ban_consumables"], char["source"]))
     lines.append("};")
     lines.append("")
     lines.append("/* Config token (or source my_id) -> canonical character index.  Host-only")

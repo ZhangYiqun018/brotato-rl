@@ -212,6 +212,129 @@ int main(void) {
         check(k == 1 && A.materials == m0 + 1.0f, "material_on_evolved_enemy_kill");
     }
 
+    printf("[10] evolution fruits: 2%% of plain kills; Bull's ban leaves the mutant fruit\n");
+    {
+        reset_arena(91u, 0);
+        check(bt_evo_banned(&A, BT_CONS_MECA_FRUIT) && !bt_evo_banned(&A, BT_CONS_MUTANT_FRUIT),
+              "bull_data.tres bans meca_consumable_fruit");
+        int n = 1200, meca = 0, mutant = 0;
+        for (int t = 0; t < n; t++) {
+            bt_spawn_kind_at(&A, 0, chaser, 900.0f, 500.0f, 0);
+            bt_mark_enemy_dead(&A, 0, 1, 0);
+            for (int c = 0; c < (int)A.con_used; c++) {
+                if (!A.conalive[c]) continue;
+                meca += A.conkind[c] == BT_CONS_MECA_FRUIT;
+                mutant += A.conkind[c] == BT_CONS_MUTANT_FRUIT;
+                A.conalive[c] = 0;
+            }
+        }
+        double sd = sqrt(n * 0.02 * 0.98);
+        check(meca == 0 && fabs(mutant - n * 0.02) <= 4.0 * sd, "every fruit is mutant, at the 2% rate");
+        bt_spawn_kind_at(&A, 0, chaser, 900.0f, 500.0f, 0);
+        A.eevo[0] = BT_EVO_MECA;
+        int before = 0;
+        A.evo_meca_misses = 0;
+        bt_mark_enemy_dead(&A, 0, 1, 0);
+        for (int c = 0; c < (int)A.con_used; c++) {
+            before += A.conalive[c] && (A.conkind[c] == BT_CONS_MECA_FRUIT || A.conkind[c] == BT_CONS_MUTANT_FRUIT);
+            A.conalive[c] = 0;
+        }
+        check(before == 0, "an evolved enemy drops no evolution fruit");
+    }
+
+    printf("[11] meca parts: pity and the per-wave diminishing\n");
+    {
+        reset_arena(92u, 0);
+        int n = 1200, drops = 0, max_miss = 0;
+        for (int t = 0; t < n; t++) {
+            bt_spawn_kind_at(&A, 0, chaser, 900.0f, 500.0f, 0);
+            A.eevo[0] = BT_EVO_MECA;
+            A.evo_meca_dropped = 0;
+            bt_mark_enemy_dead(&A, 0, 1, 0);
+            if ((int)A.evo_meca_misses > max_miss) max_miss = A.evo_meca_misses;
+            for (int c = 0; c < (int)A.con_used; c++) {
+                drops += A.conalive[c] && A.conkind[c] == BT_CONS_MECA_PARTS;
+                A.conalive[c] = 0;
+            }
+        }
+        /* p_k = min(1, 0.025 (1 + k/20)) while k misses are pending: the mean
+         * spacing is the expectation of the first success of that chain */
+        double surv = 1.0, mean = 0.0;
+        for (int k = 0; k < 200; k++) {
+            double p = 0.025 * (1.0 + k / 20.0);
+            if (p > 1.0) p = 1.0;
+            mean += surv;
+            surv *= 1.0 - p;
+        }
+        check(fabs((double)n / drops - mean) <= 0.25 * mean, "mean spacing of the pity chain");
+        check(max_miss < 400, "the pity counter resets on a drop");
+        reset_arena(93u, 0);
+        A.item_owned[BT_ITEM_IDX_POWER_GENERATOR] = 1;
+        A.evo_meca_dropped = 1;
+        A.evo_meca_misses = 1000;   /* pity saturates: chance = 1 / (1 + 0.5) */
+        int got = 0;
+        for (int t = 0; t < 600; t++) {
+            bt_spawn_kind_at(&A, 0, chaser, 900.0f, 500.0f, 0);
+            A.eevo[0] = BT_EVO_MECA;
+            A.evo_meca_dropped = 1;
+            A.evo_meca_misses = 1000;
+            bt_mark_enemy_dead(&A, 0, 1, 0);
+            for (int c = 0; c < (int)A.con_used; c++) {
+                got += A.conalive[c] && A.conkind[c] == BT_CONS_MECA_PARTS;
+                A.conalive[c] = 0;
+            }
+        }
+        check(fabs(got / 600.0 - 1.0 / 1.5) <= 4.0 * sqrt((2.0 / 9.0) / 600.0),
+              "one drop this wave divides the chance by 1.5");
+    }
+
+    printf("[12] mutation fruit needs three mutable items\n");
+    {
+        reset_arena(94u, 0);
+        check(bt_evo_mutable_items(&A) == 0, "no items");
+        bt_spawn_kind_at(&A, 0, chaser, 900.0f, 500.0f, 0);
+        A.eevo[0] = BT_EVO_MUTANT;
+        bt_mark_enemy_dead(&A, 0, 1, 0);
+        check(A.evo_mut_misses == 0, "under three items no roll, no miss");
+        A.item_owned[BT_ITEM_IDX_POWER_GENERATOR] = 3;
+        A.item_owned[BT_ITEM_IDX_TUMOR] = 1;
+        check(bt_evo_mutable_items(&A) == 3, "the tumor does not count");
+        check_near(bt_evo_mutation_base_chance(20), 0.04, 1e-7, "0.04 through wave 20");
+        check_near(bt_evo_mutation_base_chance(35), 0.03, 1e-7, "0.03 for waves 30-39");
+        check_near(bt_evo_mutation_base_chance(80), 0.01, 1e-7, "never below 0.01");
+    }
+
+    printf("[13] pickup gate and effects\n");
+    {
+        reset_arena(95u, 0);
+        check(!bt_evo_can_pick_up(&A, BT_CONS_MECA_FRUIT), "Bull: the banned meca fruit");
+        check(bt_evo_can_pick_up(&A, BT_CONS_MUTANT_FRUIT), "mutant fruit at evolution 0");
+        check(!bt_evo_can_pick_up(&A, BT_CONS_MECA_PARTS) && !bt_evo_can_pick_up(&A, BT_CONS_MUTATION_FRUIT),
+              "parts and mutation fruit need a camp");
+        A.stat_raw[BT_STAT_EVOLUTION] = 3.0f;
+        check(!bt_evo_can_pick_up(&A, BT_CONS_MUTANT_FRUIT) && bt_evo_can_pick_up(&A, BT_CONS_MECA_PARTS),
+              "evolution 3: the camp lock refuses the mutant fruit, parts pass");
+        A.stat_raw[BT_STAT_EVOLUTION] = -1.0f;
+        bt_evo_consumable_effects(&A, BT_CONS_MUTANT_FRUIT);
+        bt_evo_consumable_effects(&A, BT_CONS_MUTATION_FRUIT);
+        bt_evo_consumable_effects(&A, BT_CONS_MECA_PARTS);
+        check(A.stat_raw[BT_STAT_EVOLUTION] == -2.0f && A.pending_mutations == 1 && A.meca_parts == 2,
+              "mutant fruit -1, mutation fruit queues, parts +2");
+    }
+
+    printf("[14] wave end: fruits stay unless instant attraction lands\n");
+    {
+        reset_arena(96u, 0);
+        A.stat_raw[BT_STAT_EVOLUTION] = -1.0f;
+        BtRng r0 = A.rng;
+        check(bt_evo_wave_end_attract(&A, BT_CONS_MUTANT_FRUIT) == 0 && A.rng.state == r0.state,
+              "no instant attraction: no draw, stays");
+        A.scalar_effect[BT_ISTR_INSTANT_MUTANT_FRUIT_ATTRACTING] = 100.0f;
+        check(bt_evo_wave_end_attract(&A, BT_CONS_MUTANT_FRUIT) == 1, "100%: flies to the player");
+        check(bt_evo_wave_end_attract(&A, BT_CONS_MUTATION_FRUIT) == 1 &&
+              bt_evo_wave_end_attract(&A, BT_CONS_MECA_PARTS) == 0, "mutation fruit to a mutant player only");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

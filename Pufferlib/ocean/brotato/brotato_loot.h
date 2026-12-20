@@ -57,6 +57,11 @@
 #define BT_CONS_FRUIT 0           /* consumable_fruit,            tier 0, heal BT_HEAL */
 #define BT_CONS_ITEM_BOX 1        /* consumable_item_box,         tier 1, heal BT_HEAL */
 #define BT_CONS_LEGENDARY_BOX 2   /* consumable_legendary_item_box, tier 3, heal BT_LEGENDARY_HEAL */
+/* DLC 2 (brotato_enemy_evolution.h): no heal, never magnet-attracted. */
+#define BT_CONS_MECA_FRUIT 3      /* meca_consumable_fruit */
+#define BT_CONS_MUTANT_FRUIT 4    /* mutant_consumable_fruit */
+#define BT_CONS_MUTATION_FRUIT 5  /* mutation_consumable_fruit */
+#define BT_CONS_MECA_PARTS 6      /* meca_parts_consumable */
 #define BT_CONS_NONE (-1)
 
 /* item_service.gd Tier enum (items/global/tier.gd) = the index into
@@ -693,6 +698,12 @@ BT_HD static int bt_loot_item_cursed(BT_DEVICE BtState* s) {
 BT_HD static float bt_scalar_item_box_gold(BT_DEVICE BtState* s, int conkind);
 BT_HD static float bt_scalar_consumable_heal(BT_DEVICE BtState* s, float base_heal);
 BT_HD static int bt_item_expl_on_consumable(BT_DEVICE BtState* s, float x, float y);
+/* brotato_enemy_evolution.h, included after this header. */
+BT_HD static int bt_evo_can_pick_up(BT_DEVICE BtState* s, int kind);
+BT_HD static unsigned int bt_evo_pickup_sounds(int kind);
+BT_HD static void bt_evo_consumable_effects(BT_DEVICE BtState* s, int kind);
+BT_HD static int bt_evo_wave_end_attract(BT_DEVICE BtState* s, int kind);
+BT_HD static int bt_loot_con_ordered_slot(BT_DEVICE BtState* s, int k);
 
 /* ---------------------------------------------------------------------------
  * Consumable pickup effects for dropped consumable `i` (the caller has already
@@ -717,7 +728,9 @@ BT_HD static int bt_item_expl_on_consumable(BT_DEVICE BtState* s, float x, float
  * Player.on_consumable_picked_up is the only caller, and it runs for the wave-end
  * attraction exactly like a walk-over pickup. */
 BT_HD static void bt_loot_consumable_take(BT_DEVICE BtState* s, int i) {
-    (void)bt_rng_bounded(&s->rng, s->conkind[i] == BT_CONS_FRUIT ? 3u : 1u);
+    int kind = (int)s->conkind[i];
+    (void)bt_rng_bounded(&s->rng, kind >= BT_CONS_MECA_FRUIT ? bt_evo_pickup_sounds(kind)
+                                  : (kind == BT_CONS_FRUIT ? 3u : 1u));
     /* fruit heals 3; item boxes heal 3 and queue an item for wave end.  The
      * full-HP gate is player.gd:909/933 on_consumable_picked_up
      * (`current_stats.health >= max_stats.health`), i.e. the deferred LiveStats. */
@@ -777,10 +790,11 @@ BT_HD static void bt_loot_consumable_take(BT_DEVICE BtState* s, int i) {
         }
         s->dt_remain[found] = (float)d2;
     }
-    (void)bt_scalar_consumable_heal(s, heal);
+    if (kind < BT_CONS_MECA_FRUIT) (void)bt_scalar_consumable_heal(s, heal);
     /* main.gd:693-696 on_consumable_picked_up: explode_on_consumable at
      * the consumable's own position (spicy_sauce). */
     (void)bt_item_expl_on_consumable(s, s->conx[i], s->cony[i]);
+    if (kind >= BT_CONS_MECA_FRUIT) bt_evo_consumable_effects(s, kind);
 }
 
 /* ---------------------------------------------------------------------------
@@ -870,10 +884,16 @@ BT_HD static void bt_loot_wave_end_begin(BT_DEVICE BtState* s) {
      * gate that _attract_nearby_consumables has -- but it walks
      * `_get_shuffled_live_players()`, so a run whose players are all dead hands
      * nothing out and the items stay where they are until the room is freed. */
-    if (s->hp > 0.0f)
-    for (int i = 0; i < (int)s->con_used; i++) {
-        if (!s->conalive[i]) continue;
-        s->con_attr[i] = 1;
+    if (s->hp > 0.0f) {
+        int live = 0;
+        for (int i = 0; i < (int)s->con_used; i++) if (s->conalive[i]) live++;
+        /* _consumables order: the DLC 2 kinds' rolls follow it */
+        for (int k = 0; k < live; k++) {
+            int i = bt_loot_con_ordered_slot(s, k);
+            if (i < 0) break;
+            int kind = (int)s->conkind[i];
+            if (kind < BT_CONS_MECA_FRUIT || bt_evo_wave_end_attract(s, kind)) s->con_attr[i] = 1;
+        }
     }
 }
 
@@ -944,6 +964,12 @@ BT_HD static void bt_loot_wave_end_query(BT_DEVICE BtState* s, int player_live) 
             if (s->con_arc[i][BT_LOOT_ARC_MON] == 0.0f ||
                 (s->con_attr[i] != 0 && s->con_attr[i] != 1) ||
                 !bt_loot_player_pickup_overlap(s->px, s->py, s->conx[i], s->cony[i], 0.0f)) {
+                k++;
+                continue;
+            }
+            if (!bt_evo_can_pick_up(s, (int)s->conkind[i])) {
+                /* player.gd:1208-1212 refuses it and lets go of it */
+                if (s->con_attr[i] == 1) s->con_attr[i] = 0;
                 k++;
                 continue;
             }
