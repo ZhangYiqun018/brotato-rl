@@ -903,6 +903,7 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     s->erecover[slot] = 0;
     s->e_stuck_t[slot] = 0.0; s->e_stuck_ax[slot] = 0.0f; s->e_stuck_ay[slot] = 0.0f;
     s->e_jump_flags[slot] = 0; s->e_jump_t[slot] = 0.0;
+    s->e_deflect[slot] = 0;   /* pachycephalosaurus.gd:26-28 respawn */
     s->e_jump_timer[slot] = 0.0; s->e_land_timer[slot] = 0.0;   /* member defaults */
     s->echarge_dx[slot] = 0.0f; s->echarge_dy[slot] = 0.0f;
     s->echarge_spd[slot] = 0.0f;
@@ -6344,6 +6345,9 @@ BT_HD static void bt_eproj_phase(BT_DEVICE BtState* s, BT_THREAD float* r,
             if (jstart < 0) jstart = BT_MAX;   /* snapshot found no candidate */
             for (int j = bt_enemy_next(s, jstart, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
                 if (!s->ealive[j] || !bt_proj_hits_enemy(s, i, j)) continue;
+                /* pachycephalosaurus.gd:6-19: a deflecting unit swallows a
+                 * shooting pet's hit (flash_shield, no hurt). */
+                if (s->e_deflect[j] && s->pr_pet[i]) continue;
                 /* fly.gd:6-11: the target's Hurtbox area_entered handler runs
                  * BEFORE the deferred damage (unit.gd:610-611 defers the hurt),
                  * so a shooting Pet's shot rolls the reaction chance here,
@@ -7327,6 +7331,9 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             /* the recovery Timer runs beside the cooldown clock: only movement
              * is held, a new wind-up may still start */
             if (s->erecover[i] > 0) { s->erecover[i]--; can_move = 0; }
+            /* charging_attack_deflect_bullet_behavior.gd:10-13, after the base
+             * physics_process (the cooldown decrement above) */
+            if (atk->deflect_stop > 0.0f && s->eatk[i] <= atk->deflect_stop) s->e_deflect[i] = 0;
             if (s->echarge[i] > 0.0f) {
                 /* charging: timed directional dash, direction sampled once */
                 s->echarge[i] -= 1.0f;   /* frames: the unlock Timer's own countdown */
@@ -7367,6 +7374,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                                               (float)atk->cooldown_f + ccd_r);
                     }
                     s->eatk[i] = ccd_f + cdur * 60.0f;   /* frames */
+                    if (atk->deflect_stop > 0.0f) s->e_deflect[i] = 1;   /* deflect shoot() :15-18 */
                     /* _unlock_move_timer.wait_time = charge_duration
                      * (charging_attack_behavior.gd:43-46), raised by
                      * length/250/60 under scale_charge_duration_with_range

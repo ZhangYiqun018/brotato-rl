@@ -401,6 +401,39 @@ int main(void) {
         check(!(A.e_jump_flags[0] & 1u), "no jump inside min_range");
     }
 
+    printf("[7] ChargingAttackDeflectBulletBehavior (pachycephalosaurus)\n");
+    {
+        int pachy = find_kind("pachycephalosaurus");
+        BT_CONST_PTR(BtAttack) P = &BT_ATTACKS[pachy];
+        check(P->beh == BT_BEH_CHARGE && P->deflect_stop == 80.0f && P->recovery_duration == 2.0f,
+              "Normal variant: a charge with deflect_stop_before_CD 80, recovery 2.0 s");
+        check(BT_ATTACKS[find_kind("triceratops")].deflect_stop == 0.0f, "plain charges never deflect");
+
+        reset_arena(91u);
+        bt_spawn_kind_at(&A, 0, pachy, 800.0f, 700.0f, 0);
+        bt_spawn_kind_at(&A, 1, find_kind("chaser"), 1500.0f, 300.0f, 0);
+        A.e_hold_tick[0] = A.e_hold_tick[1] = -1;
+        bt_wproj_reset(&A);
+        BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(&A, 0);
+        BtWProjArgs a;
+        memset(&a, 0, sizeof a);
+        a.x = A.ex[0] + G->hurt_x - 30.0f; a.y = A.ey[0] + G->hurt_y;
+        a.rot = 0.0f; a.speed = 600.0f; a.dmg = 20.0f; a.crit_dmg = 1.5f;
+        a.max_range = 400.0f; a.shape = BT_SHAPE_CIRCLE; a.rad = 10.0f;
+        a.flags = BT_WPROJ_F_LEAVE; a.child.shape = BT_SHAPE_CIRCLE;
+        A.e_deflect[0] = 1;
+        int i = bt_wproj_spawn(&A, a);
+        check(i >= 0 && A.hitq.n == 0, "a deflecting unit queues no hurt for a RangedWeapon shot");
+        float want = bt_atan2f(A.ey[1] - A.wproj.p[i].y, A.ex[1] - A.wproj.p[i].x);
+        check_near(bt_atan2f(A.wproj.p[i].vy, A.wproj.p[i].vx), want, 1e-4f,
+                   "the shot bounces toward another enemy");
+        check(A.wproj.p[i].range_timer > 10.0f, "a bounced shot's range becomes infinite");
+        A.e_deflect[0] = 0;
+        bt_wproj_reset(&A);
+        i = bt_wproj_spawn(&A, a);
+        check(i >= 0 && A.hitq.n == 1, "outside the deflect window the shot hurts");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

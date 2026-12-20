@@ -102,6 +102,8 @@ _BEH_BY_SCRIPT = {
     "attack_behavior": BEH_NONE,
     "shooting_attack_behavior": BEH_SHOOT,
     "charging_attack_behavior": BEH_CHARGE,
+    # charging_attack_deflect_bullet_behavior.gd extends ChargingAttackBehavior
+    "charging_attack_deflect_bullet_behavior": BEH_CHARGE,
     "spawning_attack_behavior": BEH_SPAWN,
     "jump_attack_behavior": BEH_JUMP,
 }
@@ -335,6 +337,7 @@ _CHARGE_DEFAULTS = {
     "only_positions_in_target_direction": False,
     "scale_charge_duration_with_range": False,
     "range_X": -1, "range_Y": -1, "recovery_duration": 0.05,
+    "deflect_stop_before_CD": 20.0,
 }
 _JUMP_DEFAULTS = {
     # jump_attack_behavior.gd:4-12 (landing_radius and damage are never read)
@@ -546,7 +549,7 @@ def extract_attack(resolver, node, kind_scene, where):
         "damage": 0.0, "damage_grow": 0.0,
         "charge_duration": 0.0, "charge_speed": 0.0,
         "charge_target": 0, "charge_timing": 0, "charge_dir_lock": 0,
-        "range_x": -1, "range_y": -1, "recovery_duration": 0.0,
+        "range_x": -1, "range_y": -1, "recovery_duration": 0.0, "deflect_stop": 0.0,
         "jump_cd": 0.0, "jump_dur": 0.0, "jump_height": 0.0, "jump_delay": 0.0, "landing_cd": 0.0,
         "proj_speed_rand": 0, "speed_change_each": 0, "base_dir_rand": 0.0,
         "base_dir_const": 0, "alt_base_dir_spread": 0,
@@ -647,6 +650,8 @@ def extract_attack(resolver, node, kind_scene, where):
         out["range_x"] = p["range_X"]
         out["range_y"] = p["range_Y"]
         out["recovery_duration"] = p["recovery_duration"]
+        if str(node.get("script")).find("charging_attack_deflect_bullet_behavior") >= 0:
+            out["deflect_stop"] = p["deflect_stop_before_CD"]
     elif beh == BEH_JUMP:
         p = _load(node, _JUMP_DEFAULTS)
         out["min_range"] = p["min_range"]
@@ -1999,7 +2004,7 @@ _ATTACK_FLOAT_FIELDS = [
     "proj_half_y", "damage", "damage_grow", "charge_duration", "charge_speed",
     "scale_charge_with_range", "recovery_duration",
     "par_spacing", "par_angle_off", "fwd_off", "min_scale", "node_x", "node_y",
-    "jump_cd", "jump_dur", "jump_height", "jump_delay", "landing_cd",
+    "jump_cd", "jump_dur", "jump_height", "jump_delay", "landing_cd", "deflect_stop",
 ]
 
 
@@ -3665,7 +3670,7 @@ _ZERO_ATTACK = {
     "max_nb_spawns": 0, "proj_radius": 0.0, "proj_half_x": 0.0, "proj_half_y": 0.0,
     "n_degrees": 0, "degree_first": 0,
     "shoot_at_f": 0, "anim_len_f": 0, "kill_self_on_spawn": 0,
-    "range_x": -1, "range_y": -1, "recovery_duration": 0.0,
+    "range_x": -1, "range_y": -1, "recovery_duration": 0.0, "deflect_stop": 0.0,
     "jump_cd": 0.0, "jump_dur": 0.0, "jump_height": 0.0, "jump_delay": 0.0, "landing_cd": 0.0,
     "use_specific_angle": 0, "parallel": 0, "scale_with_count": 0, "use_transform_offset": 0, "move_locked": 0, "aim_from_unit": 0, "recovery_cd": 0, "par_spacing": 0.0, "par_angle_off": 0.0, "fwd_off": 0.0, "min_scale": 0.0, "node_x": 0.0, "node_y": 0.0,
 }

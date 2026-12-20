@@ -1003,6 +1003,9 @@ BT_HD static void bt_wproj_detect(BT_DEVICE BtState* s, int i, int first_hit_slo
         }
         for (int a = 0; a < nc; a++) {
             bt_wproj_ignore(s, p, cuid[a]);
+            /* pachycephalosaurus.gd:6-19: during a deflect charge the area
+             * entry bounces a RangedWeapon shot at once and never hurts. */
+            if (s->e_deflect[cand[a]]) { bt_wproj_bounce(s, i, (int)cand[a]); continue; }
             bt_wproj_enqueue_hit(s, i, (int)cand[a]);
         }
     }
@@ -1015,6 +1018,7 @@ BT_HD static void bt_wproj_detect(BT_DEVICE BtState* s, int i, int first_hit_slo
         if (bt_wproj_eid(s, j) != 0u) continue;
         if (!bt_wproj_overlaps(s, i, j, cx, cy)) continue;
         bt_wproj_ignore(s, p, 0u);
+        if (s->e_deflect[j]) { bt_wproj_bounce(s, i, j); continue; }
         bt_wproj_enqueue_hit(s, i, j);
     }
 }

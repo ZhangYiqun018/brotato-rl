@@ -1022,6 +1022,9 @@ typedef struct BtState {
      * start/target positions. */
     double e_jump_timer[BT_MAX], e_land_timer[BT_MAX], e_jump_t[BT_MAX];
     unsigned char e_jump_flags[BT_MAX];
+    /* pachycephalosaurus.gd _is_during_deflect_charge: set by the deflect
+     * charge's shoot(), cleared once _current_cd <= deflect_stop_before_CD. */
+    unsigned char e_deflect[BT_MAX];
     float e_jump_sx[BT_MAX], e_jump_sy[BT_MAX], e_jump_tx[BT_MAX], e_jump_ty[BT_MAX];
     float e_stuck_ax[BT_MAX], e_stuck_ay[BT_MAX];
     BtHotEalive ealive;
