@@ -327,6 +327,7 @@ _CHARGE_DEFAULTS = {
     "target_calculation_timing": 0, "target": 0, "rand_target_size": -1,
     "only_positions_in_target_direction": False,
     "scale_charge_duration_with_range": False,
+    "range_X": -1, "range_Y": -1, "recovery_duration": 0.05,
 }
 _SPAWN_DEFAULTS = {
     "cooldown": 60.0, "max_cd_randomization": 10, "attack_anim_speed": 1.0,
@@ -533,6 +534,7 @@ def extract_attack(resolver, node, kind_scene, where):
         "damage": 0.0, "damage_grow": 0.0,
         "charge_duration": 0.0, "charge_speed": 0.0,
         "charge_target": 0, "charge_timing": 0, "charge_dir_lock": 0,
+        "range_x": -1, "range_y": -1, "recovery_duration": 0.0,
         "proj_speed_rand": 0, "speed_change_each": 0, "base_dir_rand": 0.0,
         "base_dir_const": 0, "alt_base_dir_spread": 0,
         "spawn_only_borders": 0, "atleast_one_on_target": 0,
@@ -615,6 +617,9 @@ def extract_attack(resolver, node, kind_scene, where):
         out["charge_dir_lock"] = int(p["only_positions_in_target_direction"])
         out["rand_target_size"] = p["rand_target_size"]
         out["scale_charge_with_range"] = int(p["scale_charge_duration_with_range"])
+        out["range_x"] = p["range_X"]
+        out["range_y"] = p["range_Y"]
+        out["recovery_duration"] = p["recovery_duration"]
     elif beh == BEH_SPAWN:
         p = _load(node, _SPAWN_DEFAULTS)
         out["nproj"] = p["nb_to_spawn"]
@@ -1888,11 +1893,13 @@ _ATTACK_INT_FIELDS = [
     ("kill_self_on_spawn", "unsigned char"),
     # Animated-sweep row (projectiles/slash/*.tscn); 0 for every other shape.
     ("proj_sweep", "unsigned char"),
+    # ChargingAttackBehavior range_X / range_Y (-1 = off).
+    ("range_x", "short"), ("range_y", "short"),
 ]
 _ATTACK_FLOAT_FIELDS = [
     "spread", "constant_spread_rand_base_pos", "base_dir_rand", "random_rotation", "proj_radius", "proj_half_x",
     "proj_half_y", "damage", "damage_grow", "charge_duration", "charge_speed",
-    "scale_charge_with_range",
+    "scale_charge_with_range", "recovery_duration",
 ]
 
 
@@ -1985,6 +1992,8 @@ def _validate_attack(a, where):
     _check(a["shoot_at_f"], "u16", where + ".shoot_at_f")
     _check(a["anim_len_f"], "u16", where + ".anim_len_f")
     _check(a["kill_self_on_spawn"], "u8", where + ".kill_self_on_spawn")
+    _check(a["range_x"], "s16", where + ".range_x")
+    _check(a["range_y"], "s16", where + ".range_y")
     if a["beh"] == BEH_SHOOT and a["anim_len_f"] <= 0:
         raise ExtractError("%s: a shooting behaviour must have its shoot "
                            "animation frames" % where)
@@ -3512,6 +3521,7 @@ _ZERO_ATTACK = {
     "max_nb_spawns": 0, "proj_radius": 0.0, "proj_half_x": 0.0, "proj_half_y": 0.0,
     "n_degrees": 0, "degree_first": 0,
     "shoot_at_f": 0, "anim_len_f": 0, "kill_self_on_spawn": 0,
+    "range_x": -1, "range_y": -1, "recovery_duration": 0.0,
 }
 
 

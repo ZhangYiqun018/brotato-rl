@@ -900,6 +900,7 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     s->ebeh[slot] = neutral ? 0 : (unsigned char)bt_behavior(kind);
     s->eatk[slot] = neutral ? 0.0f : (float)BT_ATTACKS[kind].initial_cd_f;   /* frames */
     s->echarge[slot] = 0.0f;
+    s->erecover[slot] = 0;
     s->echarge_dx[slot] = 0.0f; s->echarge_dy[slot] = 0.0f;
     s->echarge_spd[slot] = 0.0f;
     s->estate[slot] = !neutral && BT_NKIND_STATES[kind] > 0 ? BT_INIT_ROOT_STATE : 0;
@@ -5652,6 +5653,16 @@ BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mv
  * for Timing.SHOOT, so its two/three draws land in the frame the source makes
  * them.  TargetType.PLAYER (0) aims at the player itself; the two random
  * branches draw in the source's order (random_point first, then the point). */
+/* charging_attack_behavior.gd:78-93: range_X / range_Y short-circuit the
+ * test (and return either way); otherwise Utils.is_between(int distance,
+ * min_range, max_range), both ends included. */
+BT_HD static int bt_charge_in_range(BT_CONST_PTR(BtAttack) A, float dx, float dy) {
+    if (A->range_x != -1) return bt_fabsf(dx) < (float)A->range_x;
+    if (A->range_y != -1) return bt_fabsf(dy) < (float)A->range_y;
+    int d = (int)bt_sqrtf(dx * dx + dy * dy);
+    return d >= (int)A->min_range && d <= (int)A->max_range;
+}
+
 BT_HD static void bt_charge_target_dir(BT_DEVICE BtState* s, int i, BtAttack A,
                                        float dx, float dy,
                                        BT_THREAD float* ddx, BT_THREAD float* ddy) {
@@ -5664,6 +5675,18 @@ BT_HD static void bt_charge_target_dir(BT_DEVICE BtState* s, int i, BtAttack A,
         if (A.rand_target_size == -1 && rs > 600.0f) rs = 600.0f;
         float rx = bt_rand_range(s, -rs, rs);
         float ry = bt_rand_range(s, -rs, rs);
+        /* only_positions_in_target_direction (charging:107-112): the point is
+         * redrawn inside the +/-90 degree cone around current_target's
+         * get_movement() direction -- the player's input this frame. */
+        float ml = bt_sqrtf(s->p_cmd_vx * s->p_cmd_vx + s->p_cmd_vy * s->p_cmd_vy);
+        if (A.charge_dir_lock && ml > 0.0f) {
+            float tx = s->p_cmd_vx / ml, ty = s->p_cmd_vy / ml;
+            float ang = bt_rand_range(s, -BT_PI * 0.5f, BT_PI * 0.5f);
+            float dist = bt_rand_range(s, rs / 4.0f, rs);
+            float c = bt_cosf(ang), sn = bt_sinf(ang);
+            rx = (tx * c - ty * sn) * dist;
+            ry = (tx * sn + ty * c) * dist;
+        }
         float dl = bt_sqrtf(dx * dx + dy * dy);
         float ux = dl > 0.0f ? dx / dl : 0.0f;
         float uy = dl > 0.0f ? dy / dl : 0.0f;
@@ -5673,6 +5696,9 @@ BT_HD static void bt_charge_target_dir(BT_DEVICE BtState* s, int i, BtAttack A,
         float tx, ty;
         bt_rand_pos(s, BT_EDGE_MAP_DIST, &tx, &ty);
         *ddx = tx - s->ex[i]; *ddy = ty - s->ey[i];
+    } else if (ctarget == 3) {          /* STRAIGHT_TO_PLAYER (charging:131-138) */
+        *ddx = dx < 0.0f ? -100.0f : 100.0f;   /* sign(dx), 0 counts as +1 */
+        *ddy = 0.0f;
     } else {                            /* TargetType.PLAYER */
         *ddx = dx; *ddy = dy;
     }
@@ -7219,7 +7245,9 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         } else if (beh == BT_BEH_CHARGE) {
             float cdur = atk->charge_duration;
             float cspd = atk->charge_speed;
-            float cmaxr = (float)atk->max_range;
+            /* the recovery Timer runs beside the cooldown clock: only movement
+             * is held, a new wind-up may still start */
+            if (s->erecover[i] > 0) { s->erecover[i]--; can_move = 0; }
             if (s->echarge[i] > 0.0f) {
                 /* charging: timed directional dash, direction sampled once */
                 s->echarge[i] -= 1.0f;   /* frames: the unlock Timer's own countdown */
@@ -7229,8 +7257,10 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                     float m = s->emass[i];
                     s->phys.bodies[i].mass = m; s->phys.bodies[i].inv_mass = 1.0f / m;
                     /* on_unlock_move_timer_timeout (charging:124-125) zeroes
-                     * bonus_speed, wiping any detect_target bonus too. */
+                     * bonus_speed, wiping any detect_target bonus too, and
+                     * starts the recovery Timer. */
                     s->ebonus[i] = 0.0f;
+                    s->erecover[i] = (unsigned short)bt_timer_frames(atk->recovery_duration);
                 }
             } else if (s->ewind[i] == 1) {
                 /* telegraph prep: movement input suppressed, mass x5, knockback stays */
@@ -7245,9 +7275,18 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                     if (atk->charge_timing != 0)   /* Timing.SHOOT */
                         bt_charge_target_dir(s, i, *atk, dx, dy,
                                              &s->echarge_dx[i], &s->echarge_dy[i]);
-                    float ccd_r = (float)atk->max_cd_rand;
-                    float ccd_f = bt_rand_range(s, bt_maxf(1.0f, (float)atk->cooldown_f - ccd_r),
-                                                    (float)atk->cooldown_f + ccd_r);
+                    /* shoot(): _shots_taken += 1, then get_cd() returns
+                     * long_cooldown (resetting the count) every x shots. */
+                    s->eshots[i]++;
+                    float ccd_f;
+                    if (atk->long_cd_every != 0 && (int)s->eshots[i] >= (int)atk->long_cd_every) {
+                        s->eshots[i] = 0;
+                        ccd_f = (float)atk->long_cooldown;
+                    } else {
+                        float ccd_r = (float)atk->max_cd_rand;
+                        ccd_f = bt_rand_range(s, bt_maxf(1.0f, (float)atk->cooldown_f - ccd_r),
+                                              (float)atk->cooldown_f + ccd_r);
+                    }
                     s->eatk[i] = ccd_f + cdur * 60.0f;   /* frames */
                     /* _unlock_move_timer.wait_time = charge_duration
                      * (charging_attack_behavior.gd:43-46), raised by
@@ -7260,7 +7299,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                                          s->echarge_dy[i] * s->echarge_dy[i]) / 250.0f / 60.0f;
                     s->echarge[i] = bt_timer_frames(wait);
                 }
-            } else if (s->eatk[i] <= 0.0f && d2 < cmaxr * cmaxr) {
+            } else if (s->eatk[i] <= 0.0f && bt_charge_in_range(atk, dx, dy)) {
                 /* start_shoot (charging:68-75): the animation's t=0 method sets
                  * _can_move = false, mass x5, and locks the direction for
                  * Timing.START_SHOOT -- the two/three set_target draws land in

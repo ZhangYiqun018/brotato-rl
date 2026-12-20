@@ -1011,6 +1011,9 @@ typedef struct BtState {
     float edkbx[BT_MAX], edkby[BT_MAX];
     float emass[BT_MAX];                     /* base body mass (charge x5)   */
     float echarge_dx[BT_MAX], echarge_dy[BT_MAX]; /* locked charge direction */
+    /* ChargingAttackBehavior._recovery_timer frames left after a dash
+     * (charging_attack_behavior.gd:162-177: _can_move stays false). */
+    unsigned short erecover[BT_MAX];
     BtHotEalive ealive;
     unsigned char eelite[BT_MAX];
     BtHotEkind ekind;

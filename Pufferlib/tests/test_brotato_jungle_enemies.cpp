@@ -106,6 +106,86 @@ int main(void) {
                    "pooled respawn: no reset draw and no wrapper frame");
     }
 
+    printf("[2] v1.2 ChargingAttackBehavior: range_Y, straight charge, cone, recovery, long cooldown\n");
+    {
+        int tri = find_kind("triceratops");
+        BT_CONST_PTR(BtAttack) T = &BT_ATTACKS[tri];
+        check(T->beh == BT_BEH_CHARGE && T->range_y == 15 && T->charge_target == 3,
+              "triceratops: range_Y 15, STRAIGHT_TO_PLAYER");
+        check(bt_charge_in_range(T, 1500.0f, 10.0f), "level with the player at any distance starts it");
+        check(!bt_charge_in_range(T, 50.0f, 20.0f), "15 px off in y never starts it, even close");
+        reset_arena(42u);
+        A.ex[0] = 500.0f; A.ey[0] = 500.0f;
+        float ddx, ddy;
+        bt_charge_target_dir(&A, 0, *T, -900.0f, 3.0f, &ddx, &ddy);
+        check(ddx == -100.0f && ddy == 0.0f, "the dash is horizontal toward the player's side");
+        bt_charge_target_dir(&A, 0, *T, 0.0f, 3.0f, &ddx, &ddy);
+        check(ddx == 100.0f, "sign(0) dashes right");
+
+        BtAttack R = *T;
+        R.range_x = -1; R.range_y = -1; R.min_range = 100; R.max_range = 300;
+        check(!bt_charge_in_range(&R, 99.9f, 0.0f), "int(distance) below min_range");
+        check(bt_charge_in_range(&R, 300.9f, 0.0f), "int(300.9) = 300 is inside max_range");
+        check(!bt_charge_in_range(&R, 301.0f, 0.0f), "301 is outside");
+
+        int ank = find_kind("ankylosaurus");
+        BT_CONST_PTR(BtAttack) K = &BT_ATTACKS[ank];
+        check(K->charge_dir_lock && K->charge_target == 1, "ankylosaurus charges into the player's heading");
+        int ahead = 0;
+        for (int t = 0; t < 64; t++) {
+            reset_arena(600u + (bt_u64)t);
+            A.ex[0] = 1000.0f; A.ey[0] = 300.0f; A.px = 1000.0f; A.py = 800.0f;
+            A.p_cmd_vx = 450.0f; A.p_cmd_vy = 0.0f;
+            bt_charge_target_dir(&A, 0, *K, 0.0f, 500.0f, &ddx, &ddy);
+            float rs = K->rand_target_size == -1 ? bt_floorf((float)K->max_range / 5.0f)
+                                                 : (float)K->rand_target_size;
+            /* target = player + toward-player * rs + cone point; cone x >= 0 */
+            float cone_x = (A.ex[0] + ddx) - A.px;
+            if (cone_x >= -1e-3f && cone_x <= rs + 1e-3f) ahead++;
+        }
+        check(ahead == 64, "every cone point lies on the side the player moves to");
+
+        int fly = find_kind("giant_dragonfly");
+        BT_CONST_PTR(BtAttack) F = &BT_ATTACKS[fly];
+        check(F->beh == BT_BEH_CHARGE && F->long_cd_every == 3, "giant_dragonfly: long cooldown every 3 dashes");
+        reset_arena(43u);
+        A.invulnerable = 1;
+        A.px = 1000.0f; A.py = 700.0f;
+        bt_spawn_kind_at(&A, 0, fly, 1000.0f, 550.0f, 0);
+        A.e_hold_tick[0] = -1;
+        float obs[BT_OBS_SIZE], rew, term;
+        int dashes = 0, recover_frames = -1, still_during_recovery = 1, frames = 0;
+        float cd_after_third = -1.0f;
+        int was_charging = 0;
+        while (dashes < 3 && frames < 6000) {
+            A.px = A.ex[0]; A.py = A.ey[0] + 150.0f;   /* keep the player in range */
+            bt_core_step(&A, 0, obs, &rew, &term);
+            frames++;
+            int charging = A.echarge[0] > 0.0f;
+            if (charging && !was_charging) {
+                dashes++;
+                if (dashes == 3) cd_after_third = A.eatk[0];
+            }
+            if (was_charging && !charging && recover_frames < 0) {
+                recover_frames = 0;
+                while (A.erecover[0] > 0 && frames < 6000) {
+                    A.px = A.ex[0]; A.py = A.ey[0] + 150.0f;
+                    bt_core_step(&A, 0, obs, &rew, &term);
+                    frames++;
+                    recover_frames++;
+                    if (A.e_cmdvx[0] != 0.0f || A.e_cmdvy[0] != 0.0f) still_during_recovery = 0;
+                }
+            }
+            was_charging = charging;
+        }
+        check(dashes == 3, "three dashes happen");
+        check(recover_frames == (int)bt_timer_frames(F->recovery_duration),
+              "the recovery Timer holds the unit for its frames");
+        check(still_during_recovery, "no movement command while recovering");
+        check_near(cd_after_third, (float)F->long_cooldown + F->charge_duration * 60.0f, 1.0f,
+                   "the third dash arms long_cooldown + charge_duration * 60");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
