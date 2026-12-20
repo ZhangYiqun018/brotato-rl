@@ -5035,18 +5035,21 @@ BT_HD static void bt_set_burn_from_item(BT_DEVICE BtState* s, unsigned short row
  * projectiles_on_death) are consumed by bt_scalar_bucket_register
  * (brotato_scalar_events.h) instead of here, where their shot count and aim come
  * from the effect value (player.gd:850-875 / main.gd:507-525). */
+BT_HD static int bt_add_projectile_emitter_row(BT_DEVICE BtState* s, unsigned short row, float mod) {
+    BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[row];
+    if (E->opcode != BT_ITEMEFF_PROJECTILE) return 0;
+    if (E->stats == BT_ITEM_EFF_NONE || E->stats >= BT_NITEM_WSTATS) return 0;
+    float x, y;
+    bt_rand_pos(s, BT_EDGE_MAP_DIST * 2.5f, &x, &y);
+    int slot = bt_spawn_summon_row(s, row, x, y, 0, mod, 0.0f, 0.0f, 0);
+    if (slot >= 0) s->pet_perm[slot] = 1;
+    return 1;
+}
 BT_HD static void bt_add_projectile_emitter(BT_DEVICE BtState* s, unsigned short it, float mod) {
     BT_CONST_PTR(BtItem) item = &BT_ITEMS[it];
     for (int e = 0; e < (int)item->eff_count; e++) {
         unsigned short row = (unsigned short)BT_ITEM_EFF_INDEX[item->eff_first + e];
-        BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[row];
-        if (E->opcode != BT_ITEMEFF_PROJECTILE) continue;
-        if (E->stats == BT_ITEM_EFF_NONE || E->stats >= BT_NITEM_WSTATS) continue;
-        float x, y;
-        bt_rand_pos(s, BT_EDGE_MAP_DIST * 2.5f, &x, &y);
-        int slot = bt_spawn_summon_row(s, row, x, y, 0, mod, 0.0f, 0.0f, 0);
-        if (slot >= 0) s->pet_perm[slot] = 1;
-        return;
+        if (bt_add_projectile_emitter_row(s, row, mod)) return;
     }
 }
 
@@ -5397,6 +5400,392 @@ BT_HD static void bt_weapon_reset_cooldown(BT_DEVICE BtState* s, int slot) {
  * the entire effect dispatcher into every shader call site. */
 __attribute__((noinline))
 #endif
+/* One top-level effect row's apply() with its resolved value/value2/value3:
+ * the body of bt_apply_item's ordered dispatch.  `row_only` applies this row
+ * alone where the dispatch otherwise registers the owning item's whole summon /
+ * projectile set (a tumor's copied effect is one row of its source item). */
+BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, unsigned short row,
+                                      int nv, int nv2, int nv3, int cursed, float mod,
+                                      BT_THREAD BtShopItemCopy* copyp, int consumed,
+                                      BT_THREAD int* curse_effect_present, int row_only) {
+    BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[row];
+    switch (E->opcode) {
+    /* ------------------------------------------------------------------
+     * WEAPON-SCOPED ITEM MODIFIERS.  Each effect's `apply()` pushes its
+     * tuple into the matching player-effect bucket (per owned copy), and
+     * WeaponStats consumes those buckets when it resolves a live weapon:
+     *   WeaponCooldownEffect (effects/items/weapon_cooldown_effect.gd)
+     *     apply(): get_player_effects(pi)[key_hash].push_back(value); sort()
+     *     key_hash = minimum_weapon_cooldowns | maximum_weapon_cooldowns,
+     *     `value` in TICKS -> bt_wstats_min_cd_add / bt_wstats_max_cd_add,
+     *     consumed by bt_ws_apply_min_cd / bt_ws_apply_max_cd
+     *     (weapon_service.gd:558-600).  Shipped producer: row 452, item 184
+     *     (`items/all/ball_and_chain/effects/ball_and_chain_effect_3.tres`,
+     *     key minimum_weapon_cooldowns, value 45).  No shipped
+     *     maximum_weapon_cooldowns row exists; the branch is the source's.
+     *   EffectWithSubEffects with key modify_every_x_projectile (the DLC
+     *     seashell item, row 565): apply() also pushes the PROJECTILES
+     *     sub-effect counts; the interval is the effect's `value` and the
+     *     extra projectiles are the sum of its PROJECTILES sub rows
+     *     (weapon_service.gd:650-677 stats_every_x_shots[effect.value] with
+     *     nb_projectile_effect += sub_effect.value).  Consumed by
+     *     bt_weapon_stats_variants through s->mxp_x / s->mxp_nb.
+     *   Effect with storage KEY_VALUE, custom_key weapon_scaling_stats
+     *     (effect.gd apply(): effects[weapon_scaling_stats].push_back([key,
+     *     value])): the stat `key` scales every live weapon's DAMAGE by
+     *     `value` percent (weapon_service.gd:618-632).  bt_wstats_scaling_add,
+     *     consumed at the weapon_scaling_stats rail of bt_weapon_stats.
+     *     Shipped producers: items/all/frozen_heart effect_0
+     *     (stat_elemental_damage 10) and items/all/nail effect_0b
+     *     (stat_engineering 20); the branch is in the BT_ITEMEFF_EFFECT case.
+     * The weapon_type_bonus / weapon_class_bonus buckets have NO shipped item
+     * producer (their rows come from character effects and class sets, applied
+     * by bt_character_apply / bt_weapon_set_runtime), so no branch is added
+     * for them; wire_node below is the only other bucket producer site.
+     * The slow_on_hit bucket (bt_wstats_slow_on_hit_add) likewise has NO
+     * shipped producer: no item/weapon resource pushes [stat, value] into
+     * Keys.slow_on_hit_hash (effect.gd would need storage KEY_VALUE,
+     * custom_key slow_on_hit), so the helper is intentionally unreferenced.
+     * ------------------------------------------------------------------ */
+    case BT_ITEMEFF_WEAPON_COOLDOWN: {
+        if (E->key == (unsigned short)BT_ISTR_MINIMUM_WEAPON_COOLDOWNS)
+            bt_wstats_min_cd_add(s, nv);
+        else if (E->key == (unsigned short)BT_ISTR_MAXIMUM_WEAPON_COOLDOWNS)
+            bt_wstats_max_cd_add(s, nv);
+        break;
+    }
+    case BT_ITEMEFF_EFFECT_WITH_SUB_EFFECTS: {
+        if (E->key == (unsigned short)BT_ISTR_MODIFY_EVERY_X_PROJECTILE) {
+            /* pure count of the PROJECTILES sub rows (no stat mutation here:
+             * apply/unapply of the subs happen around the variant init) */
+            int nb_sub = 0;
+            for (int q = 0; q < (int)E->sub_count; q++) {
+                int idx = (int)E->sub_first + q;
+                if (idx >= BT_NITEM_EFF_INDEX) break;
+                int srow = (int)BT_ITEM_EFF_INDEX[idx];
+                if (srow < 0 || srow >= BT_NITEM_EFF_ROWS) continue;
+                if (BT_ITEM_EFF_ROWS[srow].key == (unsigned short)BT_ISTR_PROJECTILES)
+                    nb_sub += BT_ITEM_EFF_ROWS[srow].value;
+            }
+            bt_wstats_modify_x_add(s, nv > 0 ? nv : 1, nb_sub);
+        }
+        break;
+    }
+    case BT_ITEMEFF_EFFECT:
+    case BT_ITEMEFF_NULL: {
+        if (cursed && E->key == BT_ISTR_STAT_CURSE) *curse_effect_present = 1;
+        if ((E->storage == 1 || E->storage == 4) &&
+                (E->custom_key == BT_ISTR_DUPLICATE_ITEM ||
+                 E->custom_key == BT_ISTR_INCREASE_TIER_ON_REROLL ||
+                 E->custom_key == BT_ISTR_UPGRADE_RANDOM_WEAPON ||
+                 E->custom_key == BT_ISTR_EXTRA_ITEM_IN_CRATE)) {
+            int modifier = cursed ? (int)bt_roundf(mod * 100.0f) : 0;
+            if (consumed >= 0) copyp->modifier = modifier;
+            bt_scalar_bucket_register(s, row, nv, modifier);
+            break;
+        }
+        if (E->storage == 1 && E->custom_key == BT_ISTR_GOLD_ON_CRIT_KILL) {
+            bt_scalar_bucket_register(s, row, nv, 0);
+            break;
+        }
+        if (E->storage == 1 && (E->custom_key == BT_ISTR_STATS_NEXT_WAVE ||
+                E->custom_key == BT_ISTR_TEMP_STATS_ON_HIT ||
+                E->custom_key == BT_ISTR_TEMP_STATS_WHILE_NOT_MOVING ||
+                E->custom_key == BT_ISTR_TEMP_STATS_WHILE_BEING_IN_PUDDLE)) {
+            int modifier = E->custom_key == BT_ISTR_STATS_NEXT_WAVE ? 0 :
+                (cursed ? (int)bt_roundf(mod * 100.0f) : 0);
+            bt_temporal_bucket_register(s, row, nv, modifier);
+            break;
+        }
+        /* WeaponService.get_structure_attack_speed inputs (weapon_service.gd:551-557).
+         * `structures_cooldown_reduction` is a KEY_VALUE bucket: effect.gd
+         * apply() stores bucket[custom_key] += [key, value] and NEVER adds the
+         * value to `key`'s stat, so improved_tools must not raise attack_speed. */
+        if (E->storage == 1 /* KEY_VALUE */ &&
+            E->custom_key == BT_ISTR_STRUCTURES_COOLDOWN_REDUCTION) {
+            int found = -1;
+            for (int i = 0; i < s->n_scdr; i++) if (s->scdr_key[i] == E->key) { found = i; break; }
+            if (found < 0 && s->n_scdr < 8) {
+                found = s->n_scdr++;
+                s->scdr_key[found] = E->key;
+                s->scdr_pct[found] = 0.0f;
+            }
+            if (found >= 0) s->scdr_pct[found] += (float)nv;
+            break;
+        }
+        if (E->key == BT_ISTR_STRUCTURE_ATTACK_SPEED) {
+            s->structure_attack_speed += (float)nv;    /* SUM storage */
+            break;
+        }
+        if (E->storage == 1 && (E->custom_key == BT_ISTR_STATS_ON_LEVEL_UP ||
+                E->custom_key == BT_ISTR_STATS_END_OF_WAVE)) {
+            if (s->bk_count[row] == 0) s->bk_active[s->n_bk_active++] = row;
+            s->bk_count[row]++;
+            bt_row_variant_add(s, row, nv, nv2);
+            break;
+        }
+        /* WeaponService._apply_weapon_scaling_stat_effects
+         * (weapon_service.gd:618-632): an item Effect with storage
+         * KEY_VALUE and custom_key weapon_scaling_stats pushes
+         * [key_hash, value] into the player's weapon_scaling_stats bucket
+         * (effect.gd apply: effects[custom_key].push_back([key, value])).
+         * Every live weapon then resolves `existing.ratio += value/100` or
+         * appends [stat, value/100]; WeaponStats folds that bucket in at its
+         * weapon_scaling_stats rail (bt_ws_scaling_add_row -> bt_ws_scaling_sum),
+         * so it scales the weapon's DAMAGE by a percentage of the player stat.
+         * Shipped producers: items/all/frozen_heart effect_0
+         * (stat_elemental_damage, 10) and items/all/nail effect_0b
+         * (stat_engineering, 20), rows 443 / 459.  Without this branch both
+         * fell through to the generic stat add below and granted a FLAT stat
+         * instead of the damage-scaling bonus. */
+        if (E->storage == 1 && E->custom_key == BT_ISTR_WEAPON_SCALING_STATS) {
+            bt_wstats_scaling_add(s, E->key, (float)nv);
+            break;
+        }
+        /* run_data.gd:1085-1161 update_item_related_effects buckets: a plain
+         * Effect with storage KEY_VALUE whose custom_key names one of the
+         * item-related weapon-bonus buckets (effect.gd apply pushes
+         * [key_hash, value] into effects[custom_key]) registers its declared
+         * pair; bt_item_wbonus_refresh (below, after the whole item) then
+         * multiplies it by the current weapon count and applies it to the
+         * player stat.  Shipped producers: focus (-3 attack_speed / unique
+         * weapon), spider (+6 / unique), jelly (+1 max_hp / unique) and the
+         * excalibur weapon row (-3 armor / owned weapon, registered by
+         * bt_iwb_register_weapon).  Without this branch they fell through to
+         * the generic stat add below and granted a FLAT stat. */
+        if (E->storage == 1) {
+            int iwb = bt_iwb_bucket_of_custom_key(E->custom_key);
+            if (iwb >= 0) { bt_iwb_add(s, iwb, E->key, nv); break; }
+        }
+        /* A plain Effect whose key is a *_cap stat (items/all/ghost_outfit:
+         * key dodge_cap, REPLACE 70) writes the SAME *_cap entry that
+         * Utils.get_capped_stat reads (effect.gd apply: REPLACE sets
+         * effects[key], SUM accumulates).  The core keeps those caps in
+         * stat_cap[] (like StatCapEffect); without this branch the dodge cap
+         * would stay pinned at the init default 60 and ghost_outfit's +10
+         * cap would be lost. */
+        if (E->key == BT_ISTR_HP_CAP || E->key == BT_ISTR_SPEED_CAP ||
+            E->key == BT_ISTR_DODGE_CAP) {
+            int cid = bt_cap_key_to_stat(E->key);
+            if (cid != 255) {
+                if (E->storage == 2) s->stat_cap[cid] = (float)nv;
+                else s->stat_cap[cid] += (float)nv;
+                bt_core_stat_sync(s);
+            }
+            break;
+        }
+        /* Keys with no core stat id are preserved as scalars so the
+         * shop/XP/harvest consumers can read them (items_price, xp_gain,
+         * free_rerolls, reroll_price, level_upgrades_modifications,
+         * harvesting_growth, ...). effect.gd apply(): SUM accumulates,
+         * REPLACE overwrites. */
+        if (E->key != BT_ISTR_NONE && bt_core_id_from_istr(E->key) == 255) {
+            if (E->storage == 0) s->scalar_effect[E->key] += (float)nv;
+            else if (E->storage == 2) s->scalar_effect[E->key] = (float)nv;
+            break;
+        }
+        int id = bt_core_id_from_istr(E->key);
+        if (id == 255) break;                       /* unmapped stat key */
+        /* effect.gd:93-97 get_applied_value: under dual_evolution a
+         * stat_evolution effect applies its absolute value */
+        if (id == BT_STAT_EVOLUTION && bt_evo_dual(s)) nv = nv < 0 ? -nv : nv;
+        bt_core_stat_add(s, id, (float)nv);
+        break;
+    }
+    case BT_ITEMEFF_MULTIPLY_VALUE: {
+        /* multiply_value_effect.gd apply: effects[key] *= value
+         * (meca/mut_evolved_leap double the evolution before adding 2) */
+        int id = bt_core_id_from_istr(E->key);
+        if (id != 255) {
+            s->stat_raw[id] *= (float)nv;
+            bt_core_stat_sync(s);
+        } else if (E->key != BT_ISTR_NONE) {
+            s->scalar_effect[E->key] *= (float)nv;
+        }
+        break;
+    }
+    case BT_ITEMEFF_GAIN_STAT_FOR_EVERY_STAT: {
+        int t = bt_core_id_from_istr(E->key);
+        /* A source key of 255 marks a NON-stat scaled source (materials,
+         * burning_enemy, living_enemy, structure, pet, item_*).  The source's
+         * get_scaling_bonus / linked_stats.gd resolve those by the raw key,
+         * not by a core stat id, so the row must still be registered;
+         * bt_recompute_links resolves the supported ones and gains nothing for
+         * the rest, exactly like linked_stats.gd's `else: continue`.  Bailing
+         * here would silently drop Padding's materials link. */
+        if (t == 255 || E->nb_stat_scaled == 0) break;
+        /* register the copy's variant; the link recomputes from final stats */
+        bt_row_variant_add(s, row, nv, nv2);
+        s->lk_count[row]++;
+        break;
+    }
+    case BT_ITEMEFF_STAT_CAP: {
+        int id = bt_cap_key_to_stat(E->key);
+        if (id == 255) break;
+        /* stat_cap_effect.gd apply: set_cap_to_current_stat (aux_key) pins the
+         * cap to the CURRENT value of that stat, else the flat value. */
+        int cur = bt_core_id_from_istr(E->aux_key);
+        s->stat_cap[id] = (cur != 255) ? bt_core_stat_read(s, cur) : (float)nv;
+        bt_core_stat_sync(s);
+        break;
+    }
+    case BT_ITEMEFF_EXPLODING:
+    case BT_ITEMEFF_ITEM_EXPLODING:
+    case BT_ITEMEFF_ITEM_EXPLODING_WHEN_BELOW_HP:
+        /* dlc_1_data.gd:146-150: an ItemExplodingEffect's curse branch boosts
+         * a scale_with_missing_health effect's `value` and otherwise leaves
+         * chance/scale alone; a WeaponData's ExplodingEffect boosts `chance`
+         * (no such row keys the families below). */
+        if (E->key == BT_ISTR_EXPLODE_ON_CONSUMABLE || E->key == BT_ISTR_EXPLODE_ON_DEATH ||
+            E->key == BT_ISTR_EXPLODE_ON_EVOLVED_DEATH) {
+            /* Position-based families: main.gd:534-535 (explode_on_death at
+             * the dying enemy's position) and main.gd:693-696
+             * (explode_on_consumable at the consumable's position) both go
+             * through RunData.handle_explode_effect, whose per-player bucket
+             * is the effect-row bucket these copies register in
+             * (brotato_item_explosions.h bt_item_expl_on_key reads it). */
+            bt_scalar_bucket_register(s, row, nv, (int)bt_roundf((cursed ? mod : 0.0f) * 100.0f));
+        } else if (E->key == BT_ISTR_EXPLODE_ON_HIT || E->key == BT_ISTR_EXPLODE_WHEN_BELOW_HP) {
+            bt_scalar_bucket_register(s, row, nv,
+                (int)bt_roundf((cursed ? mod : 0.0f) * 100.0f));
+        }
+        break;
+    case BT_ITEMEFF_BURN_CHANCE:
+    case BT_ITEMEFF_BURNING:
+        bt_set_burn_from_item(s, row, cursed ? mod : 0.0f);
+        break;
+    case BT_ITEMEFF_PET:
+    case BT_ITEMEFF_STRUCTURE:
+    case BT_ITEMEFF_TURRET:
+    case BT_ITEMEFF_BUILDER_TURRET:
+    case BT_ITEMEFF_BUILDER_TURRET_UPGRADE:
+    case BT_ITEMEFF_BLAZEMANDER:
+    case BT_ITEMEFF_BONK_DOG:
+    case BT_ITEMEFF_BOT_O_MINE:
+    case BT_ITEMEFF_CATLING_GUN:
+    case BT_ITEMEFF_RATZILLA:
+    case BT_ITEMEFF_LOOTWORM:
+    case BT_ITEMEFF_DOC_MOTH:
+    case BT_ITEMEFF_SCAPEGOAT:
+        /* wandering_bot gets an extra stat_speed under curse (:86-90) */
+        if (cursed && E->opcode == BT_ITEMEFF_STRUCTURE && E->key == BT_ISTR_WANDERING_BOT)
+            bt_core_stat_add(s, 3, (float)bt_curse_stat(BT_DLC1_CURSE_WANDERING_BOT_SPEED, mod));
+        /* StructureEffect/TurretEffect/BuilderTurretEffect append to
+         * Keys.structures_hash, PetEffect subclasses to Keys.stat_pets_hash;
+         * the entities are created by the emulated StructureTimer. */
+        if (row_only) bt_register_summon_row(s, row, cursed ? mod : 0.0f);
+        else bt_register_summon(s, it, cursed ? mod : 0.0f);
+        break;
+    case BT_ITEMEFF_TEMP_STATS_PER_INTERVAL: {
+        int id = bt_core_id_from_istr(E->key);
+        if (id == 255) break;
+        float interval = E->interval > 0.0f ? E->interval : 1.0f;
+        /* temp_stats_per_interval_effect.gd apply(): an existing entry with
+         * the same (key, interval, reset_on_hit) SUMs the value instead of
+         * taking a second slot. */
+        int found = -1;
+        for (int i = 0; i < s->n_tsi; i++)
+            if ((int)s->tsi_id[i] == id && s->tsi_interval[i] == interval &&
+                s->tsi_reset[i] == E->reset_on_hit) { found = i; break; }
+        if (found >= 0) { s->tsi_val[found] += (float)nv; break; }
+        if (s->n_tsi >= 8) { s->stat_reg_overflow = 1; break; }
+        int i = s->n_tsi++;
+        s->tsi_id[i] = (unsigned char)id;
+        s->tsi_val[i] = (float)nv;
+        s->tsi_interval[i] = interval;
+        s->tsi_timer[i] = interval;
+        s->tsi_reset[i] = E->reset_on_hit;
+        s->tsi_stacks[i] = 0.0f;
+        break;
+    }
+    case BT_ITEMEFF_PERCENT_DAMAGE:
+        /* percent_damage_effect.gd:46-47 apply(): the effect is pushed into
+         * the player's enemy_percent_damage_taken BUCKET (RunData
+         * effects[custom_key_hash]); the ENEMY's effect behavior
+         * (percent_damage_taken_enemy_effect_behavior.gd) reads that bucket,
+         * gates it by the hit's scaling stats, accumulates stacks with
+         * max_stacks/max_procs and feeds get_bonus_damage into the single
+         * enemy-damage formula.  nv is the curse-transformed value
+         * (dlc_1_data.gd:261 _boost_effect_value_positively).  A repeat copy
+         * of the same row stacks in the bucket, exactly like every other
+         * bucket key; the retired player-scoped pd_* temp-stat reading was
+         * the wrong pool (the debuff belongs to the ENEMY, not the player). */
+        bt_scalar_bucket_register(s, row, nv, 0);
+        break;
+    case BT_ITEMEFF_SWAP_MAX_MIN_STAT: {
+        /* swap_max_min_stat_effect.gd:17-35: each stat's PERMANENT raw is set
+         * so its effective Utils.get_stat becomes the other stat's current
+         * effective value, keeping this stat's own temp/link layers
+         * (new_permanent = (other_eff - own_temp_eff - own_link_eff)/own_gain).
+         * Under curse an extra axolotl_stats effect is added to both. */
+        int a = bt_core_id_from_istr(E->key);
+        int b = bt_core_id_from_istr(E->aux_key);
+        if (a != 255 && b != 255) {
+            float av = bt_core_stat_read(s, a), bv = bt_core_stat_read(s, b);
+            float gan = s->stat_gain[a] != 0.0f ? s->stat_gain[a] : 1.0f;
+            float gbn = s->stat_gain[b] != 0.0f ? s->stat_gain[b] : 1.0f;
+            float newa = (bv - (s->temp_stat[a] + s->link_stat[a]) * gan) / gan;
+            float newb = (av - (s->temp_stat[b] + s->link_stat[b]) * gbn) / gbn;
+            bt_core_stat_add(s, a, newa - s->stat_raw[a]);
+            bt_core_stat_add(s, b, newb - s->stat_raw[b]);
+            if (cursed) {
+                float ax = (float)bt_curse_stat(BT_DLC1_CURSE_AXOLOTL_STATS, mod);
+                bt_core_stat_add(s, a, ax);
+                bt_core_stat_add(s, b, ax);
+            }
+        }
+        break;
+    }
+    case BT_ITEMEFF_GAIN_STAT_FOR_KILLED_ENEMIES_WHILE_BURNING: {
+        int id = bt_core_id_from_istr(E->key);
+        if (id == 255) break;
+        int found = -1;
+        for (int i = 0; i < s->n_gwb; i++)
+            if (s->gwb_row[i] == row && s->gwb_every[i] == nv &&
+                s->gwb_gain[i] == nv2 && s->gwb_limit[i] == nv3) { found = i; break; }
+        if (found >= 0) {
+            if (s->gwb_count[found] == 65535u) s->stat_reg_overflow = 1;
+            else s->gwb_count[found]++;
+            break;
+        }
+        if (s->n_gwb >= 31) { s->stat_reg_overflow = 1; break; }
+        int i = s->n_gwb++;
+        s->gwb_id[i] = (unsigned char)id; s->gwb_row[i] = (unsigned short)row;
+        s->gwb_count[i] = 1; s->gwb_every[i] = nv; s->gwb_gain[i] = nv2;
+        s->gwb_limit[i] = nv3; s->gwb_kills[i] = 0; s->gwb_grants[i] = 0;
+        break;
+    }
+    case BT_ITEMEFF_EXTRA_ENEMY:
+        if ((E->flags & BT_ITFLAG_EXTRA_ENEMY) && E->extra_group < BT_NITEM_EXTRA_GROUPS) {
+            if (s->exg_count[row] == 0 && s->n_exg_active < BT_NITEM_EFF_ROWS)
+                s->exg_active[s->n_exg_active++] = row;
+            s->exg_count[row]++;
+            bt_row_variant_add(s, row, nv, nv2);
+        }
+        break;
+    case BT_ITEMEFF_CHANCE_STAT_DAMAGE:
+        bt_scalar_bucket_register(s, row, nv, 0);
+        break;
+    case BT_ITEMEFF_PROJECTILE:
+        if (E->key == BT_ISTR_ALIEN_EYES || E->key == BT_ISTR_PROJECTILES_ON_DEATH)
+            bt_scalar_bucket_register(s, row, nv, (int)bt_roundf((cursed ? mod : 0.0f) * 100.0f));
+        else
+            if (row_only) bt_add_projectile_emitter_row(s, row, cursed ? mod : 0.0f);
+            else bt_add_projectile_emitter(s, it, cursed ? mod : 0.0f);
+        break;
+    case BT_ITEMEFF_DOUBLE_VALUE:
+    case BT_ITEMEFF_DOUBLE_KEY_VALUE: {
+        if (s->bk_count[row] == 0 && s->n_bk_active < BT_NITEM_EFF_ROWS)
+            s->bk_active[s->n_bk_active++] = row;
+        s->bk_count[row]++;
+        bt_row_variant_add(s, row, nv, nv2);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
 BT_HD static void bt_apply_item(BT_DEVICE BtState* s, unsigned short it) {
     BT_CONST_PTR(BtItem) item = &BT_ITEMS[it];
     float before[BT_NSTATS];
@@ -5488,379 +5877,8 @@ BT_HD static void bt_apply_item(BT_DEVICE BtState* s, unsigned short it) {
             }
         }
         if (consumed >= 0 && E->key == BT_ISTR_HP_START_NEXT_WAVE) copy.hp_start += nv;
-        switch (E->opcode) {
-        /* ------------------------------------------------------------------
-         * WEAPON-SCOPED ITEM MODIFIERS.  Each effect's `apply()` pushes its
-         * tuple into the matching player-effect bucket (per owned copy), and
-         * WeaponStats consumes those buckets when it resolves a live weapon:
-         *   WeaponCooldownEffect (effects/items/weapon_cooldown_effect.gd)
-         *     apply(): get_player_effects(pi)[key_hash].push_back(value); sort()
-         *     key_hash = minimum_weapon_cooldowns | maximum_weapon_cooldowns,
-         *     `value` in TICKS -> bt_wstats_min_cd_add / bt_wstats_max_cd_add,
-         *     consumed by bt_ws_apply_min_cd / bt_ws_apply_max_cd
-         *     (weapon_service.gd:558-600).  Shipped producer: row 452, item 184
-         *     (`items/all/ball_and_chain/effects/ball_and_chain_effect_3.tres`,
-         *     key minimum_weapon_cooldowns, value 45).  No shipped
-         *     maximum_weapon_cooldowns row exists; the branch is the source's.
-         *   EffectWithSubEffects with key modify_every_x_projectile (the DLC
-         *     seashell item, row 565): apply() also pushes the PROJECTILES
-         *     sub-effect counts; the interval is the effect's `value` and the
-         *     extra projectiles are the sum of its PROJECTILES sub rows
-         *     (weapon_service.gd:650-677 stats_every_x_shots[effect.value] with
-         *     nb_projectile_effect += sub_effect.value).  Consumed by
-         *     bt_weapon_stats_variants through s->mxp_x / s->mxp_nb.
-         *   Effect with storage KEY_VALUE, custom_key weapon_scaling_stats
-         *     (effect.gd apply(): effects[weapon_scaling_stats].push_back([key,
-         *     value])): the stat `key` scales every live weapon's DAMAGE by
-         *     `value` percent (weapon_service.gd:618-632).  bt_wstats_scaling_add,
-         *     consumed at the weapon_scaling_stats rail of bt_weapon_stats.
-         *     Shipped producers: items/all/frozen_heart effect_0
-         *     (stat_elemental_damage 10) and items/all/nail effect_0b
-         *     (stat_engineering 20); the branch is in the BT_ITEMEFF_EFFECT case.
-         * The weapon_type_bonus / weapon_class_bonus buckets have NO shipped item
-         * producer (their rows come from character effects and class sets, applied
-         * by bt_character_apply / bt_weapon_set_runtime), so no branch is added
-         * for them; wire_node below is the only other bucket producer site.
-         * The slow_on_hit bucket (bt_wstats_slow_on_hit_add) likewise has NO
-         * shipped producer: no item/weapon resource pushes [stat, value] into
-         * Keys.slow_on_hit_hash (effect.gd would need storage KEY_VALUE,
-         * custom_key slow_on_hit), so the helper is intentionally unreferenced.
-         * ------------------------------------------------------------------ */
-        case BT_ITEMEFF_WEAPON_COOLDOWN: {
-            if (E->key == (unsigned short)BT_ISTR_MINIMUM_WEAPON_COOLDOWNS)
-                bt_wstats_min_cd_add(s, nv);
-            else if (E->key == (unsigned short)BT_ISTR_MAXIMUM_WEAPON_COOLDOWNS)
-                bt_wstats_max_cd_add(s, nv);
-            break;
-        }
-        case BT_ITEMEFF_EFFECT_WITH_SUB_EFFECTS: {
-            if (E->key == (unsigned short)BT_ISTR_MODIFY_EVERY_X_PROJECTILE) {
-                /* pure count of the PROJECTILES sub rows (no stat mutation here:
-                 * apply/unapply of the subs happen around the variant init) */
-                int nb_sub = 0;
-                for (int q = 0; q < (int)E->sub_count; q++) {
-                    int idx = (int)E->sub_first + q;
-                    if (idx >= BT_NITEM_EFF_INDEX) break;
-                    int srow = (int)BT_ITEM_EFF_INDEX[idx];
-                    if (srow < 0 || srow >= BT_NITEM_EFF_ROWS) continue;
-                    if (BT_ITEM_EFF_ROWS[srow].key == (unsigned short)BT_ISTR_PROJECTILES)
-                        nb_sub += BT_ITEM_EFF_ROWS[srow].value;
-                }
-                bt_wstats_modify_x_add(s, nv > 0 ? nv : 1, nb_sub);
-            }
-            break;
-        }
-        case BT_ITEMEFF_EFFECT:
-        case BT_ITEMEFF_NULL: {
-            if (cursed && E->key == BT_ISTR_STAT_CURSE) curse_effect_present = 1;
-            if ((E->storage == 1 || E->storage == 4) &&
-                    (E->custom_key == BT_ISTR_DUPLICATE_ITEM ||
-                     E->custom_key == BT_ISTR_INCREASE_TIER_ON_REROLL ||
-                     E->custom_key == BT_ISTR_UPGRADE_RANDOM_WEAPON ||
-                     E->custom_key == BT_ISTR_EXTRA_ITEM_IN_CRATE)) {
-                int modifier = cursed ? (int)bt_roundf(mod * 100.0f) : 0;
-                if (consumed >= 0) copy.modifier = modifier;
-                bt_scalar_bucket_register(s, row, nv, modifier);
-                break;
-            }
-            if (E->storage == 1 && E->custom_key == BT_ISTR_GOLD_ON_CRIT_KILL) {
-                bt_scalar_bucket_register(s, row, nv, 0);
-                break;
-            }
-            if (E->storage == 1 && (E->custom_key == BT_ISTR_STATS_NEXT_WAVE ||
-                    E->custom_key == BT_ISTR_TEMP_STATS_ON_HIT ||
-                    E->custom_key == BT_ISTR_TEMP_STATS_WHILE_NOT_MOVING ||
-                    E->custom_key == BT_ISTR_TEMP_STATS_WHILE_BEING_IN_PUDDLE)) {
-                int modifier = E->custom_key == BT_ISTR_STATS_NEXT_WAVE ? 0 :
-                    (cursed ? (int)bt_roundf(mod * 100.0f) : 0);
-                bt_temporal_bucket_register(s, row, nv, modifier);
-                break;
-            }
-            /* WeaponService.get_structure_attack_speed inputs (weapon_service.gd:551-557).
-             * `structures_cooldown_reduction` is a KEY_VALUE bucket: effect.gd
-             * apply() stores bucket[custom_key] += [key, value] and NEVER adds the
-             * value to `key`'s stat, so improved_tools must not raise attack_speed. */
-            if (E->storage == 1 /* KEY_VALUE */ &&
-                E->custom_key == BT_ISTR_STRUCTURES_COOLDOWN_REDUCTION) {
-                int found = -1;
-                for (int i = 0; i < s->n_scdr; i++) if (s->scdr_key[i] == E->key) { found = i; break; }
-                if (found < 0 && s->n_scdr < 8) {
-                    found = s->n_scdr++;
-                    s->scdr_key[found] = E->key;
-                    s->scdr_pct[found] = 0.0f;
-                }
-                if (found >= 0) s->scdr_pct[found] += (float)nv;
-                break;
-            }
-            if (E->key == BT_ISTR_STRUCTURE_ATTACK_SPEED) {
-                s->structure_attack_speed += (float)nv;    /* SUM storage */
-                break;
-            }
-            if (E->storage == 1 && (E->custom_key == BT_ISTR_STATS_ON_LEVEL_UP ||
-                    E->custom_key == BT_ISTR_STATS_END_OF_WAVE)) {
-                if (s->bk_count[row] == 0) s->bk_active[s->n_bk_active++] = row;
-                s->bk_count[row]++;
-                bt_row_variant_add(s, row, nv, nv2);
-                break;
-            }
-            /* WeaponService._apply_weapon_scaling_stat_effects
-             * (weapon_service.gd:618-632): an item Effect with storage
-             * KEY_VALUE and custom_key weapon_scaling_stats pushes
-             * [key_hash, value] into the player's weapon_scaling_stats bucket
-             * (effect.gd apply: effects[custom_key].push_back([key, value])).
-             * Every live weapon then resolves `existing.ratio += value/100` or
-             * appends [stat, value/100]; WeaponStats folds that bucket in at its
-             * weapon_scaling_stats rail (bt_ws_scaling_add_row -> bt_ws_scaling_sum),
-             * so it scales the weapon's DAMAGE by a percentage of the player stat.
-             * Shipped producers: items/all/frozen_heart effect_0
-             * (stat_elemental_damage, 10) and items/all/nail effect_0b
-             * (stat_engineering, 20), rows 443 / 459.  Without this branch both
-             * fell through to the generic stat add below and granted a FLAT stat
-             * instead of the damage-scaling bonus. */
-            if (E->storage == 1 && E->custom_key == BT_ISTR_WEAPON_SCALING_STATS) {
-                bt_wstats_scaling_add(s, E->key, (float)nv);
-                break;
-            }
-            /* run_data.gd:1085-1161 update_item_related_effects buckets: a plain
-             * Effect with storage KEY_VALUE whose custom_key names one of the
-             * item-related weapon-bonus buckets (effect.gd apply pushes
-             * [key_hash, value] into effects[custom_key]) registers its declared
-             * pair; bt_item_wbonus_refresh (below, after the whole item) then
-             * multiplies it by the current weapon count and applies it to the
-             * player stat.  Shipped producers: focus (-3 attack_speed / unique
-             * weapon), spider (+6 / unique), jelly (+1 max_hp / unique) and the
-             * excalibur weapon row (-3 armor / owned weapon, registered by
-             * bt_iwb_register_weapon).  Without this branch they fell through to
-             * the generic stat add below and granted a FLAT stat. */
-            if (E->storage == 1) {
-                int iwb = bt_iwb_bucket_of_custom_key(E->custom_key);
-                if (iwb >= 0) { bt_iwb_add(s, iwb, E->key, nv); break; }
-            }
-            /* A plain Effect whose key is a *_cap stat (items/all/ghost_outfit:
-             * key dodge_cap, REPLACE 70) writes the SAME *_cap entry that
-             * Utils.get_capped_stat reads (effect.gd apply: REPLACE sets
-             * effects[key], SUM accumulates).  The core keeps those caps in
-             * stat_cap[] (like StatCapEffect); without this branch the dodge cap
-             * would stay pinned at the init default 60 and ghost_outfit's +10
-             * cap would be lost. */
-            if (E->key == BT_ISTR_HP_CAP || E->key == BT_ISTR_SPEED_CAP ||
-                E->key == BT_ISTR_DODGE_CAP) {
-                int cid = bt_cap_key_to_stat(E->key);
-                if (cid != 255) {
-                    if (E->storage == 2) s->stat_cap[cid] = (float)nv;
-                    else s->stat_cap[cid] += (float)nv;
-                    bt_core_stat_sync(s);
-                }
-                break;
-            }
-            /* Keys with no core stat id are preserved as scalars so the
-             * shop/XP/harvest consumers can read them (items_price, xp_gain,
-             * free_rerolls, reroll_price, level_upgrades_modifications,
-             * harvesting_growth, ...). effect.gd apply(): SUM accumulates,
-             * REPLACE overwrites. */
-            if (E->key != BT_ISTR_NONE && bt_core_id_from_istr(E->key) == 255) {
-                if (E->storage == 0) s->scalar_effect[E->key] += (float)nv;
-                else if (E->storage == 2) s->scalar_effect[E->key] = (float)nv;
-                break;
-            }
-            int id = bt_core_id_from_istr(E->key);
-            if (id == 255) break;                       /* unmapped stat key */
-            /* effect.gd:93-97 get_applied_value: under dual_evolution a
-             * stat_evolution effect applies its absolute value */
-            if (id == BT_STAT_EVOLUTION && bt_evo_dual(s)) nv = nv < 0 ? -nv : nv;
-            bt_core_stat_add(s, id, (float)nv);
-            break;
-        }
-        case BT_ITEMEFF_MULTIPLY_VALUE: {
-            /* multiply_value_effect.gd apply: effects[key] *= value
-             * (meca/mut_evolved_leap double the evolution before adding 2) */
-            int id = bt_core_id_from_istr(E->key);
-            if (id != 255) {
-                s->stat_raw[id] *= (float)nv;
-                bt_core_stat_sync(s);
-            } else if (E->key != BT_ISTR_NONE) {
-                s->scalar_effect[E->key] *= (float)nv;
-            }
-            break;
-        }
-        case BT_ITEMEFF_GAIN_STAT_FOR_EVERY_STAT: {
-            int t = bt_core_id_from_istr(E->key);
-            /* A source key of 255 marks a NON-stat scaled source (materials,
-             * burning_enemy, living_enemy, structure, pet, item_*).  The source's
-             * get_scaling_bonus / linked_stats.gd resolve those by the raw key,
-             * not by a core stat id, so the row must still be registered;
-             * bt_recompute_links resolves the supported ones and gains nothing for
-             * the rest, exactly like linked_stats.gd's `else: continue`.  Bailing
-             * here would silently drop Padding's materials link. */
-            if (t == 255 || E->nb_stat_scaled == 0) break;
-            /* register the copy's variant; the link recomputes from final stats */
-            bt_row_variant_add(s, row, nv, nv2);
-            s->lk_count[row]++;
-            break;
-        }
-        case BT_ITEMEFF_STAT_CAP: {
-            int id = bt_cap_key_to_stat(E->key);
-            if (id == 255) break;
-            /* stat_cap_effect.gd apply: set_cap_to_current_stat (aux_key) pins the
-             * cap to the CURRENT value of that stat, else the flat value. */
-            int cur = bt_core_id_from_istr(E->aux_key);
-            s->stat_cap[id] = (cur != 255) ? bt_core_stat_read(s, cur) : (float)nv;
-            bt_core_stat_sync(s);
-            break;
-        }
-        case BT_ITEMEFF_EXPLODING:
-        case BT_ITEMEFF_ITEM_EXPLODING:
-        case BT_ITEMEFF_ITEM_EXPLODING_WHEN_BELOW_HP:
-            /* dlc_1_data.gd:146-150: an ItemExplodingEffect's curse branch boosts
-             * a scale_with_missing_health effect's `value` and otherwise leaves
-             * chance/scale alone; a WeaponData's ExplodingEffect boosts `chance`
-             * (no such row keys the families below). */
-            if (E->key == BT_ISTR_EXPLODE_ON_CONSUMABLE || E->key == BT_ISTR_EXPLODE_ON_DEATH ||
-                E->key == BT_ISTR_EXPLODE_ON_EVOLVED_DEATH) {
-                /* Position-based families: main.gd:534-535 (explode_on_death at
-                 * the dying enemy's position) and main.gd:693-696
-                 * (explode_on_consumable at the consumable's position) both go
-                 * through RunData.handle_explode_effect, whose per-player bucket
-                 * is the effect-row bucket these copies register in
-                 * (brotato_item_explosions.h bt_item_expl_on_key reads it). */
-                bt_scalar_bucket_register(s, row, nv, (int)bt_roundf((cursed ? mod : 0.0f) * 100.0f));
-            } else if (E->key == BT_ISTR_EXPLODE_ON_HIT || E->key == BT_ISTR_EXPLODE_WHEN_BELOW_HP) {
-                bt_scalar_bucket_register(s, row, nv,
-                    (int)bt_roundf((cursed ? mod : 0.0f) * 100.0f));
-            }
-            break;
-        case BT_ITEMEFF_BURN_CHANCE:
-        case BT_ITEMEFF_BURNING:
-            bt_set_burn_from_item(s, row, cursed ? mod : 0.0f);
-            break;
-        case BT_ITEMEFF_PET:
-        case BT_ITEMEFF_STRUCTURE:
-        case BT_ITEMEFF_TURRET:
-        case BT_ITEMEFF_BUILDER_TURRET:
-        case BT_ITEMEFF_BUILDER_TURRET_UPGRADE:
-        case BT_ITEMEFF_BLAZEMANDER:
-        case BT_ITEMEFF_BONK_DOG:
-        case BT_ITEMEFF_BOT_O_MINE:
-        case BT_ITEMEFF_CATLING_GUN:
-        case BT_ITEMEFF_RATZILLA:
-        case BT_ITEMEFF_LOOTWORM:
-        case BT_ITEMEFF_DOC_MOTH:
-        case BT_ITEMEFF_SCAPEGOAT:
-            /* wandering_bot gets an extra stat_speed under curse (:86-90) */
-            if (cursed && E->opcode == BT_ITEMEFF_STRUCTURE && E->key == BT_ISTR_WANDERING_BOT)
-                bt_core_stat_add(s, 3, (float)bt_curse_stat(BT_DLC1_CURSE_WANDERING_BOT_SPEED, mod));
-            /* StructureEffect/TurretEffect/BuilderTurretEffect append to
-             * Keys.structures_hash, PetEffect subclasses to Keys.stat_pets_hash;
-             * the entities are created by the emulated StructureTimer. */
-            bt_register_summon(s, it, cursed ? mod : 0.0f);
-            break;
-        case BT_ITEMEFF_TEMP_STATS_PER_INTERVAL: {
-            int id = bt_core_id_from_istr(E->key);
-            if (id == 255) break;
-            float interval = E->interval > 0.0f ? E->interval : 1.0f;
-            /* temp_stats_per_interval_effect.gd apply(): an existing entry with
-             * the same (key, interval, reset_on_hit) SUMs the value instead of
-             * taking a second slot. */
-            int found = -1;
-            for (int i = 0; i < s->n_tsi; i++)
-                if ((int)s->tsi_id[i] == id && s->tsi_interval[i] == interval &&
-                    s->tsi_reset[i] == E->reset_on_hit) { found = i; break; }
-            if (found >= 0) { s->tsi_val[found] += (float)nv; break; }
-            if (s->n_tsi >= 8) { s->stat_reg_overflow = 1; break; }
-            int i = s->n_tsi++;
-            s->tsi_id[i] = (unsigned char)id;
-            s->tsi_val[i] = (float)nv;
-            s->tsi_interval[i] = interval;
-            s->tsi_timer[i] = interval;
-            s->tsi_reset[i] = E->reset_on_hit;
-            s->tsi_stacks[i] = 0.0f;
-            break;
-        }
-        case BT_ITEMEFF_PERCENT_DAMAGE:
-            /* percent_damage_effect.gd:46-47 apply(): the effect is pushed into
-             * the player's enemy_percent_damage_taken BUCKET (RunData
-             * effects[custom_key_hash]); the ENEMY's effect behavior
-             * (percent_damage_taken_enemy_effect_behavior.gd) reads that bucket,
-             * gates it by the hit's scaling stats, accumulates stacks with
-             * max_stacks/max_procs and feeds get_bonus_damage into the single
-             * enemy-damage formula.  nv is the curse-transformed value
-             * (dlc_1_data.gd:261 _boost_effect_value_positively).  A repeat copy
-             * of the same row stacks in the bucket, exactly like every other
-             * bucket key; the retired player-scoped pd_* temp-stat reading was
-             * the wrong pool (the debuff belongs to the ENEMY, not the player). */
-            bt_scalar_bucket_register(s, row, nv, 0);
-            break;
-        case BT_ITEMEFF_SWAP_MAX_MIN_STAT: {
-            /* swap_max_min_stat_effect.gd:17-35: each stat's PERMANENT raw is set
-             * so its effective Utils.get_stat becomes the other stat's current
-             * effective value, keeping this stat's own temp/link layers
-             * (new_permanent = (other_eff - own_temp_eff - own_link_eff)/own_gain).
-             * Under curse an extra axolotl_stats effect is added to both. */
-            int a = bt_core_id_from_istr(E->key);
-            int b = bt_core_id_from_istr(E->aux_key);
-            if (a != 255 && b != 255) {
-                float av = bt_core_stat_read(s, a), bv = bt_core_stat_read(s, b);
-                float gan = s->stat_gain[a] != 0.0f ? s->stat_gain[a] : 1.0f;
-                float gbn = s->stat_gain[b] != 0.0f ? s->stat_gain[b] : 1.0f;
-                float newa = (bv - (s->temp_stat[a] + s->link_stat[a]) * gan) / gan;
-                float newb = (av - (s->temp_stat[b] + s->link_stat[b]) * gbn) / gbn;
-                bt_core_stat_add(s, a, newa - s->stat_raw[a]);
-                bt_core_stat_add(s, b, newb - s->stat_raw[b]);
-                if (cursed) {
-                    float ax = (float)bt_curse_stat(BT_DLC1_CURSE_AXOLOTL_STATS, mod);
-                    bt_core_stat_add(s, a, ax);
-                    bt_core_stat_add(s, b, ax);
-                }
-            }
-            break;
-        }
-        case BT_ITEMEFF_GAIN_STAT_FOR_KILLED_ENEMIES_WHILE_BURNING: {
-            int id = bt_core_id_from_istr(E->key);
-            if (id == 255) break;
-            int found = -1;
-            for (int i = 0; i < s->n_gwb; i++)
-                if (s->gwb_row[i] == row && s->gwb_every[i] == nv &&
-                    s->gwb_gain[i] == nv2 && s->gwb_limit[i] == nv3) { found = i; break; }
-            if (found >= 0) {
-                if (s->gwb_count[found] == 65535u) s->stat_reg_overflow = 1;
-                else s->gwb_count[found]++;
-                break;
-            }
-            if (s->n_gwb >= 31) { s->stat_reg_overflow = 1; break; }
-            int i = s->n_gwb++;
-            s->gwb_id[i] = (unsigned char)id; s->gwb_row[i] = (unsigned short)row;
-            s->gwb_count[i] = 1; s->gwb_every[i] = nv; s->gwb_gain[i] = nv2;
-            s->gwb_limit[i] = nv3; s->gwb_kills[i] = 0; s->gwb_grants[i] = 0;
-            break;
-        }
-        case BT_ITEMEFF_EXTRA_ENEMY:
-            if ((E->flags & BT_ITFLAG_EXTRA_ENEMY) && E->extra_group < BT_NITEM_EXTRA_GROUPS) {
-                if (s->exg_count[row] == 0 && s->n_exg_active < BT_NITEM_EFF_ROWS)
-                    s->exg_active[s->n_exg_active++] = row;
-                s->exg_count[row]++;
-                bt_row_variant_add(s, row, nv, nv2);
-            }
-            break;
-        case BT_ITEMEFF_CHANCE_STAT_DAMAGE:
-            bt_scalar_bucket_register(s, row, nv, 0);
-            break;
-        case BT_ITEMEFF_PROJECTILE:
-            if (E->key == BT_ISTR_ALIEN_EYES || E->key == BT_ISTR_PROJECTILES_ON_DEATH)
-                bt_scalar_bucket_register(s, row, nv, (int)bt_roundf((cursed ? mod : 0.0f) * 100.0f));
-            else
-                bt_add_projectile_emitter(s, it, cursed ? mod : 0.0f);
-            break;
-        case BT_ITEMEFF_DOUBLE_VALUE:
-        case BT_ITEMEFF_DOUBLE_KEY_VALUE: {
-            if (s->bk_count[row] == 0 && s->n_bk_active < BT_NITEM_EFF_ROWS)
-                s->bk_active[s->n_bk_active++] = row;
-            s->bk_count[row]++;
-            bt_row_variant_add(s, row, nv, nv2);
-            break;
-        }
-        default:
-            break;
-        }
+        bt_apply_effect_row(s, it, row, nv, nv2, nv3, cursed, mod, &copy, consumed,
+                            &curse_effect_present, 0);
     }
     s->dmg_stat = s->melee + s->ranged + s->elemental;
     /* #6 gain_stat_for_equipped_item_with_stat: [stat, delta, stat2, 0] -- when
