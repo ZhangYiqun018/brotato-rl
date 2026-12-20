@@ -644,6 +644,11 @@ int main(void) {
         A.e_hold_tick[0] = -1;
         A.px = 1500.0f; A.py = 700.0f;
         A.eatk[0] = 1.0e6f;
+        bt_enemy_enter_state(&A, 0, whale, 0);
+        check_near(A.e_lockshot_cd[0], 30.0f, 1e-5f,
+                   "dead_whale: State1 entry arms 30-frame cooldown (dead_whale.gd:35-36)");
+        check(A.e_lockshot_phase[0] == 0,
+              "dead_whale: State1 entry keeps the last-phase flag clear (dead_whale.gd:35-38)");
         bt_enemy_enter_state(&A, 0, whale, 1);
         check_near(A.e_lockshot_cd[0], 30.0f, 1e-5f,
                    "dead_whale: last phase resets cooldown to 30 (dead_whale.gd:35-40)");
@@ -688,6 +693,47 @@ int main(void) {
             eel_fired += after - before;
         }
         check(eel_fired == 12, "eel: charging lock volley fires 12 projectiles at its 60-frame cooldown (eel.tscn:95-107, eel.gd:31-34)");
+
+        reset_arena(148u);
+        A.invulnerable = 1;
+        bt_spawn_kind_at(&A, 0, eel, 600.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        float eel_base = (float)bt_kunit(&A, 0)->speed + A.espeed_rand[0];
+        bt_enemy_enter_state(&A, 0, eel, 0);
+        check_near(A.espd[0], bt_enemy_final_speed(&A, eel_base, 50.0f), 1e-4f,
+                   "eel: State1 reset_speed_stat(50) (eel.gd:47-49)");
+        check_near(A.e_change_phase_cd[0], 30.0f, 1e-5f,
+                   "eel: State1 arms phase-change shooting at 30 frames (eel.gd:47-49)");
+        A.eatk[0] = 1.0e6f;
+        int phase_change_before = 0;
+        for (int q = 0; q < (int)A.pr_used; q++) phase_change_before += A.pralive[q] && !A.prfriendly[q];
+        for (int f = 0; f < 30; f++) {
+            float obs[BT_OBS_SIZE], rew, term;
+            bt_core_step(&A, 0, obs, &rew, &term);
+            A.eatk[0] = 1.0e6f;
+        }
+        int phase_change_after = 0;
+        for (int q = 0; q < (int)A.pr_used; q++) phase_change_after += A.pralive[q] && !A.prfriendly[q];
+        check(phase_change_after > phase_change_before && A.e_change_phase_cd[0] == 99999999.0f,
+              "eel: phase-change behavior fires once and resets to LARGE_NUMBER (eel.gd:35-37, singletons/utils.gd:40)");
+
+        reset_arena(149u);
+        A.invulnerable = 1;
+        bt_spawn_kind_at(&A, 0, eel, 600.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        eel_base = (float)bt_kunit(&A, 0)->speed + A.espeed_rand[0];
+        bt_enemy_enter_state(&A, 0, eel, 1);
+        check_near(A.espd[0], bt_enemy_final_speed(&A, eel_base, 0.0f), 1e-4f,
+                   "eel: State2 reset_speed_stat(0) (eel.gd:50-51)");
+        check_near(A.e_change_phase_cd[0], 30.0f, 1e-5f,
+                   "eel: State2 arms phase-change shooting at 30 frames (eel.gd:50-56)");
+        check(A.eatk[0] == 75.0f,
+              "eel: State2 overrides current attack cooldown to 75 (eel.gd:56-57)");
+        int eel_orbit_count = 0;
+        for (int q = 0; q < (int)A.pr_used; q++)
+            eel_orbit_count += A.pralive[q] && A.prshape[q] == BT_SHAPE_ORBIT && A.prsrc[q] == 0;
+        check(eel_orbit_count == 16,
+              "eel: State2 adds all 16 pivots as additional projectiles (eel.gd:52-55, eel_pivots.tscn)");
     }
 
     printf("[10] on_state_changed -> reset_speed_stat(percent)\n");

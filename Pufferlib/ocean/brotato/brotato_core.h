@@ -991,9 +991,11 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     s->e_death_shot_delay[slot] = 0;
     s->e_death_shot_x[slot] = x; s->e_death_shot_y[slot] = y;
     s->e_lockshot_cd[slot] = 0.0f; s->e_lockshot_done[slot] = 0;
+    s->e_change_phase_cd[slot] = 0.0f;
     s->e_lockshot_phase[slot] = 0;
     s->e_lockshot_extra_cd[slot] = 0.0f;
     if (!neutral) s->e_lockshot_extra_cd[slot] = BT_KIND_LOCKSHOT[kind].extra_initial_cd;
+    if (!neutral) s->e_change_phase_cd[slot] = BT_KIND_LOCKSHOT[kind].change_initial_cd;
     s->e_finish_shot[slot] = 0;
     s->e_speed_event_long[slot] = 0;
     s->e_state_req[slot] = 0; s->e_move_locked[slot] = 0; s->e_cant_move[slot] = 0;
@@ -6581,6 +6583,10 @@ BT_HD static void bt_enemy_enter_state(BT_DEVICE BtState* s, int i, int kind, in
         s->e_lockshot_phase[i] = 1;
         s->e_lockshot_cd[i] = lock->phase_cd;
     }
+    if (BT_KIND_STATE_CHANGED[kind][st].lock_cd >= 0.0f)
+        s->e_lockshot_cd[i] = BT_KIND_STATE_CHANGED[kind][st].lock_cd;
+    if (BT_KIND_STATE_CHANGED[kind][st].change_cd >= 0.0f)
+        s->e_change_phase_cd[i] = BT_KIND_STATE_CHANGED[kind][st].change_cd;
     if (BT_KIND_TREX[kind] >= 0) {
         bt_enemy_bank_switch(s, i, BT_TREX_STATE);
         /* tyranosaurus.gd:85-87 on_state_changed(0) */
@@ -6610,6 +6616,8 @@ BT_HD static void bt_enemy_enter_state(BT_DEVICE BtState* s, int i, int kind, in
     if (bt_enemy_init_find(s, i, cd_dest, st, &sampled_cd))
         initial_cd += bt_rng_f64_to_float_bits(sampled_cd);
     s->eatk[i] = initial_cd;   /* frames */
+    if (BT_KIND_STATE_CHANGED[kind][st].attack_cd >= 0.0f)
+        s->eatk[i] = BT_KIND_STATE_CHANGED[kind][st].attack_cd;
 }
 
 /* carnotaurus.gd:15-30, before Enemy._physics_process: with the request
@@ -6678,6 +6686,15 @@ BT_HD static void bt_enemy_trex_script(BT_DEVICE BtState* s, int i, int kind) {
 BT_HD static void bt_enemy_lockshot(BT_DEVICE BtState* s, int i) {
     BT_CONST_PTR(BtLockShot) L = &BT_KIND_LOCKSHOT[s->ekind[i]];
     if (L->mode == 0 || s->eneutral[i]) return;
+    if (L->change_row >= 0) {
+        s->e_change_phase_cd[i] = bt_maxf(0.0f, s->e_change_phase_cd[i] - 1.0f);
+        if (s->e_change_phase_cd[i] <= 0.0f && s->ealive[i]) {
+            s->e_change_phase_cd[i] = L->change_initial_cd;
+            unsigned char shots = s->eshots[i];
+            bt_fire_shot(s, i, BT_LOCK_SHOTS[L->change_row], 0.0f, 0.0f);
+            s->eshots[i] = shots;
+        }
+    }
     int locked = s->echarge[i] > 0.0f;
     int phase = L->phase_state >= 0 && s->e_lockshot_phase[i];
     int sel = (L->switch_state >= 0 && s->estate[i] != 0xFF &&

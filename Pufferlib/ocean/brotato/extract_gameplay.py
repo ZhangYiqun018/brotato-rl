@@ -1136,8 +1136,12 @@ _LOCKSHOT_VAR_RE = re.compile(
     r"^onready\s+var\s+(_charging_shoot_projectiles_behavior(?:_2)?)\s*=\s*\$(\w+)\s*$", re.M)
 _LOCKSHOT_EXTRA_VAR_RE = re.compile(
     r"^onready\s+var\s+(_shoot_on_charge_last_phase_behavior)\s*=\s*\$(\w+)\s*$", re.M)
+_LOCKSHOT_CHANGE_VAR_RE = re.compile(
+    r"^onready\s+var\s+(_shoot_on_change_phase_behavior)\s*=\s*\$(\w+)\s*$", re.M)
 _LOCKSHOT_EXTRA_INIT_RE = re.compile(
     r"^var\s+shoot_on_charge_last_phase_behavior_cd\s*=\s*([0-9.]+)\s*$", re.M)
+_LOCKSHOT_CHANGE_INIT_RE = re.compile(
+    r"^var\s+shoot_on_change_phase_behavior_cd\s*=\s*([0-9.]+)\s*$", re.M)
 _LOCKSHOT_CONST_RE = re.compile(r"^var\s+CHARGING_PROJECTILES_COOLDOWN\s*=\s*([0-9.]+)\s*$", re.M)
 _LOCKSHOT_DECAY = ("current_projectiles_cooldown = max(0.0, current_projectiles_cooldown"
                    " - 60 * delta * get_time_factor())")
@@ -1197,7 +1201,17 @@ def extract_lockshot(resolver, table, scene, attacks):
     else:
         record_gap("lockshot", script[1], scene)
         return None
-    phase = _LOCKSHOT_PHASE_RE.search(text)
+    phase = None
+    branch_matches = list(re.finditer(r"^\t(?:if|elif) new_state == (\d+):$", text, re.M))
+    for branch_match in branch_matches:
+        next_start = next((m.start() for m in branch_matches
+                           if m.start() > branch_match.start()), len(text))
+        segment = text[branch_match.end():next_start]
+        marker = re.search(r"\t\tis_in_last_phase = true", segment)
+        cooldown = re.search(r"\t\tcurrent_projectiles_cooldown = ([\w.]+)", segment)
+        if marker and cooldown:
+            phase = (int(branch_match.group(1)), cooldown.group(1))
+            break
     switch = -1
     names = ["_charging_shoot_projectiles_behavior"]
     if shooter == "current_charging_projectile_behavior":
@@ -1233,8 +1247,8 @@ def extract_lockshot(resolver, table, scene, attacks):
             cds.append(float(first.get("cooldown", _SHOOT_DEFAULTS["cooldown"])))
         else:
             raise ExtractError("%s: lock volley cooldown %s" % (scene, cd_expr))
-    phase_state = int(phase.group(1)) if phase else -1
-    phase_cd = float(phase.group(2)) if phase else 0.0
+    phase_state = phase[0] if phase else -1
+    phase_cd = float(phase[1]) if phase else 0.0
     extra_row = None
     extra_cd = 0.0
     extra_initial = 0.0
@@ -1249,10 +1263,24 @@ def extract_lockshot(resolver, table, scene, attacks):
         if not initial:
             raise ExtractError("%s: second lockshot timer has no initial value" % scene)
         extra_initial = float(initial.group(1))
+    change = _LOCKSHOT_CHANGE_VAR_RE.search(text)
+    change_row = None
+    change_initial = 0.0
+    if change and ("%s.shoot()" % change.group(1)) in text:
+        change_node = table.get(change.group(2), {})
+        change_row = extract_attack(resolver, change_node, scene,
+                                    "%s %s" % (scene, change.group(2)))
+        if change_row is None or change_row["beh"] != BEH_SHOOT:
+            raise ExtractError("%s: change phase behavior is not a ShootingAttackBehavior" % scene)
+        initial = _LOCKSHOT_CHANGE_INIT_RE.search(text)
+        if not initial:
+            raise ExtractError("%s: change phase timer has no initial value" % scene)
+        change_initial = float(initial.group(1))
     return {"mode": mode, "switch": switch, "rows": rows, "cds": cds,
             "phase_state": phase_state, "phase_cd": phase_cd,
             "extra_row": extra_row, "extra_cd": extra_cd,
-            "extra_initial": extra_initial}
+            "extra_initial": extra_initial, "change_row": change_row,
+            "change_initial": change_initial}
 
 
 def death_shoot_node(resolver, table):
@@ -1352,53 +1380,82 @@ _STATE_KNOWN = (
 )
 STATE_SPEED_KEEP = -32768
 
+_STATE_VALUE_RE = re.compile(
+    r"^\t\t(current_projectiles_cooldown|shoot_on_change_phase_behavior_cd|"
+    r"_current_attack_behavior\._current_cd)\s*=\s*([0-9.]+)$")
+_STATE_PIVOTS = "\t\tpivots = pivots_scene.instance()"
+_STATE_ADD_PIVOTS = "\t\tadd_child(pivots)"
+_STATE_PIVOT_LOOP = "\t\tfor child in pivots.get_bullets():"
+_STATE_REGISTER_PIVOT = "\t\t\tregister_additional_projectile(child)"
 
-def parse_state_speed(resolver, table, scene):
-    """Per BossState the percent its root script's on_state_changed passes to
-    reset_speed_stat (gargoyle.gd, monk.gd, silesaurus.gd, spider_crab.gd,
-    invoker.gd, bat.gd:19-23), STATE_SPEED_KEEP where it does not."""
-    out = [STATE_SPEED_KEEP] * 8
+
+def parse_state_changed(resolver, table, scene):
+    """Extract every statement in a root script's on_state_changed body."""
+    out = {"speed": [STATE_SPEED_KEEP] * 8,
+           "lock_cd": [None] * 8,
+           "change_cd": [None] * 8,
+           "attack_cd": [None] * 8}
     script = table.get(".", {}).get("script")
     if not isinstance(script, tuple) or script[0] != "ext":
         return out
     if script[1].endswith(("/enemy.gd", "/boss.gd")):
-        return out          # the base definitions (boss.gd:130-132 is modelled)
-    if script[1].endswith(_BRACHIO_SCRIPT):
-        return out          # never moves (_move_locked); extract_brachio
-    text = open(resolver.find(script[1]), "r", encoding="utf-8", errors="replace").read()
-    lines = text.split("\n")
-
-    def calls(ls):
-        return any("reset_speed_stat(" in l and not l.startswith("func ") for l in ls)
-
+        return out
+    lines = _script_text(resolver, script[1]).split("\n")
     start = next((i for i, l in enumerate(lines) if l.startswith("func on_state_changed(")), None)
     if start is None:
-        if calls(lines):
-            record_gap("speed_reset", script[1], scene)
         return out
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("func ")), len(lines))
-    body = [l.rstrip() for l in lines[start + 1:end] if l.strip()]
     branch = None
-    extra = False
-    for line in body:
+    pivot_step = 0
+    unknown = False
+    for line in (l.rstrip() for l in lines[start + 1:end] if l.strip()):
         m = _STATE_BRANCH_RE.match(line)
         if m:
             branch = int(m.group(1))
+            pivot_step = 0
             continue
         m = _STATE_SPEED_RE.match(line)
         if m and branch is not None:
-            out[branch] = int(m.group(1).replace(" ", ""))
+            out["speed"][branch] = int(m.group(1).replace(" ", ""))
             continue
-        if _STATE_ORBIT_RE.match(line) and branch is not None:
-            continue   # parse_orbit_state_mul
-        if line not in _STATE_KNOWN:
-            extra = True
-    if extra and parse_finish_shot(resolver, table, scene) is None and extract_trex(resolver, table, scene) is None:
+        m = _STATE_VALUE_RE.match(line)
+        if m and branch is not None:
+            value = float(m.group(2))
+            if m.group(1) == "current_projectiles_cooldown":
+                out["lock_cd"][branch] = value
+            elif m.group(1) == "shoot_on_change_phase_behavior_cd":
+                out["change_cd"][branch] = value
+            else:
+                out["attack_cd"][branch] = value
+            continue
+        if line in _STATE_KNOWN or line == "\t\tis_in_last_phase = true" or _STATE_ORBIT_RE.match(line):
+            continue
+        if line == _STATE_PIVOTS and branch is not None:
+            pivot_step = 1
+            continue
+        if line == _STATE_ADD_PIVOTS and pivot_step == 1:
+            pivot_step = 2
+            continue
+        if line == _STATE_PIVOT_LOOP and pivot_step == 2:
+            pivot_step = 3
+            continue
+        if line == _STATE_REGISTER_PIVOT and pivot_step == 3:
+            pivot_step = 4
+            continue
+        unknown = True
+    if pivot_step not in (0, 4):
+        unknown = True
+    if unknown and (parse_finish_shot(resolver, table, scene) is not None or
+                    extract_trex(resolver, table, scene) is not None or
+                    script[1].endswith(_BRACHIO_SCRIPT)):
+        unknown = False
+    if unknown:
         record_gap("on_state_changed", script[1], scene)
-    if calls(lines[:start] + lines[end:]) and parse_speed_events(resolver, table, scene) is None:
-        record_gap("speed_reset", script[1], scene)
     return out
 
+
+def parse_state_speed(resolver, table, scene):
+    return parse_state_changed(resolver, table, scene)["speed"]
 
 def parse_speed_events(resolver, table, scene):
     script = table.get(".", {}).get("script")
@@ -3555,6 +3612,9 @@ def build(args):
         extra_row = kind_lockshot.get(scene, {}).get("extra_row")
         if extra_row is not None:
             extra_row["proj_sweep"] = sweep_of(extra_row)
+        change_row = kind_lockshot.get(scene, {}).get("change_row")
+        if change_row is not None:
+            change_row["proj_sweep"] = sweep_of(change_row)
         trex_spec = extract_trex(resolver, scene_info(scene)["table"], scene)
         if trex_spec:
             kind_trex_rows[scene] = trex_spec
@@ -3578,6 +3638,9 @@ def build(args):
         for ev in [kind_evo_atk[scene]["root"]] + kind_evo_atk[scene]["states"]:
             for row in (ev[:2] if ev else []):
                 row["proj_sweep"] = sweep_of(row)
+
+    kind_state_changed = {s: parse_state_changed(resolver, scene_info(s)["table"], s)
+                          for s in enemy_kinds}
 
     # ---- fresh/reuse RNG initialization ------------------------------------
     # One ordered op list per enemy kind (neutrals extend Unit, not Enemy, so
@@ -3619,8 +3682,10 @@ def build(args):
         "kind_lockshot": kind_lockshot,
         "kind_speed_cap": {s: parse_speed_cap(resolver, scene_info(s)["table"], s)
                            for s in enemy_kinds},
-        "kind_state_speed": {s: parse_state_speed(resolver, scene_info(s)["table"], s)
-                             for s in enemy_kinds},
+        "kind_state_speed": {s: kind_state_changed[s]["speed"] for s in enemy_kinds},
+        "kind_state_lock_cd": {s: kind_state_changed[s]["lock_cd"] for s in enemy_kinds},
+        "kind_state_change_cd": {s: kind_state_changed[s]["change_cd"] for s in enemy_kinds},
+        "kind_state_attack_cd": {s: kind_state_changed[s]["attack_cd"] for s in enemy_kinds},
         "kind_speed_events": {s: parse_speed_events(resolver, scene_info(s)["table"], s)
                               for s in enemy_kinds},
         "kind_finish_shot": kind_finish_shot,
@@ -4911,6 +4976,8 @@ def emit_attacks(data, out_path):
         lock_rows.extend((r, stem(scene)) for r in lk["rows"])
         if lk["extra_row"] is not None:
             lock_rows.append((lk["extra_row"], stem(scene) + " extra"))
+        if lk["change_row"] is not None:
+            lock_rows.append((lk["change_row"], stem(scene) + " change phase"))
         lock_specs.append((lk, first))
     L.append("/* The root script's _physics_process fires a ShootingAttackBehavior while")
     L.append(" * _move_locked: mode 1 every cd[sel] frames (current_projectiles_cooldown),")
@@ -4935,20 +5002,25 @@ def emit_attacks(data, out_path):
     L.append("    short extra_row;        /* second lock-only behavior, -1 if none */")
     L.append("    float extra_cd;         /* second behavior cooldown */")
     L.append("    float extra_initial_cd; /* second behavior timer at spawn */")
+    L.append("    short change_row;       /* behavior fired on phase change, -1 if none */")
+    L.append("    float change_initial_cd; /* phase-change behavior timer at spawn */")
     L.append("} BtLockShot;")
     L.append("BT_TABLE BtLockShot BT_KIND_LOCKSHOT[BT_NATTACKS] = {")
     for scene, spec in zip(kinds, lock_specs):
         if spec is None:
-            L.append("    { 0, -1, { -1, -1 }, { 0.0f, 0.0f }, -1, 0.0f, -1, 0.0f, 0.0f },  /* %s */" % stem(scene))
+            L.append("    { 0, -1, { -1, -1 }, { 0.0f, 0.0f }, -1, 0.0f, -1, 0.0f, 0.0f, -1, 0.0f },  /* %s */" % stem(scene))
             continue
         lk, first = spec
         r1 = first + 1 if len(lk["rows"]) > 1 else -1
         c1 = lk["cds"][1] if len(lk["cds"]) > 1 else 0.0
         extra_row = first + len(lk["rows"]) if lk["extra_row"] is not None else -1
-        L.append("    { %d, %d, { %d, %d }, { %sf, %sf }, %d, %sf, %d, %sf, %sf },  /* %s */"
+        change_row = first + len(lk["rows"]) + (1 if lk["extra_row"] is not None else 0) \
+            if lk["change_row"] is not None else -1
+        L.append("    { %d, %d, { %d, %d }, { %sf, %sf }, %d, %sf, %d, %sf, %sf, %d, %sf },  /* %s */"
                  % (lk["mode"], lk["switch"], first, r1, fmt_float(lk["cds"][0]), fmt_float(c1),
                     lk["phase_state"], fmt_float(lk["phase_cd"]), extra_row,
-                    fmt_float(lk["extra_cd"]), fmt_float(lk["extra_initial"]), stem(scene)))
+                    fmt_float(lk["extra_cd"]), fmt_float(lk["extra_initial"]), change_row,
+                    fmt_float(lk["change_initial"]), stem(scene)))
     L.append("};")
     L.append("")
     L.append("BT_TABLE unsigned char BT_NKIND_STATES[BT_NATTACKS] = {")
@@ -4965,6 +5037,21 @@ def emit_attacks(data, out_path):
         vals = data["kind_state_speed"][scene][:n] + [STATE_SPEED_KEEP] * (max_states - n)
         L.append("    { %s },  /* %s */" % (", ".join(
             "BT_STATE_SPEED_KEEP" if v == STATE_SPEED_KEEP else str(v) for v in vals), stem(scene)))
+    L.append("};")
+    L.append("typedef struct { float lock_cd, change_cd, attack_cd; } BtStateChanged;")
+    L.append("BT_TABLE BtStateChanged BT_KIND_STATE_CHANGED[BT_NATTACKS][BT_MAX_STATES] = {")
+    for scene in kinds:
+        n = len(states[scene])
+        rows = []
+        for st in range(max_states):
+            lock_cd = data["kind_state_lock_cd"][scene][st] if st < n else None
+            change_cd = data["kind_state_change_cd"][scene][st] if st < n else None
+            attack_cd = data["kind_state_attack_cd"][scene][st] if st < n else None
+            rows.append("{ %sf, %sf, %sf }" % (
+                fmt_float(-1.0 if lock_cd is None else lock_cd),
+                fmt_float(-1.0 if change_cd is None else change_cd),
+                fmt_float(-1.0 if attack_cd is None else attack_cd)))
+        L.append("    { %s },  /* %s */" % (", ".join(rows), stem(scene)))
     L.append("};")
     L.append("typedef struct { short long_pct, idle_pct, state_pct; } BtSpeedEvents;")
     L.append("BT_TABLE BtSpeedEvents BT_KIND_SPEED_EVENTS[BT_NATTACKS] = {")
