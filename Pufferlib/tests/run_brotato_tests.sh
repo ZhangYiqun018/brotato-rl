@@ -58,7 +58,7 @@ SELF="$SCRIPT_DIR/$(basename -- "${BASH_SOURCE[0]}")"
 # server that dies (host OOM) then only costs that test, and `--display-driver`
 # / "X11 Display is not available" is reported as SKIP rather than as 21 hard
 # failures.  Set DISPLAY yourself to use a real session.
-ENGINE_TESTS_RE='test_brotato_rng|test_brotato_player_visual|test_brotato_weapon_godot_oracles|test_brotato_rng_jump'
+ENGINE_TESTS_RE='test_brotato_character_oracle|test_brotato_rng|test_brotato_player_visual|test_brotato_weapon_godot_oracles|test_brotato_rng_jump'
 
 CXX=${CXX:-g++}
 # CUDA: the brotato GPU tests are runnable whenever nvcc is present (they carry
