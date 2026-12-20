@@ -68,6 +68,7 @@ import argparse
 import math
 import os
 import re
+from pathlib import Path
 import struct
 import sys
 
@@ -3418,6 +3419,7 @@ def build(args):
             kind_stats[scene]["speed_randomization"])
 
     return {
+        "game_root": str(args.game_root),
         "resolver": resolver,
         "zones": zones,
         "elite_camps": elite_camps,
@@ -4532,7 +4534,13 @@ def emit_attacks(data, out_path):
     L.append("#ifndef BROTATO_ATTACKS_H")
     L.append("#define BROTATO_ATTACKS_H")
     L.append("#include \"brotato_waves.h\"")
-    L.append("#define BT_ANKYLOSAURUS_DEFLECT_ANGLE 45.0f /* ankylosaurus.gd:12 */")
+    ank_script = Path(data["game_root"]) / "entities" / "units" / "enemies" / "jungle" / "basic" / "ankylosaurus" / "ankylosaurus.gd"
+    ank_text = ank_script.read_text(errors="replace")
+    ank_match = re.search(r"deflect\([^,]+,\s*([0-9.]+)\)", ank_text)
+    if not ank_match:
+        raise ExtractError("missing Ankylosaurus deflect angle in %s" % ank_script)
+    ank_angle = float(ank_match.group(1))
+    L.append("#define BT_ANKYLOSAURUS_DEFLECT_ANGLE %sf /* ankylosaurus.gd:12 */" % fmt_float(ank_angle))
     L.append("")
     L.extend(_attack_struct_lines())
     L.append("")
@@ -4545,6 +4553,18 @@ def emit_attacks(data, out_path):
     L.append("/* Escalating states (boss_state.gd): state i activates when")
     L.append(" * health <= max_health*hp_start OR elapsed_time >= timer_start. */")
     L.append("#define BT_NATTACKS %d" % len(kinds))
+    L.append("#define BT_DEFLECT_NONE 0")
+    L.append("#define BT_DEFLECT_BOUNCE 1")
+    L.append("#define BT_DEFLECT_ANGLE 2")
+    def deflect_mode(scene):
+        name = stem(scene)
+        if name == "pachycephalosaurus": return "BT_DEFLECT_BOUNCE"
+        if name == "ankylosaurus": return "BT_DEFLECT_ANGLE"
+        return "BT_DEFLECT_NONE"
+    L.append("BT_TABLE unsigned char BT_KIND_DEFLECT_MODE[BT_NATTACKS] = { %s };"
+             % ", ".join(deflect_mode(scene) for scene in kinds))
+    L.append("BT_TABLE float BT_KIND_DEFLECT_ANGLE[BT_NATTACKS] = { %s };"
+             % ", ".join("BT_ANKYLOSAURUS_DEFLECT_ANGLE" if deflect_mode(scene) == "BT_DEFLECT_ANGLE" else "0.0f" for scene in kinds))
 
     # specific_degrees_spawns -> flat degree table (spans recorded per attack)
     degrees = []

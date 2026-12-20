@@ -372,7 +372,7 @@ BT_HD static int bt_wproj_spawn_impl(BT_DEVICE BtState* s, BtWProjArgs a,
         p->boomerang_forward_x = bt_cosf(a.rot); p->boomerang_forward_y = bt_sinf(a.rot);
         p->boomerang_end_x = p->x + p->boomerang_forward_x * reach;
         p->boomerang_end_y = p->y + p->boomerang_forward_y * reach;
-        p->boomerang_out_duration = reach / (sp > 1.0f ? sp : 1.0f) * 1.6f;
+        p->boomerang_out_duration = reach / (sp > 1.0f ? sp : 1.0f) * BT_BOOMERANG_OUT_DURATION_FACTOR;
         p->boomerang_phase_time = 0.0f; p->boomerang_flight_time = 0.0f;
         p->vx = 0.0f; p->vy = 0.0f;
         p->range_timer = bt_wproj_range_time(BT_WPROJ_INFINITE_RANGE, sp);
@@ -746,6 +746,12 @@ BT_HD static int bt_wproj_overlaps(BT_DEVICE BtState* s, int i, int j, float cx,
 BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
                                      BT_THREAD float* reward, BT_THREAD int* killed_total) {
     BT_DEVICE BtWProj* p = &s->wproj.p[i];
+    if (BT_KIND_DEFLECT_MODE[s->ekind[j]] == BT_DEFLECT_ANGLE && s->e_deflect[j]) {
+        p->n_hits++;
+        p->hit_dmg = 0.0f;
+        p->hit_crit = 0;
+        return;
+    }
     /* fly.gd:6-11: the target's Hurtbox area_entered handler rolls the
      * reaction chance when the entering hitbox's `from` IS a
      * RangedWeapon (or a shooting Pet -- those shots live in the `pr*`
@@ -1035,7 +1041,15 @@ BT_HD static void bt_wproj_detect(BT_DEVICE BtState* s, int i, int first_hit_slo
             bt_wproj_ignore(s, p, cuid[a]);
             /* pachycephalosaurus.gd:6-19: during a deflect charge the area
              * entry bounces a RangedWeapon shot at once and never hurts. */
-            if (s->e_deflect[cand[a]]) { bt_wproj_deflect(s, i, BT_ANKYLOSAURUS_DEFLECT_ANGLE); continue; }
+            if (s->e_deflect[cand[a]]) {
+                unsigned char mode = BT_KIND_DEFLECT_MODE[s->ekind[cand[a]]];
+                if (mode == BT_DEFLECT_BOUNCE) { bt_wproj_bounce(s, i, (int)cand[a]); continue; }
+                if (mode == BT_DEFLECT_ANGLE) {
+                    bt_wproj_enqueue_hit(s, i, (int)cand[a]);
+                    bt_wproj_deflect(s, i, BT_KIND_DEFLECT_ANGLE[s->ekind[cand[a]]]);
+                    continue;
+                }
+            }
             bt_wproj_enqueue_hit(s, i, (int)cand[a]);
         }
     }
@@ -1048,7 +1062,15 @@ BT_HD static void bt_wproj_detect(BT_DEVICE BtState* s, int i, int first_hit_slo
         if (bt_wproj_eid(s, j) != 0u) continue;
         if (!bt_wproj_overlaps(s, i, j, cx, cy)) continue;
         bt_wproj_ignore(s, p, 0u);
-        if (s->e_deflect[j]) { bt_wproj_deflect(s, i, BT_ANKYLOSAURUS_DEFLECT_ANGLE); continue; }
+        if (s->e_deflect[j]) {
+            unsigned char mode = BT_KIND_DEFLECT_MODE[s->ekind[j]];
+            if (mode == BT_DEFLECT_BOUNCE) { bt_wproj_bounce(s, i, j); continue; }
+            if (mode == BT_DEFLECT_ANGLE) {
+                bt_wproj_enqueue_hit(s, i, j);
+                bt_wproj_deflect(s, i, BT_KIND_DEFLECT_ANGLE[s->ekind[j]]);
+                continue;
+            }
+        }
         bt_wproj_enqueue_hit(s, i, j);
     }
 }
@@ -1183,7 +1205,7 @@ BT_HD static int bt_wproj_step_hint(BT_DEVICE BtState* s, BT_THREAD float* rewar
         }
         if (p->flags & BT_WPROJ_F_BOOMERANG) {
             p->boomerang_flight_time += BT_DT;
-            if (p->boomerang_flight_time >= 4.0f) { bt_wproj_stop(s, i); continue; }
+            if (p->boomerang_flight_time >= BT_BOOMERANG_MAX_FLIGHT_TIME) { bt_wproj_stop(s, i); continue; }
             if (p->boomerang_phase == BT_BOOMERANG_OUT) {
                 float u = p->boomerang_out_duration > 0.0f ? p->boomerang_phase_time / p->boomerang_out_duration : 1.0f;
                 if (u > 1.0f) u = 1.0f;
@@ -1193,18 +1215,18 @@ BT_HD static int bt_wproj_step_hint(BT_DEVICE BtState* s, BT_THREAD float* rewar
                 p->boomerang_phase_time += BT_DT;
                 if (u >= 1.0f) { p->boomerang_phase = BT_BOOMERANG_APEX; p->boomerang_phase_time = 0.0f; }
             } else if (p->boomerang_phase == BT_BOOMERANG_APEX) {
-                p->x += p->boomerang_forward_x * p->speed * 0.25f * BT_DT;
-                p->y += p->boomerang_forward_y * p->speed * 0.25f * BT_DT;
+                p->x += p->boomerang_forward_x * p->speed * BT_BOOMERANG_APEX_SPEED_FACTOR * BT_DT;
+                p->y += p->boomerang_forward_y * p->speed * BT_BOOMERANG_APEX_SPEED_FACTOR * BT_DT;
                 p->boomerang_phase_time += BT_DT;
-                if (p->boomerang_phase_time >= 0.15f) {
+                if (p->boomerang_phase_time >= BT_BOOMERANG_APEX_DURATION) {
                     bt_wproj_clear_targets(p); p->boomerang_phase = BT_BOOMERANG_BACK; p->boomerang_phase_time = 0.0f;
                 }
             } else {
                 float dx = s->px - p->x, dy = s->py - p->y;
                 float dist = bt_sqrtf(dx * dx + dy * dy);
-                if (dist <= 30.0f) { bt_wproj_stop(s, i); continue; }
-                float bs = p->speed * 1.2f;
-                float accel = p->speed * (0.25f + 2.0f * p->boomerang_phase_time);
+                if (dist <= BT_BOOMERANG_CATCH_DISTANCE) { bt_wproj_stop(s, i); continue; }
+                float bs = p->speed * BT_BOOMERANG_BACK_MAX_SPEED_FACTOR;
+                float accel = p->speed * (BT_BOOMERANG_APEX_SPEED_FACTOR + BT_BOOMERANG_BACK_ACCELERATION_FACTOR * p->boomerang_phase_time);
                 if (bs > accel) bs = accel;
                 float step = bs * BT_DT; if (step > dist) step = dist;
                 p->x += dx / dist * step; p->y += dy / dist * step;

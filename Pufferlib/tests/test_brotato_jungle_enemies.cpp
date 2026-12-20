@@ -424,16 +424,35 @@ int main(void) {
         A.e_deflect[0] = 1;
         int i = bt_wproj_spawn(&A, a);
         check(i >= 0 && A.hitq.n == 0, "a deflecting unit queues no hurt for a RangedWeapon shot");
-        float deflect_angle = bt_atan2f(A.wproj.p[i].vy, A.wproj.p[i].vx);
-        check_near(bt_fabsf(deflect_angle), BT_PI / 4.0f, 1e-4f,
-                   "the shot rotates by the source's 45 degree deflect angle");
-        check_near(bt_sqrtf(A.wproj.p[i].vx * A.wproj.p[i].vx +
-                            A.wproj.p[i].vy * A.wproj.p[i].vy), 600.0f, 1e-4f,
-                   "deflect preserves projectile speed");
+        float want = bt_atan2f(A.ey[1] - A.wproj.p[i].y, A.ex[1] - A.wproj.p[i].x);
+        check_near(bt_atan2f(A.wproj.p[i].vy, A.wproj.p[i].vx), want, 1e-4f,
+                   "the shot bounces toward another enemy");
+        check(A.wproj.p[i].range_timer > 10.0f, "a bounced shot's range becomes infinite");
         A.e_deflect[0] = 0;
         bt_wproj_reset(&A);
         i = bt_wproj_spawn(&A, a);
         check(i >= 0 && A.hitq.n == 1, "outside the deflect window the shot hurts");
+
+        int ank = find_kind("ankylosaurus");
+        reset_arena(93u);
+        bt_spawn_kind_at(&A, 0, ank, 800.0f, 700.0f, 0);
+        bt_spawn_kind_at(&A, 1, find_kind("chaser"), 1500.0f, 300.0f, 0);
+        A.e_hold_tick[0] = A.e_hold_tick[1] = -1;
+        bt_wproj_reset(&A);
+        BtWProjArgs d;
+        memset(&d, 0, sizeof d);
+        d.x = A.ex[0] + bt_kgeom(&A, 0)->hurt_x - 30.0f; d.y = A.ey[0] + bt_kgeom(&A, 0)->hurt_y;
+        d.rot = 0.0f; d.speed = 600.0f; d.dmg = 20.0f; d.max_range = 400.0f;
+        d.shape = BT_SHAPE_CIRCLE; d.rad = 10.0f; d.flags = BT_WPROJ_F_LEAVE; d.child.shape = BT_SHAPE_CIRCLE;
+        A.e_deflect[0] = 1;
+        int ai = bt_wproj_spawn(&A, d);
+        check(ai >= 0 && A.hitq.n == 1, "ankylosaurus runs base hit handling before deflecting");
+        check_near(bt_fabsf(bt_atan2f(A.wproj.p[ai].vy, A.wproj.p[ai].vx)), BT_PI / 4.0f, 1e-4f,
+                   "ankylosaurus rotates the projectile by 45 degrees");
+        float hp_before = A.ehp[0], rr = 0.0f;
+        bt_wproj_step(&A, &rr);
+        check(A.ehp[0] == hp_before && A.wproj.p[ai].n_hits == 1,
+              "ankylosaurus deflect hit is counted without damage");
     }
 
     printf("[8] death volley: dimetrodon.gd / pufferfish.gd die() and the Hurtbox source\n");
