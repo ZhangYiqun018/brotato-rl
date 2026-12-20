@@ -23,8 +23,9 @@ Every check compares the working tree against the committed baselines in
             Godot engine (tests/test_brotato_character_oracle.py) are at least
             baseline/oracle_characters.txt; the count only rises
   cuda      (--cuda) ./build.sh brotato puffer_brotato --cu succeeds with at
-            most baseline/cuda_warnings.txt warnings, every tests/test_brotato_*.cu
-            passes (CPU-vs-CUDA parity included), and test_brotato_cuda's best
+            most baseline/cuda_warnings.txt warnings, tests/test_brotato_cuda.cu
+            passes (CPU-vs-CUDA parity; --cuda-all runs every test_brotato_*.cu),
+            and its best
             env-steps/s is at least 90% of baseline/cuda_sps.txt
 
 --approve-loosened reports loosened baselines as INFO instead of FAIL; only the
@@ -73,6 +74,11 @@ EXTRACTORS = (
                    "ocean/brotato/brotato_enemy_evolution.h"]),
 )
 PASSING_STATUS = ("PASS", "SKIP")
+# A SKIP counts as passing only for these reasons; any other skip (a missing uv,
+# python module or tool) means the test never ran, which the gate must not hide.
+ALLOWED_SKIP = re.compile(r"disabled by BROTATO_TEST_NO_CUDA|disabled by BROTATO_TEST_NO_ENGINE|"
+                          r"excluded: needs a Metal toolchain|requires the retail pack|"
+                          r"pinned Godot|BROTATO_GODOT")
 SPS_TOLERANCE = 0.9
 
 
@@ -172,6 +178,8 @@ def check_gaps(gaps, report):
 
 def run_suite(game_root, results, log, passing, extra_env, only=None):
     env = dict(os.environ, BROTATO_GAME_ROOT=game_root, BROTATO_TEST_RESULTS=results, **extra_env)
+    # uv lives in ~/.local/bin, which only a login shell puts on PATH.
+    env["PATH"] = os.path.expanduser("~/.local/bin") + os.pathsep + env.get("PATH", "")
     env.setdefault("BROTATO_TEST_JOBS", str(os.cpu_count() or 4))
     if only is None:
         run(["bash", "tests/run_brotato_tests.sh"], log, env)
@@ -188,7 +196,10 @@ def run_suite(game_root, results, log, passing, extra_env, only=None):
     for f in sorted(os.listdir(status_dir)):
         cols = open(os.path.join(status_dir, f), encoding="utf-8", errors="replace").read().rstrip("\n").split("\t")
         name, status = cols[0], cols[1]
+        detail = cols[5] if len(cols) > 5 else ""
         total += 1
+        if status == "SKIP" and not ALLOWED_SKIP.search(detail):
+            status = "SKIP(%s)" % detail[:60]
         if status not in passing and name not in known:
             bad.append("%s %s" % (name, status))
         if status in passing and name in known:
@@ -249,7 +260,7 @@ def check_state(report):
     return size
 
 
-def check_cuda(game_root, report):
+def check_cuda(game_root, every_test, report):
     log = os.path.join(OUT, "cuda.log")
     rc = run(["bash", "-lc", ". $HOME/.profile; . /etc/profile.d/cuda.sh; ./build.sh brotato puffer_brotato --cu"], log)
     warnings = sum(1 for ln in open(log, encoding="utf-8", errors="replace") if "warning #" in ln)
@@ -260,8 +271,10 @@ def check_cuda(game_root, report):
     # finds it held as SKIP, which would hide that test here.
     results = os.path.join(OUT, "cuda_tests")
     shutil.rmtree(results, ignore_errors=True)
+    # Each step-kernel TU is a ~10 min ptxas build, so a merge runs the one that
+    # carries CPU/CUDA parity and the throughput rows; --cuda-all runs them all.
     names = sorted(f[:-3] for f in os.listdir(os.path.join(REPO, "tests"))
-                   if f.startswith("test_brotato_") and f.endswith(".cu"))
+                   if f.startswith("test_brotato_") and f.endswith(".cu")) if every_test else ["test_brotato_cuda"]
     # The step-kernel TUs take ~10 min of ptxas each on an idle host and far
     # longer while lane workers run their suites.
     ok, msg = run_suite(game_root, results, os.path.join(OUT, "cuda_tests.log"), ("PASS",),
@@ -353,6 +366,7 @@ def check_gap_logic(base, report):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cuda", action="store_true")
+    ap.add_argument("--cuda-all", action="store_true")
     ap.add_argument("--engine", action="store_true")
     ap.add_argument("--skip-tests", action="store_true")
     ap.add_argument("--base", default="origin/feat/v1.2-core")
@@ -370,7 +384,7 @@ def main():
     oracle_chars = check_tests(game_root, args.engine, report) if not args.skip_tests else None
     uncovered = check_rng(game_root, report)
     size = check_state(report)
-    warnings, sps = check_cuda(game_root, report) if args.cuda else (None, None)
+    warnings, sps = check_cuda(game_root, args.cuda_all, report) if args.cuda or args.cuda_all else (None, None)
     check_baseline(args.base, args.approve_loosened, report)
     check_rng_audit(args.base, report)
     check_gap_logic(args.base, report)
