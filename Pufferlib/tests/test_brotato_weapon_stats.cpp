@@ -515,6 +515,67 @@ int main(void) {
         }
     }
 
+    printf("[17] Carbon Bow weighted projectile stat (carbon_bow.gd:44-79, 104-120)\n");
+    {
+        int wid = -1;
+        for (int i = BT_CARBON_BOW_FIRST; i <= BT_CARBON_BOW_LAST; i++) {
+            if ((int)BT_WEAPONS[i].stats < BT_NWEAPON_STATS) { wid = i; break; }
+        }
+        check(wid >= 0, "Carbon Bow rows exist");
+        bt_core_init(&A, 901u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+        for (int i = 0; i < 4; i++) {
+            int id = bt_core_id_from_istr(bt_carbon_stat_key(i));
+            A.stat_raw[id] = 0.0f;
+            A.temp_stat[id] = 0.0f;
+            A.link_stat[id] = 0.0f;
+        }
+        bt_core_stat_sync(&A);
+        for (int i = 0; i < 4; i++) {
+            int id = bt_core_id_from_istr(bt_carbon_stat_key(i));
+            A.stat_raw[id] = -1.0f;
+        }
+        bt_core_stat_sync(&A);
+        int uniform[4] = {0, 0, 0, 0};
+        for (int n = 0; n < 40000; n++) uniform[bt_carbon_pick_stat(&A)]++;
+        for (int i = 0; i < 4; i++)
+            check(uniform[i] > 8500 && uniform[i] < 11500,
+                  "all non-positive weights use uniform selection");
+
+        for (int i = 0; i < 4; i++) {
+            int id = bt_core_id_from_istr(bt_carbon_stat_key(i));
+            A.stat_raw[id] = 0.0f;
+        }
+        A.stat_raw[bt_core_id_from_istr(bt_carbon_stat_key(1))] = 25.0f;
+        bt_core_stat_sync(&A);
+        int only_ranged = 1;
+        for (int n = 0; n < 1000; n++) if (bt_carbon_pick_stat(&A) != 1) only_ranged = 0;
+        check(only_ranged, "single positive weight is selected every time");
+
+        const float source_weights[4] = {10.0f, 20.0f, 30.0f, 40.0f};
+        for (int i = 0; i < 4; i++)
+            A.stat_raw[bt_core_id_from_istr(bt_carbon_stat_key(i))] = source_weights[i];
+        bt_core_stat_sync(&A);
+        int weighted[4] = {0, 0, 0, 0};
+        for (int n = 0; n < 100000; n++) weighted[bt_carbon_pick_stat(&A)]++;
+        for (int i = 0; i < 4; i++) {
+            float observed = (float)weighted[i] / 100000.0f;
+            check(observed > source_weights[i] / 100.0f - 0.015f &&
+                  observed < source_weights[i] / 100.0f + 0.015f,
+                  "positive weights follow source proportions");
+        }
+        put_slot(0, wid, 0, 0.0f, 0.0f);
+        BtPlayerWeaponStats base, elemental, ranged;
+        bt_weapon_stats(&A, 0, &base);
+        check(bt_weapon_stats_carbon_variant(&A, 0, (unsigned short)wid, 2, &elemental),
+              "elemental Carbon Bow variant resolves");
+        check(elemental.is_elemental == 1 && elemental.burn_dmg > 0.0f,
+              "elemental variant carries burning data");
+        check(bt_weapon_stats_carbon_variant(&A, 0, (unsigned short)wid, 1, &ranged),
+              "ranged Carbon Bow variant resolves");
+        check(ranged.piercing >= base.piercing,
+              "ranged variant carries source piercing bonus");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

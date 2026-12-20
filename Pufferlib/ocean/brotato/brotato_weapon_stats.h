@@ -1134,6 +1134,82 @@ BT_HD static void bt_weapon_stats_resolve_slot(BT_DEVICE BtState* s, int slot,
                        BT_ITEM_SCALING, BT_NITEM_SCALING, 0, W, o);
 }
 
+#define BT_CARBON_BOW_FIRST 308
+#define BT_CARBON_BOW_LAST 311
+
+BT_HD static int bt_weapon_is_carbon_bow(unsigned short wid) {
+    return wid >= BT_CARBON_BOW_FIRST && wid <= BT_CARBON_BOW_LAST;
+}
+
+BT_HD static unsigned short bt_carbon_stat_key(int i) {
+    static const unsigned short keys[4] = {
+        BT_ISTR_STAT_MELEE_DAMAGE, BT_ISTR_STAT_RANGED_DAMAGE,
+        BT_ISTR_STAT_ELEMENTAL_DAMAGE, BT_ISTR_STAT_ENGINEERING
+    };
+    return (i >= 0 && i < 4) ? keys[i] : BT_ISTR_NONE;
+}
+
+BT_HD static int bt_carbon_pick_stat(BT_DEVICE BtState* s) {
+    float total = 0.0f;
+    float weights[4];
+    for (int i = 0; i < 4; i++) {
+        int id = bt_core_id_from_istr(bt_carbon_stat_key(i));
+        float value = bt_core_stat_read(s, id);
+        weights[i] = value > 0.0f ? value : 0.0f;
+        total += weights[i];
+    }
+    if (total <= 0.0f) return (int)bt_rng_bounded(&s->rng, 4u);
+    float roll = bt_rand_range(s, 0.0f, total);
+    for (int i = 0; i < 4; i++) {
+        roll -= weights[i];
+        if (roll < 0.0f) return i;
+    }
+    return 3;
+}
+
+BT_HD static int bt_weapon_stats_carbon_variant(BT_DEVICE BtState* s, int slot,
+                                                 unsigned short wid, int stat,
+                                                 BT_THREAD BtPlayerWeaponStats* out) {
+    if (!bt_weapon_is_carbon_bow(wid) || stat < 0 || stat >= 4) {
+        bt_ws_clear(out);
+        return 0;
+    }
+    BT_CONST_PTR(BtWeaponDef) W = &BT_WEAPONS[wid];
+    if ((int)W->stats >= BT_NWEAPON_STATS) {
+        bt_ws_clear(out);
+        return 0;
+    }
+    BtItemWeaponStats base = BT_WEAPON_STATS[W->stats];
+    BtItemScaling scaling = { bt_carbon_stat_key(stat), 1.0f };
+    if (base.scaling_count > 0 && base.scaling_first < BT_NWEAPON_SCALING)
+        scaling.ratio = BT_WEAPON_SCALING[base.scaling_first].ratio;
+    base.scaling_first = 0;
+    base.scaling_count = 1;
+    int cursed = s->wpn_cursed[slot] ? 1 : 0;
+    float wmod = bt_weapon_stats_curse_modifier(s, slot);
+    BT_DEVICE const float* fxmod = cursed ? s->wpn_fxcurse[slot] : 0;
+    bt_ws_resolve_core(s, &base, 1, cursed, wmod,
+                       s->wpn_meca[slot] ? s->wpn_meca_power[slot] : 0, fxmod,
+                       &scaling, 1, BT_ITEM_SCALING, BT_NITEM_SCALING, 0, W, out);
+    int first = (int)W->fx_first;
+    int count = (int)W->fx_count;
+    for (int e = 0; e < count; e++) {
+        int idx = first + e;
+        if (idx < 0 || idx >= BT_NWEAPON_EFF_INDEX) break;
+        int row = (int)BT_WEAPON_EFF_INDEX[idx];
+        if (row < 0 || row >= BT_NITEM_EFF_ROWS) continue;
+        BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[row];
+        unsigned short variant_key = (unsigned short)(BT_ISTR_EFFECT_CARBON_BOW_MELEE + stat);
+        if (E->opcode != BT_ITEMEFF_CARBON_BOW_STAT || E->text_key != variant_key) continue;
+        if (stat == 1) out->piercing += E->value;
+        if (stat == 2 && E->burning != BT_ITEM_EFF_NONE)
+            bt_ws_burning(s, out, 1, (int)E->burning, 0.0f,
+                          BT_ITEM_SCALING, BT_NITEM_SCALING);
+        break;
+    }
+    return 1;
+}
+
 /* weapons/weapon.gd:122-136: the weapon's own ProjectilesOnHitEffect child
  * template, resolved through init_ranged_stats(effect.weapon_stats, pi,
  * is_special_spawn=true, on_hit_args) (empty args.sets/effects, no
