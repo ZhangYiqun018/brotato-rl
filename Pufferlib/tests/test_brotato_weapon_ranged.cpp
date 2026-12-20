@@ -17,6 +17,7 @@
  *   entities/units/player/weapon.tscn:39-45  Range Area2D mask 5 (neutral+enemies)
  *   entities/units/neutral/neutral.tscn:12-13  trees ARE masked bodies (layer 1)
  *   projectiles/bullet_taser/taser_projectile.gd:14  SlowHitbox -200 (scene spec)
+ *   weapons/ranged/carbon_bow/carbon_bow.gd:44-79,104-120 weighted stat variant
  *
  * The tests drive the module directly (ranged_frame = bt_ranged_step +
  * bt_ranged_flush, plus the slot hooks) so the
@@ -175,6 +176,35 @@ static int setup_one(BtState* s, const char* stem, int tier, float dist, int ene
 static void ranged_frame(BtState* s, int moving, int facing) {
     bt_ranged_step(s, moving, facing);
     bt_ranged_flush(s);
+}
+
+static int carbon_shot_samples(BtState* s, const float weights[4], int want,
+                               int counts[4]) {
+    bt_core_init(s, 20261220u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+    int keys[4] = {6, 7, 8, 16};
+    for (int i = 0; i < 4; i++) s->stat_raw[keys[i]] = weights[i];
+    bt_core_stat_sync(s);
+    int wid = find_weapon("weapon_carbon_bow");
+    if (wid < 0 || bt_weapon_add(s, (unsigned short)wid, 0, 0.0f) < 0) return 0;
+    s->wpn_cd[0] = 0.0f;
+    float ox = 0.0f, oy = 0.0f;
+    origin_of(s, 0, &ox, &oy);
+    int enemy = spawn_at(s, g_kind, ox + 180.0f, oy);
+    if (enemy < 0) return 0;
+    s->ehp[enemy] = 1000000000.0f;
+    int samples = 0;
+    for (int frame = 0; frame < 40000 && samples < want; frame++) {
+        ranged_frame(s, 0, 1);
+        for (int i = 0; i < BT_MAX_WPROJ; i++) {
+            BtWProj* p = &s->wproj.p[i];
+            if (!p->alive) continue;
+            int selected = -1;
+            for (int k = 0; k < 4; k++) if (p->s_key[0] == bt_carbon_stat_key(k)) selected = k;
+            if (selected >= 0) { counts[selected]++; samples++; }
+            bt_wproj_return(s, i);
+        }
+    }
+    return samples;
 }
 
 /* ------------------------------------------------------------------ */
@@ -944,6 +974,30 @@ int main(void) {
         check(H.wpn_cd[0] != N.wpn_cd[0],
               "the hurt's two draws precede the shot's four (cooldown draw shifts)");
         check(H.hp < N.hp, "the queued contact is the only semantic difference");
+    }
+
+    printf("[22] Carbon Bow projectile variants are sampled by live shots\n");
+    {
+        const float weights[4] = {10.0f, 20.0f, 30.0f, 40.0f};
+        int counts[4] = {0, 0, 0, 0};
+        int samples = carbon_shot_samples(&A, weights, 400, counts);
+        check(samples == 400, "Carbon Bow emits 400 inspectable variant shots");
+        for (int i = 0; i < 4; i++)
+            check(counts[i] > (int)(weights[i] * 4.0f - 35.0f) &&
+                  counts[i] < (int)(weights[i] * 4.0f + 35.0f),
+                  "live projectile variant frequency follows source weights");
+        const float non_positive[4] = {-1.0f, 0.0f, -2.0f, 0.0f};
+        int uniform[4] = {0, 0, 0, 0};
+        samples = carbon_shot_samples(&A, non_positive, 400, uniform);
+        check(samples == 400, "non-positive Carbon Bow weights still emit shots");
+        for (int i = 0; i < 4; i++)
+            check(uniform[i] > 70 && uniform[i] < 130,
+                  "all non-positive live shots use uniform variants");
+        const float single_positive[4] = {0.0f, 25.0f, 0.0f, 0.0f};
+        int single[4] = {0, 0, 0, 0};
+        samples = carbon_shot_samples(&A, single_positive, 100, single);
+        check(samples == 100 && single[1] == 100,
+              "single positive live weight selects its variant exclusively");
     }
 
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
