@@ -7788,6 +7788,7 @@ BT_TABLE BtItemSceneGeom BT_ITEM_SCENES[63] = {
 #define BT_PET_MOVE_PATROL             3
 #define BT_PET_MOVE_FOLLOW_RAND_POS    4
 #define BT_PET_MOVE_STATIC              5
+#define BT_PET_MOVE_ORBIT              6
 #define BT_PET_TARGET_NONE   0
 #define BT_PET_TARGET_ENEMY  1
 #define BT_PET_TARGET_PLAYER 2
@@ -7826,6 +7827,7 @@ typedef struct {
     float          health_base;     /* Stats.health                         */
     float          health_per_wave; /* Stats.health_increase_each_wave      */
     float          tree_ratio;      /* Lootworm.tree_damage_ratio (0 = no tree melee) */
+    float          orbit_wobble_speed; /* OrbitOwnerMovementBehavior.wobble_speed */
     unsigned char  subclass;        /* Pet subclass behaviour selector       */
     unsigned char  _pad_subclass[3];
     float          invulnerable_cooldown; /* DinoEgg constant                 */
@@ -7854,12 +7856,13 @@ BT_TABLE BtPetZoneFx BT_PET_ZONE_FX[2] = {
     { 0, 0, 0, 0, 1.0f, 100.0f },
     { 1, 0, 0, 0, 1.0f, 0.0f },
 };
-#define BT_NPET_AI 10
-BT_TABLE BtPetAI BT_PET_AI[10] = {
+#define BT_NPET_AI 11
+BT_TABLE BtPetAI BT_PET_AI[11] = {
     /* LootwormEffect -> res://entities/units/pet/lootworm/lootworm.tscn */
     { BT_ITEMEFF_LOOTWORM, 303, BT_PET_MOVE_FOLLOW_TARGET, BT_PET_TARGET_LOOT, 0, 1, 1, 0, 0, 0, 0, 0, 0,
       29, 0, 0, 0,
       250.0f, 0.0f, 100.0f, 0.0f, 0.8f, 75.0f, 75.0f, 10.0f, 2.0f, 5.0f,
+      0.0f,
       0, { 0, 0, 0 }, 0.0f, 1.0f, 65535, 0,
       { 0.0f, 100.0f, 30.0f, 60.0f, 0.0f, 0.0f, 0.0f, 0.0f },
       { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
@@ -7869,6 +7872,7 @@ BT_TABLE BtPetAI BT_PET_AI[10] = {
     { BT_ITEMEFF_DOC_MOTH, 305, BT_PET_MOVE_PATROL, BT_PET_TARGET_NONE, 0, 0, 1, 0, 0, 0, 0, 0, 0,
       BT_ITEM_EFF_NONE, 0, 2, 0,
       150.0f, 0.0f, 30.0f, 0.0f, 0.8f, 75.0f, 75.0f, 10.0f, 2.0f, 0.0f,
+      0.0f,
       0, { 0, 0, 0 }, 0.0f, 1.0f, 65535, 0,
       { 200.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
       { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
@@ -7878,6 +7882,7 @@ BT_TABLE BtPetAI BT_PET_AI[10] = {
     { BT_ITEMEFF_BONK_DOG, 307, BT_PET_MOVE_FOLLOW_TARGET_STOP, BT_PET_TARGET_ENEMY, 1, 0, 1, 1, 0, 0, 0, 0, 0,
       BT_ITEM_EFF_NONE, 2, 0, 0,
       400.0f, 0.0f, 100.0f, 0.0f, 0.8f, 100.0f, 100.0f, 10.0f, 2.0f, 0.0f,
+      0.0f,
       0, { 0, 0, 0 }, 0.0f, 1.0f, 65535, 0,
       { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 600.0f, 0.0f, 0.0f },
       { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
@@ -7887,6 +7892,7 @@ BT_TABLE BtPetAI BT_PET_AI[10] = {
     { BT_ITEMEFF_SCAPEGOAT, 310, BT_PET_MOVE_RAND_POS, BT_PET_TARGET_NONE, 0, 0, 1, 0, 0, 0, 0, 0, 0,
       BT_ITEM_EFF_NONE, 2, 0, 0,
       170.0f, 0.0f, 30.0f, 0.0f, 0.8f, 100.0f, 100.0f, 40.0f, 0.0f, 0.0f,
+      0.0f,
       0, { 0, 0, 0 }, 0.0f, 1.0f, 65535, 0,
       { 0.0f, 0.0f, 0.0f, 0.0f, 100.0f, 0.0f, 0.0f, 0.0f },
       { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
@@ -7896,6 +7902,7 @@ BT_TABLE BtPetAI BT_PET_AI[10] = {
     { BT_ITEMEFF_CATLING_GUN, 312, BT_PET_MOVE_RAND_POS, BT_PET_TARGET_NONE, 0, 0, 1, 0, 0, 0, 0, 0, 0,
       BT_ITEM_EFF_NONE, 2, 0, 0,
       100.0f, 0.0f, 30.0f, 0.0f, 0.8f, 125.0f, 125.0f, 10.0f, 2.0f, 0.0f,
+      0.0f,
       0, { 0, 0, 0 }, 0.0f, 1.0f, 65535, 0,
       { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 400.0f, 150.0f, 0.0f },
       { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
@@ -7905,6 +7912,7 @@ BT_TABLE BtPetAI BT_PET_AI[10] = {
     { BT_ITEMEFF_BOT_O_MINE, 314, BT_PET_MOVE_FOLLOW_TARGET_STOP, BT_PET_TARGET_PLAYER, 1, 0, 1, 0, 0, 0, 0, 0, 0,
       BT_ITEM_EFF_NONE, 2, 0, 0,
       200.0f, 0.0f, 100.0f, 0.0f, 0.8f, 100.0f, 100.0f, 1.0f, 1.0f, 0.0f,
+      0.0f,
       0, { 0, 0, 0 }, 0.0f, 1.0f, 65535, 0,
       { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 300.0f, 0.0f, 0.0f },
       { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
@@ -7914,6 +7922,7 @@ BT_TABLE BtPetAI BT_PET_AI[10] = {
     { BT_ITEMEFF_BLAZEMANDER, 318, BT_PET_MOVE_FOLLOW_TARGET_STOP, BT_PET_TARGET_ENEMY, 1, 0, 1, 0, 0, 0, 0, 0, 0,
       BT_ITEM_EFF_NONE, 2, 0, 0,
       400.0f, 0.0f, 100.0f, 0.0f, 0.8f, 100.0f, 100.0f, 10.0f, 2.0f, 0.0f,
+      0.0f,
       0, { 0, 0, 0 }, 0.0f, 1.0f, 65535, 0,
       { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 500.0f, 0.0f, 82.28f },
       { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
@@ -7923,6 +7932,7 @@ BT_TABLE BtPetAI BT_PET_AI[10] = {
     { BT_ITEMEFF_RATZILLA, 321, BT_PET_MOVE_FOLLOW_TARGET_STOP, BT_PET_TARGET_ENEMY, 1, 0, 1, 1, 1, 0, 0, 0, 0,
       BT_ITEM_EFF_NONE, 2, 0, 0,
       500.0f, 0.0f, 100.0f, 0.0f, 0.8f, 100.0f, 100.0f, 10.0f, 2.0f, 0.0f,
+      0.0f,
       0, { 0, 0, 0 }, 0.0f, 1.0f, 65535, 0,
       { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 600.0f, 0.0f, 0.0f },
       { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
@@ -7932,15 +7942,27 @@ BT_TABLE BtPetAI BT_PET_AI[10] = {
     { BT_ITEMEFF_PET, 336, BT_PET_MOVE_STATIC, BT_PET_TARGET_NONE, 0, 0, 1, 0, 0, 0, 0, 0, 0,
       BT_ITEM_EFF_NONE, 2, 0, 0,
       0.0f, 0.0f, 30.0f, 0.0f, 0.8f, 0.0f, 0.0f, 40.0f, 0.0f, 0.0f,
+      0.0f,
       1, { 0, 0, 0 }, 0.6f, 1.0f, 65535, 0,
       { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
       { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
       { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
       512, 644 },
+    /* MosquitorEffect -> res://entities/units/pet/mosquitor/mosquitor.tscn */
+    { BT_ITEMEFF_MOSQUITOR, 355, BT_PET_MOVE_ORBIT, BT_PET_TARGET_ENEMY, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+      BT_ITEM_EFF_NONE, 2, 0, 0,
+      380.0f, 0.0f, 150.0f, 25.0f, 0.6f, 2.5f, 16.0f, 10.0f, 2.0f, 0.0f,
+      2.4f,
+      3, { 0, 0, 0 }, 0.0f, 1.0f, 27, 0,
+      { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+      { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+      { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+      512, 512 },
     /* PetEffect -> res://entities/units/pet/ammosaurus/ammosaurus.tscn */
     { BT_ITEMEFF_PET, 357, BT_PET_MOVE_FOLLOW_TARGET_STOP, BT_PET_TARGET_ENEMY, 1, 0, 1, 1, 1, 0, 0, 0, 0,
       BT_ITEM_EFF_NONE, 2, 0, 0,
       400.0f, 0.0f, 100.0f, 0.0f, 0.8f, 100.0f, 100.0f, 10.0f, 2.0f, 0.0f,
+      0.0f,
       2, { 0, 0, 0 }, 0.0f, 0.5f, 30, 0,
       { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
       { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },

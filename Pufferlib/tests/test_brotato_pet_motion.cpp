@@ -698,6 +698,53 @@ int main(void) {
               "Ammosaurus performs the copied ranged weapon projectile attack");
     }
 
+    printf("[8] Mosquitor: orbit initialisation, cooldown draw, and ranged spread\n");
+    {
+        bt_core_init(&A, 99u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+        A.n_live_groups = 0;
+        A.px = 1000.0f; A.py = 700.0f;
+        int row = eff_row(BT_ITEMEFF_MOSQUITOR);
+        check(row >= 0, "Mosquitor effect row exists");
+        int p = bt_spawn_summon_row(&A, (unsigned short)row, 1150.0f, 700.0f,
+                                    0, 0.0f, 0.0f, 0.0f, 0);
+        check(p == 0 && A.pet_alive[0] && A.pet_subclass[0] == 3,
+              "Mosquitor item creates the ranged subclass pet");
+        int ai = bt_pet_ai_index_row((int)A.pet_opcode[0], (int)A.pet_row[0]);
+        check(ai >= 0 && BT_PET_AI[ai].move == BT_PET_MOVE_ORBIT,
+              "mosquitor.tscn MovementBehavior uses OrbitOwnerMovementBehavior");
+        if (ai >= 0) {
+            /* mosquitor.tscn: radius=150, radius_randomization=25,
+             * angular_speed=0.6, anchor_follow_speed=2.5,
+             * wobble_amplitude=16, wobble_speed=2.4. */
+            check_near(BT_PET_AI[ai].stop_dist, 150.0f, 1e-5f,
+                       "OrbitOwner radius from mosquitor.tscn");
+            check_near(BT_PET_AI[ai].rand_rand, 25.0f, 1e-5f,
+                       "OrbitOwner radius randomisation from mosquitor.tscn");
+            check_near(BT_PET_AI[ai].orbit_wobble_speed, 2.4f, 1e-5f,
+                       "OrbitOwner wobble speed from mosquitor.tscn");
+        }
+        check(A.pet_pradius[0] >= 125.0f && A.pet_pradius[0] <= 175.0f,
+              "mosquitor.gd:35 orbit radius draw stays within source bounds");
+        check(A.pet_mad[0] == 0, "orbit anchor starts uninitialised");
+        float x0 = A.pet_x[0], y0 = A.pet_y[0];
+        step1(&A, 0, obs, &rew, &term);
+        check(A.pet_mad[0] == 1, "OrbitOwner initialises its player anchor");
+        check(bt_fabsf(A.pet_x[0] - x0) + bt_fabsf(A.pet_y[0] - y0) > 0.01f,
+              "OrbitOwner moves after its init angle and phase draws");
+        int ek = plain_enemy_kind();
+        check(ek >= 0, "an enemy kind exists for the Mosquitor attack");
+        if (ek >= 0) {
+            bt_spawn_kind(&A, ek, A.pet_x[0] + 50.0f, A.pet_y[0]);
+            A.pet_timer[0] = 0.0f;
+            unsigned long long state0 = A.rng.state;
+            step1(&A, 0, obs, &rew, &term);
+            check(A.pr_used > 0 && A.prfriendly[0],
+                  "mosquitor.gd:83,91 performs accuracy and per-projectile spread draws");
+            check(A.rng.state != state0,
+                  "Mosquitor ranged shot advances the global RNG stream");
+        }
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -150,6 +150,7 @@ FLAG_DOCS = (
 # emitted BT_PET_Z_* ordinals index BT_PET_ZONE_[RXY].
 PET_AI_CLASSES = {
     "PetEffect": {},
+    "MosquitorEffect": {},
     "LootwormEffect": {"attract": "ItemAttractArea", "pickup": "ItemPickUpArea",
                        "tree": "TreeArea2D"},
     "DocMothEffect": {"boost": "BoostZone"},
@@ -168,6 +169,7 @@ PET_TARGET_KINDS = {
     "target_behavior": "BT_PET_TARGET_NONE",
     "closest_enemy_target_behavior": "BT_PET_TARGET_ENEMY",
     "closest_non_burning_enemy_target_behavior": "BT_PET_TARGET_ENEMY",
+    "closest_non_debuffed_enemy_target_behavior": "BT_PET_TARGET_ENEMY",
     "closest_player_target_behavior": "BT_PET_TARGET_PLAYER",
     "lootworm_target_behavior": "BT_PET_TARGET_LOOT",
 }
@@ -178,6 +180,7 @@ PET_MOVE_KINDS = {
     "target_rand_pos_movement_behavior": "BT_PET_MOVE_RAND_POS",
     "patrol_around_the_map_movement_behavior": "BT_PET_MOVE_PATROL",
     "follow_rand_pos_around_player_movement_behavior": "BT_PET_MOVE_FOLLOW_RAND_POS",
+    "orbit_owner_movement_behavior": "BT_PET_MOVE_ORBIT",
 }
 PET_SCRIPT_STEM = re.compile(r"([^/]+)\.gd$")
 # Keys of the `effects` array a pet zone applies to a player inside it (only the
@@ -549,6 +552,7 @@ class Builder(object):
             "health_base": 0.0,
             "health_per_wave": 0.0,
             "subclass": 0,
+            "orbit_wobble_speed": 0.0,
             "invulnerable_cooldown": 0.0,
             "ranged_speed_factor": 1.0,
             "default_wstats": BT_ITEM_NONE,
@@ -569,6 +573,8 @@ class Builder(object):
             default_ref = root.get("default_weapon_data")
             if isinstance(default_ref, tuple) and default_ref[0] == "ext":
                 row["default_wstats"] = self.weapon_stats(default_ref[1])
+        elif cls == "Mosquitor":
+            row["subclass"] = 3
         stats_ref = root.get("stats")
         if isinstance(stats_ref, tuple) and stats_ref[0] == "ext":
             props = self.R.parse(stats_ref[1]).root_props
@@ -578,8 +584,12 @@ class Builder(object):
             row["health_per_wave"] = get_float(props, "health_increase_each_wave", 0.0)
         wstats_ref = root.get("weapon_stats")
         if isinstance(wstats_ref, tuple) and wstats_ref[0] == "ext":
-            row["melee_wstats"] = self.weapon_stats(wstats_ref[1])
-            row["is_melee"] = 1
+            wstats = self.weapon_stats(wstats_ref[1])
+            if row["subclass"] == 3:
+                row["default_wstats"] = wstats
+            else:
+                row["melee_wstats"] = wstats
+                row["is_melee"] = 1
         # Lootworm.tree_damage_ratio (scene export): a tree tougher than
         # hitbox.damage * ratio is hit for max_health / ratio instead.
         row["tree_ratio"] = get_float(root, "tree_damage_ratio", 0.0)
@@ -609,6 +619,13 @@ class Builder(object):
             row["allow_within"] = 1 if get_bool(mb, "allow_within", True) else 0
         elif move_stem == "patrol_around_the_map_movement_behavior":
             row["patrol_rf"] = get_float(mb, "radius_factor", 0.8)
+        elif move_stem == "orbit_owner_movement_behavior":
+            row["stop_dist"] = get_float(mb, "radius", 150.0)
+            row["rand_rand"] = get_float(mb, "radius_randomization", 25.0)
+            row["patrol_rf"] = get_float(mb, "angular_speed", 0.6)
+            row["edge_x"] = get_float(mb, "anchor_follow_speed", 2.5)
+            row["edge_y"] = get_float(mb, "wobble_amplitude", 14.0)
+            row["orbit_wobble_speed"] = get_float(mb, "wobble_speed", 3.7)
         tb = table.get("TargetBehavior")
         if not isinstance(tb, dict) or not isinstance(tb.get("script"), tuple):
             raise ExtractError("%s: no TargetBehavior script" % res_path)
@@ -659,6 +676,8 @@ class Builder(object):
             seen.add(scene)
             row = self.pet_ai(scene, opcode)
             if row is not None:
+                if opcode == "MosquitorEffect":
+                    row["default_wstats"] = eff["stats"]
                 self.pets.append(row)
 
     # -- custom args -------------------------------------------------------
@@ -1864,6 +1883,7 @@ def emit_effects(data, out_path, game_root, extra_opcodes=()):
     lines.append("#define BT_PET_MOVE_PATROL             3")
     lines.append("#define BT_PET_MOVE_FOLLOW_RAND_POS    4")
     lines.append("#define BT_PET_MOVE_STATIC              5")
+    lines.append("#define BT_PET_MOVE_ORBIT              6")
     lines.append("#define BT_PET_TARGET_NONE   0")
     lines.append("#define BT_PET_TARGET_ENEMY  1")
     lines.append("#define BT_PET_TARGET_PLAYER 2")
@@ -1902,6 +1922,7 @@ def emit_effects(data, out_path, game_root, extra_opcodes=()):
     lines.append("    float          health_base;     /* Stats.health                         */")
     lines.append("    float          health_per_wave; /* Stats.health_increase_each_wave      */")
     lines.append("    float          tree_ratio;      /* Lootworm.tree_damage_ratio (0 = no tree melee) */")
+    lines.append("    float          orbit_wobble_speed; /* OrbitOwnerMovementBehavior.wobble_speed */")
     lines.append("    unsigned char  subclass;        /* Pet subclass behaviour selector       */")
     lines.append("    unsigned char  _pad_subclass[3];")
     lines.append("    float          invulnerable_cooldown; /* DinoEgg constant                 */")
@@ -1950,6 +1971,7 @@ def emit_effects(data, out_path, game_root, extra_opcodes=()):
                         cfloat(row["patrol_rf"]), cfloat(row["edge_x"]), cfloat(row["edge_y"]),
                         cfloat(row["health_base"]), cfloat(row["health_per_wave"]),
                         cfloat(row["tree_ratio"])))
+        lines.append("      %s," % cfloat(row["orbit_wobble_speed"]))
         lines.append("      %d, { 0, 0, 0 }, %s, %s, %d, 0,"
                      % (row["subclass"], cfloat(row["invulnerable_cooldown"]),
                         cfloat(row["ranged_speed_factor"]), row["default_wstats"]))

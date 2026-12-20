@@ -84,6 +84,7 @@ _FLAG_TARGET_VERTICALLY = 2
 _FLAG_STOP_CLOSE = 4
 
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
+SOURCE_ROOT = None
 
 
 def png_size(path):
@@ -126,6 +127,8 @@ def spec_of(node, where):
     flags = 0
     p0 = 0.0
     p1 = 0.0
+    p2 = 0.0
+    p3 = 0.0
     pre = 0
     sub = 0
     if stem == "follow_rand_pos_around_player_movement_behavior":
@@ -155,14 +158,24 @@ def spec_of(node, where):
         if G.get_bool(node, "stop_close_to_target", False):
             flags |= _FLAG_STOP_CLOSE
     elif stem == "go_towards_border_opposite_movement_behavior":
-        # go_towards_border_opposite_movement_behavior.gd:4-5 export defaults.
+        # go_towards_border_opposite_movement_behavior.gd:4-5 export defaults
+        # and :64 rand_range bounds.
         p0 = G.get_float(node, "warning_time", 0.35)
         p1 = G.get_float(node, "max_Y_diff", 6.0)
-    return beh, pre, sub, flags, p0, p1
+        script = node.get("script")
+        path = script[1] if isinstance(script, tuple) else ""
+        text = open(os.path.join(SOURCE_ROOT, path[6:]), encoding="utf-8",
+                    errors="replace").read() if SOURCE_ROOT and path.startswith("res://") else ""
+        match = re.search(r"rand_range\(\s*-\s*([0-9.]+)\s*,\s*([0-9.]+)\s*\)", text)
+        if not match:
+            raise G.ExtractError("%s: missing border rand_range bounds" % where)
+        p2 = float(match.group(1))
+        p3 = float(match.group(2))
+    return beh, pre, sub, flags, p0, p1, p2, p3
 
 
 UNUSED_CHILD = 0xFF
-NO_CHILDREN = ((UNUSED_CHILD, 0, 0, 0, 0.0, 0.0),) * 2
+NO_CHILDREN = ((UNUSED_CHILD, 0, 0, 0, 0.0, 0.0, 0.0, 0.0),) * 2
 
 
 def child_specs(table, path, spec, where):
@@ -182,7 +195,7 @@ def resolve_spec(table, path, where):
     node = table.get(path)
     if node is None:
         raise G.ExtractError("%s: missing %s" % (where, path))
-    beh, pre, sub, flags, p0, p1 = spec_of(node, where + " " + path)
+    beh, pre, sub, flags, p0, p1, p2, p3 = spec_of(node, where + " " + path)
     if beh == G.BT_INITBEH_MOV_DETECT_TARGET:
         before = table.get(path + "/MovementBehaviorBeforeTargetDetection")
         after = table.get(path + "/MovementBehaviorAfterTargetDetection")
@@ -190,13 +203,14 @@ def resolve_spec(table, path, where):
             raise G.ExtractError("%s: detect_target without both children" % where)
         pre = behavior_code(before, where + " " + path + "/MovementBehaviorBeforeTargetDetection")
         sub = behavior_code(after, where + " " + path + "/MovementBehaviorAfterTargetDetection")
-    return (beh, pre, sub, flags, p0, p1)
+    return (beh, pre, sub, flags, p0, p1, p2, p3)
 
 
 def fmt_spec(s):
-    beh, pre, sub, flags, p0, p1 = s
-    return "{ %du, %du, %du, %du, %sf, %sf }" % (
-        beh, pre, sub, flags, G.fmt_float(p0), G.fmt_float(p1))
+    beh, pre, sub, flags, p0, p1, p2, p3 = s
+    return "{ %du, %du, %du, %du, %sf, %sf, %sf, %sf }" % (
+        beh, pre, sub, flags, G.fmt_float(p0), G.fmt_float(p1),
+        G.fmt_float(p2), G.fmt_float(p3))
 
 
 # Behaviour codes the runtime dispatches.  Every code a scene resolves to MUST
@@ -272,6 +286,8 @@ def main():
     ap.add_argument("--header", default=os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "brotato_enemy_motion.h"))
     args = ap.parse_args()
+    global SOURCE_ROOT
+    SOURCE_ROOT = args.game_root
 
     class A:
         pass
@@ -524,6 +540,7 @@ def main():
     L.append("                          * anticipate: anticipation_time */")
     L.append("    float p1;            /* detect: speed_bonus_on_target_detection;")
     L.append("                          * anticipate: distance_to_target */")
+    L.append("    float p2, p3;        /* border_opposite rand_range bounds */")
     L.append("} BtMovSpec;")
     L.append("")
     L.append("/* Animation/Sprite texture half width (entity.gd:36-38 _min_pos inset). */")
@@ -549,7 +566,7 @@ def main():
     for stem, specs in per_kind_states:
         cells = [fmt_spec(s) for s in specs]
         while len(cells) < 3:
-            cells.append("{ %du, 0u, 0u, 0u, 0.0f, 0.0f }" % UNUSED)
+            cells.append("{ %du, 0u, 0u, 0u, 0.0f, 0.0f, 0.0f, 0.0f }" % UNUSED)
         L.append("    { %s },  /* %s (%d states) */" % (", ".join(cells), stem, len(specs)))
     L.append("};")
     L.append("")

@@ -195,6 +195,11 @@ BT_HD static void bt_pet_slot_init(BT_DEVICE BtState* s, int p, BT_CONST_PTR(BtP
      * range+offset); every other movement behaviour draws nothing at spawn. */
     if (A->move == BT_PET_MOVE_PATROL) {
         s->pet_pphase[p] = bt_rand_range(s, 0.0f, 6.2831853f);
+    } else if (A->move == BT_PET_MOVE_ORBIT) {
+        s->pet_pangle[p] = bt_rand_range(s, 0.0f, 2.0f * BT_PI);
+        s->pet_pphase[p] = bt_rand_range(s, 0.0f, 2.0f * BT_PI);
+        s->pet_pradius[p] = A->stop_dist + bt_rand_range(s, -A->rand_rand, A->rand_rand);
+        s->pet_melee_cd[p] = 0.0f;
     } else if (A->move == BT_PET_MOVE_FOLLOW_RAND_POS) {
         float actual = A->stop_dist + bt_rand_range(s, -A->rand_rand, A->rand_rand);
         s->pet_tx[p] = bt_rand_range(s, -actual, actual);
@@ -848,7 +853,26 @@ BT_HD static void bt_step_pet_motion(BT_DEVICE BtState* s) {
         /* --- movement behaviour (unit.gd get_movement/get_move_input) ------ */
         float tx = px, ty = py;
         int have = 0, target_is_player = 0;
-        if (A->move == BT_PET_MOVE_PATROL) {
+        if (A->move == BT_PET_MOVE_ORBIT) {
+            s->pet_pangle[p] += A->patrol_rf * BT_DT;
+            s->pet_melee_cd[p] += BT_DT;
+            if (!s->pet_mad[p]) {
+                s->pet_tx[p] = s->px;
+                s->pet_ty[p] = s->py;
+                s->pet_mad[p] = 1;
+            } else {
+                float follow = A->edge_x * BT_DT;
+                if (follow > 1.0f) follow = 1.0f;
+                s->pet_tx[p] += (s->px - s->pet_tx[p]) * follow;
+                s->pet_ty[p] += (s->py - s->pet_ty[p]) * follow;
+            }
+            float wobble = s->pet_melee_cd[p] * A->orbit_wobble_speed;
+            tx = s->pet_tx[p] + bt_cosf(s->pet_pangle[p]) * s->pet_pradius[p]
+                 + bt_sinf(wobble + s->pet_pphase[p]) * A->edge_y;
+            ty = s->pet_ty[p] + bt_sinf(s->pet_pangle[p]) * s->pet_pradius[p]
+                 + bt_cosf(wobble * 1.37f + s->pet_pphase[p]) * A->edge_y;
+            have = 1;
+        } else if (A->move == BT_PET_MOVE_PATROL) {
             /* patrol_around_the_map_movement_behavior.gd:19-24: get_movement()
              * returns `_current_target - _parent.global_position`, and
              * `_current_target` is advanced ONLY by this behavior node's own

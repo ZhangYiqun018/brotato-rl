@@ -17,7 +17,7 @@ value is resolved from the recovered v1.2 item-set resources.
 | scaling rows `BT_ITEM_SCALING` | 72 |
 | burning rows `BT_ITEM_BURNING` | 27 |
 | scene geometry `BT_ITEM_SCENES` | 63 |
-| pet behaviour `BT_PET_AI` | 10 |
+| pet behaviour `BT_PET_AI` | 11 |
 | interned strings `BT_ITEM_STR_NAMES` | 778 |
 | dynamic stat links `BT_ITEM_STAT_LINKS` | 27 |
 

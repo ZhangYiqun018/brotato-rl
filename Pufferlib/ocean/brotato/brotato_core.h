@@ -9214,7 +9214,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
     for (int p = 0; p < s->pet_n; p++) {
         if (!s->pet_alive[p] || s->pet_weapon_ready[p]) continue;
         int ai = bt_pet_ai_index_row((int)s->pet_opcode[p], (int)s->pet_row[p]);
-        if (ai < 0 || BT_PET_AI[ai].subclass != 2) continue;
+        if (ai < 0 || (BT_PET_AI[ai].subclass != 2 && BT_PET_AI[ai].subclass != 3)) continue;
         int best = -1, best_tier = -1;
         float best_dps = -1.0f;
         BtPlayerWeaponStats best_stats;
@@ -9242,6 +9242,8 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         s->pet_dmg[p] = (float)(best_stats.damage > 0 ? best_stats.damage : 1);
         s->pet_cd[p] = (float)(best_stats.cooldown > 0 ? best_stats.cooldown : 2) / 60.0f;
         s->pet_timer[p] = s->pet_cd[p];
+        if (BT_PET_AI[ai].subclass == 3)
+            s->pet_timer[p] = bt_rand_range(s, s->pet_cd[p] * 15.0f, s->pet_cd[p] * 60.0f);
         s->pet_range[p] = (float)(best_stats.max_range > 0 ? best_stats.max_range : 25);
         s->pet_pspeed[p] = (float)(best_stats.projectile_speed > 0 ? best_stats.projectile_speed : 500);
         s->pet_nproj[p] = (unsigned char)(best_stats.nb_projectiles > 0 ? best_stats.nb_projectiles : 1);
@@ -9318,11 +9320,11 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         int is_turret_shoot = (s->pet_opcode[p] == BT_ITEMEFF_TURRET ||
                                s->pet_opcode[p] == BT_ITEMEFF_BUILDER_TURRET);
         float next_rot = bt_atan2f(s->ey[tgt] - oy, s->ex[tgt] - ox);
-        if (is_turret_shoot) {
+        if (is_turret_shoot || s->pet_subclass[p] == 3) {
             BT_CONST_PTR(BtItemWeaponStats) W =
                 &BT_ITEM_WSTATS[BT_ITEM_EFF_ROWS[s->pet_row[p]].stats];
             next_rot += bt_rand_range(s, -1.0f + W->accuracy, 1.0f - W->accuracy);
-            (void)bt_rng_bounded(&s->rng, 1u);   /* shooting_sounds pick (1 draw) */
+            if (is_turret_shoot) (void)bt_rng_bounded(&s->rng, 1u);   /* shooting_sounds pick (1 draw) */
         } else {
             s->pet_timer[p] = s->pet_cd[p];
         }
@@ -9342,7 +9344,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         int np = s->pet_nproj[p] ? (int)s->pet_nproj[p] : 1;
         for (int k = 0; k < np && k < 12; k++) {
             float a;
-            if (is_turret_shoot) {
+            if (is_turret_shoot || s->pet_subclass[p] == 3) {
                 a = bt_rand_range(s, next_rot - s->pet_spread[p], next_rot + s->pet_spread[p]);
             } else {
                 a = next_rot;
