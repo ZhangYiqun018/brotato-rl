@@ -909,16 +909,20 @@ def build_weapons(data, args):
         "empty_shoot_audio": sum(1 for r in wb.weapons if not r["shoot_audio_count"]),
         "empty_hit_audio": sum(1 for r in wb.weapons if not r["hit_audio_count"]),
     }
-    boomerang_script = Path(args.game_root) / "projectiles" / "boomerang" / "boomerang_projectile.gd"
-    boomerang_text = boomerang_script.read_text(errors="replace")
     boomerang_consts = {}
-    for name in ("OUT_DURATION_FACTOR", "APEX_DURATION", "APEX_SPEED_FACTOR",
-                 "BACK_MAX_SPEED_FACTOR", "BACK_ACCELERATION_FACTOR",
-                 "CATCH_DISTANCE", "MAX_FLIGHT_TIME"):
-        m = re.search(r"const\s+%s:\s*=\s*([-+0-9.eE]+)" % name, boomerang_text)
-        if not m:
-            raise ExtractError("missing boomerang constant %s in %s" % (name, boomerang_script))
-        boomerang_consts[name] = float(m.group(1))
+    has_boomerang = any(
+        (row.get("projectile_scene_path") or "").endswith("projectiles/boomerang/boomerang_projectile.tscn")
+        for row in wb.base_stats_rows)
+    if has_boomerang:
+        boomerang_script = Path(args.game_root) / "projectiles" / "boomerang" / "boomerang_projectile.gd"
+        boomerang_text = boomerang_script.read_text(errors="replace")
+        for name in ("OUT_DURATION_FACTOR", "APEX_DURATION", "APEX_SPEED_FACTOR",
+                     "BACK_MAX_SPEED_FACTOR", "BACK_ACCELERATION_FACTOR",
+                     "CATCH_DISTANCE", "MAX_FLIGHT_TIME"):
+            m = re.search(r"const\s+%s:\s*=\s*([-+0-9.eE]+)" % name, boomerang_text)
+            if not m:
+                raise ExtractError("missing boomerang constant %s in %s" % (name, boomerang_script))
+            boomerang_consts[name] = float(m.group(1))
     return {
         "builder": builder, "wb": wb, "weapons": wb.weapons,
         "geom_rows": wb.geom_rows, "set_rows": wb.set_rows,
@@ -1081,13 +1085,14 @@ def emit_weapons(wdata, out_path):
     lines.append("#pragma once")
     lines.append('#include "brotato_weapon_types.h"')
     bc = wdata["boomerang_consts"]
-    lines.append("#define BT_BOOMERANG_OUT_DURATION_FACTOR %s" % cfloat(bc["OUT_DURATION_FACTOR"]))
-    lines.append("#define BT_BOOMERANG_APEX_DURATION %s" % cfloat(bc["APEX_DURATION"]))
-    lines.append("#define BT_BOOMERANG_APEX_SPEED_FACTOR %s" % cfloat(bc["APEX_SPEED_FACTOR"]))
-    lines.append("#define BT_BOOMERANG_BACK_MAX_SPEED_FACTOR %s" % cfloat(bc["BACK_MAX_SPEED_FACTOR"]))
-    lines.append("#define BT_BOOMERANG_BACK_ACCELERATION_FACTOR %s" % cfloat(bc["BACK_ACCELERATION_FACTOR"]))
-    lines.append("#define BT_BOOMERANG_CATCH_DISTANCE %s" % cfloat(bc["CATCH_DISTANCE"]))
-    lines.append("#define BT_BOOMERANG_MAX_FLIGHT_TIME %s" % cfloat(bc["MAX_FLIGHT_TIME"]))
+    if bc:
+        lines.append("#define BT_BOOMERANG_OUT_DURATION_FACTOR %s" % cfloat(bc["OUT_DURATION_FACTOR"]))
+        lines.append("#define BT_BOOMERANG_APEX_DURATION %s" % cfloat(bc["APEX_DURATION"]))
+        lines.append("#define BT_BOOMERANG_APEX_SPEED_FACTOR %s" % cfloat(bc["APEX_SPEED_FACTOR"]))
+        lines.append("#define BT_BOOMERANG_BACK_MAX_SPEED_FACTOR %s" % cfloat(bc["BACK_MAX_SPEED_FACTOR"]))
+        lines.append("#define BT_BOOMERANG_BACK_ACCELERATION_FACTOR %s" % cfloat(bc["BACK_ACCELERATION_FACTOR"]))
+        lines.append("#define BT_BOOMERANG_CATCH_DISTANCE %s" % cfloat(bc["CATCH_DISTANCE"]))
+        lines.append("#define BT_BOOMERANG_MAX_FLIGHT_TIME %s" % cfloat(bc["MAX_FLIGHT_TIME"]))
     lines.append('#include "brotato_item_effects.h"   /* BtItemEff / BtItemWeaponStats / BT_ISTR_* */')
     lines.append("")
     lines.append("#define BT_WEAPON_NONE 0xFFFFu")

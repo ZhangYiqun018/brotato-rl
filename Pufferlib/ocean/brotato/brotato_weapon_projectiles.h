@@ -101,6 +101,16 @@
  * source point -- no duplicated audio formula. */
 #include "brotato_combat_audio.h"
 
+#ifndef BT_BOOMERANG_OUT_DURATION_FACTOR
+#define BT_BOOMERANG_OUT_DURATION_FACTOR 0.0f
+#define BT_BOOMERANG_APEX_DURATION 0.0f
+#define BT_BOOMERANG_APEX_SPEED_FACTOR 0.0f
+#define BT_BOOMERANG_BACK_MAX_SPEED_FACTOR 0.0f
+#define BT_BOOMERANG_BACK_ACCELERATION_FACTOR 0.0f
+#define BT_BOOMERANG_CATCH_DISTANCE 0.0f
+#define BT_BOOMERANG_MAX_FLIGHT_TIME 0.0f
+#endif
+
 
 /* WeaponEffects helpers (brotato_weapon_effects.h), forward-declared so this
  * header's include order is free; the definitions are static in the same TU. */
@@ -362,6 +372,7 @@ BT_HD static int bt_wproj_spawn_impl(BT_DEVICE BtState* s, BtWProjArgs a,
     p->onhit_pierce_reduce = a.child.pierce_reduce; p->onhit_bounce_reduce = a.child.bounce_reduce;
     p->onhit_piercing = a.child.piercing; p->onhit_bounce = a.child.bounce;
     p->range_timer = bt_wproj_range_time(a.max_range, sp);
+#ifdef BT_ISTR_RES___PROJECTILES_BOOMERANG_BOOMERANG_PROJECTILE_TSCN
     if (a.scene_istr == (unsigned short)BT_ISTR_RES___PROJECTILES_BOOMERANG_BOOMERANG_PROJECTILE_TSCN) {
         float reach = a.max_range;
         if (a.target_distance > reach) reach = a.target_distance;
@@ -377,6 +388,7 @@ BT_HD static int bt_wproj_spawn_impl(BT_DEVICE BtState* s, BtWProjArgs a,
         p->vx = 0.0f; p->vy = 0.0f;
         p->range_timer = bt_wproj_range_time(BT_WPROJ_INFINITE_RANGE, sp);
     }
+#endif
     /* See the header comment: an out-of-phase shot is already in the tree for
      * this frame's step (armed = 1), an in-phase child is added at this frame's
      * flush and only moves from the next frame on (armed = 0). */
