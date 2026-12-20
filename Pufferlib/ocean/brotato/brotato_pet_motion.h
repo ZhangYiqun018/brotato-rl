@@ -613,14 +613,15 @@ BT_HD static void bt_pet_gold_step(BT_DEVICE BtState* s) {
 
 #define BT_PET_WALLS 4
 #define BT_PET_WALL_BASE 0             /* the four arena walls                */
-#define BT_PET_BODY_BASE BT_PET_WALLS  /* body index of pet slot 0            */
+#define BT_PET_HOLE_BASE BT_PET_WALLS  /* the wave's holes (inactive past hole_n) */
+#define BT_PET_BODY_BASE (BT_PET_WALLS + BT_MAX_HOLES)  /* body index of pet slot 0 */
 /* The pet world's last body index is BT_PET_BODY_BASE + BT_MAX_PET - 1 and the
  * enemy world's is BT_MAX + 3; both must fit BtPhysWorld.bodies. */
 #if (BT_PET_BODY_BASE + BT_MAX_PET) > BT_PHYS_MAX_BODIES
 #error "BtPhysWorld too small for the pet world: raise BT_PHYS_MAX_BODIES to BT_PET_BODY_BASE + BT_MAX_PET"
 #endif
-#if (BT_MAX + 4) > BT_PHYS_MAX_BODIES
-#error "BtPhysWorld too small for the enemy world: raise BT_PHYS_MAX_BODIES to BT_MAX + 4"
+#if (BT_MAX + 4 + BT_MAX_HOLES) > BT_PHYS_MAX_BODIES
+#error "BtPhysWorld too small for the enemy world: raise BT_PHYS_MAX_BODIES to BT_MAX + 4 + BT_MAX_HOLES"
 #endif
 
 /* The persistent contact world this module owns inside BtState.  Written by the
@@ -651,6 +652,21 @@ BT_HD static void bt_pet_body_fill(BT_DEVICE BtState* s, BT_AS_WORLD BtPhysicsBo
                              layer, mask, BT_PHYS_MODE_CHARACTER);
 }
 
+/* The pet world's copies of the enemy world's hole bodies (pet.tscn mask 640
+ * includes the obstacle layer); the unused slots stay inactive. */
+BT_HD static void bt_pet_world_holes(BT_DEVICE BtState* s) {
+    BT_AS_WORLD BtPhysWorld* w = BT_PET_WORLD(s);
+    for (int k = 0; k < BT_MAX_HOLES; k++) {
+        if (k < (int)s->hole_n) {
+            w->bodies[BT_PET_HOLE_BASE + k] = s->phys.bodies[BT_MAX + 4 + k];
+        } else {
+            w->bodies[BT_PET_HOLE_BASE + k] = bt_phys_body_capsule(bt_v2zero(), BT_HOLE_RADIUS,
+                                                                    BT_HOLE_HEIGHT, 0u, 0u);
+            w->bodies[BT_PET_HOLE_BASE + k].active = 0;
+        }
+    }
+}
+
 /* Build the pet contact world.  MUST run once per arena, after bt_phys_walls
  * (bt_clear_wave_summons): the four arena wall bodies are the enemy world's own
  * (same StaticBody2D rects, layer 128 / mask 0), so the two worlds cannot drift
@@ -662,6 +678,7 @@ BT_HD static void bt_pet_world_init(BT_DEVICE BtState* s) {
     BT_AS_WORLD BtPhysWorld* w = BT_PET_WORLD(s);
     bt_phys_world_init(w, BT_DT, BT_PHYS_SOLVER_ITERATIONS);
     for (int i = 0; i < BT_PET_WALLS; i++) w->bodies[BT_PET_WALL_BASE + i] = s->phys.bodies[BT_MAX + i];
+    bt_pet_world_holes(s);
     for (int p = 0; p < BT_MAX_PET; p++) {
         BtPhysicsBody b = bt_phys_body_circle(bt_v2zero(), bt_v2zero(), 0.0f, 1.0f,
                                               0u, 0u, BT_PHYS_MODE_CHARACTER);

@@ -183,7 +183,7 @@
  * value is the literal BT_MAX + 4 = 196 and state.h re-checks it with an
  * #error (a standalone include of this header keeps the same bound). */
 #ifndef BT_PHYS_MAX_BODIES
-#define BT_PHYS_MAX_BODIES 196
+#define BT_PHYS_MAX_BODIES 228   /* BT_MAX + 4 walls + BT_MAX_HOLES */
 #endif
 #if BT_PHYS_MAX_BODIES > 256
 #error "physics body indices must fit the byte-sized pair endpoints"
@@ -255,8 +255,16 @@ enum {
  * engine numeric values, because the SAT dispatch orders by them. */
 enum {
     BT_PHYS_SHAPE_CIRCLE = 3,
-    BT_PHYS_SHAPE_RECTANGLE = 4
+    BT_PHYS_SHAPE_RECTANGLE = 4,
+    BT_PHYS_SHAPE_CAPSULE = 5
 };
+
+/* The only capsules are hole.tscn's (extract_gameplay.py checks it), whose
+ * CollisionShape2D is rotated 1.5708: Transform2D's basis from glibc
+ * cosf/sinf(1.5708f), elements[0] = (cos, sin), elements[1] = (-sin, cos).
+ * A capsule body keeps `radius` and its full `height` in hx. */
+#define BT_PHYS_CAPSULE_COS (-0x1.e5ddeap-19f)
+#define BT_PHYS_CAPSULE_SIN 1.0f
 
 /* ------------------------------------------------------------------ */
 /* state                                                               */
@@ -483,6 +491,24 @@ BT_HD static inline BtPhysicsBody bt_phys_body_rect(BtVec2 center, float hx, flo
     return b;
 }
 
+/* A StaticBody2D with one rotated CapsuleShape2D at its origin (hole.tscn). */
+BT_HD static inline BtPhysicsBody bt_phys_body_capsule(BtVec2 center, float radius, float height,
+                                                       unsigned int layer, unsigned int mask) {
+    BtPhysicsBody b = bt_phys_body_rect(center, height, 0.0f, layer, mask);
+    b.radius = radius;
+    b.shape = BT_PHYS_SHAPE_CAPSULE;
+    return b;
+}
+
+BT_HD static inline BtVec2 bt_phys_capsule_e0(void) { return bt_v2(BT_PHYS_CAPSULE_COS, BT_PHYS_CAPSULE_SIN); }
+BT_HD static inline BtVec2 bt_phys_capsule_e1(void) { return bt_v2(-BT_PHYS_CAPSULE_SIN, BT_PHYS_CAPSULE_COS); }
+
+/* Transform2D::xform for the capsule basis about `c`. */
+BT_HD static inline BtVec2 bt_phys_capsule_xform(BtVec2 c, BtVec2 v) {
+    BtVec2 e0 = bt_phys_capsule_e0(), e1 = bt_phys_capsule_e1();
+    return bt_v2(e0.x * v.x + e1.x * v.y + c.x, e0.y * v.x + e1.y * v.y + c.y);
+}
+
 /* ------------------------------------------------------------------ */
 /* geometry helpers                                                    */
 /* ------------------------------------------------------------------ */
@@ -535,6 +561,22 @@ BT_HD static inline BtPhysRect bt_phys_shape_aabb(BtPhysicsBody b, BtVec2 origin
     if (b.shape == BT_PHYS_SHAPE_CIRCLE) {
         return bt_phys_rect(c.x - b.radius, c.y - b.radius,
                             b.radius * 2.0f, b.radius * 2.0f);
+    }
+    if (b.shape == BT_PHYS_SHAPE_CAPSULE) {
+        /* CapsuleShape2DSW::set_data: Rect2(-he, 2 he), he = (r, h/2 + r),
+         * through Transform2D::xform(Rect2) (its four corners) */
+        float hex = b.radius, hey = b.hx * 0.5f + b.radius;
+        BtVec2 e0 = bt_phys_capsule_e0(), e1 = bt_phys_capsule_e1();
+        BtVec2 x = bt_v2mul(e0, hex * 2.0f), y = bt_v2mul(e1, hey * 2.0f);
+        BtVec2 p = bt_phys_capsule_xform(c, bt_v2(-hex, -hey));
+        float x0 = p.x, x1 = p.x, y0 = p.y, y1 = p.y;
+        BtVec2 q[3];
+        q[0] = bt_v2add(p, x); q[1] = bt_v2add(p, y); q[2] = bt_v2add(bt_v2add(p, x), y);
+        for (int k = 0; k < 3; k++) {
+            x0 = bt_minf(x0, q[k].x); x1 = bt_maxf(x1, q[k].x);
+            y0 = bt_minf(y0, q[k].y); y1 = bt_maxf(y1, q[k].y);
+        }
+        return bt_phys_rect(x0, y0, x1 - x0, y1 - y0);
     }
     return bt_phys_rect(c.x - b.hx, c.y - b.hy, b.hx * 2.0f, b.hy * 2.0f);
 }
@@ -589,10 +631,37 @@ BT_HD static inline int bt_phys_pair_solves(const BT_AS_WORLD BtPhysicsBody *a,
 /* Shape2DSW::project_range (shape_2d_sw.h:175-186 circle, :163 rect corners).
  * `cast` union-extends the range by `motion` exactly as
  * DEFAULT_PROJECT_RANGE_CAST (shape_2d_sw.h:141-151). */
+/* CapsuleShape2DSW::project_range (shape_2d_sw.h:396-410). */
+BT_HD static inline void bt_phys_capsule_project(BtVec2 c, float r, float height, BtVec2 axis,
+                                                 BT_THREAD float *out_min, BT_THREAD float *out_max) {
+    BtVec2 e0 = bt_phys_capsule_e0(), e1 = bt_phys_capsule_e1();
+    BtVec2 n = bt_v2normalized(bt_v2(bt_v2dot(e0, axis), bt_v2dot(e1, axis)));
+    float h = n.y > 0.0f ? height : -height;
+    n = bt_v2mul(n, r);
+    n.y += h * 0.5f;
+    float mx = bt_v2dot(axis, bt_phys_capsule_xform(c, n));
+    float mn = bt_v2dot(axis, bt_phys_capsule_xform(c, bt_v2mul(n, -1.0f)));
+    if (mx < mn) { float t = mx; mx = mn; mn = t; }
+    *out_min = mn;
+    *out_max = mx;
+}
+
 BT_HD static inline void bt_phys_shape_project(int kind, BtVec2 c, float r, float hx, float hy,
                                                BtVec2 axis, int cast, BtVec2 motion,
                                                BT_THREAD float *out_min, BT_THREAD float *out_max) {
     float mn, mx;
+    if (kind == BT_PHYS_SHAPE_CAPSULE) {
+        bt_phys_capsule_project(c, r, hx, axis, &mn, &mx);
+        if (cast) {
+            float mn2, mx2;
+            bt_phys_capsule_project(bt_v2add(c, motion), r, hx, axis, &mn2, &mx2);
+            mn = bt_minf(mn, mn2);
+            mx = bt_maxf(mx, mx2);
+        }
+        *out_min = mn;
+        *out_max = mx;
+        return;
+    }
     if (kind == BT_PHYS_SHAPE_CIRCLE) {
         float d = bt_v2dot(axis, c);
         float scale = bt_v2len(axis); /* basis is identity */
@@ -778,7 +847,7 @@ BT_HD static inline int bt_phys_narrowphase(
     }
     if (kind_a != BT_PHYS_SHAPE_CIRCLE) return -1;
     circle_circle = (kind_b == BT_PHYS_SHAPE_CIRCLE);
-    if (!circle_circle && kind_b != BT_PHYS_SHAPE_RECTANGLE) return -1;
+    if (!circle_circle && kind_b != BT_PHYS_SHAPE_RECTANGLE && kind_b != BT_PHYS_SHAPE_CAPSULE) return -1;
 
     s.best_depth = 1e15f;
     s.best_axis = bt_v2zero();
@@ -806,7 +875,28 @@ BT_HD static inline int bt_phys_narrowphase(
         }
     }
     /* per-shape axes */
-    if (circle_circle) {
+    if (kind_b == BT_PHYS_SHAPE_CAPSULE) {
+        /* _collision_circle_capsule (collision_solver_2d_sat.cpp:699-727): the
+         * capsule's elements[0] axis, then each end centre as a point axis */
+        BtVec2 e1 = bt_phys_capsule_e1();
+        BtVec2 end0 = bt_v2add(cb, bt_v2mul(e1, hxb * 0.5f));
+        BtVec2 end1 = bt_v2add(cb, bt_v2mul(e1, hxb * -0.5f));
+        if (!bt_phys_sat_test_axis(&s, bt_v2normalized(bt_phys_capsule_e0()), kind_a, ca, ra, hxa, hya,
+                                   motion_a, cast_a, kind_b, cb, rb, hxb, hyb, with_margin,
+                                   margin_a, margin_b, sep_axis)) {
+            return 0;
+        }
+        if (!bt_phys_sat_test_axis(&s, bt_v2normalized(bt_v2sub(ca, end0)), kind_a, ca, ra, hxa, hya,
+                                   motion_a, cast_a, kind_b, cb, rb, hxb, hyb, with_margin,
+                                   margin_a, margin_b, sep_axis)) {
+            return 0;
+        }
+        if (!bt_phys_sat_test_axis(&s, bt_v2normalized(bt_v2sub(ca, end1)), kind_a, ca, ra, hxa, hya,
+                                   motion_a, cast_a, kind_b, cb, rb, hxb, hyb, with_margin,
+                                   margin_a, margin_b, sep_axis)) {
+            return 0;
+        }
+    } else if (circle_circle) {
         axis = bt_v2normalized(bt_v2sub(ca, cb)); /* TEST_POINT */
         if (!bt_phys_sat_test_axis(&s, axis, kind_a, ca, ra, hxa, hya, motion_a, cast_a,
                                    kind_b, cb, rb, hxb, hyb, with_margin, margin_a, margin_b,
@@ -881,9 +971,28 @@ BT_HD static inline int bt_phys_narrowphase(
         return 1;
     }
 
-    /* supports_B: rectangle (the engine passes the same normalized axis) */
-    n = bt_phys_rect_supports(ax_b, hxb, hyb, sup);
-    {
+    if (kind_b == BT_PHYS_SHAPE_CAPSULE) {
+        /* CapsuleShape2DSW::get_supports (shape_2d_sw.cpp:373-398) in the
+         * capsule's frame, then transform_B->xform */
+        BtVec2 e0 = bt_phys_capsule_e0(), e1 = bt_phys_capsule_e1();
+        BtVec2 ln = bt_v2normalized(bt_v2(bt_v2dot(e0, s.best_axis), bt_v2dot(e1, s.best_axis)));
+        if (bt_absf(ln.y) < (1.0f - BT_PHYS_SEGMENT_VALID_SUPPORT_THRESHOLD)) {
+            BtVec2 f = bt_v2mul(bt_v2normalized(bt_v2(ln.x, 0.0f)), rb);
+            sup[0] = bt_v2(f.x, f.y + hxb * 0.5f);
+            sup[1] = bt_v2(f.x, f.y - hxb * 0.5f);
+            n = 2;
+        } else {
+            float h = ln.y > 0.0f ? hxb : -hxb;
+            sup[0] = bt_v2mul(ln, rb);
+            sup[0].y += h * 0.5f;
+            n = 1;
+        }
+        for (int i = 0; i < n; i++) sup[i] = bt_phys_capsule_xform(cb, sup[i]);
+        for (int i = 0; i < n; i++)
+            if (with_margin) sup[i] = bt_v2add(sup[i], bt_v2mul(s.best_axis, margin_b));
+    } else {
+        /* supports_B: rectangle (the engine passes the same normalized axis) */
+        n = bt_phys_rect_supports(ax_b, hxb, hyb, sup);
         int i;
         for (i = 0; i < n; i++) {
             sup[i] = bt_v2add(cb, sup[i]);

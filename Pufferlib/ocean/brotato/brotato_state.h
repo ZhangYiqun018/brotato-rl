@@ -295,8 +295,8 @@ BT_HD static inline int bt_geom_index(int kind) {
 #endif
 /* brotato_physics.h cannot see BT_MAX (it is included above), so it carries the
  * same bound as a literal; fail loudly if the two ever drift. */
-#if BT_PHYS_MAX_BODIES < (BT_MAX + 4)
-#error "brotato_physics.h BT_PHYS_MAX_BODIES must hold BT_MAX enemies + 4 arena walls"
+#if BT_PHYS_MAX_BODIES < (BT_MAX + 4 + 32)
+#error "brotato_physics.h BT_PHYS_MAX_BODIES must hold BT_MAX enemies + 4 arena walls + BT_MAX_HOLES"
 #endif
 /* The live-enemy-count OBSERVATION feature keeps its historical 1/100 scale
  * (the authored cap), NOT 1/BT_MAX, so a later pool-bound raise cannot silently
@@ -432,6 +432,11 @@ BT_HD static inline int bt_geom_index(int kind) {
 #define BT_MASK_ENEMY 132u    /* 128 walls + 4 enemy */
 #define BT_LAYER_WALL 128u
 #define BT_MASK_WALL 0u
+/* hole.tscn StaticBody2D: layers gold + obstacles, CapsuleShape2D r 70 h 70 */
+#define BT_LAYER_HOLE 192u
+#define BT_MASK_HOLE 2754u
+#define BT_HOLE_RADIUS 70.0f
+#define BT_HOLE_HEIGHT 70.0f
 
 /* Live enemy/pet projectiles (the `pr*` pool). Sized from the measured endless
  * peak: 27 simultaneous live projectiles at 100 live enemies (waves 40-60,

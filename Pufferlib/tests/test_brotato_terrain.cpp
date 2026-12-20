@@ -159,6 +159,58 @@ int main(void) {
         check(in_target == 0, "random movement targets avoid the circles");
     }
 
+    printf("[5] hole capsules: SAT contacts, AABB, the player's motion and enemy push-out\n");
+    {
+        BtVec2 c = bt_v2(1000.0f, 1000.0f);
+        BtPhysicsBody cap = bt_phys_body_capsule(c, BT_HOLE_RADIUS, BT_HOLE_HEIGHT, BT_LAYER_HOLE, BT_MASK_HOLE);
+        BtPhysRect bb = bt_phys_shape_aabb(cap, c);
+        check_near(bb.w, 210.0f, 1e-3f, "the rotated capsule spans 210 px along x");
+        check_near(bb.h, 140.0f, 1e-3f, "and 140 px along y");
+        struct { float x, y; int hit; float depth; const char* msg; } probes[] = {
+            { 1000.0f, 1080.0f, 1, 10.0f, "above the flat side: 80 < 90" },
+            { 1020.0f,  925.0f, 1, 15.0f, "below the flat side: 75 < 90" },
+            { 1100.0f, 1000.0f, 1, 25.0f, "beyond the right end: 65 < 90" },
+            { 1130.0f, 1000.0f, 0,  0.0f, "separated past the end: 95" },
+            { 1000.0f, 1095.0f, 0,  0.0f, "separated above: 95" },
+        };
+        for (unsigned k = 0; k < sizeof probes / sizeof probes[0]; k++) {
+            BtPhysPointPair pts[BT_PHYS_MAX_CONTACTS];
+            int col = 0;
+            int n = bt_phys_narrowphase(BT_PHYS_SHAPE_CIRCLE, bt_v2(probes[k].x, probes[k].y), 20.0f, 0.0f, 0.0f,
+                                        BT_PHYS_SHAPE_CAPSULE, c, BT_HOLE_RADIUS, BT_HOLE_HEIGHT, 0.0f,
+                                        bt_v2zero(), 0, 1, 0, 0.0f, 0.0f, 0, &col, pts);
+            check(col == probes[k].hit && n == probes[k].hit, probes[k].msg);
+            if (n == 1)
+                check_near(bt_v2len(bt_v2sub(pts[0].a, pts[0].b)), probes[k].depth, 1e-2f,
+                           "the contact pair spans the penetration depth");
+        }
+
+        bt_core_init(&A, 21u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+        A.invulnerable = 1;
+        A.n_live_groups = 0;
+        for (int i = 0; i < BT_MAX; i++) bt_enemy_set_alive(&A, i, 0);
+        A.ecount = 0;
+        const float hole[2] = { A.px + 176.0f, A.py + BT_PLAYER_BODY_Y };
+        set_holes(1, hole);
+        bt_phys_holes(&A);
+        check(A.phys.body_count == BT_MAX + 5, "the hole body follows the walls");
+        float obs[BT_OBS_SIZE], rew, term;
+        for (int t = 0; t < 90; t++) bt_core_step(&A, 3, obs, &rew, &term);
+        float stop_x = hole[0] - BT_HOLE_HEIGHT * 0.5f - BT_HOLE_RADIUS - BT_PLAYER_BODY_R;
+        check(A.px <= stop_x + 0.5f && A.px >= stop_x - 2.0f, "the player stops against the capsule");
+
+        int kind = 0;
+        bt_spawn_kind_at(&A, 0, kind, hole[0] + 10.0f, hole[1] + 30.0f, 0);
+        A.e_hold_tick[0] = -1;
+        A.px = 300.0f; A.py = 300.0f;
+        for (int t = 0; t < 30; t++) bt_core_step(&A, 0, obs, &rew, &term);
+        BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(&A, 0);
+        BtVec2 ec = bt_v2(A.ex[0] + G->body_x, A.ey[0] + G->body_y);
+        float sx = bt_clampf(ec.x, hole[0] - 35.0f, hole[0] + 35.0f);
+        float d = bt_v2len(bt_v2sub(ec, bt_v2(sx, hole[1])));
+        check(d >= BT_HOLE_RADIUS + G->body_radius - 1.0f, "an enemy inside the hole is pushed out");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

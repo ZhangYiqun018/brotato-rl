@@ -2258,6 +2258,18 @@ BT_HD static void bt_nightmare_wave_start(BT_DEVICE BtState* s) {
     if (s->wave_bullet_hell) bt_bullet_hell_start(s);
 }
 
+/* Each Hole's StaticBody2D in the enemy world after the walls (the player's
+ * motion query reads the same world) and in the pet world. */
+BT_HD static void bt_pet_world_holes(BT_DEVICE BtState* s);
+BT_HD static void bt_phys_holes(BT_DEVICE BtState* s) {
+    for (int k = 0; k < (int)s->hole_n; k++)
+        s->phys.bodies[BT_MAX + 4 + k] = bt_phys_body_capsule(bt_v2(s->hole_x[k], s->hole_y[k]),
+                                                              BT_HOLE_RADIUS, BT_HOLE_HEIGHT,
+                                                              BT_LAYER_HOLE, BT_MASK_HOLE);
+    s->phys.body_count = BT_MAX + 4 + (int)s->hole_n;
+    bt_pet_world_holes(s);
+}
+
 /* main.gd:168-176: set_current_zone clears the forbidden circles; a
  * spawn_holes wave then instances one layout of the map-size set
  * (gpe_spawner.gd:151-163, one pick_random) whose Holes register their circles.
@@ -2281,6 +2293,7 @@ BT_HD static void bt_wave_holes(BT_DEVICE BtState* s) {
         s->hole_layout = (unsigned char)lay;
     }
     bt_rebuild_valid_cells(s);
+    bt_phys_holes(s);
 }
 
 BT_HD static void bt_spawn_wave_extras(BT_DEVICE BtState* s) {
