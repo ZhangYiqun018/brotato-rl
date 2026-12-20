@@ -905,6 +905,7 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     s->e_jump_flags[slot] = 0; s->e_jump_t[slot] = 0.0;
     s->e_deflect[slot] = 0;   /* pachycephalosaurus.gd:26-28 respawn */
     s->e_death_shot[slot] = 1;   /* dimetrodon.gd:9,21 / pufferfish.gd:8,16 */
+    s->e_lockshot_cd[slot] = 0.0f; s->e_lockshot_done[slot] = 0;
     s->e_jump_timer[slot] = 0.0; s->e_land_timer[slot] = 0.0;   /* member defaults */
     s->echarge_dx[slot] = 0.0f; s->echarge_dy[slot] = 0.0f;
     s->echarge_spd[slot] = 0.0f;
@@ -5732,6 +5733,36 @@ BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mv
     }
     s->eshots[i]++;
 }
+/* The root script's _physics_process, which runs before Enemy._physics_process
+ * (crab.gd:19-24, narwhal.gd:18-23, croc.gd/rhino.gd/spinosaurus.gd:21-26).
+ * _move_locked is the running charge: charging_attack_behavior.gd:153 sets it
+ * in the animation's shoot() and the idle-mode _unlock_move_timer clears it, so
+ * this frame's script sees a dash the enemy pass started on an earlier frame
+ * (echarge > 0 before this frame's decrement).  The extractor rejects kinds
+ * that could lock another way.  shoot_in_unit_direction reads get_movement(),
+ * i.e. _current_movement = the dash vector (unit.gd:256).  The secondary
+ * behaviour keeps its own _shots_taken, so the charge's long-cooldown count
+ * stays intact. */
+BT_HD static void bt_enemy_lockshot(BT_DEVICE BtState* s, int i) {
+    BT_CONST_PTR(BtLockShot) L = &BT_KIND_LOCKSHOT[s->ekind[i]];
+    if (L->mode == 0 || s->eneutral[i]) return;
+    int locked = s->echarge[i] > 0.0f;
+    int sel = (L->switch_state >= 0 && s->estate[i] != 0xFF &&
+               (int)s->estate[i] >= (int)L->switch_state) ? 1 : 0;
+    if (L->mode == BT_LOCKSHOT_ONCE) {
+        if (!locked) { s->e_lockshot_done[i] = 0; return; }
+        if (s->e_lockshot_done[i]) return;
+        s->e_lockshot_done[i] = 1;
+    } else {
+        s->e_lockshot_cd[i] = bt_maxf(0.0f, s->e_lockshot_cd[i] - 1.0f);
+        if (!locked || s->e_lockshot_cd[i] > 0.0f) return;
+        s->e_lockshot_cd[i] = L->cd[sel];
+    }
+    unsigned char shots = s->eshots[i];
+    bt_fire_shot(s, i, BT_LOCK_SHOTS[L->row[sel]], s->echarge_dx[i], s->echarge_dy[i]);
+    s->eshots[i] = shots;
+}
+
 /* charging_attack_behavior.gd:77-107 set_target: the locked dash vector for one
  * charge, from the CURRENT player offset (dx,dy = player - self).  Called at the
  * animation start for Timing.START_SHOOT (the default) and at its `shoot` method
@@ -7297,6 +7328,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * The attack branches keep dx/dy (player - self) for their own target
          * math and receive this vector exactly as the source's
          * shoot_in_unit_direction case reads _parent.get_movement(). */
+        bt_enemy_lockshot(s, i);
         BtVec2 movement = bt_enemy_move(s, i);
         if (bt_mov_despawn_requested(s, i)) {
             /* entity.gd:83-100 despawn(): cleaning_up die-args, no loot or credit */

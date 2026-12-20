@@ -976,6 +976,91 @@ _DEATH_SHOOT_NPROJ_RE = re.compile(
 _DEATH_SHOOT_SCRIPTS = ("/dimetrodon.gd", "/pufferfish.gd")
 
 
+_LOCKSHOT_VAR_RE = re.compile(
+    r"^onready\s+var\s+(_charging_shoot_projectiles_behavior(?:_2)?)\s*=\s*\$(\w+)\s*$", re.M)
+_LOCKSHOT_CONST_RE = re.compile(r"^var\s+CHARGING_PROJECTILES_COOLDOWN\s*=\s*([0-9.]+)\s*$", re.M)
+_LOCKSHOT_DECAY = ("current_projectiles_cooldown = max(0.0, current_projectiles_cooldown"
+                   " - 60 * delta * get_time_factor())")
+_LOCKSHOT_PERIODIC_RE = re.compile(
+    r"\tif _move_locked and current_projectiles_cooldown <= 0\.0 and not dead:\n"
+    r"\t\tcurrent_projectiles_cooldown = ([\w.]+)\n"
+    r"\t\t(\w+)\.shoot\(\)\n")
+_LOCKSHOT_ONCE_RE = re.compile(
+    r"\tif _move_locked and not shot and not dead:\n"
+    r"\t\tshot = true\n"
+    r"\t\t(\w+)\.shoot\(\)\n"
+    r"\telif not _move_locked:\n"
+    r"\t\tshot = false\n")
+_LOCKSHOT_SWITCH_RE = re.compile(
+    r"\tif new_state == (\d+):\n"
+    r"\t\tcurrent_charging_projectile_behavior = _charging_shoot_projectiles_behavior_2\n")
+_LOCKSHOT_CURRENT_INIT = "current_charging_projectile_behavior = _charging_shoot_projectiles_behavior\n"
+LOCKSHOT_PERIODIC = 1
+LOCKSHOT_ONCE = 2
+
+
+def extract_lockshot(resolver, table, scene, attacks):
+    """The secondary volley a root script fires while ``_move_locked``
+    (crab.gd/lamprey.gd/mantis.gd/quetzalcoatlus.gd and the two-behaviour
+    croc.gd/rhino.gd/spinosaurus.gd/impaled_worm.gd: every ``cooldown`` frames;
+    narwhal.gd: once per lock).  ``attacks`` are the kind's root and state
+    attack rows: the core reads the lock as a running charge, so none of them
+    may lock movement another way."""
+    script = table.get(".", {}).get("script")
+    if not isinstance(script, tuple) or script[0] != "ext":
+        return None
+    text = open(resolver.find(script[1]), "r", encoding="utf-8", errors="replace").read()
+    nodes = dict(_LOCKSHOT_VAR_RE.findall(text))
+    if "_charging_shoot_projectiles_behavior" not in nodes or "_move_locked" not in text:
+        return None   # walrus.gd / cool_walrus.gd register the node and never fire it
+    once = _LOCKSHOT_ONCE_RE.search(text)
+    periodic = _LOCKSHOT_PERIODIC_RE.search(text)
+    n_reads = text.count("_move_locked")
+    if once and n_reads == 2:
+        mode, cd_expr, shooter = LOCKSHOT_ONCE, None, once.group(1)
+    elif periodic and n_reads == 1 and _LOCKSHOT_DECAY in text:
+        mode, cd_expr, shooter = LOCKSHOT_PERIODIC, periodic.group(1), periodic.group(2)
+    else:
+        record_gap("lockshot", script[1], scene)
+        return None
+    switch = -1
+    names = ["_charging_shoot_projectiles_behavior"]
+    if shooter == "current_charging_projectile_behavior":
+        m = _LOCKSHOT_SWITCH_RE.search(text)
+        if not m or _LOCKSHOT_CURRENT_INIT not in text or "_charging_shoot_projectiles_behavior_2" not in nodes:
+            raise ExtractError("%s: current_charging_projectile_behavior without its switch" % scene)
+        switch = int(m.group(1))
+        names.append("_charging_shoot_projectiles_behavior_2")
+    elif shooter != "_charging_shoot_projectiles_behavior":
+        raise ExtractError("%s: lock volley fired by %s" % (scene, shooter))
+    for a in attacks:
+        if a and (a["beh"] == BEH_JUMP or (a["beh"] == BEH_SHOOT and a["move_locked"])):
+            raise ExtractError("%s: lock volley on a kind that locks without charging" % scene)
+    rows, cds = [], []
+    for k, name in enumerate(names):
+        node = table.get(nodes[name], {})
+        row = extract_attack(resolver, node, scene, "%s %s" % (scene, nodes[name]))
+        if row is None or row["beh"] != BEH_SHOOT:
+            raise ExtractError("%s: %s is not a ShootingAttackBehavior" % (scene, nodes[name]))
+        rows.append(row)
+        if cd_expr is None:
+            cds.append(0.0)
+        elif cd_expr == "CHARGING_PROJECTILES_COOLDOWN":
+            m = _LOCKSHOT_CONST_RE.search(text)
+            if not m:
+                raise ExtractError("%s: CHARGING_PROJECTILES_COOLDOWN undefined" % scene)
+            cds.append(float(m.group(1)))
+        elif cd_expr in ("current_charging_projectile_behavior.cooldown",
+                         "%s.cooldown" % name):
+            cds.append(float(node.get("cooldown", _SHOOT_DEFAULTS["cooldown"])))
+        elif cd_expr == "_charging_shoot_projectiles_behavior.cooldown":
+            first = table.get(nodes["_charging_shoot_projectiles_behavior"], {})
+            cds.append(float(first.get("cooldown", _SHOOT_DEFAULTS["cooldown"])))
+        else:
+            raise ExtractError("%s: lock volley cooldown %s" % (scene, cd_expr))
+    return {"mode": mode, "switch": switch, "rows": rows, "cds": cds}
+
+
 def death_shoot_node(resolver, table):
     """``(path, script_text)`` of the node a root script binds to
     ``_death_shoot_projectiles_behavior``, or ``(None, None)``."""
@@ -2457,6 +2542,7 @@ def build(args):
 
     kind_land_shot = {}
     kind_death_shot = {}
+    kind_lockshot = {}
     for scene in enemy_kinds:
         table = scene_info(scene)["table"]
         atk = extract_attack(resolver, attack_node(table, "AttackBehavior"), scene, scene)
@@ -2486,6 +2572,10 @@ def build(args):
                     death["nproj"] = int(nums.pop())
                 kind_death_shot[scene] = death
         kind_states[scene] = scene_states(resolver, scene, table)
+        lock = extract_lockshot(resolver, table, scene,
+                                [atk] + [st["attack"] for st in kind_states[scene]])
+        if lock is not None:
+            kind_lockshot[scene] = lock
         if atk and atk.get("proj_scene"):
             attack_scene[scene] = atk["proj_scene"]
         for st in kind_states[scene]:
@@ -2575,6 +2665,8 @@ def build(args):
             kind_land_shot[scene]["proj_sweep"] = sweep_of(kind_land_shot[scene])
         if scene in kind_death_shot:
             kind_death_shot[scene]["proj_sweep"] = sweep_of(kind_death_shot[scene])
+        for row in kind_lockshot.get(scene, {}).get("rows", []):
+            row["proj_sweep"] = sweep_of(row)
         for st in kind_states[scene]:
             if st["attack"]:
                 st["attack"]["proj_sweep"] = sweep_of(st["attack"])
@@ -2611,6 +2703,7 @@ def build(args):
         "kind_body": kind_body,
         "kind_land_shot": kind_land_shot,
         "kind_death_shot": kind_death_shot,
+        "kind_lockshot": kind_lockshot,
         "kind_speed_cap": {s: parse_speed_cap(resolver, scene_info(s)["table"], s)
                            for s in enemy_kinds},
         "kind_skip_on_hurt": {s: parse_skip_on_hurt(resolver, scene_info(s)["table"], s)
@@ -3602,6 +3695,7 @@ def emit_attacks(data, out_path):
     for scene in kinds:
         for a in [data["kind_attack"].get(scene), data["kind_land_shot"].get(scene),
                   data["kind_death_shot"].get(scene)] + \
+                 data["kind_lockshot"].get(scene, {}).get("rows", []) + \
                  [s["attack"] for s in states[scene]]:
             if a is None:
                 continue
@@ -3687,6 +3781,46 @@ def emit_attacks(data, out_path):
     L.append("};")
     L.append("BT_TABLE short BT_KIND_DEATH_SHOT[BT_NATTACKS] = {")
     L.append("    " + ", ".join(str(death.index(s)) if s in death else "-1" for s in kinds))
+    L.append("};")
+    lock_rows, lock_specs = [], []
+    for scene in kinds:
+        lk = data["kind_lockshot"].get(scene)
+        if lk is None:
+            lock_specs.append(None)
+            continue
+        first = len(lock_rows)
+        lock_rows.extend((r, stem(scene)) for r in lk["rows"])
+        lock_specs.append((lk, first))
+    L.append("/* The root script's _physics_process fires a ShootingAttackBehavior while")
+    L.append(" * _move_locked: mode 1 every cd[sel] frames (current_projectiles_cooldown),")
+    L.append(" * mode 2 once per lock (narwhal.gd `shot`).  sel is 1 from on_state_changed")
+    L.append(" * (switch_state) on, row[sel] indexes BT_LOCK_SHOTS. */")
+    L.append("#define BT_LOCKSHOT_PERIODIC %d" % LOCKSHOT_PERIODIC)
+    L.append("#define BT_LOCKSHOT_ONCE %d" % LOCKSHOT_ONCE)
+    L.append("#define BT_NLOCK_SHOTS %d" % max(1, len(lock_rows)))
+    L.append("BT_TABLE BtAttack BT_LOCK_SHOTS[BT_NLOCK_SHOTS] = {")
+    for row, label in lock_rows:
+        L.append(_attack_row(row, label))
+    if not lock_rows:
+        L.append(_attack_row(None, "none"))
+    L.append("};")
+    L.append("typedef struct {")
+    L.append("    unsigned char mode;     /* 0 none, BT_LOCKSHOT_PERIODIC, BT_LOCKSHOT_ONCE */")
+    L.append("    signed char switch_state;   /* -1: one behaviour */")
+    L.append("    short row[2];")
+    L.append("    float cd[2];            /* frames */")
+    L.append("} BtLockShot;")
+    L.append("BT_TABLE BtLockShot BT_KIND_LOCKSHOT[BT_NATTACKS] = {")
+    for scene, spec in zip(kinds, lock_specs):
+        if spec is None:
+            L.append("    { 0, -1, { -1, -1 }, { 0.0f, 0.0f } },  /* %s */" % stem(scene))
+            continue
+        lk, first = spec
+        r1 = first + 1 if len(lk["rows"]) > 1 else -1
+        c1 = lk["cds"][1] if len(lk["cds"]) > 1 else 0.0
+        L.append("    { %d, %d, { %d, %d }, { %sf, %sf } },  /* %s */"
+                 % (lk["mode"], lk["switch"], first, r1, fmt_float(lk["cds"][0]), fmt_float(c1),
+                    stem(scene)))
     L.append("};")
     L.append("")
     L.append("BT_TABLE unsigned char BT_NKIND_STATES[BT_NATTACKS] = {")

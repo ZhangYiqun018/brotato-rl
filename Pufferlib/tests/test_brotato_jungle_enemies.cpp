@@ -496,6 +496,61 @@ int main(void) {
         check_near(max_d, 12.0f, 0.01f, "the shots spawn on the int(25 / 2) px border (far)");
     }
 
+    printf("[9] lock volley: _physics_process shoot() while _move_locked\n");
+    {
+        int spino = find_kind("spinosaurus"), quetz = find_kind("quetzalcoatlus");
+        int narw = find_kind("narwhal"), crab = find_kind("crab");
+        BT_CONST_PTR(BtLockShot) SP = &BT_KIND_LOCKSHOT[spino];
+        check(SP->mode == BT_LOCKSHOT_PERIODIC && SP->switch_state == 0 && SP->row[1] >= 0 &&
+              SP->cd[0] == 20.0f && SP->cd[1] == 20.0f, "spinosaurus: two behaviours, 20 frames, switch at state 0");
+        check(BT_LOCK_SHOTS[SP->row[1]].nproj == 12, "spinosaurus behaviour 2: the 12-shot ring");
+        check(BT_KIND_LOCKSHOT[quetz].mode == BT_LOCKSHOT_PERIODIC && BT_KIND_LOCKSHOT[quetz].cd[0] == 15.0f &&
+              BT_KIND_LOCKSHOT[quetz].switch_state == -1, "quetzalcoatlus: CHARGING_PROJECTILES_COOLDOWN 15");
+        check(BT_KIND_LOCKSHOT[crab].cd[0] == 60.0f, "crab: the behaviour's default cooldown 60");
+        check(BT_KIND_LOCKSHOT[narw].mode == BT_LOCKSHOT_ONCE, "narwhal: once per lock");
+        check(BT_KIND_LOCKSHOT[find_kind("walrus")].mode == 0, "walrus never fires its node");
+
+        float obs[BT_OBS_SIZE], rew, term;
+        struct { int kind; int state; float lock; int want; const char* msg; } cases[] = {
+            { spino, -1, 45.0f, 3,  "every 20 frames from the first locked frame" },
+            { spino,  0, 45.0f, 36, "State1 fires behaviour 2" },
+            { narw,  -1, 45.0f, 1,  "narwhal fires once per lock" },
+        };
+        for (int c = 0; c < (int)(sizeof cases / sizeof cases[0]); c++) {
+            reset_arena(130u + (bt_u64)c);
+            A.invulnerable = 1;
+            bt_spawn_kind_at(&A, 0, cases[c].kind, 600.0f, 700.0f, 0);
+            A.e_hold_tick[0] = -1;
+            A.px = 1500.0f; A.py = 700.0f;
+            if (cases[c].state >= 0) A.estate[0] = (unsigned char)cases[c].state;
+            A.eatk[0] = 1.0e6f;
+            A.echarge[0] = cases[c].lock;
+            A.echarge_dx[0] = 1.0f; A.echarge_dy[0] = 0.0f;
+            unsigned char shots = A.eshots[0];
+            int fired = 0;
+            for (int f = 0; f < 60; f++) {
+                int before = 0;
+                for (int q = 0; q < (int)A.pr_used; q++) before += A.pralive[q] && !A.prfriendly[q];
+                bt_core_step(&A, 0, obs, &rew, &term);
+                A.eatk[0] = 1.0e6f;
+                int after = 0;
+                for (int q = 0; q < (int)A.pr_used; q++) after += A.pralive[q] && !A.prfriendly[q];
+                if (after > before) fired += after - before;
+            }
+            check(fired == cases[c].want, cases[c].msg);
+            check(A.eshots[0] == shots, "the charge's shot count is untouched");
+        }
+
+        reset_arena(140u);
+        A.invulnerable = 1;
+        bt_spawn_kind_at(&A, 0, narw, 600.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        A.echarge[0] = 3.0f; A.echarge_dx[0] = 1.0f; A.echarge_dy[0] = 0.0f;
+        A.eatk[0] = 1.0e6f;
+        for (int f = 0; f < 5; f++) { bt_core_step(&A, 0, obs, &rew, &term); A.eatk[0] = 1.0e6f; }
+        check(A.e_lockshot_done[0] == 0, "narwhal: `shot` clears once the lock ends");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
