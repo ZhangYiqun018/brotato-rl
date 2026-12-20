@@ -424,10 +424,12 @@ int main(void) {
         A.e_deflect[0] = 1;
         int i = bt_wproj_spawn(&A, a);
         check(i >= 0 && A.hitq.n == 0, "a deflecting unit queues no hurt for a RangedWeapon shot");
-        float want = bt_atan2f(A.ey[1] - A.wproj.p[i].y, A.ex[1] - A.wproj.p[i].x);
-        check_near(bt_atan2f(A.wproj.p[i].vy, A.wproj.p[i].vx), want, 1e-4f,
-                   "the shot bounces toward another enemy");
-        check(A.wproj.p[i].range_timer > 10.0f, "a bounced shot's range becomes infinite");
+        float deflect_angle = bt_atan2f(A.wproj.p[i].vy, A.wproj.p[i].vx);
+        check_near(bt_fabsf(deflect_angle), BT_PI / 4.0f, 1e-4f,
+                   "the shot rotates by the source's 45 degree deflect angle");
+        check_near(bt_sqrtf(A.wproj.p[i].vx * A.wproj.p[i].vx +
+                            A.wproj.p[i].vy * A.wproj.p[i].vy), 600.0f, 1e-4f,
+                   "deflect preserves projectile speed");
         A.e_deflect[0] = 0;
         bt_wproj_reset(&A);
         i = bt_wproj_spawn(&A, a);
