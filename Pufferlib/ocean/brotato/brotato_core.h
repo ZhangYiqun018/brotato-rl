@@ -1967,6 +1967,7 @@ BT_HD static void bt_spawn_wave_extras(BT_DEVICE BtState* s) {
     s->is_horde_wave = (unsigned char)bt_wave_is_horde(s, s->wave);
     s->px = BT_ARENA_W * 0.5f;
     s->py = BT_ARENA_H * 0.5f;
+    s->p_cmd_vx = 0.0f; s->p_cmd_vy = 0.0f;
     if (s->pending_extra_elite >= 0) {
         bt_spawn_boss_group(s, (int)s->pending_extra_elite, -1, 1);
         s->pending_extra_elite = -1;
@@ -2584,6 +2585,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->hp = s->max_hp;
     s->px = BT_ARENA_W * 0.5f;
     s->py = BT_ARENA_H * 0.5f;
+    s->p_cmd_vx = 0.0f; s->p_cmd_vy = 0.0f;
     s->ticks = 0; s->kills = 0; s->waves_cleared = 0;
     s->done = 0; s->won = 0; s->cleared_game = 0;
     s->episode_return = 0.0f; s->dmg_taken = 0.0f;
@@ -6744,6 +6746,11 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         float spd = bt_maxf(0.0f, BT_PLAYER_SPEED * (1.0f + s->p_speed_pct * 0.01f));
         BtVec2 vel = s->end_wave_active ? bt_v2(0.0f, 0.0f)
                                         : bt_v2mul(bt_v2(BT_MOVE_X[action], BT_MOVE_Y[action]), spd);
+        /* get_move_input_without_bonus_speed (unit.gd:262-269): the player has no
+         * bonus_speed source in v1.2, so it equals vel; player.gd:237's
+         * petrol_malus divisor must stay out of it once puddles exist. */
+        s->p_cmd_vx = vel.x;
+        s->p_cmd_vy = vel.y;
         BtPhysicsBody player = bt_phys_body_circle(bt_v2(s->px, s->py), bt_v2(0.0f, BT_PLAYER_BODY_Y),
                                      BT_PLAYER_BODY_R, 1.0f, BT_LAYER_PLAYER, BT_MASK_PLAYER,
                                      BT_PHYS_MODE_KINEMATIC);

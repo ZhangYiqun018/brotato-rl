@@ -146,9 +146,22 @@ static int is_dispatch_beh(int b) {
     case BT_INITBEH_MOV_DETECT_TARGET:
     case BT_INITBEH_MOV_GO_MAP_CENTER:
     case BT_INITBEH_MOV_TARGET_RAND_GOLD:
-    case BT_INITBEH_MOV_STARGAZER: return 1;
+    case BT_INITBEH_MOV_STARGAZER:
+    case BT_INITBEH_MOV_ANTICIPATE: return 1;
     default: return 0;
     }
+}
+
+/* The behaviour that owns a movement-init row: the node itself, or one of a
+ * detect_target node's two children (detect_target.init forwards to both). */
+static int init_row_owner_matches(int kind, int state, int behavior) {
+    int node = state == BT_INIT_ROOT_STATE ? BT_MAX_STATES : state;
+    BT_CONST_PTR(BtMovSpec) spec = node == BT_MAX_STATES ? &BT_MOV_ROOT[kind]
+                                                          : &BT_MOV_STATE[kind][node];
+    if ((int)spec->beh == behavior) return 1;
+    if ((int)spec->beh != BT_INITBEH_MOV_DETECT_TARGET) return 0;
+    return (int)bt_mov_child_spec(kind, node, 0)->beh == behavior ||
+           (int)bt_mov_child_spec(kind, node, 1)->beh == behavior;
 }
 
 int main(void) {
@@ -189,6 +202,17 @@ int main(void) {
             for (int st = 0; st < (int)BT_NKIND_STATES[k]; st++)
                 check(is_dispatch_beh((int)BT_MOV_STATE[k][st].beh),
                       "state movement behaviour is dispatched");
+            for (int node = 0; node <= BT_MAX_STATES; node++) {
+                if (node < BT_MAX_STATES && node >= (int)BT_NKIND_STATES[k]) continue;
+                BT_CONST_PTR(BtMovSpec) spec = node == BT_MAX_STATES ? &BT_MOV_ROOT[k]
+                                                                      : &BT_MOV_STATE[k][node];
+                if ((int)spec->beh != BT_INITBEH_MOV_DETECT_TARGET) continue;
+                for (int after = 0; after < 2; after++) {
+                    int child = (int)bt_mov_child_spec(k, node, after)->beh;
+                    check(is_dispatch_beh(child) && child != BT_INITBEH_MOV_DETECT_TARGET,
+                          "detect_target child behaviour is a dispatched leaf");
+                }
+            }
             int first = (int)BT_KIND_INIT_FRESH_FIRST[k];
             int n = (int)BT_KIND_INIT_FRESH_N[k];
             for (int i = 0; i < n; i++) {
@@ -196,9 +220,7 @@ int main(void) {
                 if (op->site != BT_INITSITE_MOV_READY &&
                     op->site != BT_INITSITE_MOV_INIT) continue;
                 rows++;
-                int beh = (int)(op->state == BT_INIT_ROOT_STATE
-                                ? BT_MOV_ROOT[k].beh : BT_MOV_STATE[k][op->state].beh);
-                check(beh == (int)op->behavior,
+                check(init_row_owner_matches(k, (int)op->state, (int)op->behavior),
                       "movement-init row behaviour matches the dispatch table");
             }
         }
@@ -351,6 +373,92 @@ int main(void) {
         BtVec2 d2 = bt_enemy_move(&A, 0);
         check_near(d2.x, 1100.0f, 0.0f, "switch persists after the target leaves range");
         check_near(A.ebonus[0], 350.0f, 0.0f, "no repeat bonus after the first detection");
+    }
+
+    printf("[8b] detect_target children keep their own exports\n");
+    {
+        /* velociraptor.tscn: before = target_rand_pos_around_player
+         * (range_around_player 500), after = follow_target. */
+        const int raptor = find_kind("velociraptor");
+        check(raptor >= 0, "velociraptor kind present");
+        check(bt_mov_child_spec(raptor, BT_MAX_STATES, 0)->beh == BT_INITBEH_MOV_TARGET_RAND_AROUND,
+              "velociraptor wanders around the player before detection");
+        check(bt_mov_child_spec(raptor, BT_MAX_STATES, 1)->beh == BT_INITBEH_MOV_FOLLOW_TARGET,
+              "velociraptor follows after detection");
+        reset_all(&A, 177u);
+        put(&A, 0, raptor, 100.0f, 100.0f);
+        A.px = 1500.0f; A.py = 1000.0f;
+        float actual = bt_mov_val(&A, 0, BT_MAX_STATES, BT_INITDEST_MOV_ACTUAL);
+        check(actual >= 400.0f && actual <= 600.0f,
+              "the before child's _actual_range comes from its own export (500 +/- 100)");
+        BtVec2 m = bt_enemy_move(&A, 0);
+        float tx = A.ex[0] + m.x, ty = A.ey[0] + m.y;
+        check_near(tx, *bt_pool_mvtx(&A, A.e_instance[0], BT_MAX_STATES), 1e-3f,
+                   "the undetected raptor heads for its stored wander point x");
+        check_near(ty, *bt_pool_mvty(&A, A.e_instance[0], BT_MAX_STATES), 1e-3f,
+                   "the undetected raptor heads for its stored wander point y");
+        check(A.ebonus[0] == 0.0f, "no bonus before detection");
+        float range = BT_MOV_ROOT[raptor].p0;
+        A.px = A.ex[0] + range - 1.0f; A.py = A.ey[0];
+        BtVec2 d = bt_enemy_move(&A, 0);
+        check_near(A.ebonus[0], BT_MOV_ROOT[raptor].p1, 0.0f, "detection adds the raptor's speed bonus");
+        check_near(d.x, range - 1.0f, 0.0f, "the detected raptor follows the player");
+
+        /* giant_dragonfly.tscn: before = follow_rand_pos_around_player,
+         * after = anticipate_target (distance_to_target 100). */
+        const int dfly = find_kind("giant_dragonfly");
+        check(dfly >= 0, "giant_dragonfly kind present");
+        check(bt_mov_child_spec(dfly, BT_MAX_STATES, 0)->beh == BT_INITBEH_MOV_FOLLOW_RAND_AROUND,
+              "dragonfly orbits before detection");
+        BT_CONST_PTR(BtMovSpec) after = bt_mov_child_spec(dfly, BT_MAX_STATES, 1);
+        check(after->beh == BT_INITBEH_MOV_ANTICIPATE, "dragonfly anticipates after detection");
+        check_near(after->p1, 100.0f, 0.0f, "the after child's distance_to_target export is kept");
+        reset_all(&A, 178u);
+        put(&A, 0, dfly, 200.0f, 200.0f);
+        A.px = 1600.0f; A.py = 1200.0f;
+        float ox = bt_mov_val(&A, 0, BT_MAX_STATES, BT_INITDEST_MOV_DIST_X);
+        float oy = bt_mov_val(&A, 0, BT_MAX_STATES, BT_INITDEST_MOV_DIST_Y);
+        BtVec2 o = bt_enemy_move(&A, 0);
+        check_near(o.x, A.px + ox - A.ex[0], 0.0f, "undetected dragonfly heads for player + offset x");
+        check_near(o.y, A.py + oy - A.ey[0], 0.0f, "undetected dragonfly heads for player + offset y");
+        A.px = 300.0f; A.py = 200.0f;
+        A.p_cmd_vx = 200.0f; A.p_cmd_vy = -100.0f;
+        BtVec2 a = bt_enemy_move(&A, 0);
+        check(*bt_pool_mvflag(&A, A.e_instance[0], BT_MAX_STATES) == 1, "dragonfly detected");
+        check_near(a.x, 300.0f + 200.0f * after->p0 - 200.0f, 1e-4f, "detected dragonfly leads the player x");
+        check_near(a.y, 200.0f - 100.0f * after->p0 - 200.0f, 1e-4f, "detected dragonfly leads the player y");
+    }
+
+    printf("[8c] anticipate_target: lead by move input * anticipation_time\n");
+    {
+        /* baby_pterosaur.tscn: plain anticipate; graciliceratops.tscn:
+         * should_target_vertically keeps the player's y. */
+        const int ptero = find_kind("baby_pterosaur");
+        const int graci = find_kind("graciliceratops");
+        check(ptero >= 0 && graci >= 0, "anticipating kinds present");
+        check(BT_MOV_ROOT[ptero].beh == BT_INITBEH_MOV_ANTICIPATE, "baby_pterosaur anticipates");
+        check(!(BT_MOV_ROOT[ptero].flags & BT_MOVFK_TARGET_VERTICALLY), "baby_pterosaur leads both axes");
+        check((BT_MOV_ROOT[graci].flags & BT_MOVFK_TARGET_VERTICALLY) != 0, "graciliceratops keeps y");
+        float t = BT_MOV_ROOT[ptero].p0;
+        reset_all(&A, 179u);
+        put(&A, 0, ptero, 400.0f, 300.0f);
+        A.px = 1000.0f; A.py = 700.0f;
+        A.p_cmd_vx = 0.0f; A.p_cmd_vy = 0.0f;
+        BtVec2 still = bt_enemy_move(&A, 0);
+        check_near(still.x, 600.0f, 0.0f, "a still player is targeted directly x");
+        check_near(still.y, 400.0f, 0.0f, "a still player is targeted directly y");
+        A.p_cmd_vx = -300.0f; A.p_cmd_vy = 150.0f;
+        BtVec2 lead = bt_enemy_move(&A, 0);
+        check_near(lead.x, 600.0f - 300.0f * t, 1e-4f, "lead x = move input * anticipation_time");
+        check_near(lead.y, 400.0f + 150.0f * t, 1e-4f, "lead y = move input * anticipation_time");
+        BtVec2 ft;
+        check(bt_enemy_force_target(&A, 0, &ft) == 1, "anticipate exposes a force target");
+        check_near(ft.x, 1000.0f - 300.0f * t, 1e-4f, "the force target is the anticipated point");
+
+        put(&A, 1, graci, 400.0f, 300.0f);
+        BtVec2 g = bt_enemy_move(&A, 1);
+        check_near(g.x, 600.0f - 300.0f * BT_MOV_ROOT[graci].p0, 1e-4f, "graciliceratops leads x");
+        check_near(g.y, 400.0f, 0.0f, "graciliceratops keeps the player's y");
     }
 
     printf("[9] go_towards_map_center: state movement node\n");

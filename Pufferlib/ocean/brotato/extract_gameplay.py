@@ -1325,6 +1325,7 @@ BT_INITBEH_MOV_COPY_NEARBY = 10
 BT_INITBEH_MOV_TARGET_RAND_GOLD = 11
 BT_INITBEH_MOV_TARGET_RAND_POS = 12
 BT_INITBEH_MOV_STARGAZER = 13
+BT_INITBEH_MOV_ANTICIPATE = 14
 BT_INITBEH_ATK_BASE = 16
 BT_INITBEH_ATK_SHOOTING = 17
 BT_INITBEH_ATK_CHARGING = 18
@@ -1366,6 +1367,7 @@ _INIT_BEH_NAMES = {
     BT_INITBEH_MOV_TARGET_RAND_GOLD: "mov_target_rand_gold",
     BT_INITBEH_MOV_TARGET_RAND_POS: "mov_target_rand_pos",
     BT_INITBEH_MOV_STARGAZER: "mov_stargazer",
+    BT_INITBEH_MOV_ANTICIPATE: "mov_anticipate",
     BT_INITBEH_ATK_BASE: "atk_base", BT_INITBEH_ATK_SHOOTING: "atk_shooting",
     BT_INITBEH_ATK_CHARGING: "atk_charging", BT_INITBEH_ATK_SPAWNING: "atk_spawning"}
 
@@ -1468,6 +1470,7 @@ _MOVEMENT_SPECS = {
     "stargazer_movement_behavior": {"code": BT_INITBEH_MOV_STARGAZER},
     # v1.2 verbatim copy of stargazer_movement_behavior.gd (only the lung type differs).
     "scaled_stargazer_movement_behavior": {"code": BT_INITBEH_MOV_STARGAZER},
+    "anticipate_target_movement_behavior": {"code": BT_INITBEH_MOV_ANTICIPATE},
 }
 
 _ATTACK_INIT_CODE = {
@@ -1787,6 +1790,13 @@ def extract_kind_init(resolver, scene, table, is_boss, speed_rand):
                 BT_INIT_PHASE_REUSE, BT_INITSITE_ATK_RESET, BT_INITDEST_ATK_CD,
                 _ATTACK_INIT_CODE[beh], BT_INIT_ROOT_STATE, _ATK_RESET_SRC[beh],
                 lo=lo, hi=hi, cond=every))
+    # bt_enemy_init_find keys a retained value by (dest, state) only, so the two
+    # detect_target children of one node must not draw into the same dest.
+    keys = [(op["dest"], op["state"]) for op in fresh
+            if op["site"] in (BT_INITSITE_MOV_READY, BT_INITSITE_MOV_INIT)]
+    if len(keys) != len(set(keys)):
+        raise ExtractError("%s: movement init draws share a (dest, state) key: %s"
+                           % (scene, sorted(keys)))
     return {"fresh": fresh, "reuse": reuse}
 
 
@@ -2778,6 +2788,7 @@ def emit_waves(data, out_path):
     L.append("#define BT_INITBEH_MOV_TARGET_RAND_GOLD 11")
     L.append("#define BT_INITBEH_MOV_TARGET_RAND_POS  12")
     L.append("#define BT_INITBEH_MOV_STARGAZER        13")
+    L.append("#define BT_INITBEH_MOV_ANTICIPATE       14")
     L.append("#define BT_INITBEH_ATK_BASE       16")
     L.append("#define BT_INITBEH_ATK_SHOOTING   17")
     L.append("#define BT_INITBEH_ATK_CHARGING   18")

@@ -65,6 +65,7 @@ BY_STEM = {
     "player_movement_behavior": G.BT_INITBEH_MOV_PLAYER,
     "stargazer_movement_behavior": G.BT_INITBEH_MOV_STARGAZER,
     "scaled_stargazer_movement_behavior": G.BT_INITBEH_MOV_STARGAZER,
+    "anticipate_target_movement_behavior": G.BT_INITBEH_MOV_ANTICIPATE,
 }
 
 BASE = G.BT_INITBEH_MOV_BASE
@@ -72,6 +73,8 @@ UNUSED = 0xFF   # slot above BT_NKIND_STATES[kind]: never selected (estate<ns gu
 UNMODELED = 0xFE  # v1.2 behaviour script without a BtMovSpec model (listed as a gap)
 
 _FLAG_ALLOW_WITHIN = 1
+_FLAG_TARGET_VERTICALLY = 2
+_FLAG_STOP_CLOSE = 4
 
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 
@@ -126,7 +129,32 @@ def spec_of(node, where):
     elif stem == "detect_target_movement_behavior":
         p0 = G.get_float(node, "detection_range", 300)
         p1 = G.get_float(node, "speed_bonus_on_target_detection", 300)
+    elif stem == "anticipate_target_movement_behavior":
+        # anticipate_target_movement_behavior.gd:3-6 export defaults.
+        p0 = G.get_float(node, "anticipation_time", 0.3)
+        p1 = G.get_float(node, "distance_to_target", 30.0)
+        if G.get_bool(node, "should_target_vertically", False):
+            flags |= _FLAG_TARGET_VERTICALLY
+        if G.get_bool(node, "stop_close_to_target", False):
+            flags |= _FLAG_STOP_CLOSE
     return beh, pre, sub, flags, p0, p1
+
+
+UNUSED_CHILD = 0xFF
+NO_CHILDREN = ((UNUSED_CHILD, 0, 0, 0, 0.0, 0.0),) * 2
+
+
+def child_specs(table, path, spec, where):
+    """(before, after) leaf specs of a detect_target node, else unused rows."""
+    if spec[0] != G.BT_INITBEH_MOV_DETECT_TARGET:
+        return NO_CHILDREN
+    out = []
+    for name in ("MovementBehaviorBeforeTargetDetection", "MovementBehaviorAfterTargetDetection"):
+        child = spec_of(table.get(path + "/" + name), where + " " + path + "/" + name)
+        if child[0] == G.BT_INITBEH_MOV_DETECT_TARGET:
+            raise G.ExtractError("%s: nested detect_target under %s" % (where, path))
+        out.append(child)
+    return tuple(out)
 
 
 def resolve_spec(table, path, where):
@@ -163,6 +191,7 @@ DISPATCHED = {
     G.BT_INITBEH_MOV_GO_MAP_CENTER,
     G.BT_INITBEH_MOV_TARGET_RAND_GOLD,
     G.BT_INITBEH_MOV_STARGAZER,
+    G.BT_INITBEH_MOV_ANTICIPATE,
 }
 ZERO_ONLY = {
     G.BT_INITBEH_MOV_BASE: "movement_behavior (base)",
@@ -170,7 +199,6 @@ ZERO_ONLY = {
     G.BT_INITBEH_MOV_COPY_NEARBY: "copy_nearby_entities",
     G.BT_INITBEH_MOV_PLAYER: "player_movement_behavior",
 }
-PARAM_FREE_CHILD = {G.BT_INITBEH_MOV_TARGET_RAND_POS, G.BT_INITBEH_MOV_FOLLOW_TARGET}
 
 
 # Scene-root script families the movement/lifecycle slice special-cases.  v1.2
@@ -233,6 +261,7 @@ def main():
 
     order = sorted(enemy_kinds, key=lambda s: data["kind_index"][s])
     per_kind_root = []
+    per_kind_children = []
     per_kind_states = []
     halfw = []
     halfh = []
@@ -308,16 +337,15 @@ def main():
                                  % (stem, len(state_specs), want))
         if want > 3:
             raise G.ExtractError("%s: %d states exceeds BT_MAX_STATES" % (stem, want))
+        root_children = child_specs(table, "MovementBehavior", root_spec, stem)
+        state_children = [child_specs(table, spath + "/MovementBehavior", spec, stem)
+                          for spath, spec in zip(states, state_specs)]
         for spec in [root_spec] + state_specs:
             used.add(spec[0])
-            if spec[0] == G.BT_INITBEH_MOV_DETECT_TARGET:
-                if spec[1] not in PARAM_FREE_CHILD or spec[2] not in PARAM_FREE_CHILD:
-                    G.record_gap("detect_target_children", "%d/%d" % (spec[1], spec[2]), stem)
-        if root_spec[0] == G.BT_INITBEH_MOV_DETECT_TARGET:
-            if root_spec[1] != G.BT_INITBEH_MOV_TARGET_RAND_POS or \
-               root_spec[2] != G.BT_INITBEH_MOV_FOLLOW_TARGET:
-                G.record_gap("detect_target_children",
-                             "%d/%d" % (root_spec[1], root_spec[2]), stem)
+        for pair in [root_children] + state_children:
+            for child in pair:
+                if child[0] != UNUSED_CHILD:
+                    used.add(child[0])
         spr = table.get("Animation/Sprite")
         if spr is None or not isinstance(spr.get("texture"), tuple):
             raise G.ExtractError("%s: no Animation/Sprite texture" % stem)
@@ -334,6 +362,7 @@ def main():
         w, h = png_size(path)
         per_kind_root.append((stem, root_spec))
         per_kind_states.append((stem, state_specs))
+        per_kind_children.append((stem, root_children, state_children))
         halfw.append(w / 2.0)
         halfh.append(h / 2.0)
 
@@ -380,6 +409,8 @@ def main():
     L.append(" * half extents entity.gd:34-43 folds into _min_pos/_max_pos.")
     L.append(" * =========================================================== */")
     L.append("#define BT_MOVFK_ALLOW_WITHIN 1u")
+    L.append("#define BT_MOVFK_TARGET_VERTICALLY 2u  /* anticipate: keep the player's y */")
+    L.append("#define BT_MOVFK_STOP_CLOSE 4u         /* anticipate: stop_close_to_target */")
     L.append("")
     L.append("/* BT_KINDS rows whose scene root carries a script the movement/lifecycle")
     L.append(" * slice must special-case (stargazer.gd, evil_mob.gd, iron_lung.gd). */")
@@ -459,8 +490,10 @@ def main():
     L.append("    unsigned char pre;   /* detect_target: before-detection child */")
     L.append("    unsigned char sub;   /* detect_target: after-detection child */")
     L.append("    unsigned char flags; /* BT_MOVFK_* */")
-    L.append("    float p0;            /* rand_around: update_every_x_frames; detect: detection_range */")
-    L.append("    float p1;            /* detect: speed_bonus_on_target_detection */")
+    L.append("    float p0;            /* rand_around: update_every_x_frames; detect: detection_range;")
+    L.append("                          * anticipate: anticipation_time */")
+    L.append("    float p1;            /* detect: speed_bonus_on_target_detection;")
+    L.append("                          * anticipate: distance_to_target */")
     L.append("} BtMovSpec;")
     L.append("")
     L.append("/* Animation/Sprite texture half width (entity.gd:36-38 _min_pos inset). */")
@@ -488,6 +521,21 @@ def main():
         while len(cells) < 3:
             cells.append("{ %du, 0u, 0u, 0u, 0.0f, 0.0f }" % UNUSED)
         L.append("    { %s },  /* %s (%d states) */" % (", ".join(cells), stem, len(specs)))
+    L.append("};")
+    L.append("")
+    L.append("/* detect_target children (before, after) of the root and of each state, as")
+    L.append(" * full leaf specs so parameterised children keep their exports; beh 0xFF")
+    L.append(" * marks a node that is not a detect_target. */")
+    L.append("BT_TABLE BtMovSpec BT_MOV_CHILD_ROOT[BT_NKINDS][2] = {")
+    for stem, rch, _sch in per_kind_children:
+        L.append("    { %s },  /* %s */" % (", ".join(fmt_spec(c) for c in rch), stem))
+    L.append("};")
+    L.append("BT_TABLE BtMovSpec BT_MOV_CHILD_STATE[BT_NKINDS][BT_MAX_STATES][2] = {")
+    for stem, _rch, sch in per_kind_children:
+        cells = ["{ %s }" % ", ".join(fmt_spec(c) for c in pair) for pair in sch]
+        while len(cells) < 3:
+            cells.append("{ %s }" % ", ".join(fmt_spec(c) for c in NO_CHILDREN))
+        L.append("    { %s },  /* %s */" % (", ".join(cells), stem))
     L.append("};")
     L.append("/* ====================== END GENERATED ====================== */")
     block = "\n".join(L) + "\n"

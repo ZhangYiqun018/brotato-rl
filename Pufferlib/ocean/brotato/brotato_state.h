@@ -1442,6 +1442,10 @@ typedef struct BtState {
     int ecount;
 
     float px, py, hp, max_hp, regen, armor;
+    /* The player's get_move_input_without_bonus_speed() this frame
+     * (unit.gd:262-269: _current_movement.normalized() * speed), read by
+     * AnticipateTargetMovementBehavior. */
+    float p_cmd_vx, p_cmd_vy;
     float iframe, regen_timer;
     /* Collision re-enable waits for Timer timeout (< 0), whereas the observed
      * Timer.is_stopped flag already changes at time_left <= 0. */

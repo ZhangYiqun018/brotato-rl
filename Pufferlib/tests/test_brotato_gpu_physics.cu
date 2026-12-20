@@ -8,7 +8,7 @@
 //     -Xcompiler=-Wno-narrowing -Xcompiler=-Wno-unreachable-code \
 //     --diag-suppress=2361 --diag-suppress=111 --diag-suppress=128 \
 //     -I. -Isrc -Iocean/brotato -Ivendor \
-//     tests/test_brotato_gpu_physics.cu -lm -pthread -o /tmp/test_brotato_gpu_physics
+//     tests/test_brotato_gpu_physics.cu -lm -Xcompiler=-pthread -o /tmp/test_brotato_gpu_physics
 //   /tmp/test_brotato_gpu_physics
 //
 // --fmad=false + -ffp-contract=off are REQUIRED (parity: no FMA contraction on

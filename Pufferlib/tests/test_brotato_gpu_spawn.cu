@@ -7,7 +7,8 @@
 //     -Xcompiler=-Wno-narrowing -Xcompiler=-Wno-unreachable-code \
 //     --diag-suppress=2361 --diag-suppress=111 --diag-suppress=128 \
 //     -I. -Isrc -Iocean/brotato -Ivendor tests/test_brotato_gpu_spawn.cu -lm \
-//     -o /tmp/test_brotato_gpu_spawn && /tmp/test_brotato_gpu_spawn
+//     -o /tmp/test_brotato_gpu_spawn
+//   /tmp/test_brotato_gpu_spawn
 //
 // PARTS
 //   1. Differential bit-exactness: a long Demon run drives the serial core; at
