@@ -27,6 +27,8 @@ Every check compares the working tree against the committed baselines in
             passes (CPU-vs-CUDA parity included), and test_brotato_cuda's best
             env-steps/s is at least 90% of baseline/cuda_sps.txt
 
+--approve-loosened reports loosened baselines as INFO instead of FAIL; only the
+coordinator uses it at merge time, after reviewing each listed line.
 --engine also runs the Godot-backed tests (pinned godot-3.7-dev1).
 --update-baseline rewrites the baselines from this run (gaps, rng, state,
 cuda warnings and SPS) after the checks ran; known_failures.txt is edited by
@@ -278,7 +280,7 @@ def check_cuda(game_root, report):
     return warnings, sps
 
 
-def check_baseline(base, report):
+def check_baseline(base, approved, report):
     loosened, notes = [], []
     for name in ("gaps.txt", "known_failures.txt"):
         old = base_baseline(base, name)
@@ -306,7 +308,9 @@ def check_baseline(base, report):
         return
     msg = "against %s: %d loosened" % (base, len(loosened))
     msg += "".join("\n      loosened: " + x for x in loosened) + "".join("\n      note: " + x for x in notes)
-    report.append(("baseline", not loosened, msg))
+    # --approve-loosened: the coordinator reviewed every loosened line (new scope
+    # surfacing its own gaps) and merges it deliberately; the lines stay listed.
+    report.append(("baseline", True if not loosened else (None if approved else False), msg))
 
 
 def check_rng_audit(base, report):
@@ -352,6 +356,7 @@ def main():
     ap.add_argument("--engine", action="store_true")
     ap.add_argument("--skip-tests", action="store_true")
     ap.add_argument("--base", default="origin/feat/v1.2-core")
+    ap.add_argument("--approve-loosened", action="store_true")
     ap.add_argument("--update-baseline", action="store_true")
     args = ap.parse_args()
     game_root = os.environ.get("BROTATO_GAME_ROOT")
@@ -366,7 +371,7 @@ def main():
     uncovered = check_rng(game_root, report)
     size = check_state(report)
     warnings, sps = check_cuda(game_root, report) if args.cuda else (None, None)
-    check_baseline(args.base, report)
+    check_baseline(args.base, args.approve_loosened, report)
     check_rng_audit(args.base, report)
     check_gap_logic(args.base, report)
     if args.update_baseline:

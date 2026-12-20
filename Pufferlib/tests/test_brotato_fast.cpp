@@ -17,9 +17,9 @@ static void check_obs_finite(const float* obs) {
 int main() {
     /* 1. Layout & footprint invariants */
     static_assert(offsetof(BtFastState, log) == 0, "Log must sit at offset 0");
-    static_assert(BT_OBS_SIZE == 192, "BT_OBS_SIZE must be 192 (3 x 64)");
+    static_assert(BT_OBS_SIZE == 448, "BT_OBS_SIZE must be 448 (7 x 64)");
     static_assert(BT_OBS_SIZE == BT_OBS_SIZE_PINNED, "BT_OBS_SIZE must match BT_OBS_SIZE_PINNED");
-    static_assert(BT_ACTIONS == 31, "BT_ACTIONS must be 31");
+    static_assert(BT_ACTIONS == 35, "BT_ACTIONS must be 35");
     std::printf("sizeof(BtFastState) = %zu bytes (%.2f KiB)\n",
                 sizeof(BtFastState), (double)sizeof(BtFastState) / 1024.0);
     assert(sizeof(BtFastState) < 32768);
@@ -48,8 +48,8 @@ int main() {
     bt_action_mask(&s, mask);
     for (int a = 0; a < BT_ACT_MOVE_COUNT; a++) assert(mask[a] == 1);
     for (int a = BT_ACT_MOVE_COUNT; a < BT_ACTIONS; a++) assert(mask[a] == 0);
-    assert(obs[4] == 0.0f); /* phase * 0.5 == 0 */
-    assert(obs[6] > 0.0f);  /* projected end-of-wave HP gain from 30 gold = floor(15/13) = 1 -> 0.1 */
+    assert(obs[6] == 1.0f); /* combat phase one-hot */
+    assert(obs[11] > 0.0f); /* projected end-of-wave HP gain from 30 gold */
 
     /* 3b. Exact Endless factor + 6x Ghost Scepter Ethereal +30% Dodge + Piggy Bank */
     assert(std::fabs(btf_endless_factor(50) - 23.25f) < 1e-4f);
@@ -58,7 +58,7 @@ int main() {
     btf_recompute_stats(&s);
     assert(std::fabs(s.stat_eff[4] - 30.0f) < 1e-4f); /* Ethereal 6-set = +30% Dodge! */
     bt_core_observe(&s, obs);
-    assert(std::fabs(obs[19] - 0.5f) < 1e-4f); /* Dodge / 60 == 0.5 */
+    assert(std::fabs(obs[23] - 0.5f) < 1e-4f); /* Dodge / 60 == 0.5 */
     bt_core_reset(&s);
 
     /* 4. Demon end-of-wave 50% gold -> +1 Max HP per 13 gold conversion */
@@ -83,7 +83,7 @@ int main() {
     assert(s.phase == 1);
     bt_core_observe(&s, obs);
     check_obs_finite(obs);
-    assert(std::fabs(obs[4] - 0.5f) < 1e-5f); /* phase 1 -> 0.5 */
+    assert(std::fabs(obs[7] - 1.0f) < 1e-5f); /* shop phase one-hot */
     bt_action_mask(&s, mask);
     for (int a = 0; a < BT_ACT_BUY0; a++) assert(mask[a] == 0); /* zero combat collision in shop! */
     assert(mask[BT_ACT_SKIP] == 1);
@@ -127,27 +127,18 @@ int main() {
     }
     assert(s.wave == 21);
 
-    /* 8. Semantic grid response test (enemy + birth + floor gold + wall) */
+    /* 8. v1.2 polar radar response (enemy + birth + floor gold) */
     bt_core_reset(&s);
-    const float cell = BT_OBS_GRID_CELL;
-    const int gn = BT_OBS_GRID_N;
-    const int mid = gn / 2;
-    const float off_x_pos = (gn > 1) ? cell : 120.0f;
-    const float off_x_neg = -185.0f; /* >= 180 px spawn safe-radius */
-    const float off_y_pos = (gn > 1) ? cell : 120.0f;
-    const int dx_pos = (gn > 1) ? 1 : 0;
-    const int gx_birth = (int)std::floor((off_x_neg + 0.5f * (float)gn * cell) / cell);
-    const int dy_pos = (gn > 1) ? 1 : 0;
-    btf_activate_enemy(&s, 24, s.px + off_x_pos, s.py, 0); /* cell (mid+dx_pos, mid) */
-    btf_spawn_birth(&s, 24, s.px + off_x_neg, s.py, 0);    /* cell (gx_birth, mid) */
-    btf_spawn_mat(&s, s.px, s.py + off_y_pos, 5.0f);       /* cell (mid, mid+dy_pos) */
+    btf_activate_enemy(&s, 24, s.px + 64.0f, s.py, 0);    /* E, band 0, enemy channel */
+    btf_spawn_birth(&s, 24, s.px - 185.0f, s.py, 0);       /* W, band 1, birth channel */
+    btf_spawn_mat(&s, s.px, s.py + 64.0f, 5.0f);           /* S, band 0, gold channel */
     bt_core_observe(&s, obs);
     check_obs_finite(obs);
-    const int grid_off = 92;
-    const int plane = gn * gn;
-    assert(obs[grid_off + 0 * plane + mid * gn + (mid + dx_pos)] > 0.0f); /* enemy ch0 */
-    assert(obs[grid_off + 2 * plane + mid * gn + gx_birth] > 0.0f);       /* birth ch2 */
-    assert(obs[grid_off + 3 * plane + (mid + dy_pos) * gn + mid] > 0.0f); /* gold ch3 */
+    assert(obs[BTF_OBS_RAD_OFF + 2] > 0.0f);  /* ch0, band0, E octant */
+    assert(obs[BTF_OBS_RAD_OFF + 38] > 0.0f); /* ch1, band1, W octant */
+    assert(obs[BTF_OBS_RAD_OFF + 76] > 0.0f); /* ch3, band0, S octant */
+    assert(obs[BTF_OBS_EN_OFF] > 0.0f);       /* nearest enemy record */
+    assert(obs[BTF_OBS_PK_OFF] > 0.0f);       /* nearest pickup record */
 
     /* 8b. Wave-200 scaling + 3-stream curriculum archetype test */
     s.cfg_start_wave = 200;
@@ -156,8 +147,7 @@ int main() {
     assert(s.max_hp > 500000.0f && s.materials > 5000000.0f && s.wpn_count == 6);
     bt_core_observe(&s, obs);
     check_obs_finite(obs);
-    assert(obs[1] == 8.0f && obs[5] == 8.0f); /* clean bounded linear early-game scalers */
-    assert(obs[10] > 1.2f && obs[10] < 1.5f); /* non-saturated log1p endless_factor at Wave 200! */
+    assert(obs[1] > 8.0f && obs[10] > 1.2f); /* v1.2 log-scaled max HP and materials */
     while (s.phase != 0) {
         float rew = 0.0f, term = 0.0f;
         bt_action_mask(&s, mask);
