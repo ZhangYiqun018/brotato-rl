@@ -71,12 +71,12 @@ int main(void) {
         for (int i = 0; i < (int)A.pr_used; i++)
             if (A.pralive[i] && A.prshape[i] == BT_SHAPE_ORBIT && A.pr_orb_target[i] == 250.0f) b0 = i;
         check(b0 >= 0, "the 250 px bullet exists");
-        float rot0 = A.e_pivot_rot[0][0];
+        float rot0 = A.pr_orb_rot[b0];
         for (int t = 0; t < 60; t++) bt_core_step(&A, 0, obs, &rew, &term);
         check_near(A.pr_orb_r[b0], 100.0f, 0.01f, "one second at 100 px/s");
-        check_near(A.e_pivot_rot[0][0] - rot0, (float)A.e_pivot_dir[0][0] * 1.2f, 1e-4f,
+        check_near(A.pr_orb_rot[b0] - rot0, (float)A.e_pivot_dir[0][0] * 1.2f, 1e-4f,
                    "the pivot turned direction * 1.2 rad in a second");
-        float rot = A.e_pivot_rot[0][0];
+        float rot = A.pr_orb_rot[b0];
         check_near(A.prx[b0], A.ehx[0] + P->x + bt_cosf(rot) * A.pr_orb_r[b0], 1e-3f, "bullet x on the pivot");
         check_near(A.pry[b0], A.ehy[0] + P->y + bt_sinf(rot) * A.pr_orb_r[b0], 1e-3f, "bullet y on the pivot");
         for (int t = 0; t < 240; t++) bt_core_step(&A, 0, obs, &rew, &term);
@@ -96,7 +96,7 @@ int main(void) {
         A.px = A.prx[b]; A.py = A.pry[b] - BT_PLAYER_HURT_Y;
         float r = 0.0f;
         A.hitq.np = 0;
-        A.e_pivot_w[0][0] = 0.0f;
+        A.pr_orb_w[b] = 0.0f;
         A.pr_orb_speed[b] = 0.0f;
         bt_orbit_step(&A);
         A.px = A.prx[b]; A.py = A.pry[b] - BT_PLAYER_HURT_Y;
@@ -117,9 +117,12 @@ int main(void) {
         reset_arena(33u);
         bt_spawn_kind_at(&A, 0, pred, 1000.0f, 700.0f, 0);
         A.e_hold_tick[0] = -1;
-        float w0 = A.e_pivot_w[0][0];
+        int b3 = -1;
+        for (int i = 0; i < (int)A.pr_used; i++)
+            if (A.pralive[i] && A.prshape[i] == BT_SHAPE_ORBIT) { b3 = i; break; }
+        float w0 = A.pr_orb_w[b3];
         bt_enemy_enter_state(&A, 0, pred, 0);
-        check_near(A.e_pivot_w[0][0], w0 * 1.25f, 1e-6f, "rotation_speed *= 1.25");
+        check_near(A.pr_orb_w[b3], w0 * 1.25f, 1e-6f, "rotation_speed *= 1.25");
         bt_mark_enemy_dead(&A, 0, 1, 0);
         check(orbit_count(0) == 0, "die() frees the pivot and its bullets");
     }
@@ -134,6 +137,32 @@ int main(void) {
             same += A.e_pivot_dir[0][0] == A.e_pivot_dir[0][1];
         }
         check(same == 20, "specific_direction sets both");
+    }
+
+    printf("[5] eel: on_state_changed(1) instances its pivots scene\n");
+    {
+        int eel = find_kind("eel");
+        check(BT_KIND_LATE_ORBIT[eel].state == 1 && BT_KIND_LATE_ORBIT[eel].n == 16,
+              "eel_pivots.tscn: sixteen pivots at state 1");
+        reset_arena(61u);
+        bt_spawn_kind_at(&A, 0, eel, 1000.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        check(orbit_count(0) == 0, "no bullets before the state");
+        BtRng r0 = A.rng;
+        bt_orbit_spawn_late(&A, 0);
+        int words = 0;
+        for (BtRng t = r0; !(t.state == A.rng.state) && words < 512; words++) (void)bt_rng_next(&t);
+        check(words == 16 * 3 + 17, "16 target ranges, 16 pivot picks and the shared pick");
+        check(orbit_count(0) == 16, "sixteen bullets join the eel");
+        int dir = 0, same = 1;
+        for (int i = 0; i < (int)A.pr_used; i++) {
+            if (!A.pralive[i] || A.prshape[i] != BT_SHAPE_ORBIT) continue;
+            if (dir == 0) dir = A.pr_orb_dir[i];
+            same &= A.pr_orb_dir[i] == dir;
+        }
+        check(same && (dir == 1 || dir == -1), "EelPivots._ready gives every pivot one direction");
+        bt_mark_enemy_dead(&A, 0, 1, 0);
+        check(orbit_count(0) == 0, "die() frees the late pivots");
     }
 
     printf("\n%d checks, %d failures\n", g_checks, g_failures);

@@ -2284,41 +2284,68 @@ BT_HD static int bt_spawn_projectile(BT_DEVICE BtState* s, float x, float y, flo
 /* The owner's Node pose plus the Pivot offset and rotation (Transform2D's
  * float cos/sin) applied to the bullet's local (position.x, 0). */
 BT_HD static void bt_orbit_place(BT_DEVICE BtState* s, int i) {
-    int src = (int)s->prsrc[i], k = (int)s->pr_orb_piv[i];
-    BT_CONST_PTR(BtOrbitPivot) P = &BT_ORBIT_PIVOTS[(int)BT_KIND_ORBIT_FIRST[s->ekind[src]] + k];
-    float rot = s->e_pivot_rot[src][k], r = s->pr_orb_r[i];
-    s->prx[i] = s->ehx[src] + P->x + bt_cosf(rot) * r;
-    s->pry[i] = s->ehy[src] + P->y + bt_sinf(rot) * r;
+    int src = (int)s->prsrc[i];
+    float rot = s->pr_orb_rot[i], r = s->pr_orb_r[i];
+    s->prx[i] = s->ehx[src] + s->pr_orb_ox[i] + bt_cosf(rot) * r;
+    s->pry[i] = s->ehy[src] + s->pr_orb_oy[i] + bt_sinf(rot) * r;
 }
 
-/* Instancing the scene: each Pivot starts at deg2rad(start_rotation) with its
- * scene rotation_speed and the direction the _ready replay drew; each bullet
- * sits on its pivot (position.x 0) with the pre-final damage. */
+/* One Pivot entering the tree: deg2rad(start_rotation), its scene
+ * rotation_speed and drawn direction; each bullet on the pivot (position.x 0)
+ * with the pre-final damage.  `ordinal` numbers the owner's pivots. */
+BT_HD static void bt_orbit_spawn_pivot(BT_DEVICE BtState* s, int slot, int row, int ordinal, int dir) {
+    BT_CONST_PTR(BtOrbitPivot) P = &BT_ORBIT_PIVOTS[row];
+    for (int b = 0; b < (int)P->n; b++) {
+        BT_CONST_PTR(BtOrbitBullet) B = &BT_ORBIT_BULLETS[(int)P->first + b];
+        int pj = bt_spawn_projectile(s, s->ehx[slot] + P->x, s->ehy[slot] + P->y, 0.0f, 0.0f,
+                                     B->damage + B->inc * (float)(s->wave - 1), BT_SHAPE_ORBIT,
+                                     B->radius, 0.0f, 0.0f, 0.0f, 0);
+        if (pj < 0) continue;
+        s->prsrc[pj] = (unsigned short)slot;
+        s->pr_orb_piv[pj] = (unsigned char)ordinal;
+        s->pr_orb_r[pj] = 0.0f;
+        s->pr_orb_target[pj] = B->dist;
+        s->pr_orb_speed[pj] = B->speed;
+        s->pr_orb_in[pj] = 0;
+        s->pr_orb_ox[pj] = P->x; s->pr_orb_oy[pj] = P->y;
+        s->pr_orb_rot[pj] = P->start_deg * (3.14159265f / 180.0f);   /* deg2rad */
+        s->pr_orb_w[pj] = P->speed;
+        s->pr_orb_dir[pj] = (signed char)dir;
+    }
+}
+
+/* Instancing the unit's scene: its own Pivots with the replayed directions. */
 BT_HD static void bt_orbit_spawn(BT_DEVICE BtState* s, int slot) {
     int kind = (int)s->ekind[slot];
-    for (int k = 0; k < (int)BT_KIND_ORBIT_N[kind]; k++) {
-        BT_CONST_PTR(BtOrbitPivot) P = &BT_ORBIT_PIVOTS[(int)BT_KIND_ORBIT_FIRST[kind] + k];
-        s->e_pivot_rot[slot][k] = P->start_deg * (3.14159265f / 180.0f);   /* deg2rad */
-        s->e_pivot_w[slot][k] = P->speed;
-        for (int b = 0; b < (int)P->n; b++) {
-            BT_CONST_PTR(BtOrbitBullet) B = &BT_ORBIT_BULLETS[(int)P->first + b];
-            int pj = bt_spawn_projectile(s, s->ehx[slot] + P->x, s->ehy[slot] + P->y, 0.0f, 0.0f,
-                                         B->damage + B->inc * (float)(s->wave - 1), BT_SHAPE_ORBIT,
-                                         B->radius, 0.0f, 0.0f, 0.0f, 0);
-            if (pj < 0) continue;
-            s->prsrc[pj] = (unsigned short)slot;
-            s->pr_orb_piv[pj] = (unsigned char)k;
-            s->pr_orb_r[pj] = 0.0f;
-            s->pr_orb_target[pj] = B->dist;
-            s->pr_orb_speed[pj] = B->speed;
-            s->pr_orb_in[pj] = 0;
+    for (int k = 0; k < (int)BT_KIND_ORBIT_N[kind]; k++)
+        bt_orbit_spawn_pivot(s, slot, (int)BT_KIND_ORBIT_FIRST[kind] + k, k, (int)s->e_pivot_dir[slot][k]);
+}
+
+/* pivots_scene.instance() + add_child in on_state_changed: the scene's _ready
+ * draws (every bullet's target distance, every Pivot's direction, then the
+ * root's shared direction for all of them), then its pivots join the owner. */
+BT_HD static void bt_orbit_spawn_late(BT_DEVICE BtState* s, int slot) {
+    BT_CONST_PTR(BtLateOrbit) L = &BT_KIND_LATE_ORBIT[s->ekind[slot]];
+    if (L->state < 0) return;
+    signed char dir[32];
+    for (int k = 0; k < 32; k++) dir[k] = 1;
+    for (int q = (int)L->first_op; q < (int)L->first_op + (int)L->n_ops; q++) {
+        if (BT_LATE_ORBIT_OPS[q][0] == 0.0f) {
+            (void)bt_rng_global_range_float(&s->rng, BT_LATE_ORBIT_OPS[q][1], BT_LATE_ORBIT_OPS[q][2]);
+            continue;
         }
+        int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)BT_LATE_ORBIT_OPS[q][1]);
+        int piv = (int)BT_LATE_ORBIT_OPS[q][3];
+        for (int k = 0; k < (int)L->n && k < 32; k++)
+            if (piv == BT_PIVOT_ALL || piv == k) dir[k] = (signed char)(pick ? 1 : -1);
     }
+    for (int k = 0; k < (int)L->n && k < 32; k++)
+        bt_orbit_spawn_pivot(s, slot, (int)L->first + k, 255, (int)dir[k]);
 }
 
 /* predator.gd / giant.gd / jellyfish.gd die(): pivot.queue_free(). */
 BT_HD static void bt_orbit_free(BT_DEVICE BtState* s, int slot) {
-    if (BT_KIND_ORBIT_N[s->ekind[slot]] == 0) return;
+    if (BT_KIND_ORBIT_N[s->ekind[slot]] == 0 && BT_KIND_LATE_ORBIT[s->ekind[slot]].state < 0) return;
     for (int i = 0; i < (int)s->pr_used; i++)
         if (s->pralive[i] && s->prshape[i] == BT_SHAPE_ORBIT && (int)s->prsrc[i] == slot) s->pralive[i] = 0;
 }
@@ -2327,19 +2354,14 @@ BT_HD static void bt_orbit_free(BT_DEVICE BtState* s, int slot) {
  * owner, then enemy_projectile_rotating.gd:19-21 pushes each bullet out to its
  * target distance (parents process before their children). */
 BT_HD static void bt_orbit_step(BT_DEVICE BtState* s) {
-    for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
-        if (!s->ealive[j] || s->eneutral[j]) continue;
-        for (int k = 0; k < (int)BT_KIND_ORBIT_N[s->ekind[j]]; k++) {
-#if BT_HAS_F64
-            s->e_pivot_rot[j][k] = (float)((double)s->e_pivot_rot[j][k] +
-                (double)s->e_pivot_dir[j][k] * (double)s->e_pivot_w[j][k] * (double)BT_DT);
-#else
-            s->e_pivot_rot[j][k] += (float)s->e_pivot_dir[j][k] * s->e_pivot_w[j][k] * BT_DT;
-#endif
-        }
-    }
     for (int i = 0; i < (int)s->pr_used; i++) {
         if (!s->pralive[i] || s->prshape[i] != BT_SHAPE_ORBIT) continue;
+#if BT_HAS_F64
+        s->pr_orb_rot[i] = (float)((double)s->pr_orb_rot[i] +
+            (double)s->pr_orb_dir[i] * (double)s->pr_orb_w[i] * (double)BT_DT);
+#else
+        s->pr_orb_rot[i] += (float)s->pr_orb_dir[i] * s->pr_orb_w[i] * BT_DT;
+#endif
         if (s->pr_orb_r[i] < s->pr_orb_target[i]) {
 #if BT_HAS_F64
             s->pr_orb_r[i] = (float)((double)s->pr_orb_r[i] + (double)s->pr_orb_speed[i] * (double)BT_DT);
@@ -6047,8 +6069,13 @@ BT_HD static void bt_enemy_enter_state(BT_DEVICE BtState* s, int i, int kind, in
         if (st == 0) s->e_trex_change[i] = 30.0f;
     }
     if (bt_kind_class(kind) != 0) s->e_cant_move[i] = 0;   /* boss.gd:131 */
-    if (BT_KIND_ORBIT_MUL[kind][st] != 1.0f)   /* predator.gd:10-13 */
-        s->e_pivot_w[i][0] *= BT_KIND_ORBIT_MUL[kind][st];
+    if (BT_KIND_ORBIT_MUL[kind][st] != 1.0f) {   /* predator.gd:10-13: $Pivot only */
+        for (int q = 0; q < (int)s->pr_used; q++)
+            if (s->pralive[q] && s->prshape[q] == BT_SHAPE_ORBIT && (int)s->prsrc[q] == i &&
+                s->pr_orb_piv[q] == 0)
+                s->pr_orb_w[q] *= BT_KIND_ORBIT_MUL[kind][st];
+    }
+    if (BT_KIND_LATE_ORBIT[kind].state == st) bt_orbit_spawn_late(s, i);   /* eel.gd:50-55 */
     s->estate[i] = (unsigned char)st;
     if (BT_KIND_STATE_SPEED[kind][st] != BT_STATE_SPEED_KEEP)
         s->espd[i] = bt_enemy_final_speed(s, (float)bt_kunit(s, i)->speed + s->espeed_rand[i],

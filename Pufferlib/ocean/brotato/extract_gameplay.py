@@ -1025,17 +1025,61 @@ _ROTATING_SCRIPT = "res://projectiles/bullet_enemy/enemy_projectile_rotating.gd"
 
 
 def kind_orbit(resolver, scene, table):
-    """pivot.gd Pivots and their EnemyProjectileRotating children, in the
-    post-order kind_scene_ready numbers the pivots in."""
+    """pivot.gd Pivots (root children) and their EnemyProjectileRotating
+    children, in the post-order kind_scene_ready numbers the pivots in."""
+    return orbit_pivots(resolver, scene, table, nested=False)[0]
+
+
+_LATE_PIVOTS_LINE = "\t\tpivots = pivots_scene.instance()\n"
+
+
+def kind_late_orbit(resolver, scene, table):
+    """The pivots scene a root script instances in on_state_changed(n)
+    (brachiosaurus.gd:107-112, eel.gd:50-55, tyranosaurus.gd:90-94):
+    ``(n, pivots, ops)`` with the instancing draws in _ready order, or None."""
+    ref = table.get(".", {}).get("pivots_scene")
+    if ref is None:
+        return None
+    script = table["."]["script"]
+    lines = _script_text(resolver, script[1]).split("\n")
+    state, branch = None, None
+    for line in lines:
+        m = _STATE_BRANCH_RE.match(line.rstrip())
+        if m:
+            branch = int(m.group(1))
+        elif line + "\n" == _LATE_PIVOTS_LINE and branch is not None:
+            state = branch
+    if state is None or not isinstance(ref, tuple):
+        raise ExtractError("%s: pivots_scene without its instancing branch" % scene)
+    path = ref[1]
+    ptable = physics.flatten_scene(resolver, path, {})
+    pivots, ops = orbit_pivots(resolver, path, ptable, nested=True)
+    text = _script_text(resolver, ptable["."]["script"][1])
+    if _ROOT_PIVOT_PICK not in text or "p.direction = specific_direction" not in text:
+        raise ExtractError("%s: %s does not share one direction" % (scene, path))
+    ops.append({"op": SCENE_READY_PICK, "a": 2.0, "b": 0.0, "path": ".", "pivot": PIVOT_ALL})
+    return {"state": state, "pivots": pivots, "ops": ops}
+
+
+def orbit_pivots(resolver, scene, table, nested):
+    """``(pivots, ops)``: every pivot.gd Pivot with its bullets, and the
+    bullet/pivot _ready draws in post-order (bullet ranges, then its pivot's
+    pick).  Ancestors above a nested pivot must sit at the origin."""
     children = scene_child_order(resolver, scene)
-    pivots = []
+    pivots, ops = [], []
     for path in _postorder(children):
         node = table.get(path) or {}
         script = node.get("script")
         if not isinstance(script, tuple) or script[1] != _PIVOT_SCRIPT:
             continue
         if "/" in path:
-            raise ExtractError("%s: Pivot %s is not a root child" % (scene, path))
+            if not nested:
+                raise ExtractError("%s: Pivot %s is not a root child" % (scene, path))
+            parts = path.split("/")
+            for k in range(1, len(parts)):
+                anc = "/".join(parts[:k])
+                if physics.parse_vec2((table.get(anc) or {}).get("position"), scene) != (0.0, 0.0):
+                    raise ExtractError("%s: %s is offset" % (scene, anc))
         x, y = physics.parse_vec2(node.get("position"), scene)
         piv = {"path": path, "x": x, "y": y,
                "speed": get_float(node, "rotation_speed", 3.141592653589793),
@@ -1069,8 +1113,10 @@ def kind_orbit(resolver, scene, table):
                 "dist": float(lo), "speed": float(get_int(cnode, "speed", 100)),
                 "damage": get_float(cnode, "damage", 1.0),
                 "inc": get_float(cnode, "damage_increase_each_wave", 1.0), "radius": radius})
+            ops.append({"op": SCENE_READY_RANGE, "a": float(lo), "b": float(hi), "path": child, "pivot": -1})
+        ops.append({"op": SCENE_READY_PICK, "a": 2.0, "b": 0.0, "path": path, "pivot": len(pivots)})
         pivots.append(piv)
-    return pivots
+    return pivots, ops
 
 
 _LAND_SHOOT_RE = re.compile(r"^onready\s+var\s+landShoot\s*=\s*\$(\w+)\s*$", re.M)
@@ -3077,6 +3123,7 @@ def build(args):
         "kind_init_repeat": kind_init_repeats,
         "kind_scene_ready": kind_scene_ready_ops,
         "kind_orbits": kind_orbits,
+        "kind_late_orbit": {s: kind_late_orbit(resolver, s, scene_info(s)["table"]) for s in enemy_kinds},
         "kind_orbit_mul": {s: parse_orbit_state_mul(resolver, scene_info(s)["table"], s)
                            for s in enemy_kinds},
         "kind_react": kind_react,
@@ -3432,6 +3479,18 @@ def emit_waves(data, out_path):
         for piv in data["kind_orbits"][scene]:
             piv_rows.append((scene, piv, len(bul_rows)))
             bul_rows.extend((scene, b) for b in piv["bullets"])
+    late_spec, late_ops = [], []
+    for scene in kinds:
+        lo = data["kind_late_orbit"][scene]
+        if lo is None:
+            late_spec.append(None)
+            continue
+        first_piv, first_op = len(piv_rows), len(late_ops)
+        for piv in lo["pivots"]:
+            piv_rows.append((scene, piv, len(bul_rows)))
+            bul_rows.extend((scene, b) for b in piv["bullets"])
+        late_ops.extend((scene, op) for op in lo["ops"])
+        late_spec.append((lo["state"], first_piv, len(lo["pivots"]), first_op, len(lo["ops"])))
         mul = data["kind_orbit_mul"][scene]
         if any(m != 1.0 for m in mul) and len(data["kind_orbits"][scene]) != 1:
             raise ExtractError("%s: pivot.rotation_speed without exactly one pivot" % scene)
@@ -3465,6 +3524,24 @@ def emit_waves(data, out_path):
              % ", ".join(str(v) for v in orb_first))
     L.append("BT_TABLE unsigned char BT_KIND_ORBIT_N[BT_NKINDS] = { %s };"
              % ", ".join(str(v) for v in orb_n))
+    L.append("/* The pivots scene on_state_changed(state) instances: its pivots in")
+    L.append(" * BT_ORBIT_PIVOTS and its _ready draws (BT_KIND_SCENE_READY's row form). */")
+    L.append("typedef struct { signed char state; unsigned short first, n, first_op, n_ops; } BtLateOrbit;")
+    L.append("#define BT_NLATE_ORBIT_OPS %d" % max(1, len(late_ops)))
+    L.append("BT_TABLE float BT_LATE_ORBIT_OPS[BT_NLATE_ORBIT_OPS][4] = {")
+    for scene, op in late_ops:
+        L.append("    { %d.0f, %sf, %sf, %d.0f },  /* %s %s */"
+                 % (op["op"], fmt_float(op["a"]), fmt_float(op["b"]), op["pivot"], stem(scene), op["path"]))
+    if not late_ops:
+        L.append("    { 0.0f, 0.0f, 0.0f, -1.0f },")
+    L.append("};")
+    L.append("BT_TABLE BtLateOrbit BT_KIND_LATE_ORBIT[BT_NKINDS] = {")
+    for scene, spec in zip(kinds, late_spec):
+        if spec is None:
+            L.append("    { -1, 0, 0, 0, 0 },  /* %s */" % stem(scene))
+        else:
+            L.append("    { %d, %d, %d, %d, %d },  /* %s */" % (spec + (stem(scene),)))
+    L.append("};")
     L.append("/* on_state_changed(n): rotation_speed *= this (predator.gd:10-13) */")
     L.append("BT_TABLE float BT_KIND_ORBIT_MUL[BT_NKINDS][8] = {")
     for scene in kinds:
