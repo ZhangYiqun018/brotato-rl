@@ -95,6 +95,7 @@ BEH_NONE = 0
 BEH_SHOOT = 1
 BEH_CHARGE = 2
 BEH_SPAWN = 3
+BEH_JUMP = 4
 BEH_UNKNOWN = 254
 
 _BEH_BY_SCRIPT = {
@@ -102,6 +103,7 @@ _BEH_BY_SCRIPT = {
     "shooting_attack_behavior": BEH_SHOOT,
     "charging_attack_behavior": BEH_CHARGE,
     "spawning_attack_behavior": BEH_SPAWN,
+    "jump_attack_behavior": BEH_JUMP,
 }
 
 # Projectile shape codes
@@ -334,6 +336,11 @@ _CHARGE_DEFAULTS = {
     "scale_charge_duration_with_range": False,
     "range_X": -1, "range_Y": -1, "recovery_duration": 0.05,
 }
+_JUMP_DEFAULTS = {
+    # jump_attack_behavior.gd:4-12 (landing_radius and damage are never read)
+    "cooldown": 0.5, "jump_duration": 1.2, "jump_height": 250.0, "jump_delay": 0.6,
+    "landing_cooldown": 1.0, "min_range": 0, "max_range": 500,
+}
 _SPAWN_DEFAULTS = {
     "cooldown": 60.0, "max_cd_randomization": 10, "attack_anim_speed": 1.0,
     "nb_to_spawn": 1, "spawn_at_random_pos": False,
@@ -540,6 +547,7 @@ def extract_attack(resolver, node, kind_scene, where):
         "charge_duration": 0.0, "charge_speed": 0.0,
         "charge_target": 0, "charge_timing": 0, "charge_dir_lock": 0,
         "range_x": -1, "range_y": -1, "recovery_duration": 0.0,
+        "jump_cd": 0.0, "jump_dur": 0.0, "jump_height": 0.0, "jump_delay": 0.0, "landing_cd": 0.0,
         "proj_speed_rand": 0, "speed_change_each": 0, "base_dir_rand": 0.0,
         "base_dir_const": 0, "alt_base_dir_spread": 0,
         "spawn_only_borders": 0, "atleast_one_on_target": 0,
@@ -639,6 +647,15 @@ def extract_attack(resolver, node, kind_scene, where):
         out["range_x"] = p["range_X"]
         out["range_y"] = p["range_Y"]
         out["recovery_duration"] = p["recovery_duration"]
+    elif beh == BEH_JUMP:
+        p = _load(node, _JUMP_DEFAULTS)
+        out["min_range"] = p["min_range"]
+        out["max_range"] = p["max_range"]
+        out["jump_cd"] = p["cooldown"]
+        out["jump_dur"] = p["jump_duration"]
+        out["jump_height"] = p["jump_height"]
+        out["jump_delay"] = p["jump_delay"]
+        out["landing_cd"] = p["landing_cooldown"]
     elif beh == BEH_SPAWN:
         p = _load(node, _SPAWN_DEFAULTS)
         out["nproj"] = p["nb_to_spawn"]
@@ -943,6 +960,20 @@ def kind_scene_ready(resolver, scene, table):
     return ops
 
 
+_LAND_SHOOT_RE = re.compile(r"^onready\s+var\s+landShoot\s*=\s*\$(\w+)\s*$", re.M)
+
+
+def land_shoot_path(resolver, table):
+    """The node a root script binds to ``landShoot`` (dimetrodon.gd:7,
+    carnotaurus.gd:5): JumpAttackBehavior._land calls its shoot() directly."""
+    script = table.get(".", {}).get("script")
+    if not isinstance(script, tuple) or script[0] != "ext":
+        return None
+    text = open(resolver.find(script[1]), "r", encoding="utf-8", errors="replace").read()
+    m = _LAND_SHOOT_RE.search(text)
+    return m.group(1) if m else None
+
+
 def parse_skip_on_hurt(resolver, table, scene):
     """1 when the root script overrides Enemy._on_hurt without calling the base
     (ankylosaurus.gd:14-16, pachycephalosaurus.gd:21-23)."""
@@ -982,7 +1013,9 @@ def parse_self_boost(resolver, table, scene):
     if base and "func boost_self(" not in text:
         raise ExtractError("%s: %s defines no boost_self" % (scene, script[1]))
     if not base and "func boost_self(" in text:
+        # anglerfish.gd replaces the boost with its own state machine
         record_gap("pursuer_override", "boost_self", scene)
+        return None
     timer = table.get("BoostTimer")
     if timer is None:
         raise ExtractError("%s: pursuer.gd without a BoostTimer node" % scene)
@@ -1853,7 +1886,11 @@ def extract_kind_init(resolver, scene, table, is_boss, speed_rand):
             continue
         dest = BT_INITDEST_ATK_CD
         parent, _sep, leaf = path.rpartition("/")
-        if is_evolution_wrapper(table.get(parent)):
+        if not re.match(r"^(States/State\d+/)?AttackBehavior(/AttackBehavior(Normal|Mutant|Meca))?$", path):
+            # e.g. Land_shoot_behavior / LandShoot: shoot() is called directly by
+            # a script, so its _current_cd never gates anything.
+            dest = BT_INITDEST_DISCARD
+        elif is_evolution_wrapper(table.get(parent)):
             if re.match(r"^(States/State\d+/)?AttackBehavior$", parent) and leaf in EVOLUTION_VARIANT_DEST:
                 dest = EVOLUTION_VARIANT_DEST[leaf]
             else:
@@ -1962,6 +1999,7 @@ _ATTACK_FLOAT_FIELDS = [
     "proj_half_y", "damage", "damage_grow", "charge_duration", "charge_speed",
     "scale_charge_with_range", "recovery_duration",
     "par_spacing", "par_angle_off", "fwd_off", "min_scale", "node_x", "node_y",
+    "jump_cd", "jump_dur", "jump_height", "jump_delay", "landing_cd",
 ]
 
 
@@ -2388,10 +2426,19 @@ def build(args):
         root = table.get(".", {})
         kind_stats[scene] = parse_stats(resolver, root.get("stats"), scene)
 
+    kind_land_shot = {}
     for scene in enemy_kinds:
         table = scene_info(scene)["table"]
         atk = extract_attack(resolver, attack_node(table, "AttackBehavior"), scene, scene)
         kind_attack[scene] = atk
+        lpath = land_shoot_path(resolver, table)
+        if lpath is not None:
+            land = extract_attack(resolver, table.get(lpath, {}), scene, "%s %s" % (scene, lpath))
+            if land is None or land["beh"] != BEH_SHOOT:
+                raise ExtractError("%s: landShoot %s is not a ShootingAttackBehavior" % (scene, lpath))
+            kind_land_shot[scene] = land
+        elif atk and atk["beh"] == BEH_JUMP:
+            raise ExtractError("%s: JumpAttackBehavior without a landShoot node" % scene)
         kind_states[scene] = scene_states(resolver, scene, table)
         if atk and atk.get("proj_scene"):
             attack_scene[scene] = atk["proj_scene"]
@@ -2478,6 +2525,8 @@ def build(args):
     for scene in enemy_kinds:
         if kind_attack[scene]:
             kind_attack[scene]["proj_sweep"] = sweep_of(kind_attack[scene])
+        if scene in kind_land_shot:
+            kind_land_shot[scene]["proj_sweep"] = sweep_of(kind_land_shot[scene])
         for st in kind_states[scene]:
             if st["attack"]:
                 st["attack"]["proj_sweep"] = sweep_of(st["attack"])
@@ -2512,6 +2561,7 @@ def build(args):
         "kind_prio": kind_prio,
         "difficulties": difficulties,
         "kind_body": kind_body,
+        "kind_land_shot": kind_land_shot,
         "kind_speed_cap": {s: parse_speed_cap(resolver, scene_info(s)["table"], s)
                            for s in enemy_kinds},
         "kind_skip_on_hurt": {s: parse_skip_on_hurt(resolver, scene_info(s)["table"], s)
@@ -3501,7 +3551,7 @@ def emit_attacks(data, out_path):
         return first, len(a["degrees"])
 
     for scene in kinds:
-        for a in [data["kind_attack"].get(scene)] + \
+        for a in [data["kind_attack"].get(scene), data["kind_land_shot"].get(scene)] + \
                  [s["attack"] for s in states[scene]]:
             if a is None:
                 continue
@@ -3561,6 +3611,20 @@ def emit_attacks(data, out_path):
         L.append(_attack_row(data["kind_attack"].get(scene), stem(scene)))
     L.append("};")
     L.append("")
+    land = [s for s in kinds if s in data["kind_land_shot"]]
+    L.append("/* JumpAttackBehavior._land fires _parent.landShoot.shoot() directly; the")
+    L.append(" * per-kind row index into BT_LAND_SHOTS, -1 for none. */")
+    L.append("#define BT_NLAND_SHOTS %d" % max(1, len(land)))
+    L.append("BT_TABLE BtAttack BT_LAND_SHOTS[BT_NLAND_SHOTS] = {")
+    for scene in land:
+        L.append(_attack_row(data["kind_land_shot"][scene], stem(scene)))
+    if not land:
+        L.append(_attack_row(None, "none"))
+    L.append("};")
+    L.append("BT_TABLE short BT_KIND_LAND_SHOT[BT_NATTACKS] = {")
+    L.append("    " + ", ".join(str(land.index(s)) if s in land else "-1" for s in kinds))
+    L.append("};")
+    L.append("")
     L.append("BT_TABLE unsigned char BT_NKIND_STATES[BT_NATTACKS] = {")
     L.append("    " + ", ".join(str(len(states[s])) for s in kinds))
     L.append("};")
@@ -3602,6 +3666,7 @@ _ZERO_ATTACK = {
     "n_degrees": 0, "degree_first": 0,
     "shoot_at_f": 0, "anim_len_f": 0, "kill_self_on_spawn": 0,
     "range_x": -1, "range_y": -1, "recovery_duration": 0.0,
+    "jump_cd": 0.0, "jump_dur": 0.0, "jump_height": 0.0, "jump_delay": 0.0, "landing_cd": 0.0,
     "use_specific_angle": 0, "parallel": 0, "scale_with_count": 0, "use_transform_offset": 0, "move_locked": 0, "aim_from_unit": 0, "recovery_cd": 0, "par_spacing": 0.0, "par_angle_off": 0.0, "fwd_off": 0.0, "min_scale": 0.0, "node_x": 0.0, "node_y": 0.0,
 }
 

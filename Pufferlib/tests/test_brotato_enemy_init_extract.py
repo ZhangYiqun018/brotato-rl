@@ -164,9 +164,10 @@ def test_fresh_order_includes_inherited_and_added_behaviour_nodes(tmp_path):
          G.BT_INIT_ROOT_STATE),
         (G.BT_INIT_PHASE_FRESH, G.BT_INITSITE_ATK_READY,
          G.BT_INITDEST_ATK_CD, G.BT_INITBEH_ATK_SHOOTING, G.BT_INIT_ROOT_STATE),
-        # The extra node the derived scene adds (index 9) readies after them.
+        # The extra node the derived scene adds (index 9) readies after them;
+        # it draws, but its _current_cd never gates the root AttackBehavior.
         (G.BT_INIT_PHASE_FRESH, G.BT_INITSITE_ATK_READY,
-         G.BT_INITDEST_ATK_CD, G.BT_INITBEH_ATK_CHARGING, G.BT_INIT_ROOT_STATE),
+         G.BT_INITDEST_DISCARD, G.BT_INITBEH_ATK_CHARGING, G.BT_INIT_ROOT_STATE),
         # Unit.init's movement init (none here) then the speed jitter.
         (G.BT_INIT_PHASE_BOTH, G.BT_INITSITE_SPEED,
          G.BT_INITDEST_SPEED_RAND, G.BT_INITBEH_UNIT, G.BT_INIT_ROOT_STATE),

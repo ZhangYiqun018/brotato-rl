@@ -300,6 +300,7 @@ BT_HD static int bt_ranged_pick_target(BT_DEVICE BtState* s, float ox, float oy,
          * body enters the Range list at the NEXT query flush. It cannot be
          * selected by weapon.gd:248 on its birth frame. */
         if (s->e_hold_tick[j] == s->ticks) continue;
+        if (s->e_jump_flags[j] & 1u) continue;   /* body collision off mid jump */
         /* weapon.gd:248 `Utils.get_nearest_no_max(_targets_in_range,
          * global_position, min_range)` measures `target.global_position`, i.e.
          * the target's NODE transform.  A MODE_CHARACTER enemy's Node transform

@@ -902,6 +902,8 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     s->echarge[slot] = 0.0f;
     s->erecover[slot] = 0;
     s->e_stuck_t[slot] = 0.0; s->e_stuck_ax[slot] = 0.0f; s->e_stuck_ay[slot] = 0.0f;
+    s->e_jump_flags[slot] = 0; s->e_jump_t[slot] = 0.0;
+    s->e_jump_timer[slot] = 0.0; s->e_land_timer[slot] = 0.0;   /* member defaults */
     s->echarge_dx[slot] = 0.0f; s->echarge_dy[slot] = 0.0f;
     s->echarge_spd[slot] = 0.0f;
     s->estate[slot] = !neutral && BT_NKIND_STATES[kind] > 0 ? BT_INIT_ROOT_STATE : 0;
@@ -949,6 +951,11 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
          * runs the wrapper (force_evolution), so the variant's clock starts one
          * frame later; respawn() selects the variant directly. */
         if (fresh && BT_KIND_ATK_EVO[kind]) s->eatk[slot] += 1.0f;
+        /* dimetrodon.gd:19-23 respawn -> JumpAttackBehavior.reset() (:42-62) */
+        if (!fresh && BT_ATTACKS[kind].beh == BT_BEH_JUMP) {
+            s->e_jump_timer[slot] = (double)BT_ATTACKS[kind].jump_cd;
+            s->e_land_timer[slot] = (double)BT_ATTACKS[kind].landing_cd;
+        }
         /* MovementBehavior node state (bt_mov_node targets / timers / detected
          * flag) is per pool instance: a fresh scene.instance() starts at the
          * member defaults, a pooled respawn() keeps it.  Unit.bonus_speed is
@@ -6516,6 +6523,7 @@ BT_HD static void bt_player_contact_phase(BT_DEVICE BtState* s, BT_THREAD float*
     for (int i = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, BT_ENEMY_SCAN_HITTABLE)) {
         /* EVERY reported pair, not just the lowest: each one gets its own
          * deferred handler next frame (see BtState.e_contact). */
+        if (s->e_jump_flags[i] & 1u) continue;   /* hitbox disabled mid jump */
         if (!bt_player_contact_probe(s, i)) continue;
         s->e_contact[i] = 1;
         if (s->epend < 0) s->epend = (short)i;
@@ -7382,6 +7390,68 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                                          &s->echarge_dx[i], &s->echarge_dy[i]);
                 float m = s->emass[i] * 5.0f;   /* charging_attack_behavior mass_multiplier */
                 s->phys.bodies[i].mass = m; s->phys.bodies[i].inv_mass = 1.0f / m;
+            }
+        } else if (beh == BT_BEH_JUMP) {
+            /* jump_attack_behavior.gd:64-197.  The timers are seconds in binary64. */
+            BT_DEVICE unsigned char* jf = &s->e_jump_flags[i];
+            if (*jf & 1u) {
+                can_move = 0;
+                s->e_jump_t[i] += (double)BT_DT;
+                double since = s->e_jump_t[i] - (double)atk->jump_delay;
+                if (since >= 0.0) {
+                    double p = since / (double)atk->jump_dur;
+                    float px, py;
+                    if (p >= 1.0) {
+                        /* _land: on the target, collision and hitbox back,
+                         * cooldown restarted, landShoot.shoot() */
+                        px = s->e_jump_tx[i]; py = s->e_jump_ty[i];
+                        *jf = 2u;
+                        s->e_jump_timer[i] = (double)atk->jump_cd;
+                        s->phys.bodies[i].layer = bt_enemy_body_layer(s, i);
+                        s->phys.bodies[i].mask = bt_enemy_body_mask(s, i);
+                    } else {
+                        double v = p;
+                        if (p >= 0.5) {
+                            /* 0.5 + ease((p - 0.5) * 2, -3.0) * 0.5 (Math::ease, c < 0) */
+                            double t = (p - 0.5) * 2.0;
+                            double a2 = t * 2.0, b2 = (1.0 - t) * 2.0;
+                            double e = t < 0.5 ? 0.5 * a2 * a2 * a2 : 1.0 - 0.5 * b2 * b2 * b2;
+                            v = 0.5 + e * 0.5;
+                        }
+                        float h = (float)(sin(v * 3.141592653589793) * (double)atk->jump_height);
+                        float pf = (float)p;
+                        px = s->e_jump_sx[i] + (s->e_jump_tx[i] - s->e_jump_sx[i]) * pf;
+                        py = s->e_jump_sy[i] + (s->e_jump_ty[i] - s->e_jump_sy[i]) * pf - h;
+                    }
+                    s->ex[i] = s->ehx[i] = px; s->ey[i] = s->ehy[i] = py;
+                    s->phys.bodies[i].pos = bt_v2(px, py);
+                    if (!(*jf & 1u)) {
+                        short ls = BT_KIND_LAND_SHOT[kind];
+                        if (ls >= 0) bt_fire_shot(s, i, BT_LAND_SHOTS[ls], movement.x, movement.y);
+                    }
+                }
+            } else {
+                s->e_jump_timer[i] -= (double)BT_DT;
+                if (*jf & 2u) {
+                    can_move = 0;
+                    s->e_land_timer[i] -= (double)BT_DT;
+                    if (s->e_land_timer[i] <= 0.0) {
+                        /* _can_move_again */
+                        *jf = 0u;
+                        s->e_land_timer[i] = (double)atk->landing_cd;
+                    }
+                }
+                if (s->e_jump_timer[i] <= 0.0 &&
+                    bt_range_between(d2, (int)atk->min_range, (int)atk->max_range)) {
+                    /* _try_start_jump: locked, hitbox and collision off */
+                    *jf = 1u;
+                    s->e_jump_t[i] = 0.0;
+                    s->e_jump_sx[i] = s->ex[i]; s->e_jump_sy[i] = s->ey[i];
+                    s->e_jump_tx[i] = s->px; s->e_jump_ty[i] = s->py;
+                    s->phys.bodies[i].layer = bt_enemy_body_layer(s, i);
+                    s->phys.bodies[i].mask = bt_enemy_body_mask(s, i);
+                    can_move = 0;
+                }
             }
         } else if (beh == BT_BEH_SPAWN) {
             int maxn = (int)(sst ? sst->atk.max_nb_spawns : atk->max_nb_spawns);

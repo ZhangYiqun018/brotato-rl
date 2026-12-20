@@ -79,6 +79,7 @@
 #define BT_BEH_SHOOT  1
 #define BT_BEH_CHARGE 2
 #define BT_BEH_SPAWN  3
+#define BT_BEH_JUMP   4
 
 /* --- entity_spawner.gd queue + entity_birth.gd lifecycle ----------------
  * global/entity_spawner.gd buffers every group/summon/death-spawn into
@@ -1016,6 +1017,12 @@ typedef struct BtState {
     unsigned short erecover[BT_MAX];
     /* Unit._stuck_time / _stuck_anchor_position (unit.gd:51-52, 301-332). */
     double e_stuck_t[BT_MAX];
+    /* JumpAttackBehavior (jump_attack_behavior.gd:14-24): _timer,
+     * _landing_timer, _jump_timer, flags (1 _is_jumping, 2 _has_landed) and the
+     * start/target positions. */
+    double e_jump_timer[BT_MAX], e_land_timer[BT_MAX], e_jump_t[BT_MAX];
+    unsigned char e_jump_flags[BT_MAX];
+    float e_jump_sx[BT_MAX], e_jump_sy[BT_MAX], e_jump_tx[BT_MAX], e_jump_ty[BT_MAX];
     float e_stuck_ax[BT_MAX], e_stuck_ay[BT_MAX];
     BtHotEalive ealive;
     unsigned char eelite[BT_MAX];

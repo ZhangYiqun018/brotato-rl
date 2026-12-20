@@ -377,6 +377,7 @@ BT_HD static int bt_melee_pick_target(BT_DEVICE BtState* s, float ox, float oy,
     float min2 = min_range * min_range;
     for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
         if (!s->ealive[j]) continue;
+        if (s->e_jump_flags[j] & 1u) continue;   /* body collision off mid jump */
         float dx = s->ex[j] - ox, dy = s->ey[j] - oy;
         float d2 = dx * dx + dy * dy;
         /* Range-circle vs body-circle overlap (exact for two circles). */

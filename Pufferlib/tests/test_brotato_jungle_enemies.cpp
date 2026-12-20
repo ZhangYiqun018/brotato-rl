@@ -343,6 +343,64 @@ int main(void) {
         check(A.e_stuck_t[0] == 0.0, "follow_target never picks random targets");
     }
 
+    printf("[6] JumpAttackBehavior (dimetrodon): delay, arc, landing shot, landing lock\n");
+    {
+        int dim = find_kind("dimetrodon");
+        BT_CONST_PTR(BtAttack) J = &BT_ATTACKS[dim];
+        check(J->beh == BT_BEH_JUMP && J->jump_cd == 2.0f && J->jump_dur == 1.5f &&
+              J->jump_height == 250.0f && J->jump_delay == 0.5f &&
+              J->min_range == 200 && J->max_range == 1000, "dimetrodon jump exports");
+        short ls = BT_KIND_LAND_SHOT[dim];
+        check(ls >= 0 && BT_LAND_SHOTS[ls].beh == BT_BEH_SHOOT && BT_LAND_SHOTS[ls].nproj == 8,
+              "Land_shoot_behavior: an 8-shot ring");
+
+        reset_arena(81u);
+        A.invulnerable = 1;
+        bt_spawn_kind_at(&A, 0, dim, 500.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        A.px = 1000.0f; A.py = 700.0f;
+        float obs[BT_OBS_SIZE], rew, term;
+        bt_core_step(&A, 0, obs, &rew, &term);
+        check((A.e_jump_flags[0] & 1u) != 0, "a fresh unit (timer 0) jumps on its first frame in range");
+        check(A.phys.bodies[0].layer == 0u, "the body collision is off for the jump");
+        float sx = A.e_jump_sx[0], sy = A.e_jump_sy[0];
+        float tx = A.e_jump_tx[0], ty = A.e_jump_ty[0];
+        int delay_frames = 0, frames = 1, max_h = 0, shots_before = 0;
+        while ((A.e_jump_flags[0] & 1u) && frames < 400) {
+            int before = 0;
+            for (int q = 0; q < (int)A.pr_used; q++) before += A.pralive[q] && !A.prfriendly[q];
+            shots_before = before;
+            bt_core_step(&A, 0, obs, &rew, &term);
+            frames++;
+            if (A.e_jump_t[0] < (double)J->jump_delay) {
+                delay_frames++;
+                if (A.ex[0] != sx || A.ey[0] != sy) max_h = -1000;
+            } else if (A.e_jump_flags[0] & 1u) {
+                double p = (A.e_jump_t[0] - (double)J->jump_delay) / (double)J->jump_dur;
+                float ground = sy + (ty - sy) * (float)p;
+                int h = (int)(ground - A.ey[0]);
+                if (h > max_h) max_h = h;
+            }
+        }
+        check(delay_frames > 0 && max_h >= 0, "the unit stays put through jump_delay");
+        check(max_h > 200 && max_h <= 250, "the arc peaks near jump_height above the ground line");
+        check(A.ex[0] == tx && A.ey[0] == ty, "it lands exactly on the captured target");
+        int after = 0;
+        for (int q = 0; q < (int)A.pr_used; q++) after += A.pralive[q] && !A.prfriendly[q];
+        check(after - shots_before == 8, "landing fires the 8-shot ring");
+        check(A.e_jump_flags[0] == 2u && A.phys.bodies[0].layer != 0u, "landed: collision back on");
+        bt_core_step(&A, 0, obs, &rew, &term);
+        check(A.e_jump_flags[0] == 0u, "a fresh unit's _landing_timer starts at 0: one frame of lock");
+        check_near((float)A.e_land_timer[0], J->landing_cd, 1e-6f, "the landing timer rearms to landing_cooldown");
+
+        reset_arena(82u);
+        bt_spawn_kind_at(&A, 0, dim, 500.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        A.px = 650.0f; A.py = 700.0f;
+        bt_core_step(&A, 0, obs, &rew, &term);
+        check(!(A.e_jump_flags[0] & 1u), "no jump inside min_range");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

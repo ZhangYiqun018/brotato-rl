@@ -985,7 +985,7 @@ BT_TABLE unsigned char BT_KIND_SCENE_READY_N[BT_NKINDS] = {
 #define BT_NSELFBOOST BT_NKINDS
 BT_TABLE BtSelfBoost BT_KIND_SELFBOOST[BT_NSELFBOOST] = {
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* anemone */
-    { 1.0f, 1.0f, 20.0f, 10, 0, 1, 0.02f, -1, 0.0f },  /* anglerfish */
+    { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* anglerfish */
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* bloated_pufferfish */
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* blobfish */
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* brainy_squid */
@@ -1241,14 +1241,14 @@ BT_TABLE BtEnemyInitOp BT_ENEMY_INIT_OPS[BT_NINIT_OPS] = {
     { 1, 0, 3, 2, 18, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 0u, 0u, 0u },  /* anglerfish atk_ready atk_cd */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* anglerfish speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* bloated_pufferfish member idle_playback */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1093567614u, 0u, 1093567614u, 0u, 0u },  /* bloated_pufferfish atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1093567614u, 0u, 1093567614u, 0u, 0u },  /* bloated_pufferfish atk_ready discard */
     { 1, 0, 2, 3, 4, 255, 20, 0, 65535, 65535, 0u, 3227058176u, 0u, 1079574528u, 0u, 1081262080u },  /* bloated_pufferfish mov_init mov_actual */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* bloated_pufferfish speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* blobfish member idle_playback */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 3224961024u, 0u, 1077477376u, 0u, 0u },  /* blobfish speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* brainy_squid member idle_playback */
     { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1076101120u, 0u, 1076101120u, 0u, 0u },  /* brainy_squid atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1076101120u, 0u, 1076101120u, 0u, 0u },  /* brainy_squid atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1076101120u, 0u, 1076101120u, 0u, 0u },  /* brainy_squid atk_ready discard */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 3224961024u, 0u, 1077477376u, 0u, 0u },  /* brainy_squid speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* clam member idle_playback */
     { 1, 0, 1, 4, 1, 255, 16, 0, 65535, 65535, 0u, 3226009600u, 0u, 1078525952u, 0u, 1081671680u },  /* clam mov_ready mov_actual_range */
@@ -1260,13 +1260,13 @@ BT_TABLE BtEnemyInitOp BT_ENEMY_INIT_OPS[BT_NINIT_OPS] = {
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* colossal_squid speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* cool_walrus member idle_playback */
     { 1, 0, 3, 2, 18, 255, 0, 0, 65535, 65535, 0u, 1077805056u, 0u, 1079410688u, 0u, 0u },  /* cool_walrus atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078525952u, 0u, 1079083008u, 0u, 0u },  /* cool_walrus atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078525952u, 0u, 1079083008u, 0u, 0u },  /* cool_walrus atk_ready discard */
     { 1, 0, 2, 3, 2, 255, 20, 0, 65535, 65535, 0u, 0u, 0u, 0u, 0u, 1081262080u },  /* cool_walrus mov_init mov_actual */
     { 1, 0, 2, 6, 2, 255, 1, 0, 27, 29, 0u, 0u, 0u, 0u, 0u, 0u },  /* cool_walrus mov_init mov_dist_x */
     { 1, 0, 2, 7, 2, 255, 1, 0, 28, 30, 0u, 0u, 0u, 0u, 0u, 0u },  /* cool_walrus mov_init mov_dist_y */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* cool_walrus speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* crab member idle_playback */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* crab atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* crab atk_ready discard */
     { 1, 0, 3, 2, 18, 255, 0, 0, 65535, 65535, 0u, 1078525952u, 0u, 1079083008u, 0u, 0u },  /* crab atk_ready atk_cd */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 3226009600u, 0u, 1078525952u, 0u, 0u },  /* crab speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* diplocaulus member idle_playback */
@@ -1301,13 +1301,13 @@ BT_TABLE BtEnemyInitOp BT_ENEMY_INIT_OPS[BT_NINIT_OPS] = {
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* narwhal member idle_playback */
     { 1, 0, 1, 4, 1, 255, 16, 0, 65535, 65535, 0u, 3227058176u, 0u, 1079574528u, 0u, 1081671680u },  /* narwhal mov_ready mov_actual_range */
     { 1, 0, 3, 2, 18, 255, 0, 0, 65535, 65535, 0u, 1079410688u, 0u, 1080213504u, 0u, 0u },  /* narwhal atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078525952u, 0u, 1079083008u, 0u, 0u },  /* narwhal atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078525952u, 0u, 1079083008u, 0u, 0u },  /* narwhal atk_ready discard */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 3226009600u, 0u, 1078525952u, 0u, 0u },  /* narwhal speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* plankton member idle_playback */
     { 1, 0, 3, 2, 18, 255, 0, 0, 65535, 65535, 0u, 1080459264u, 0u, 1081262080u, 0u, 0u },  /* plankton atk_ready atk_cd */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 3224961024u, 0u, 1077477376u, 0u, 0u },  /* plankton speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* pufferfish member idle_playback */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1093567614u, 0u, 1093567614u, 0u, 0u },  /* pufferfish atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1093567614u, 0u, 1093567614u, 0u, 0u },  /* pufferfish atk_ready discard */
     { 1, 0, 2, 3, 4, 255, 20, 0, 65535, 65535, 0u, 3227058176u, 0u, 1079574528u, 0u, 1081262080u },  /* pufferfish mov_init mov_actual */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* pufferfish speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* scaled_goblin_shark member idle_playback */
@@ -1336,13 +1336,13 @@ BT_TABLE BtEnemyInitOp BT_ENEMY_INIT_OPS[BT_NINIT_OPS] = {
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* stonefish speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* vampire_squid member idle_playback */
     { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1076101120u, 0u, 1076101120u, 0u, 0u },  /* vampire_squid atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1076101120u, 0u, 1076101120u, 0u, 0u },  /* vampire_squid atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1076101120u, 0u, 1076101120u, 0u, 0u },  /* vampire_squid atk_ready discard */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 3226009600u, 0u, 1078525952u, 0u, 0u },  /* vampire_squid speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* viperfish member idle_playback */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* viperfish speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* walrus member idle_playback */
     { 1, 0, 3, 2, 18, 255, 0, 0, 65535, 65535, 0u, 1077805056u, 0u, 1079410688u, 0u, 0u },  /* walrus atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078525952u, 0u, 1079083008u, 0u, 0u },  /* walrus atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078525952u, 0u, 1079083008u, 0u, 0u },  /* walrus atk_ready discard */
     { 1, 0, 2, 3, 2, 255, 20, 0, 65535, 65535, 0u, 0u, 0u, 0u, 0u, 1081262080u },  /* walrus mov_init mov_actual */
     { 1, 0, 2, 6, 2, 255, 1, 0, 109, 111, 0u, 0u, 0u, 0u, 0u, 0u },  /* walrus mov_init mov_dist_x */
     { 1, 0, 2, 7, 2, 255, 1, 0, 110, 112, 0u, 0u, 0u, 0u, 0u, 0u },  /* walrus mov_init mov_dist_y */
@@ -1405,7 +1405,7 @@ BT_TABLE BtEnemyInitOp BT_ENEMY_INIT_OPS[BT_NINIT_OPS] = {
     { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1079738368u, 0u, 1080049664u, 0u, 0u },  /* junkie atk_ready atk_cd */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* junkie speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* lamprey member idle_playback */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1077805056u, 0u, 1077805056u, 0u, 0u },  /* lamprey atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1077805056u, 0u, 1077805056u, 0u, 0u },  /* lamprey atk_ready discard */
     { 1, 0, 3, 2, 18, 255, 0, 0, 65535, 65535, 0u, 1079164928u, 0u, 1079656448u, 0u, 0u },  /* lamprey atk_ready atk_cd */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* lamprey speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* looter member idle_playback */
@@ -1478,7 +1478,7 @@ BT_TABLE BtEnemyInitOp BT_ENEMY_INIT_OPS[BT_NINIT_OPS] = {
     { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1093567614u, 0u, 1093567614u, 0u, 0u },  /* dimetrodon atk_ready discard */
     { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1093567614u, 0u, 1093567614u, 0u, 0u },  /* dimetrodon atk_ready discard */
     { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1093567614u, 0u, 1093567614u, 0u, 0u },  /* dimetrodon atk_ready discard */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078362112u, 0u, 1078362112u, 0u, 0u },  /* dimetrodon atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078362112u, 0u, 1078362112u, 0u, 0u },  /* dimetrodon atk_ready discard */
     { 1, 0, 2, 3, 4, 255, 20, 0, 65535, 65535, 0u, 3227058176u, 0u, 1079574528u, 0u, 1081262080u },  /* dimetrodon mov_init mov_actual */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* dimetrodon speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* dino_egg member idle_playback */
@@ -1538,9 +1538,9 @@ BT_TABLE BtEnemyInitOp BT_ENEMY_INIT_OPS[BT_NINIT_OPS] = {
     { 1, 0, 2, 3, 5, 255, 20, 0, 65535, 65535, 0u, 3227058176u, 0u, 1079574528u, 0u, 1082081280u },  /* pterosaur mov_init mov_actual */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 3226009600u, 0u, 1078525952u, 0u, 0u },  /* pterosaur speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* pyroraptor member idle_playback */
-    { 1, 0, 3, 2, 18, 255, 0, 0, 65535, 65535, 0u, 1078034432u, 0u, 1078362112u, 0u, 0u },  /* pyroraptor atk_ready atk_cd */
-    { 1, 0, 3, 2, 18, 255, 0, 0, 65535, 65535, 0u, 1078034432u, 0u, 1078362112u, 0u, 0u },  /* pyroraptor atk_ready atk_cd */
-    { 1, 0, 3, 2, 18, 255, 0, 0, 65535, 65535, 0u, 1078034432u, 0u, 1078362112u, 0u, 0u },  /* pyroraptor atk_ready atk_cd */
+    { 1, 0, 3, 10, 18, 255, 0, 0, 65535, 65535, 0u, 1078034432u, 0u, 1078362112u, 0u, 0u },  /* pyroraptor atk_ready discard */
+    { 1, 0, 3, 10, 18, 255, 0, 0, 65535, 65535, 0u, 1078034432u, 0u, 1078362112u, 0u, 0u },  /* pyroraptor atk_ready discard */
+    { 1, 0, 3, 10, 18, 255, 0, 0, 65535, 65535, 0u, 1078034432u, 0u, 1078362112u, 0u, 0u },  /* pyroraptor atk_ready discard */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 3227058176u, 0u, 1079574528u, 0u, 0u },  /* pyroraptor speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* stegosaurus member idle_playback */
     { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078525952u, 0u, 1079083008u, 0u, 0u },  /* stegosaurus atk_ready atk_cd */
@@ -1559,9 +1559,9 @@ BT_TABLE BtEnemyInitOp BT_ENEMY_INIT_OPS[BT_NINIT_OPS] = {
     { 1, 0, 2, 3, 5, 255, 20, 0, 65535, 65535, 0u, 3227058176u, 0u, 1079574528u, 0u, 1082081280u },  /* velociraptor mov_init mov_actual */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 3224961024u, 0u, 1077477376u, 0u, 0u },  /* velociraptor speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* brachiosaurus_foot member idle_playback */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078362112u, 0u, 1078362112u, 0u, 0u },  /* brachiosaurus_foot atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078362112u, 0u, 1078362112u, 0u, 0u },  /* brachiosaurus_foot atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1079574528u, 0u, 1079574528u, 0u, 0u },  /* brachiosaurus_foot atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078362112u, 0u, 1078362112u, 0u, 0u },  /* brachiosaurus_foot atk_ready discard */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078362112u, 0u, 1078362112u, 0u, 0u },  /* brachiosaurus_foot atk_ready discard */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1079574528u, 0u, 1079574528u, 0u, 0u },  /* brachiosaurus_foot atk_ready discard */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 3224961024u, 0u, 1077477376u, 0u, 0u },  /* brachiosaurus_foot speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* bat member idle_playback */
     { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1077149696u, 0u, 1077149696u, 0u, 0u },  /* bat atk_ready atk_cd */
@@ -1579,20 +1579,20 @@ BT_TABLE BtEnemyInitOp BT_ENEMY_INIT_OPS[BT_NINIT_OPS] = {
     { 1, 0, 2, 3, 5, 255, 20, 0, 65535, 65535, 0u, 0u, 0u, 0u, 0u, 1081262080u },  /* giant_isopod mov_init mov_actual */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* giant_isopod speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* impaled_worm member idle_playback */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1072693248u, 0u, 0u },  /* impaled_worm atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1072693248u, 0u, 0u },  /* impaled_worm atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1072693248u, 0u, 0u },  /* impaled_worm atk_ready discard */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1072693248u, 0u, 0u },  /* impaled_worm atk_ready discard */
     { 1, 0, 3, 2, 18, 255, 0, 0, 65535, 65535, 0u, 1077805056u, 0u, 1077805056u, 0u, 0u },  /* impaled_worm atk_ready atk_cd */
     { 1, 0, 3, 2, 18, 0, 0, 0, 65535, 65535, 0u, 1077149696u, 0u, 1078198272u, 0u, 0u },  /* impaled_worm atk_ready atk_cd */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* impaled_worm speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* jellyfish member idle_playback */
     { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* jellyfish atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* jellyfish atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* jellyfish atk_ready discard */
     { 1, 0, 3, 2, 17, 0, 0, 0, 65535, 65535, 0u, 1078362112u, 0u, 1078362112u, 0u, 0u },  /* jellyfish atk_ready atk_cd */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* jellyfish speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* megalodon member idle_playback */
     { 1, 0, 3, 2, 18, 255, 0, 0, 65535, 65535, 0u, 1078198272u, 0u, 1078198272u, 0u, 0u },  /* megalodon atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* megalodon atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1077149696u, 0u, 1077149696u, 0u, 0u },  /* megalodon atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* megalodon atk_ready discard */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1077149696u, 0u, 1077149696u, 0u, 0u },  /* megalodon atk_ready discard */
     { 1, 0, 3, 2, 18, 0, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* megalodon atk_ready atk_cd */
     { 1, 0, 2, 3, 5, 255, 20, 0, 65535, 65535, 0u, 0u, 0u, 0u, 0u, 1081262080u },  /* megalodon mov_init mov_actual */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* megalodon speed speed_rand */
@@ -1627,8 +1627,8 @@ BT_TABLE BtEnemyInitOp BT_ENEMY_INIT_OPS[BT_NINIT_OPS] = {
     { 1, 0, 3, 2, 17, 0, 0, 0, 65535, 65535, 0u, 1077805056u, 0u, 1077805056u, 0u, 0u },  /* colossus atk_ready atk_cd */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* colossus speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* croc member idle_playback */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078525952u, 0u, 1079083008u, 0u, 0u },  /* croc atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078034432u, 0u, 1078689792u, 0u, 0u },  /* croc atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078525952u, 0u, 1079083008u, 0u, 0u },  /* croc atk_ready discard */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078034432u, 0u, 1078689792u, 0u, 0u },  /* croc atk_ready discard */
     { 1, 0, 3, 2, 18, 255, 0, 0, 65535, 65535, 0u, 1076363264u, 0u, 1077018624u, 0u, 0u },  /* croc atk_ready atk_cd */
     { 1, 0, 1, 4, 1, 0, 16, 0, 65535, 65535, 0u, 0u, 0u, 0u, 0u, 1080623104u },  /* croc mov_ready mov_actual_range */
     { 1, 0, 3, 2, 18, 0, 0, 0, 65535, 65535, 0u, 1077805056u, 0u, 1078853632u, 0u, 0u },  /* croc atk_ready atk_cd */
@@ -1640,12 +1640,12 @@ BT_TABLE BtEnemyInitOp BT_ENEMY_INIT_OPS[BT_NINIT_OPS] = {
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* gargoyle speed speed_rand */
     { 1, 0, 2, 3, 5, 1, 20, 0, 65535, 65535, 0u, 3227058176u, 0u, 1079574528u, 0u, 1081262080u },  /* gargoyle mov_init mov_actual */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* mantis member idle_playback */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1072693248u, 0u, 0u },  /* mantis atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1072693248u, 0u, 0u },  /* mantis atk_ready discard */
     { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1079001088u, 0u, 1079328768u, 0u, 0u },  /* mantis atk_ready atk_cd */
     { 1, 0, 3, 2, 18, 0, 0, 0, 65535, 65535, 0u, 1079246848u, 0u, 1079246848u, 0u, 0u },  /* mantis atk_ready atk_cd */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* mantis speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* mom member idle_playback */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078525952u, 0u, 1079083008u, 0u, 0u },  /* mom atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078525952u, 0u, 1079083008u, 0u, 0u },  /* mom atk_ready discard */
     { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078525952u, 0u, 1079083008u, 0u, 0u },  /* mom atk_ready atk_cd */
     { 1, 0, 1, 4, 1, 0, 16, 0, 65535, 65535, 0u, 0u, 0u, 0u, 0u, 1082081280u },  /* mom mov_ready mov_actual_range */
     { 1, 0, 3, 2, 19, 0, 0, 0, 65535, 65535, 0u, 1077149696u, 0u, 1077149696u, 0u, 0u },  /* mom atk_ready atk_cd */
@@ -1658,8 +1658,8 @@ BT_TABLE BtEnemyInitOp BT_ENEMY_INIT_OPS[BT_NINIT_OPS] = {
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* monk speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* rhino member idle_playback */
     { 1, 0, 3, 2, 18, 255, 0, 0, 65535, 65535, 0u, 1079574528u, 0u, 1079574528u, 0u, 0u },  /* rhino atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1076756480u, 0u, 1076756480u, 0u, 0u },  /* rhino atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1076756480u, 0u, 1076756480u, 0u, 0u },  /* rhino atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1076756480u, 0u, 1076756480u, 0u, 0u },  /* rhino atk_ready discard */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1076756480u, 0u, 1076756480u, 0u, 0u },  /* rhino atk_ready discard */
     { 1, 0, 3, 2, 18, 0, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* rhino atk_ready atk_cd */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* rhino speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* baryonyx_meca member idle_playback */
@@ -1678,11 +1678,11 @@ BT_TABLE BtEnemyInitOp BT_ENEMY_INIT_OPS[BT_NINIT_OPS] = {
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 3224961024u, 0u, 1077477376u, 0u, 0u },  /* baryonyx_neutral speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* carnotaurus_meca member idle_playback */
     { 1, 0, 3, 2, 17, 0, 0, 0, 65535, 65535, 0u, 1076756480u, 0u, 1076756480u, 0u, 0u },  /* carnotaurus_meca atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078362112u, 0u, 1078362112u, 0u, 0u },  /* carnotaurus_meca atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078362112u, 0u, 1078362112u, 0u, 0u },  /* carnotaurus_meca atk_ready discard */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* carnotaurus_meca speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* carnotaurus_neutral member idle_playback */
     { 1, 0, 3, 2, 17, 0, 0, 0, 65535, 65535, 0u, 1077805056u, 0u, 1077805056u, 0u, 0u },  /* carnotaurus_neutral atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078362112u, 0u, 1078362112u, 0u, 0u },  /* carnotaurus_neutral atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078362112u, 0u, 1078362112u, 0u, 0u },  /* carnotaurus_neutral atk_ready discard */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* carnotaurus_neutral speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* diplodocus member idle_playback */
     { 1, 0, 3, 2, 19, 255, 0, 0, 65535, 65535, 0u, 1080336384u, 0u, 1080336384u, 0u, 0u },  /* diplodocus atk_ready atk_cd */
@@ -1693,7 +1693,7 @@ BT_TABLE BtEnemyInitOp BT_ENEMY_INIT_OPS[BT_NINIT_OPS] = {
     { 1, 0, 3, 2, 17, 0, 0, 0, 65535, 65535, 0u, 1076101120u, 0u, 1076101120u, 0u, 0u },  /* diplodocus_mutant atk_ready atk_cd */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* diplodocus_mutant speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* quetzalcoatlus member idle_playback */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1072693248u, 0u, 0u },  /* quetzalcoatlus atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1072693248u, 0u, 0u },  /* quetzalcoatlus atk_ready discard */
     { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1075052544u, 0u, 1075052544u, 0u, 0u },  /* quetzalcoatlus atk_ready atk_cd */
     { 1, 0, 3, 2, 18, 0, 0, 0, 65535, 65535, 0u, 1079246848u, 0u, 1079246848u, 0u, 0u },  /* quetzalcoatlus atk_ready atk_cd */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* quetzalcoatlus speed speed_rand */
@@ -1723,18 +1723,18 @@ BT_TABLE BtEnemyInitOp BT_ENEMY_INIT_OPS[BT_NINIT_OPS] = {
     { 1, 0, 2, 3, 5, 1, 20, 0, 65535, 65535, 0u, 0u, 0u, 0u, 0u, 1081262080u },  /* silesaurus_mutant mov_init mov_actual */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* spinosaurus member idle_playback */
     { 1, 0, 3, 2, 18, 255, 0, 0, 65535, 65535, 0u, 1077805056u, 0u, 1077805056u, 0u, 0u },  /* spinosaurus atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1077149696u, 0u, 1077149696u, 0u, 0u },  /* spinosaurus atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* spinosaurus atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1077149696u, 0u, 1077149696u, 0u, 0u },  /* spinosaurus atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1077149696u, 0u, 1077149696u, 0u, 0u },  /* spinosaurus atk_ready discard */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* spinosaurus atk_ready discard */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1077149696u, 0u, 1077149696u, 0u, 0u },  /* spinosaurus atk_ready discard */
     { 1, 0, 3, 2, 18, 0, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* spinosaurus atk_ready atk_cd */
     { 1, 0, 2, 3, 5, 255, 20, 0, 65535, 65535, 0u, 0u, 0u, 0u, 0u, 1081262080u },  /* spinosaurus mov_init mov_actual */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* spinosaurus speed speed_rand */
     { 1, 0, 2, 3, 5, 0, 20, 0, 65535, 65535, 0u, 0u, 0u, 0u, 0u, 1081262080u },  /* spinosaurus mov_init mov_actual */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* spinosaurus_mutant member idle_playback */
     { 1, 0, 3, 2, 18, 255, 0, 0, 65535, 65535, 0u, 1077149696u, 0u, 1077149696u, 0u, 0u },  /* spinosaurus_mutant atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1077149696u, 0u, 1077149696u, 0u, 0u },  /* spinosaurus_mutant atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* spinosaurus_mutant atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1077149696u, 0u, 1077149696u, 0u, 0u },  /* spinosaurus_mutant atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1077149696u, 0u, 1077149696u, 0u, 0u },  /* spinosaurus_mutant atk_ready discard */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* spinosaurus_mutant atk_ready discard */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1077149696u, 0u, 1077149696u, 0u, 0u },  /* spinosaurus_mutant atk_ready discard */
     { 1, 0, 3, 2, 18, 0, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* spinosaurus_mutant atk_ready atk_cd */
     { 1, 0, 2, 3, 5, 255, 20, 0, 65535, 65535, 0u, 0u, 0u, 0u, 0u, 1081262080u },  /* spinosaurus_mutant mov_init mov_actual */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* spinosaurus_mutant speed speed_rand */
@@ -1745,17 +1745,17 @@ BT_TABLE BtEnemyInitOp BT_ENEMY_INIT_OPS[BT_NINIT_OPS] = {
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* therizinosaurus speed speed_rand */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* dead_whale member idle_playback */
     { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 0u, 0u, 0u },  /* dead_whale atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078362112u, 0u, 1078362112u, 0u, 0u },  /* dead_whale atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1079164928u, 0u, 1079164928u, 0u, 0u },  /* dead_whale atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078362112u, 0u, 1078362112u, 0u, 0u },  /* dead_whale atk_ready discard */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1079164928u, 0u, 1079164928u, 0u, 0u },  /* dead_whale atk_ready discard */
     { 1, 0, 3, 2, 18, 0, 0, 0, 65535, 65535, 0u, 1078362112u, 0u, 1078362112u, 0u, 0u },  /* dead_whale atk_ready atk_cd */
     { 1, 0, 3, 2, 18, 1, 0, 0, 65535, 65535, 0u, 1078362112u, 0u, 1078362112u, 0u, 0u },  /* dead_whale atk_ready atk_cd */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* dead_whale speed speed_rand */
     { 1, 0, 2, 3, 5, 1, 20, 0, 65535, 65535, 0u, 0u, 0u, 0u, 0u, 1081262080u },  /* dead_whale mov_init mov_actual */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* eel member idle_playback */
     { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1075052544u, 0u, 1075052544u, 0u, 0u },  /* eel atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* eel atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1093567614u, 0u, 1093567614u, 0u, 0u },  /* eel atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078362112u, 0u, 1078362112u, 0u, 0u },  /* eel atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* eel atk_ready discard */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1093567614u, 0u, 1093567614u, 0u, 0u },  /* eel atk_ready discard */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078362112u, 0u, 1078362112u, 0u, 0u },  /* eel atk_ready discard */
     { 1, 0, 3, 2, 17, 0, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* eel atk_ready atk_cd */
     { 1, 0, 3, 2, 17, 1, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* eel atk_ready atk_cd */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* eel speed speed_rand */
@@ -1771,8 +1771,8 @@ BT_TABLE BtEnemyInitOp BT_ENEMY_INIT_OPS[BT_NINIT_OPS] = {
     { 1, 0, 2, 3, 5, 0, 20, 0, 65535, 65535, 0u, 0u, 0u, 0u, 0u, 1081262080u },  /* predator mov_init mov_actual */
     { 1, 0, 0, 0, 255, 255, 0, 0, 65535, 65535, 0u, 1072693248u, 0u, 1074266112u, 0u, 0u },  /* brachiosaurus member idle_playback */
     { 1, 0, 3, 2, 19, 255, 0, 0, 65535, 65535, 0u, 1080950784u, 0u, 1080950784u, 0u, 0u },  /* brachiosaurus atk_ready atk_cd */
-    { 1, 0, 3, 2, 19, 255, 0, 0, 65535, 65535, 0u, 1076756480u, 0u, 1076756480u, 0u, 0u },  /* brachiosaurus atk_ready atk_cd */
-    { 1, 0, 3, 2, 19, 255, 0, 0, 65535, 65535, 0u, 1076756480u, 0u, 1076756480u, 0u, 0u },  /* brachiosaurus atk_ready atk_cd */
+    { 1, 0, 3, 10, 19, 255, 0, 0, 65535, 65535, 0u, 1076756480u, 0u, 1076756480u, 0u, 0u },  /* brachiosaurus atk_ready discard */
+    { 1, 0, 3, 10, 19, 255, 0, 0, 65535, 65535, 0u, 1076756480u, 0u, 1076756480u, 0u, 0u },  /* brachiosaurus atk_ready discard */
     { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* brachiosaurus atk_ready discard */
     { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* brachiosaurus atk_ready discard */
     { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078853632u, 0u, 1078853632u, 0u, 0u },  /* brachiosaurus atk_ready discard */
@@ -1785,9 +1785,9 @@ BT_TABLE BtEnemyInitOp BT_ENEMY_INIT_OPS[BT_NINIT_OPS] = {
     { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1075052544u, 0u, 1075052544u, 0u, 0u },  /* tyranosaurus atk_ready atk_cd */
     { 1, 0, 3, 9, 17, 255, 0, 0, 65535, 65535, 0u, 1075052544u, 0u, 1075052544u, 0u, 0u },  /* tyranosaurus atk_ready atk_cd_meca */
     { 1, 0, 3, 8, 17, 255, 0, 0, 65535, 65535, 0u, 1074266112u, 0u, 1074266112u, 0u, 0u },  /* tyranosaurus atk_ready atk_cd_mutant */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078198272u, 0u, 1078198272u, 0u, 0u },  /* tyranosaurus atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1078198272u, 0u, 1078198272u, 0u, 0u },  /* tyranosaurus atk_ready atk_cd */
-    { 1, 0, 3, 2, 17, 255, 0, 0, 65535, 65535, 0u, 1075052544u, 0u, 1075052544u, 0u, 0u },  /* tyranosaurus atk_ready atk_cd */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078198272u, 0u, 1078198272u, 0u, 0u },  /* tyranosaurus atk_ready discard */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1078198272u, 0u, 1078198272u, 0u, 0u },  /* tyranosaurus atk_ready discard */
+    { 1, 0, 3, 10, 17, 255, 0, 0, 65535, 65535, 0u, 1075052544u, 0u, 1075052544u, 0u, 0u },  /* tyranosaurus atk_ready discard */
     { 1, 0, 3, 2, 17, 0, 0, 0, 65535, 65535, 0u, 1079574528u, 0u, 1079574528u, 0u, 0u },  /* tyranosaurus atk_ready atk_cd */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 2147483648u, 0u, 0u, 0u, 0u },  /* tyranosaurus speed speed_rand */
     { 1, 2, 5, 1, 255, 255, 4, 0, 65535, 65535, 0u, 3224961024u, 0u, 1077477376u, 0u, 0u },  /* anemone speed speed_rand */
