@@ -1553,7 +1553,7 @@ BT_TABLE BtMovSpec BT_MOV_ROOT[BT_NKINDS] = {
     { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* stintaosaurus */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* triceratops */
     { 6u, 5u, 7u, 0u, 650.0f, 90.0f },  /* velociraptor */
-    { 254u, 0u, 0u, 0u, 0.0f, 0.0f },  /* brachiosaurus_foot */
+    { 16u, 0u, 0u, 4u, 0.3f, 30.0f },  /* brachiosaurus_foot */
     { 5u, 0u, 0u, 0u, 120.0f, 0.0f },  /* bat */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* giant */
     { 5u, 0u, 0u, 0u, 60.0f, 0.0f },  /* giant_isopod */
@@ -2089,6 +2089,62 @@ BT_HD static BtVec2 bt_mov_rand_pos(BT_DEVICE BtState* s, int kind) {
     return bt_v2(x, y);
 }
 
+/* follow_target_avoid_forbidden_zones_movement_behavior.gd:11-88 on top of the
+ * anticipated movement: a radial push out of every circle (plus the margin) the
+ * unit stands in, a tangential nudge for every circle ahead of it, then a
+ * look-ahead point that must stay clear, else the first of +-15..120 degree
+ * turns that clears it, else ZERO.  No forbidden circle: the movement itself. */
+#define BT_MOV_AVOID_MARGIN 30.0f
+#define BT_MOV_AVOID_LOOKAHEAD 150.0f
+#define BT_MOV_AVOID_STRENGTH 2.0f
+BT_HD static BtVec2 bt_mov_avoid_forbidden(BT_DEVICE BtState* s, BtVec2 movement, float px, float py) {
+    if (movement.x == 0.0f && movement.y == 0.0f) return bt_v2zero();
+    float mlen = bt_sqrtf(movement.x * movement.x + movement.y * movement.y);
+    BtVec2 d = bt_v2(movement.x / mlen, movement.y / mlen);
+    BtVec2 av = bt_v2zero();
+    for (int k = 0; k < (int)s->hole_n; k++) {
+        float ox = px - s->hole_x[k], oy = py - s->hole_y[k];
+        float radius = bt_sqrtf(BT_FORBID_R2) + BT_MOV_AVOID_MARGIN;
+        float dist = bt_sqrtf(ox * ox + oy * oy);
+        if (dist < radius) {
+            if (dist > 0.001f) { av.x += ox / dist * (radius - dist + 1.0f); av.y += oy / dist * (radius - dist + 1.0f); }
+            else av.x += radius + 1.0f;
+            continue;
+        }
+        float along = ox * d.x + oy * d.y;
+        if (along >= 0.0f) continue;
+        float cx = px - d.x * along - s->hole_x[k], cy = py - d.y * along - s->hole_y[k];
+        if (bt_sqrtf(cx * cx + cy * cy) < radius) {
+            float tl = bt_sqrtf(oy * oy + ox * ox);
+            BtVec2 ta = bt_v2(-oy / tl, ox / tl), tb = bt_v2(oy / tl, -ox / tl);
+            BtVec2 t = (ta.x * d.x + ta.y * d.y) > (tb.x * d.x + tb.y * d.y) ? ta : tb;
+            av.x += t.x * BT_MOV_AVOID_STRENGTH; av.y += t.y * BT_MOV_AVOID_STRENGTH;
+        }
+    }
+    BtVec2 f = d;
+    if (av.x * av.x + av.y * av.y > 0.001f) {
+        float fx = d.x + av.x, fy = d.y + av.y, fl = bt_sqrtf(fx * fx + fy * fy);
+        f = bt_v2(fx / fl, fy / fl);
+    }
+    float look = bt_minf(BT_MOV_AVOID_LOOKAHEAD, bt_maxf(mlen, 1.0f));
+    if (bt_in_forbidden(s, px + f.x * look, py + f.y * look)) {
+        int found = 0;
+        for (int i = 1; i <= 8 && !found; i++) {
+            for (int side = -1; side <= 1 && !found; side += 2) {
+                float a = 15.0f * (float)i * (float)side * (3.14159265f / 180.0f);
+                float c = bt_cosf(a), sn = bt_sinf(a);
+                BtVec2 cand = bt_v2(f.x * c - f.y * sn, f.x * sn + f.y * c);   /* Vector2.rotated */
+                if (!bt_in_forbidden(s, px + cand.x * BT_MOV_AVOID_LOOKAHEAD, py + cand.y * BT_MOV_AVOID_LOOKAHEAD)) {
+                    f = cand;
+                    found = 1;
+                }
+            }
+        }
+        if (!found) return bt_v2zero();
+    }
+    return bt_v2(f.x * mlen, f.y * mlen);
+}
+
 /* TargetRandPosMovementBehavior.get_new_target (target_rand_pos:24-33): up to
  * eight redraws while the point lies in a forbidden circle, and the last one
  * pushed out of them. */
@@ -2519,6 +2575,10 @@ BT_HD static BtVec2 bt_mov_leaf(BT_DEVICE BtState* s, int slot, int node,
         BtVec2 t = bt_mov_anticipated(s, slot, spec, tgt_x, tgt_y);
         return bt_v2(t.x - self_x, t.y - self_y);
     }
+    case BT_INITBEH_MOV_ANTICIPATE_AVOID: {
+        BtVec2 t = bt_mov_anticipated(s, slot, spec, tgt_x, tgt_y);
+        return bt_mov_avoid_forbidden(s, bt_v2(t.x - self_x, t.y - self_y), self_x, self_y);
+    }
     case BT_INITBEH_MOV_STAY_IN_RANGE: {
         /* stay_in_range: target = player + _actual_target_range * dir, where
          * dir = (self - player).normalized(); ZERO when already within
@@ -2729,6 +2789,7 @@ BT_HD static int bt_enemy_force_target(BT_DEVICE BtState* s, int slot,
     case BT_INITBEH_MOV_FOLLOW_TARGET:
         *target = bt_v2(tx, ty); return 1;
     case BT_INITBEH_MOV_ANTICIPATE:
+    case BT_INITBEH_MOV_ANTICIPATE_AVOID:   /* inherits get_target_position */
         *target = bt_mov_anticipated(s, slot, spec, tx, ty); return 1;
     case BT_INITBEH_MOV_GO_MAP_CENTER:
         *target = bt_v2(BT_ARENA_W * 0.5f, BT_ARENA_H * 0.5f); return 1;

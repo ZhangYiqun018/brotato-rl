@@ -148,7 +148,8 @@ static int is_dispatch_beh(int b) {
     case BT_INITBEH_MOV_TARGET_RAND_GOLD:
     case BT_INITBEH_MOV_STARGAZER:
     case BT_INITBEH_MOV_ANTICIPATE:
-    case BT_INITBEH_MOV_BORDER_OPPOSITE: return 1;
+    case BT_INITBEH_MOV_BORDER_OPPOSITE:
+    case BT_INITBEH_MOV_ANTICIPATE_AVOID: return 1;
     default: return 0;
     }
 }

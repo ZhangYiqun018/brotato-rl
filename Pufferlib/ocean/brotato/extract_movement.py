@@ -67,7 +67,12 @@ BY_STEM = {
     "scaled_stargazer_movement_behavior": G.BT_INITBEH_MOV_STARGAZER,
     "anticipate_target_movement_behavior": G.BT_INITBEH_MOV_ANTICIPATE,
     "go_towards_border_opposite_movement_behavior": G.BT_INITBEH_MOV_BORDER_OPPOSITE,
+    "follow_target_avoid_forbidden_zones_movement_behavior": G.BT_INITBEH_MOV_ANTICIPATE_AVOID,
 }
+
+# follow_target_avoid_forbidden_zones_movement_behavior.gd:4-6, the constants
+# brotato_enemy_motion.h carries.
+_AVOID_PARAMS = {"avoidance_margin": 30.0, "avoidance_lookahead": 150.0, "avoidance_strength": 2.0}
 
 BASE = G.BT_INITBEH_MOV_BASE
 UNUSED = 0xFF   # slot above BT_NKIND_STATES[kind]: never selected (estate<ns guard)
@@ -130,6 +135,16 @@ def spec_of(node, where):
     elif stem == "detect_target_movement_behavior":
         p0 = G.get_float(node, "detection_range", 300)
         p1 = G.get_float(node, "speed_bonus_on_target_detection", 300)
+    elif stem == "follow_target_avoid_forbidden_zones_movement_behavior":
+        p0 = G.get_float(node, "anticipation_time", 0.3)
+        p1 = G.get_float(node, "distance_to_target", 30.0)
+        if G.get_bool(node, "should_target_vertically", False):
+            flags |= _FLAG_TARGET_VERTICALLY
+        if G.get_bool(node, "stop_close_to_target", False):
+            flags |= _FLAG_STOP_CLOSE
+        for key, want in _AVOID_PARAMS.items():
+            if G.get_float(node, key, want) != want:
+                raise G.ExtractError("avoid-forbidden %s = %s" % (key, node.get(key)))
     elif stem == "anticipate_target_movement_behavior":
         # anticipate_target_movement_behavior.gd:3-6 export defaults.
         p0 = G.get_float(node, "anticipation_time", 0.3)
@@ -198,6 +213,7 @@ DISPATCHED = {
     G.BT_INITBEH_MOV_STARGAZER,
     G.BT_INITBEH_MOV_ANTICIPATE,
     G.BT_INITBEH_MOV_BORDER_OPPOSITE,
+    G.BT_INITBEH_MOV_ANTICIPATE_AVOID,
 }
 ZERO_ONLY = {
     G.BT_INITBEH_MOV_BASE: "movement_behavior (base)",

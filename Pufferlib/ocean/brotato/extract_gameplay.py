@@ -1832,6 +1832,7 @@ BT_INITBEH_MOV_TARGET_RAND_POS = 12
 BT_INITBEH_MOV_STARGAZER = 13
 BT_INITBEH_MOV_ANTICIPATE = 14
 BT_INITBEH_MOV_BORDER_OPPOSITE = 15
+BT_INITBEH_MOV_ANTICIPATE_AVOID = 16
 BT_INITBEH_ATK_BASE = 16
 BT_INITBEH_ATK_SHOOTING = 17
 BT_INITBEH_ATK_CHARGING = 18
@@ -1875,6 +1876,7 @@ _INIT_BEH_NAMES = {
     BT_INITBEH_MOV_TARGET_RAND_POS: "mov_target_rand_pos",
     BT_INITBEH_MOV_STARGAZER: "mov_stargazer",
     BT_INITBEH_MOV_ANTICIPATE: "mov_anticipate",
+    BT_INITBEH_MOV_ANTICIPATE_AVOID: "mov_anticipate_avoid",
     BT_INITBEH_MOV_BORDER_OPPOSITE: "mov_border_opposite",
     BT_INITBEH_ATK_BASE: "atk_base", BT_INITBEH_ATK_SHOOTING: "atk_shooting",
     BT_INITBEH_ATK_CHARGING: "atk_charging", BT_INITBEH_ATK_SPAWNING: "atk_spawning"}
@@ -1980,6 +1982,7 @@ _MOVEMENT_SPECS = {
     "scaled_stargazer_movement_behavior": {"code": BT_INITBEH_MOV_STARGAZER},
     "anticipate_target_movement_behavior": {"code": BT_INITBEH_MOV_ANTICIPATE},
     "go_towards_border_opposite_movement_behavior": {"code": BT_INITBEH_MOV_BORDER_OPPOSITE},
+    "follow_target_avoid_forbidden_zones_movement_behavior": {"code": BT_INITBEH_MOV_ANTICIPATE_AVOID},
 }
 
 _ATTACK_INIT_CODE = {
@@ -3621,6 +3624,7 @@ def emit_waves(data, out_path):
     L.append("#define BT_INITBEH_MOV_TARGET_RAND_POS  12")
     L.append("#define BT_INITBEH_MOV_STARGAZER        13")
     L.append("#define BT_INITBEH_MOV_ANTICIPATE       14")
+    L.append("#define BT_INITBEH_MOV_ANTICIPATE_AVOID 16")
     L.append("#define BT_INITBEH_MOV_BORDER_OPPOSITE  15")
     L.append("#define BT_INITBEH_ATK_BASE       16")
     L.append("#define BT_INITBEH_ATK_SHOOTING   17")

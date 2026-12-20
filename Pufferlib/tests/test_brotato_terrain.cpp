@@ -211,6 +211,32 @@ int main(void) {
         check(d >= BT_HOLE_RADIUS + G->body_radius - 1.0f, "an enemy inside the hole is pushed out");
     }
 
+    printf("[6] AnticipateTargetAvoidForbiddenZones: push, nudge, look-ahead turns\n");
+    {
+        bt_core_init(&A, 23u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+        set_holes(0, 0);
+        BtVec2 m = bt_mov_avoid_forbidden(&A, bt_v2(300.0f, 0.0f), 500.0f, 500.0f);
+        check_near(m.x, 300.0f, 1e-3f, "no circle: the movement itself (x)");
+        check_near(m.y, 0.0f, 1e-6f, "no circle: the movement itself (y)");
+        const float ahead[2] = { 700.0f, 505.0f };
+        set_holes(1, ahead);
+        m = bt_mov_avoid_forbidden(&A, bt_v2(300.0f, 0.0f), 500.0f, 500.0f);
+        check_near(bt_v2len(m), 300.0f, 1e-2f, "the speed is kept");
+        check(m.y < 0.0f, "a circle ahead, centre below the line: turn away from it");
+        check(!bt_in_forbidden(&A, 500.0f + m.x / 300.0f * 150.0f, 500.0f + m.y / 300.0f * 150.0f),
+              "the look-ahead point is clear");
+        const float inside[2] = { 540.0f, 500.0f };
+        set_holes(1, inside);
+        m = bt_mov_avoid_forbidden(&A, bt_v2(0.0f, 100.0f), 500.0f, 500.0f);
+        check(m.x < 0.0f, "inside a circle (plus margin): pushed out radially");
+        const float ring[8] = { 500.0f, 300.0f, 500.0f, 700.0f, 300.0f, 500.0f, 700.0f, 500.0f };
+        set_holes(4, ring);
+        A.hole_x[0] = 500.0f; A.hole_y[0] = 380.0f;  A.hole_x[1] = 500.0f; A.hole_y[1] = 620.0f;
+        A.hole_x[2] = 380.0f; A.hole_y[2] = 500.0f;  A.hole_x[3] = 620.0f; A.hole_y[3] = 500.0f;
+        m = bt_mov_avoid_forbidden(&A, bt_v2(300.0f, 0.0f), 500.0f, 500.0f);
+        check(m.x == 0.0f && m.y == 0.0f, "boxed in on every turn: ZERO");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
