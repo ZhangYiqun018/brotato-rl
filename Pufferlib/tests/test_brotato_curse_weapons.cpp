@@ -679,7 +679,8 @@ int main(void) {
          * the base. Dynamite/explosive_shells/honey key the bucket. */
         int expl_row = -1;
         for (int r = 0; r < BT_NITEM_EFF_ROWS && expl_row < 0; r++)
-            if (BT_ITEM_EFF_ROWS[r].key == BT_ISTR_EXPLOSION_DAMAGE) expl_row = r;
+            if (BT_ITEM_EFF_ROWS[r].item < BT_NITEMS &&
+                BT_ITEM_EFF_ROWS[r].key == BT_ISTR_EXPLOSION_DAMAGE) expl_row = r;
         check(expl_row >= 0, "an item keys the explosion_damage bucket");
         int expl_dmg = expl_row >= 0 ? (int)BT_ITEM_EFF_ROWS[expl_row].value : 0;
         int land_row = -1;
@@ -755,7 +756,8 @@ int main(void) {
         /* explosion_size scales the radius (projectiles/player_explosion.gd:68-71) */
         int size_row = -1;
         for (int r = 0; r < BT_NITEM_EFF_ROWS && size_row < 0; r++)
-            if (BT_ITEM_EFF_ROWS[r].key == BT_ISTR_EXPLOSION_SIZE && BT_ITEM_EFF_ROWS[r].value > 0)
+            if (BT_ITEM_EFF_ROWS[r].item < BT_NITEMS &&
+                BT_ITEM_EFF_ROWS[r].key == BT_ISTR_EXPLOSION_SIZE && BT_ITEM_EFF_ROWS[r].value > 0)
                 size_row = r;
         check(size_row >= 0, "an item keys the explosion_size bucket");
         if (chaser >= 0 && size_row >= 0) {

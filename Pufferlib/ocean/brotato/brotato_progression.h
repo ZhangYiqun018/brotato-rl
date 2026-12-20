@@ -48,6 +48,7 @@ BT_HD static void bt_item_remove(BT_DEVICE BtState* s, unsigned short it);
 BT_HD static float bt_progress_crate_take(BT_DEVICE BtState* s);
 BT_HD static float bt_progress_crate_recycle(BT_DEVICE BtState* s);
 BT_HD static int bt_loot_pick_box_item(BT_DEVICE BtState* s, int wave, int fixed_tier);
+BT_HD static int bt_loot_pick_box_weapon(BT_DEVICE BtState* s, int wave, int fixed_tier);
 BT_HD static int bt_loot_item_cursed(BT_DEVICE BtState* s);
 BT_HD static int bt_loot_item_banned(BT_DEVICE BtState* s, int it, int wave);
 BT_HD static void bt_loot_wave_end_begin(BT_DEVICE BtState* s);
@@ -347,6 +348,7 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
         relock[k] = (unsigned char)(k + 1);
     }
     int can_weapon = bt_character_weapon_slots(s->character) > 0;
+    int no_weapons_in_shop = s->scalar_effect[BT_ISTR_EFFECT_NO_WEAPON_IN_SHOP] > 0.0f;
     int weapons_guaranteed = bt_wshop_weapons_guaranteed(s);
     int weapons_offered = nb_locked_weapons;
     for (int slot = nl; slot < 4; slot++) {
@@ -363,7 +365,7 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
         /* The source increments nb_weapons_added BEFORE the no-slot override
          * (:245-259), even when Bull then forces the offer back to items. */
         if (kind == BT_SHOP_WEAPON) weapons_offered++;
-        if (!can_weapon) kind = BT_SHOP_ITEM;
+        if (!can_weapon || no_weapons_in_shop) kind = BT_SHOP_ITEM;
         float rand_wanted = bt_math_randf(&s->rng);   /* _get_rand_item_for_wave rand_wanted */
         if (kind == BT_SHOP_WEAPON) {
             bt_wshop_generate(s, slot, increase_tier, rand_wanted,
@@ -483,7 +485,9 @@ BT_HD static float bt_progress_choose_upgrade(BT_DEVICE BtState* s, int action) 
     /* Crate offers (BT_ACT_CRATE_TAKE/RECYCLE) are held in phase 2 while
      * crate_kind != BT_SHOP_NONE (upgrades_ui.gd:88-115 shows one at a time). */
     if (s->crate_kind != BT_SHOP_NONE) {
-        if (action == BT_ACT_CRATE_TAKE) return bt_progress_crate_take(s);
+        if (action == BT_ACT_CRATE_TAKE ||
+            (s->crate_kind == BT_SHOP_WEAPON && action == BT_ACT_CRATE_TAKE_OPT1))
+            return bt_progress_crate_take(s);
         if (action == BT_ACT_CRATE_RECYCLE) return bt_progress_crate_recycle(s);
         return 0.0f;
     }
@@ -631,6 +635,56 @@ BT_HD static int bt_progress_crate_extra_roll(BT_DEVICE BtState* s, BT_THREAD un
     return n;
 }
 
+BT_HD static int bt_loot_pick_box_weapon(BT_DEVICE BtState* s, int wave, int fixed_tier) {
+    float rand_wanted = bt_math_randf(&s->rng);
+    int tier = bt_progress_item_tier(s, wave);
+    if (fixed_tier >= 0) tier = fixed_tier;
+    tier = bt_weapon_tier_clamp(s, tier);
+
+    int unique = 0;
+    for (int i = 0; i < (int)s->wpn_count; i++) {
+        unsigned short id = s->wpn_id[i];
+        if (!bt_weapon_valid(id)) continue;
+        int seen = 0;
+        for (int j = 0; j < i; j++)
+            if (bt_weapon_valid(s->wpn_id[j]) &&
+                bt_weapon_family(s->wpn_id[j]) == bt_weapon_family(id)) { seen = 1; break; }
+        if (!seen) unique++;
+    }
+    if (unique > 5) unique = 5;
+    float bonus = (float)(BT_WSHOP_MAX_WAVE_ONE_WEAPON_GUARANTEED + 1 - wave);
+    if (bonus < 0.0f) bonus = 0.0f;
+    float c_same = BT_WSHOP_CHANCE_SAME_WEAPON +
+        bonus * (BT_WSHOP_BONUS_CHANCE_SAME_WEAPON /
+                 (float)BT_WSHOP_MAX_WAVE_ONE_WEAPON_GUARANTEED) +
+        (float)unique * BT_WSHOP_CHANCE_SAME_WEAPON_PER_UNIQUE_WEAPON;
+    float c_set = BT_WSHOP_CHANCE_SAME_WEAPON_SET +
+        bonus * (BT_WSHOP_BONUS_CHANCE_SAME_WEAPON_SET /
+                 (float)BT_WSHOP_MAX_WAVE_ONE_WEAPON_GUARANTEED) +
+        (float)unique * BT_WSHOP_CHANCE_SAME_WEAPON_SET_PER_UNIQUE_WEAPON;
+    unsigned char prev_kind[BT_WSHOP_NB_ITEMS] = {0, 0, 0, 0};
+    unsigned short prev_id[BT_WSHOP_NB_ITEMS] = {0, 0, 0, 0};
+    int count[3] = {0, 0, 0};
+    for (int w = 0; w < BT_NWEAPONS; w++) {
+        if (bt_weapon_tier((unsigned short)w) != tier || !BTW_LOOTABLE(w)) continue;
+        if (bt_wshop_weapon_ban(s, w, prev_kind, prev_id, 0, 0)) continue;
+        count[1]++;
+        if (bt_wshop_pref_ok(s, w, rand_wanted, c_same, c_set)) count[0]++;
+    }
+    int mode = count[0] ? 0 : (count[1] ? 1 : 2);
+    int total = mode == 0 ? count[0] : (mode == 1 ? count[1] : 0);
+    if (total <= 0) return (int)BT_WEAPON_NONE;
+    int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)total);
+    for (int w = 0; w < BT_NWEAPONS; w++) {
+        if (bt_weapon_tier((unsigned short)w) != tier || !BTW_LOOTABLE(w)) continue;
+        int banned = bt_wshop_weapon_ban(s, w, prev_kind, prev_id, 0, 0);
+        int member = mode == 0 ? !banned && bt_wshop_pref_ok(s, w, rand_wanted, c_same, c_set)
+                               : !banned;
+        if (member && pick-- == 0) return w;
+    }
+    return (int)BT_WEAPON_NONE;
+}
+
 /* upgrades_ui.gd:141-178 _get_extra_crate_item: one granted key per call,
  * resolved at SHOW time.  `random` picks a full-pool item (get_rand_item_for_wave
  * -> curse rolled); a concrete item key duplicates it with value 1 and is NOT
@@ -655,7 +709,17 @@ BT_HD static void bt_progress_next_crate_offer(BT_DEVICE BtState* s) {
         if (key == BT_ISTR_RANDOM) {
             int it = bt_loot_pick_box_item(s, s->wave, -1);
             if (it == (int)BT_ITEM_NONE) { bt_progress_crate_offer(s, BT_SHOP_NONE, 0, 0); return; }
-            bt_progress_crate_offer(s, BT_SHOP_ITEM, (unsigned short)it, bt_loot_item_cursed(s));
+            if (s->scalar_effect[BT_ISTR_EFFECT_CRATE_GIVE_WEAPON] > 0.0f) {
+                int weapon = bt_loot_pick_box_weapon(s, s->wave, -1);
+                if (weapon == (int)BT_WEAPON_NONE) {
+                    bt_progress_crate_offer(s, BT_SHOP_NONE, 0, 0); return;
+                }
+                bt_progress_crate_offer(s, BT_SHOP_WEAPON, (unsigned short)weapon,
+                                        bt_loot_item_cursed(s));
+            } else {
+                bt_progress_crate_offer(s, BT_SHOP_ITEM, (unsigned short)it,
+                                        bt_loot_item_cursed(s));
+            }
             return;
         }
         int idx = bt_progress_item_index_from_istr(key);
@@ -674,7 +738,17 @@ BT_HD static void bt_progress_next_crate_offer(BT_DEVICE BtState* s) {
     int fixed = (kind == BT_CONS_LEGENDARY_BOX) ? BT_LOOT_TIER_LEGENDARY : -1;
     int it = bt_loot_pick_box_item(s, s->wave, fixed);
     if (it == (int)BT_ITEM_NONE) { bt_progress_crate_offer(s, BT_SHOP_NONE, 0, 0); return; }
-    bt_progress_crate_offer(s, BT_SHOP_ITEM, (unsigned short)it, bt_loot_item_cursed(s));
+    if (s->scalar_effect[BT_ISTR_EFFECT_CRATE_GIVE_WEAPON] > 0.0f) {
+        int weapon = bt_loot_pick_box_weapon(s, s->wave, fixed);
+        if (weapon == (int)BT_WEAPON_NONE) {
+            bt_progress_crate_offer(s, BT_SHOP_NONE, 0, 0); return;
+        }
+        bt_progress_crate_offer(s, BT_SHOP_WEAPON, (unsigned short)weapon,
+                                bt_loot_item_cursed(s));
+    } else {
+        bt_progress_crate_offer(s, BT_SHOP_ITEM, (unsigned short)it,
+                                bt_loot_item_cursed(s));
+    }
 }
 
 /* After the last crate offer: the queued level-up choices, else the shop
@@ -693,6 +767,14 @@ BT_HD static void bt_progress_after_crates(BT_DEVICE BtState* s) {
  * main.gd:1141 add_item(item_data): the crate item is taken with its baked curse
  * phenotype, then the next offer is shown. */
 BT_HD static float bt_progress_crate_take(BT_DEVICE BtState* s) {
+    if (s->crate_kind == BT_SHOP_WEAPON) {
+        if (!bt_weapon_valid(s->crate_id) || !bt_weapon_slot_available(s, s->crate_id))
+            return 0.0f;
+        (void)bt_weapon_add(s, s->crate_id, s->crate_cursed ? 1 : 0, 0.0f);
+        bt_progress_next_crate_offer(s);
+        if (s->crate_kind == BT_SHOP_NONE) bt_progress_after_crates(s);
+        return 0.0f;
+    }
     if (s->crate_kind != BT_SHOP_ITEM) return 0.0f;
     s->curse_apply = s->crate_cursed ? 1 : 0;
     s->curse_maxmod = 0.0f;
@@ -709,8 +791,11 @@ BT_HD static float bt_progress_crate_take(BT_DEVICE BtState* s) {
  * get_recycling_value(current_wave, item_data.value, player) with
  * is_weapon = false, and the item is NOT taken. */
 BT_HD static float bt_progress_crate_recycle(BT_DEVICE BtState* s) {
-    if (s->crate_kind != BT_SHOP_ITEM) return 0.0f;
-    int value = bt_wshop_item_recycle_value(s, s->crate_id);
+    if (s->crate_kind != BT_SHOP_ITEM && s->crate_kind != BT_SHOP_WEAPON) return 0.0f;
+    int value = s->crate_kind == BT_SHOP_WEAPON
+                    ? bt_weapon_recycle_value_from(s, s->crate_id,
+                                                   (int)BT_WEAPONS[s->crate_id].value)
+                    : bt_wshop_item_recycle_value(s, s->crate_id);
     s->materials += (float)value;
     bt_progress_next_crate_offer(s);
     if (s->crate_kind == BT_SHOP_NONE) bt_progress_after_crates(s);

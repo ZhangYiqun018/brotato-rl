@@ -85,6 +85,8 @@ BT_HD static int bt_progress_item_tier(BT_DEVICE BtState* s, int wave);
 #define BT_WSHOP_MAX_WAVE_ONE_WEAPON_GUARANTEED  5
 #define BT_WSHOP_BONUS_CHANCE_SAME_WEAPON_SET 0.20f
 #define BT_WSHOP_BONUS_CHANCE_SAME_WEAPON     0.05f
+#define BT_WSHOP_CHANCE_SAME_WEAPON_PER_UNIQUE_WEAPON 0.02f
+#define BT_WSHOP_CHANCE_SAME_WEAPON_SET_PER_UNIQUE_WEAPON 0.01f
 
 /* Source effect keys whose canonical BT_ISTR_* macros WeaponData added (ids
  * stable). They are plain scalars in the core's effect store; `remove_shop_items`

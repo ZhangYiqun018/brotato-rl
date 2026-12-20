@@ -1109,7 +1109,7 @@ def test_demon_trace_observations_drive_the_exported_policy(tmp_path):
     # really is Demon: the core writes (character + 1) / (BT_NCHARACTERS + 1)
     # (brotato_weapon_observe.h:170) with demon at index 2
     # (brotato_characters.h:123).
-    assert CORE.constants["characters"] == 3
+    assert CORE.constants["characters"] == 74
     expected_id = (float(_DEMON_CHARACTER_INDEX) + 1.0) / 4.0
     for obs in obs_seq:
         assert len(obs) == OBS == 203

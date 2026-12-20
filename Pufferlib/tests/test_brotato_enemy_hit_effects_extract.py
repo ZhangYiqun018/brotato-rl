@@ -288,10 +288,24 @@ def test_real_enemy_percent_damage_source_inventory(tmp_path):
     builder = data["builder"]
 
     rows = {effect["row"]: effect for effect in data["rows"]}
-    lute_rows = (966, 972, 973, 974)
-    blowgun_rows = (1031, 1032, 1033, 1034)
-    turret_rows = (643, 1047, 1050, 1053, 1056)
-    assert sorted(rows) == sorted((233, 663) + lute_rows + blowgun_rows + turret_rows)
+    expected_sources = {
+        "res://items/all/00_base_game/ice_cube/effects/ice_cube_effect_0.tres",
+        "res://items/all/04_primal_dread/smelly_rafflesia/smelly_rafflesia_effect_0.tres",
+        "res://dlcs/dlc_1/characters/diver/effects/diver_effect_3.tres",
+        "res://dlcs/dlc_1/weapons/melee/lute/1/lute_effect_0.tres",
+        "res://dlcs/dlc_1/weapons/melee/lute/2/lute_2_effect_0.tres",
+        "res://dlcs/dlc_1/weapons/melee/lute/3/lute_3_effect_0.tres",
+        "res://dlcs/dlc_1/weapons/melee/lute/4/lute_4_effect_0.tres",
+        "res://weapons/ranged/blowgun/1/blowgun_effect_0.tres",
+        "res://weapons/ranged/blowgun/2/blowgun_2_effect_0.tres",
+        "res://weapons/ranged/blowgun/3/blowgun_3_effect_0.tres",
+        "res://weapons/ranged/blowgun/4/blowgun_4_effect_0.tres",
+        "res://items/all/04_primal_dread/blood_turret/blood_turret_damage_taken_effect.tres",
+    }
+    assert {effect["source_res"] for effect in rows.values()} == expected_sources
+    lute_rows = tuple(r for r, effect in rows.items() if "/lute/" in effect["source_res"])
+    blowgun_rows = tuple(r for r, effect in rows.items() if "/blowgun/" in effect["source_res"])
+    turret_rows = tuple(r for r, effect in rows.items() if "blood_turret_damage_taken" in effect["source_res"])
 
     ids = builder.strings.ids
     assert {rows[r]["interned_source_id"] for r in lute_rows} == {ids["weapon_lute"]}
@@ -305,7 +319,7 @@ def test_real_enemy_percent_damage_source_inventory(tmp_path):
                for r in lute_rows + blowgun_rows + turret_rows[1:])
 
     assert [source["source_id"] for source in data["sources"]] == [
-        "item_ice_cube", "item_bleeding_turret", "item_smelly_rafflesia",
+        "item_ice_cube", "item_bleeding_turret", "item_smelly_rafflesia", "character_diver",
         "weapon_lute", "weapon_blowgun"]
     assert [source["interned"] for source in data["sources"]] == [
         ids[source["source_id"]] for source in data["sources"]]

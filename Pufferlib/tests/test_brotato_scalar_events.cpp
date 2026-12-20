@@ -98,7 +98,8 @@ static void place_enemy(BtState* s, int slot, int kind, float x, float y, float 
  * generator index. */
 static int find_row_by_key_and_opcode(unsigned short key, int opcode) {
     for (int r = 0; r < BT_NITEM_EFF_ROWS; r++)
-        if ((int)BT_ITEM_EFF_ROWS[r].opcode == opcode && BT_ITEM_EFF_ROWS[r].key == key)
+        if (BT_ITEM_EFF_ROWS[r].item < BT_NITEMS &&
+            (int)BT_ITEM_EFF_ROWS[r].opcode == opcode && BT_ITEM_EFF_ROWS[r].key == key)
             return r;
     return -1;
 }

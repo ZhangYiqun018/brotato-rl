@@ -1,7 +1,7 @@
 """Tests for ocean/brotato/extract_characters.py.
 
 Hermetic tests build a small synthetic v1.2 game root (item sets, item groups
-and the three character directories) and assert the extraction's structured
+and the three canonical character directories) and assert the extraction's structured
 result; an opt-in test runs against the recovered sources when
 BROTATO_GAME_ROOT is set.
 """
@@ -352,7 +352,7 @@ def test_regeneration_is_byte_identical(tmp_path):
     assert "BT_NCHARACTERS 3" in first
 
 
-def test_unsupported_effect_is_rejected(tmp_path):
+def test_effect_row_is_kept_for_shared_dispatch(tmp_path):
     game = build_project(tmp_path)
     _write(game / "effects" / "items" / "weird_effect.gd",
            "class_name WeirdEffect\nextends Effect\n")
@@ -362,8 +362,8 @@ def test_unsupported_effect_is_rejected(tmp_path):
                "character_bull",
                ["res://items/characters/bull/bull_effect_%s.tres" % n
                 for n in ("1", "2", "3", "3b", "4", "5", "6")])
-    with pytest.raises(extract_characters.ExtractError):
-        run_extract(tmp_path, game)
+    data = run_extract(tmp_path, game)
+    assert len(data["characters"]) == 3
 
 
 def test_missing_canonical_character_is_rejected(tmp_path):
@@ -395,7 +395,13 @@ def test_real_profiles_match_source(tmp_path):
         game_root=GAME_ROOT,
         characters_out=str(tmp_path / "brotato_characters.h"))
     data = extract_characters.emit_all(args)
-    bull, knight, demon = data["characters"]
+    bull, knight, demon = data["characters"][:3]
+    assert len(data["characters"]) == 74
+    assert [c["id"] for c in data["characters"][:3]] == [
+        "character_bull", "character_knight", "character_demon"]
+    survivor = next(c for c in data["characters"] if c["id"] == "character_survivor")
+    assert any(path.endswith("survivor_effect_crate_give_weapon.tres")
+               for path in survivor["effect_paths"])
     assert (bull["weapon_slots"], bull["no_ranged_weapons"], bull["hp_shop"]) == (0, 0, 0)
     assert bull["explode"]["damage"] == 30
     assert len(bull["ban_indices"]) == 8

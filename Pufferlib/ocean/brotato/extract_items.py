@@ -344,7 +344,10 @@ class Builder(object):
             return self.wstats[res_path]
         pf = self.R.parse(res_path)
         props = pf.root_props
-        _, cls = self.script_class(pf, props)
+        script = props.get("script")
+        cls = ""
+        if script:
+            _, cls = self.script_class(pf, props)
         kind = {"RangedWeaponStats": 2, "MeleeWeaponStats": 1}.get(cls, 0)
         first = len(self.scaling)
         for stat_key, ratio in _SCALING_RE.findall(props.get("scaling_stats", "") or ""):
@@ -739,6 +742,8 @@ class Builder(object):
             "health_boost": get_float(props, "health_boost", 0.0),
             "revive_duration": get_float(props, "revive_duration", 0.0),
         }
+        if cls == "WeaponTypeBonusEffect":
+            row["value2"] = get_int(props, "weapon_type", 0)
         flags = 0
         if "PetEffect" in chain:
             flags |= IEFLAG_PET
@@ -1228,7 +1233,6 @@ def build(args):
         for item_id in groups[name]:
             group_membership[item_id] = group_membership.get(item_id, 0) | (1 << bit)
     builder.finish_items(group_membership, id_to_index)
-    builder.build_pet_ai()
     # Keys.structure_percent_damage_hash / Keys.structure_range_hash are player
     # stat keys with no effect resource of their own (their only producers are
     # the Engineer's builder_turret stat_added calls), so they are interned
@@ -1241,6 +1245,15 @@ def build(args):
     builder.strings.intern("burning_cooldown_increase")
     wanted, banned_groups, banned_items = read_bull_bans(args.game_root)
     wanted_ids = [builder.strings.intern(t) for t in wanted]
+    character_rows = {}
+    if getattr(args, "include_character_effects", True):
+        character_pool = item_sets.pool_characters(sets)
+        for path in character_pool:
+            pf = resolver.parse(path)
+            for eid in _ANY_REF_RE.findall(pf.root_props.get("effects", "") or ""):
+                effect_path = pf.ext_path(eid)
+                character_rows[effect_path] = builder.effect(effect_path, BT_ITEM_NONE)
+    builder.build_pet_ai()
     tag_first = {}
     tag_list = []
     for row in builder.items:
@@ -1276,6 +1289,7 @@ def build(args):
         "item_sets": sets,
         "game_root": args.game_root,
         "set_counts": set_counts(sets, item_sets.pool_items),
+        "character_rows": character_rows,
     }
 
 
