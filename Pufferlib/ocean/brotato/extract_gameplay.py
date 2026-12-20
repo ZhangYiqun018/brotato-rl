@@ -1466,6 +1466,8 @@ _MOVEMENT_SPECS = {
     "player_movement_behavior": {"code": BT_INITBEH_MOV_PLAYER},
     # DLC stargazer subclass of target_rand_pos (dlcs/dlc_1/enemies/stargazer).
     "stargazer_movement_behavior": {"code": BT_INITBEH_MOV_STARGAZER},
+    # v1.2 verbatim copy of stargazer_movement_behavior.gd (only the lung type differs).
+    "scaled_stargazer_movement_behavior": {"code": BT_INITBEH_MOV_STARGAZER},
 }
 
 _ATTACK_INIT_CODE = {

@@ -64,6 +64,7 @@ BY_STEM = {
     "copy_nearby_entities_movement_behavior": G.BT_INITBEH_MOV_COPY_NEARBY,
     "player_movement_behavior": G.BT_INITBEH_MOV_PLAYER,
     "stargazer_movement_behavior": G.BT_INITBEH_MOV_STARGAZER,
+    "scaled_stargazer_movement_behavior": G.BT_INITBEH_MOV_STARGAZER,
 }
 
 BASE = G.BT_INITBEH_MOV_BASE
@@ -172,9 +173,38 @@ ZERO_ONLY = {
 PARAM_FREE_CHILD = {G.BT_INITBEH_MOV_TARGET_RAND_POS, G.BT_INITBEH_MOV_FOLLOW_TARGET}
 
 
-# Scene-root scripts the movement/lifecycle slice special-cases.
-MOVK_BITS = {"stargazer.gd": 1, "evil_mob.gd": 2, "iron_lung.gd": 4,
-             "healer.gd": 8, "buffer.gd": 16}
+# Scene-root script families the movement/lifecycle slice special-cases.  v1.2
+# ships verbatim copies under new class names (scaled_stargazer.gd,
+# spiky_lung.gd, corrupted_buffer.gd, stintaosaurus.gd), so a family is
+# recognised by a declaration only its scripts carry, not by file name.
+MOVK_SIGNATURES = (
+    (1, re.compile(r"^func on_target_lung_died\b", re.M)),
+    (2, re.compile(r"^export[^\n]*\bvar quantity_to_evolve\b", re.M)),
+    (4, re.compile(r"^func on_stargazer_died\b", re.M)),
+    (8, re.compile(r"^export[^\n]*\bvar heal_increase_each_wave\b", re.M)),
+    (16, re.compile(r"^export[^\n]*\bvar nb_entities_boosted_at_once\b", re.M)),
+)
+MOVK_STARGAZER_BIT = 1
+MOVK_LUNG_BIT = 4
+MOVK_HEALER_BIT = 8
+# stargazer.gd links a lung and iron_lung.gd fills from a stargazer only when the
+# other's enemy_id matches the literal each script compares against.
+_PARTNER_RE = re.compile(r'\.enemy_id\s*==\s*"([a-z0-9_]+)"')
+NO_PARTNER = 0xFF
+
+
+def movk_of_script(text, where):
+    bits = [bit for bit, sig in MOVK_SIGNATURES if sig.search(text)]
+    if len(bits) > 1:
+        raise G.ExtractError("%s: root script matches several MOVK families %s" % (where, bits))
+    return bits[0] if bits else 0
+
+
+def partner_enemy_id(text, where):
+    ids = sorted(set(_PARTNER_RE.findall(text)))
+    if len(ids) != 1:
+        raise G.ExtractError("%s: expected one partner enemy_id comparison, found %s" % (where, ids))
+    return ids[0]
 
 # healer.gd exports (healer.gd:8-11 defaults; the healer/hermit scenes set them
 # explicitly).  A non-healer scene has none of these properties.
@@ -207,6 +237,7 @@ def main():
     halfw = []
     halfh = []
     movk = []
+    partner = []
     dec = []
     qty = []
     heal = []
@@ -222,7 +253,11 @@ def main():
         rscript = rnode.get("script")
         rtext = rscript[1] if isinstance(rscript, tuple) else rscript
         rbase = os.path.basename(rtext) if rtext else ""
-        movk.append(MOVK_BITS.get(rbase, 0))
+        rsrc = open(resolver.find(rtext), encoding="utf-8", errors="replace").read() if rtext else ""
+        kind_movk = movk_of_script(rsrc, stem)
+        movk.append(kind_movk)
+        partner.append(partner_enemy_id(rsrc, stem)
+                       if kind_movk & (MOVK_STARGAZER_BIT | MOVK_LUNG_BIT) else None)
         # evil_mob.gd exports (evil_mob.tscn / evil_mob_swimmer.tscn).
         dec.append(G.get_int(rnode, "decrease_speed_by_evolve", 0))
         prop = rnode.get("quantity_to_evolve", "") or ""
@@ -232,7 +267,7 @@ def main():
         qty.append(q)
         # scene-root flags (entity.gd:7 can_be_boosted, enemy.gd:11-12
         # can_be_charmed / is_loot; enemy.tscn:48,53 supplies the defaults)
-        if rbase == "healer.gd":
+        if kind_movk & MOVK_HEALER_BIT:
             heal.append([G.get_float(rnode, k, d) for k, d in zip(HEALER_EXPORTS, HEALER_DEFAULTS)])
         else:
             heal.append([0.0, 0.0, 0.0, 0.0])
@@ -356,6 +391,26 @@ def main():
     L.append("BT_TABLE unsigned char BT_KIND_MOVK[BT_NKINDS] = {")
     for i, (stem, _s) in enumerate(per_kind_root):
         L.append("    %du,  /* %s */" % (movk[i], stem))
+    L.append("};")
+    L.append("")
+    eid_names = sorted(set(data["kind_id"][s] for s in order))
+    eid_index = {name: i for i, name in enumerate(eid_names)}
+    for i, name in enumerate(partner):
+        if name is not None and name not in eid_index:
+            raise G.ExtractError("%s: partner enemy_id %r is no kind's enemy_id"
+                                 % (per_kind_root[i][0], name))
+    L.append("/* Stargazer/lung pairing (stargazer.gd:46, iron_lung.gd:33): BT_KIND_EID is")
+    L.append(" * the kind's enemy_id as an index into the sorted distinct ids, and")
+    L.append(" * BT_KIND_MOVK_PARTNER_EID the enemy_id the kind's script links/fills from")
+    L.append(" * (0xFF = none). */")
+    L.append("BT_TABLE unsigned char BT_KIND_EID[BT_NKINDS] = {")
+    L.append("    %s" % ", ".join("%du" % eid_index[data["kind_id"][s]] for s in order))
+    L.append("};")
+    L.append("BT_TABLE unsigned char BT_KIND_MOVK_PARTNER_EID[BT_NKINDS] = {")
+    for i, (stem, _s) in enumerate(per_kind_root):
+        p = partner[i]
+        L.append("    %du,  /* %s%s */" % (NO_PARTNER if p is None else eid_index[p], stem,
+                                         "" if p is None else " <- " + p))
     L.append("};")
     L.append("")
     L.append("/* evil_mob.gd exports: decrease_speed_by_evolve (bonus_speed = -(dec*evo))")

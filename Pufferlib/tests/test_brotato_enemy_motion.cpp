@@ -524,6 +524,39 @@ int main(void) {
         check(A.ealive[lg], "a full lung survives");
     }
 
+    printf("[16b] v1.2 pairing: scaled_stargazer <-> spiky_lung only\n");
+    {
+        const int sstarg = find_kind("scaled_stargazer");
+        const int slung = find_kind("spiky_lung");
+        check(sstarg >= 0 && slung >= 0, "scaled_stargazer + spiky_lung kinds exist");
+        check((BT_KIND_MOVK[sstarg] & BT_MOVK_STARGAZER) && (BT_KIND_MOVK[slung] & BT_MOVK_IRON_LUNG),
+              "the v1.2 copies carry the stargazer / lung families");
+        const int pairs[4][3] = {{sstarg, slung, 1}, {sstarg, lung, 0}, {starg, slung, 0}, {starg, lung, 1}};
+        for (int c = 0; c < 4; c++) {
+            reset_all(&A, 210u + (unsigned)c);
+            int st = 0, lg = 1;
+            spawn_at(&A, st, pairs[c][0], 100.0f, 100.0f);
+            spawn_at(&A, lg, pairs[c][1], 700.0f, 100.0f);
+            A.e_source[lg] = (short)st;
+            bt_enemy_motion_link_spawner(&A, lg);
+            check((A.mv_lung[st] == A.e_instance[lg]) == (pairs[c][2] == 1),
+                  "a spawned lung links only to its partner stargazer");
+        }
+        for (int c = 0; c < 4; c++) {
+            reset_all(&A, 220u + (unsigned)c);
+            int st = 0, lg = 1;
+            spawn_at(&A, st, pairs[c][0], 500.0f, 500.0f);
+            spawn_at(&A, lg, pairs[c][1], 900.0f, 500.0f);
+            unsigned short linst = A.e_instance[lg];
+            A.px = 1200.0f; A.py = 1200.0f;
+            BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(&A, st);
+            set_pos(&A, st, 900.0f - G->body_x, (500.0f + BT_LUNG_ZONE_DY) - G->body_y);
+            bt_enemy_lifecycle_tick(&A);
+            check((A.pool_lungfull[linst] == 1) == (pairs[c][2] == 1),
+                  "a lung fills only from its partner stargazer");
+        }
+    }
+
     printf("[17] stargazer death kills its linked lung (not full)\n");
     {
         reset_all(&A, 203u);

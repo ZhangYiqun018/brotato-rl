@@ -145,11 +145,11 @@ BT_TABLE unsigned char BT_KIND_MOVK[BT_NKINDS] = {
     0u,  /* plankton */
     0u,  /* pufferfish */
     0u,  /* scaled_goblin_shark */
-    0u,  /* scaled_stargazer */
+    1u,  /* scaled_stargazer */
     0u,  /* sea_pig */
     0u,  /* shielded_diplocaulus */
     0u,  /* shrimp */
-    0u,  /* spiky_lung */
+    4u,  /* spiky_lung */
     1u,  /* stargazer */
     16u,  /* stonefish */
     0u,  /* vampire_squid */
@@ -161,7 +161,7 @@ BT_TABLE unsigned char BT_KIND_MOVK[BT_NKINDS] = {
     16u,  /* buffer */
     0u,  /* charger */
     0u,  /* chaser */
-    0u,  /* corrupted_buffer */
+    16u,  /* corrupted_buffer */
     0u,  /* dire_junkie */
     2u,  /* evil_mob */
     0u,  /* fin_alien */
@@ -209,7 +209,7 @@ BT_TABLE unsigned char BT_KIND_MOVK[BT_NKINDS] = {
     0u,  /* pterosaur */
     0u,  /* pyroraptor */
     0u,  /* stegosaurus */
-    0u,  /* stintaosaurus */
+    8u,  /* stintaosaurus */
     0u,  /* triceratops */
     0u,  /* velociraptor */
     0u,  /* brachiosaurus_foot */
@@ -249,6 +249,144 @@ BT_TABLE unsigned char BT_KIND_MOVK[BT_NKINDS] = {
     0u,  /* predator */
     0u,  /* brachiosaurus */
     0u,  /* tyranosaurus */
+};
+
+/* Stargazer/lung pairing (stargazer.gd:46, iron_lung.gd:33): BT_KIND_EID is
+ * the kind's enemy_id as an index into the sorted distinct ids, and
+ * BT_KIND_MOVK_PARTNER_EID the enemy_id the kind's script links/fills from
+ * (0xFF = none). */
+BT_TABLE unsigned char BT_KIND_EID[BT_NKINDS] = {
+    1u, 2u, 8u, 10u, 18u, 25u, 26u, 27u, 29u, 33u, 35u, 67u, 69u, 73u, 78u, 85u, 87u, 90u, 92u, 94u, 96u, 101u, 103u, 106u, 107u, 108u, 109u, 110u, 114u, 116u, 119u, 122u, 124u, 125u, 4u, 9u, 19u, 20u, 23u, 24u, 28u, 34u, 67u, 68u, 70u, 76u, 77u, 80u, 81u, 82u, 83u, 86u, 88u, 89u, 91u, 95u, 104u, 111u, 112u, 113u, 115u, 120u, 0u, 3u, 5u, 6u, 7u, 22u, 21u, 30u, 31u, 32u, 66u, 67u, 71u, 72u, 74u, 75u, 79u, 84u, 93u, 97u, 98u, 99u, 100u, 102u, 105u, 117u, 118u, 121u, 123u, 17u, 38u, 47u, 48u, 49u, 51u, 52u, 55u, 61u, 65u, 39u, 42u, 43u, 44u, 50u, 53u, 54u, 57u, 36u, 37u, 40u, 41u, 45u, 46u, 56u, 58u, 59u, 60u, 62u, 63u, 64u, 13u, 14u, 16u, 12u, 11u, 15u
+};
+BT_TABLE unsigned char BT_KIND_MOVK_PARTNER_EID[BT_NKINDS] = {
+    255u,  /* anemone */
+    255u,  /* anglerfish */
+    255u,  /* bloated_pufferfish */
+    255u,  /* blobfish */
+    255u,  /* brainy_squid */
+    255u,  /* clam */
+    255u,  /* colossal_squid */
+    255u,  /* cool_walrus */
+    255u,  /* crab */
+    255u,  /* diplocaulus */
+    255u,  /* dragonfish */
+    255u,  /* evil_mob_swimmer */
+    255u,  /* firemane_anemone */
+    255u,  /* goblin_shark */
+    255u,  /* hermit */
+    255u,  /* infected_blobfish */
+    116u,  /* iron_lung <- stargazer */
+    255u,  /* lobster */
+    255u,  /* looting_pig */
+    255u,  /* mad_dragonfish */
+    255u,  /* narwhal */
+    255u,  /* plankton */
+    255u,  /* pufferfish */
+    255u,  /* scaled_goblin_shark */
+    114u,  /* scaled_stargazer <- spiky_lung */
+    255u,  /* sea_pig */
+    255u,  /* shielded_diplocaulus */
+    255u,  /* shrimp */
+    107u,  /* spiky_lung <- scaled_stargazer */
+    87u,  /* stargazer <- iron_lung */
+    255u,  /* stonefish */
+    255u,  /* vampire_squid */
+    255u,  /* viperfish */
+    255u,  /* walrus */
+    255u,  /* baby_alien */
+    255u,  /* bloated_spawner */
+    255u,  /* bruiser */
+    255u,  /* buffer */
+    255u,  /* charger */
+    255u,  /* chaser */
+    255u,  /* corrupted_buffer */
+    255u,  /* dire_junkie */
+    255u,  /* evil_mob */
+    255u,  /* fin_alien */
+    255u,  /* fly */
+    255u,  /* healer */
+    255u,  /* helmet_alien */
+    255u,  /* horned_bruiser */
+    255u,  /* horned_charger */
+    255u,  /* horned_fly */
+    255u,  /* horned_spitter */
+    255u,  /* infected_slasher_egg */
+    255u,  /* junkie */
+    255u,  /* lamprey */
+    255u,  /* looter */
+    255u,  /* mad_slasher */
+    255u,  /* pursuer */
+    255u,  /* slasher */
+    255u,  /* slasher_egg */
+    255u,  /* spawner */
+    255u,  /* spitter */
+    255u,  /* tentacle */
+    255u,  /* alamosaurus */
+    255u,  /* ankylosaurus */
+    255u,  /* baby_pterosaur */
+    255u,  /* baby_trex */
+    255u,  /* baby_triceratops */
+    255u,  /* carnivorus_plant_mother */
+    255u,  /* carnivorus_plant */
+    255u,  /* dilophosaurus */
+    255u,  /* dimetrodon */
+    255u,  /* dino_egg */
+    255u,  /* enigmacursor */
+    255u,  /* evil_mob_jungle */
+    255u,  /* gallimimus */
+    255u,  /* giant_dragonfly */
+    255u,  /* graciliceratops */
+    255u,  /* harpymimus_looter */
+    255u,  /* hesperosaurus */
+    255u,  /* iguanodon */
+    255u,  /* lystrosaurus */
+    255u,  /* oviraptor */
+    255u,  /* pachycephalosaurus */
+    255u,  /* pachyrhinosaurus */
+    255u,  /* parasaurolorus */
+    255u,  /* pterosaur */
+    255u,  /* pyroraptor */
+    255u,  /* stegosaurus */
+    255u,  /* stintaosaurus */
+    255u,  /* triceratops */
+    255u,  /* velociraptor */
+    255u,  /* brachiosaurus_foot */
+    255u,  /* bat */
+    255u,  /* giant */
+    255u,  /* giant_isopod */
+    255u,  /* impaled_worm */
+    255u,  /* jellyfish */
+    255u,  /* megalodon */
+    255u,  /* prisoner */
+    255u,  /* spider_crab */
+    255u,  /* turtle */
+    255u,  /* butcher */
+    255u,  /* colossus */
+    255u,  /* croc */
+    255u,  /* gargoyle */
+    255u,  /* mantis */
+    255u,  /* mom */
+    255u,  /* monk */
+    255u,  /* rhino */
+    255u,  /* baryonyx_meca */
+    255u,  /* baryonyx_neutral */
+    255u,  /* carnotaurus_meca */
+    255u,  /* carnotaurus_neutral */
+    255u,  /* diplodocus */
+    255u,  /* diplodocus_mutant */
+    255u,  /* quetzalcoatlus */
+    255u,  /* silesaurus */
+    255u,  /* silesaurus_meca */
+    255u,  /* silesaurus_mutant */
+    255u,  /* spinosaurus */
+    255u,  /* spinosaurus_mutant */
+    255u,  /* therizinosaurus */
+    255u,  /* dead_whale */
+    255u,  /* eel */
+    255u,  /* invoker */
+    255u,  /* predator */
+    255u,  /* brachiosaurus */
+    255u,  /* tyranosaurus */
 };
 
 /* evil_mob.gd exports: decrease_speed_by_evolve (bonus_speed = -(dec*evo))
@@ -737,7 +875,7 @@ BT_TABLE float BT_KIND_HEAL[BT_NKINDS][4] = {
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* pterosaur */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* pyroraptor */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* stegosaurus */
-    { 0.0f, 0.0f, 0.0f, 0.0f },  /* stintaosaurus */
+    { 100.0f, 10.0f, 1.0f, 0.5f },  /* stintaosaurus */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* triceratops */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* velociraptor */
     { 0.0f, 0.0f, 0.0f, 0.0f },  /* brachiosaurus_foot */
@@ -1344,7 +1482,7 @@ BT_TABLE BtMovSpec BT_MOV_ROOT[BT_NKINDS] = {
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* plankton */
     { 4u, 0u, 0u, 0u, 0.0f, 0.0f },  /* pufferfish */
     { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* scaled_goblin_shark */
-    { 254u, 0u, 0u, 0u, 0.0f, 0.0f },  /* scaled_stargazer */
+    { 13u, 0u, 0u, 0u, 0.0f, 0.0f },  /* scaled_stargazer */
     { 4u, 0u, 0u, 0u, 0.0f, 0.0f },  /* sea_pig */
     { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* shielded_diplocaulus */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* shrimp */
@@ -1856,12 +1994,20 @@ BT_HD static void bt_enemy_motion_stargazer_angry(BT_DEVICE BtState* s, int slot
  * after set_source; stargazer.gd:46-54 links a freshly spawned iron_lung whose
  * source_spawner is a live stargazer.  Called right after e_source[spawned] is
  * written. */
+/* `kind` links/fills only from a partner whose enemy_id equals the literal its
+ * script compares against (stargazer.gd:46 / iron_lung.gd:33): v1.2's scaled
+ * stargazer pairs with spiky_lung, the base stargazer with iron_lung. */
+BT_HD static int bt_mov_partner(int kind, int other) {
+    return BT_KIND_MOVK_PARTNER_EID[kind] == BT_KIND_EID[other];
+}
+
 BT_HD static void bt_enemy_motion_link_spawner(BT_DEVICE BtState* s, int spawned) {
     if (!(BT_KIND_MOVK[s->ekind[spawned]] & BT_MOVK_IRON_LUNG)) return;
     int src = (int)s->e_source[spawned];
     if (src < 0 || src >= BT_MAX) return;
     if (!s->ealive[src] || s->eneutral[src]) return;
     if (!(BT_KIND_MOVK[s->ekind[src]] & BT_MOVK_STARGAZER)) return;
+    if (!bt_mov_partner(s->ekind[src], s->ekind[spawned])) return;
     bt_enemy_motion_stargazer_link(s, src, spawned);
 }
 

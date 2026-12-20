@@ -545,6 +545,7 @@ BT_HD static void bt_enemy_lifecycle_tick(BT_DEVICE BtState* s) {
         for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
             if (!s->ealive[j] || s->eneutral[j] || j == i) continue;
             if (!(BT_KIND_MOVK[s->ekind[j]] & BT_MOVK_STARGAZER)) continue;
+            if (!bt_mov_partner(s->ekind[i], s->ekind[j])) continue;
             BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, j);
             float bx = s->ex[j] + G->body_x, by = s->ey[j] + G->body_y;
             float rr = BT_LUNG_ZONE_R + G->body_radius;
