@@ -434,12 +434,13 @@ int main(void) {
         check(i >= 0 && A.hitq.n == 1, "outside the deflect window the shot hurts");
     }
 
-    printf("[8] death volley: dimetrodon.gd / pufferfish.gd die() and the Hurtbox source\n");
+    printf("[8] death volley: dimetrodon.gd / pufferfish.gd / bloated_pufferfish.gd die()\n");
     {
         int dim = find_kind("dimetrodon"), puff = find_kind("pufferfish");
+        int bloated = find_kind("bloated_pufferfish");
         short dd = BT_KIND_DEATH_SHOT[dim], pd = BT_KIND_DEATH_SHOT[puff];
-        check(dd >= 0 && pd >= 0 && BT_KIND_DEATH_SHOT[find_kind("bloated_pufferfish")] < 0 &&
-              BT_KIND_DEATH_SHOT[find_kind("chaser")] < 0, "death rows: dimetrodon, pufferfish only");
+        check(dd >= 0 && pd >= 0 && BT_KIND_DEATH_SHOT[bloated] >= 0 &&
+              BT_KIND_DEATH_SHOT[find_kind("chaser")] < 0, "death rows: dimetrodon, pufferfish, bloated_pufferfish");
         BT_CONST_PTR(BtAttack) D = &BT_DEATH_SHOTS[dd];
         check(D->beh == BT_BEH_SHOOT && D->nproj == 8 && D->pspeed == 300 && D->spawn_spread == 25 &&
               D->spawn_only_borders && D->spread_const && D->shoot_away_from_unit,
@@ -494,6 +495,50 @@ int main(void) {
         }
         check_near(min_d, 12.0f, 0.01f, "the shots spawn on the int(25 / 2) px border (near)");
         check_near(max_d, 12.0f, 0.01f, "the shots spawn on the int(25 / 2) px border (far)");
+
+        short b0 = BT_KIND_DEATH_SHOT[bloated];
+        short b1 = BT_KIND_DEATH_CROSS_SHOT[bloated];
+        short b2 = BT_KIND_DEATH_DELAYED_SHOT[bloated];
+        check(b1 >= 0 && b2 >= 0 && BT_KIND_DEATH_DELAY_FRAMES[bloated] == 30,
+              "bloated_pufferfish.gd:11,62: cross row and 0.5 s delay become 30 frames");
+        check(BT_DEATH_SHOTS[b0].nproj == 8 && BT_DEATH_SHOTS[b1].nproj == 4 &&
+              BT_DEATH_SHOTS[b2].nproj == 3,
+              "bloated_pufferfish.gd:45,51,78: death rounds have 8, 4 and 3 projectiles");
+
+        reset_arena(121u);
+        A.time_left = 30.0;
+        bt_spawn_kind_at(&A, 0, bloated, 800.0f, 700.0f, 0);
+        bt_enemy_hurtbox_entered(&A, 0, BT_HIT_FROM_RANGED);
+        float bx = A.ex[0], by = A.ey[0];
+        bt_mark_enemy_dead(&A, 0, 1, 0);
+        check(A.pr_used == 8, "bloated_pufferfish.gd:45: first ranged death volley fires on the death frame");
+        float obs[BT_OBS_SIZE], rew = 0.0f, term = 0.0f;
+        for (int frame = 0; frame < 29; frame++) bt_core_step(&A, 0, obs, &rew, &term);
+        check(A.pr_used == 8, "bloated_pufferfish.gd:62: delayed volley waits through the first 29 frames");
+        bt_core_step(&A, 0, obs, &rew, &term);
+        check(A.pr_used == 11, "bloated_pufferfish.gd:78: second volley fires at death + 30 frames");
+        for (int q = 8; q < 11; q++)
+            check_near((A.prx[q] - A.prvx[q] * BT_DT - bx) *
+                       (A.prx[q] - A.prvx[q] * BT_DT - bx) +
+                       (A.pry[q] - A.prvy[q] * BT_DT - by) *
+                       (A.pry[q] - A.prvy[q] * BT_DT - by), 144.0f, 0.01f,
+                       "delayed volley starts from the captured death position");
+
+        reset_arena(122u);
+        A.time_left = 30.0;
+        bt_spawn_kind_at(&A, 0, bloated, 800.0f, 700.0f, 0);
+        bt_enemy_hurtbox_entered(&A, 0, BT_HIT_FROM_MELEE);
+        bt_mark_enemy_dead(&A, 0, 1, 0);
+        check(A.pr_used == 4 && A.e_death_shot_delay[0] == 0,
+              "bloated_pufferfish.gd:48-52: melee death uses the 4-shot cross volley without queuing round two");
+
+        reset_arena(123u);
+        A.time_left = 0.5;
+        bt_spawn_kind_at(&A, 0, bloated, 800.0f, 700.0f, 0);
+        bt_enemy_hurtbox_entered(&A, 0, BT_HIT_FROM_RANGED);
+        bt_mark_enemy_dead(&A, 0, 1, 0);
+        check(A.pr_used == 0,
+              "bloated_pufferfish.gd:39-42: death shooting is gated by more than 0.5 s remaining");
     }
 
     printf("[9] lock volley: _physics_process shoot() while _move_locked\n");

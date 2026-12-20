@@ -1083,6 +1083,13 @@ typedef struct BtState {
     /* dimetrodon.gd / pufferfish.gd shoot_projs_on_death: true at (re)spawn,
      * rewritten by every Hurtbox entry (bt_enemy_hurtbox_entered). */
     unsigned char e_death_shot[BT_MAX];
+    /* bloated_pufferfish.gd shoot_cross_projs_on_death: the immediate cross
+     * volley gate, rewritten by the same Hurtbox entry. */
+    unsigned char e_death_cross_shot[BT_MAX];
+    /* bloated_pufferfish.gd delayed death volley: remaining physics frames and
+     * the fixed global position captured by die(). */
+    unsigned short e_death_shot_delay[BT_MAX];
+    float e_death_shot_x[BT_MAX], e_death_shot_y[BT_MAX];
     /* crab.gd-style current_projectiles_cooldown (frames) and narwhal.gd `shot`;
      * both reset by respawn (crab.gd:9-11, narwhal.gd:14-16). */
     float e_lockshot_cd[BT_MAX];

@@ -980,6 +980,9 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     s->e_jump_flags[slot] = 0; s->e_jump_t[slot] = 0.0;
     s->e_deflect[slot] = 0;   /* pachycephalosaurus.gd:26-28 respawn */
     s->e_death_shot[slot] = 1;   /* dimetrodon.gd:9,21 / pufferfish.gd:8,16 */
+    s->e_death_cross_shot[slot] = 1;
+    s->e_death_shot_delay[slot] = 0;
+    s->e_death_shot_x[slot] = x; s->e_death_shot_y[slot] = y;
     s->e_lockshot_cd[slot] = 0.0f; s->e_lockshot_done[slot] = 0;
     s->e_lockshot_phase[slot] = 0;
     s->e_lockshot_extra_cd[slot] = 0.0f;
@@ -3647,18 +3650,35 @@ BT_HD static void bt_last_wave_boss_transition(BT_DEVICE BtState* s) {
  * item_drop_chance damped by items spawned this wave. */
 BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mvx, float mvy);
 
-/* dimetrodon.gd:39-55 / pufferfish.gd:33-42 die(): with more than 0.5 s on the
- * wave timer and no cleaning_up, a unit whose last Hurtbox entry left
- * shoot_projs_on_death set fires its death behaviour before Enemy.die.  The
- * charmed path follows bt_fire_shot's friendly layer (dimetrodon.gd:49-50
- * charm()).  The behaviour keeps its own _shots_taken. */
-BT_HD static void bt_enemy_death_shot(BT_DEVICE BtState* s, int j, int cleaning_up) {
-    if (s->eneutral[j] || cleaning_up || !s->e_death_shot[j]) return;
-    short ds = BT_KIND_DEATH_SHOT[s->ekind[j]];
-    if (ds < 0 || !(s->time_left > (bt_clock_t)0.5)) return;
+BT_HD static void bt_enemy_death_fire_at(BT_DEVICE BtState* s, int j, BtAttack A,
+                                          float x, float y) {
+    float old_x = s->ex[j], old_y = s->ey[j];
     unsigned char shots = s->eshots[j];
-    bt_fire_shot(s, j, BT_DEATH_SHOTS[ds], 0.0f, 0.0f);
+    s->ex[j] = x; s->ey[j] = y;
+    bt_fire_shot(s, j, A, 0.0f, 0.0f);
     s->eshots[j] = shots;
+    s->ex[j] = old_x; s->ey[j] = old_y;
+}
+
+/* dimetrodon.gd:39-55 / pufferfish.gd:33-42 die(): with more than 0.5 s on the
+ * wave timer and no cleaning_up, a unit fires its configured immediate death
+ * rounds before Enemy.die.  bloated_pufferfish.gd:62-79 queues a third round
+ * after PENDING_BEFORE_DIE_DURATION and keeps its death position. */
+BT_HD static void bt_enemy_death_shot(BT_DEVICE BtState* s, int j, int cleaning_up) {
+    if (s->eneutral[j] || cleaning_up) return;
+    int kind = s->ekind[j];
+    short ds = BT_KIND_DEATH_SHOT[kind];
+    short dc = BT_KIND_DEATH_CROSS_SHOT[kind];
+    short dd = BT_KIND_DEATH_DELAYED_SHOT[kind];
+    if ((ds < 0 && dc < 0) || !(s->time_left > (bt_clock_t)0.5)) return;
+    s->e_death_shot_x[j] = s->ex[j];
+    s->e_death_shot_y[j] = s->ey[j];
+    if (s->e_death_shot[j] && ds >= 0)
+        bt_enemy_death_fire_at(s, j, BT_DEATH_SHOTS[ds], s->ex[j], s->ey[j]);
+    if (s->e_death_cross_shot[j] && dc >= 0)
+        bt_enemy_death_fire_at(s, j, BT_DEATH_SHOTS[dc], s->ex[j], s->ey[j]);
+    if (s->e_death_shot[j] && !s->e_death_cross_shot[j] && dd >= 0)
+        s->e_death_shot_delay[j] = BT_KIND_DEATH_DELAY_FRAMES[kind];
 }
 
 BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot, int cleaning_up) {
@@ -6702,8 +6722,15 @@ BT_HD static int bt_hit_from_weapon(int wid) {
 /* One Hurtbox area entry, before the deferred hurt (unit.gd:610-611). */
 BT_HD static void bt_enemy_hurtbox_entered(BT_DEVICE BtState* s, int j, int from) {
     if (!s->eneutral[j] && BT_KIND_DEATH_SHOT[s->ekind[j]] >= 0) {
-        if (from == BT_HIT_FROM_RANGED || from == BT_HIT_FROM_PET_SHOOTER) s->e_death_shot[j] = 1;
-        else if (from == BT_HIT_FROM_MELEE) s->e_death_shot[j] = 0;
+        if (from == BT_HIT_FROM_RANGED) {
+            s->e_death_shot[j] = 1;
+            s->e_death_cross_shot[j] = 0;
+        } else if (from == BT_HIT_FROM_MELEE) {
+            s->e_death_shot[j] = 0;
+            s->e_death_cross_shot[j] = 1;
+        } else if (from == BT_HIT_FROM_PET_SHOOTER) {
+            s->e_death_shot[j] = 1;
+        }
     }
     bt_enemy_fly_react(s, j, from == BT_HIT_FROM_RANGED || from == BT_HIT_FROM_PET_SHOOTER);
 }
@@ -7728,6 +7755,15 @@ BT_HD static int bt_death_frames_left(float pos, float speed) {
 BT_HD static void bt_enemy_dying_step(BT_DEVICE BtState* s) {
     for (int j = bt_enemy_next(s, 0, 2); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 2)) {
         if (s->edying[j] == 0) continue;
+        if (s->e_death_shot_delay[j] > 0) {
+            s->e_death_shot_delay[j]--;
+            if (s->e_death_shot_delay[j] == 0) {
+                short dd = BT_KIND_DEATH_DELAYED_SHOT[s->ekind[j]];
+                if (dd >= 0)
+                    bt_enemy_death_fire_at(s, j, BT_DEATH_SHOTS[dd],
+                                           s->e_death_shot_x[j], s->e_death_shot_y[j]);
+            }
+        }
         /* this frame's displacement: the velocity cached last frame (for the
          * death frame that is still the live body's cached velocity, which is
          * why the node moves exactly like a live unit one more step). */

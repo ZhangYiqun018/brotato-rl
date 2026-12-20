@@ -1126,8 +1126,9 @@ _DEATH_SHOOT_NPROJ_RE = re.compile(
     r"_death_shoot_projectiles_behavior\.number_projectiles\s*=\s*(\d+)")
 # Root scripts whose die() fires the death behaviour once, gated on
 # shoot_projs_on_death (dimetrodon.gd:39-55, pufferfish.gd:33-42).
-# bloated_pufferfish.gd adds a second, delayed volley and stays a gap.
-_DEATH_SHOOT_SCRIPTS = ("/dimetrodon.gd", "/pufferfish.gd")
+_DEATH_SHOOT_GATE_RE = re.compile(r"^\s*if\s+(\w+_on_death)\s*:\s*$")
+_DEATH_SHOOT_CONST_RE = re.compile(r"^\s*const\s+(\w+)\s*=\s*([0-9.]+)\s*$", re.M)
+_DEATH_SHOOT_TIMER_RE = re.compile(r"create_timer\(\s*(\w+)\s*\)")
 
 
 _LOCKSHOT_VAR_RE = re.compile(
@@ -1264,6 +1265,67 @@ def death_shoot_node(resolver, table):
     if not m:
         return None, None
     return m.group(1), text
+
+
+def death_shoot_specs(resolver, table, scene):
+    """Extract all death-shot rounds and their source gates/timing."""
+    dpath, text = death_shoot_node(resolver, table)
+    if dpath is None:
+        return None
+    death = extract_attack(resolver, attack_node(table, dpath), scene,
+                           "%s %s" % (scene, dpath))
+    if death is None or death["beh"] != BEH_SHOOT:
+        raise ExtractError("%s: %s is not a ShootingAttackBehavior" % (scene, dpath))
+
+    lines = text.splitlines()
+    gates = []
+    for line_no, line in enumerate(lines):
+        match = _DEATH_SHOOT_GATE_RE.match(line)
+        if match:
+            gates.append((line_no, match.group(1)))
+    assignments = []
+    for match in _DEATH_SHOOT_NPROJ_RE.finditer(text):
+        line_no = text.count("\n", 0, match.start())
+        gate = None
+        for prior_line, prior_gate in reversed(gates):
+            if prior_line < line_no:
+                gate = prior_gate
+                break
+        assignments.append((match.start(), int(match.group(1)), gate))
+
+    timer = _DEATH_SHOOT_TIMER_RE.search(text)
+    delay_frames = 0
+    boundary = len(text)
+    if timer:
+        constants = {name: float(value) for name, value in
+                     _DEATH_SHOOT_CONST_RE.findall(text)}
+        if timer.group(1) not in constants:
+            raise ExtractError("%s: death-shot timer constant is undefined" % scene)
+        delay_frames = int(round(constants[timer.group(1)] * 60.0))
+        boundary = timer.start()
+
+    immediate = [item for item in assignments if item[0] < boundary]
+    delayed = [item for item in assignments if item[0] >= boundary]
+    if not immediate and not delayed:
+        immediate = [(0, death["nproj"], None)]
+    if not immediate:
+        raise ExtractError("%s: delayed death shot has no initial volley" % scene)
+
+    def row(nproj):
+        result = dict(death)
+        result["nproj"] = nproj
+        return result
+
+    first = row(immediate[0][1])
+    cross = None
+    if len(immediate) > 1 and immediate[1][2] != immediate[0][2]:
+        cross = row(immediate[1][1])
+    elif len(immediate) > 1:
+        raise ExtractError("%s: several death shots share gate %r" %
+                           (scene, immediate[0][2]))
+    delayed_row = row(delayed[0][1]) if delayed else None
+    return {"first": first, "cross": cross, "delayed": delayed_row,
+            "delay_frames": delay_frames}
 
 
 def land_shoot_path(resolver, table):
@@ -3313,6 +3375,9 @@ def build(args):
 
     kind_land_shot = {}
     kind_death_shot = {}
+    kind_death_cross_shot = {}
+    kind_death_delayed_shot = {}
+    kind_death_delay = {}
     kind_finish_shot = {}
     kind_lockshot = {}
     kind_trex_rows = {}
@@ -3331,22 +3396,14 @@ def build(args):
             kind_land_shot[scene] = land
         elif atk and atk["beh"] == BEH_JUMP:
             raise ExtractError("%s: JumpAttackBehavior without a landShoot node" % scene)
-        dpath, dtext = death_shoot_node(resolver, table)
-        if dpath is not None:
-            script = table["."]["script"][1]
-            if not script.endswith(_DEATH_SHOOT_SCRIPTS):
-                record_gap("death_shoot", script, scene)
-            else:
-                death = extract_attack(resolver, attack_node(table, dpath), scene,
-                                       "%s %s" % (scene, dpath))
-                if death is None or death["beh"] != BEH_SHOOT:
-                    raise ExtractError("%s: %s is not a ShootingAttackBehavior" % (scene, dpath))
-                nums = set(_DEATH_SHOOT_NPROJ_RE.findall(dtext))
-                if len(nums) > 1:
-                    raise ExtractError("%s: several death number_projectiles %s" % (scene, sorted(nums)))
-                if nums:
-                    death["nproj"] = int(nums.pop())
-                kind_death_shot[scene] = death
+        death = death_shoot_specs(resolver, table, scene)
+        if death is not None:
+            kind_death_shot[scene] = death["first"]
+            if death["cross"] is not None:
+                kind_death_cross_shot[scene] = death["cross"]
+            if death["delayed"] is not None:
+                kind_death_delayed_shot[scene] = death["delayed"]
+                kind_death_delay[scene] = death["delay_frames"]
         kind_states[scene] = scene_states(resolver, scene, table)
         kind_finish_shot[scene] = parse_finish_shot(resolver, table, scene)
         kind_evo_atk[scene] = {
@@ -3452,6 +3509,10 @@ def build(args):
             kind_land_shot[scene]["proj_sweep"] = sweep_of(kind_land_shot[scene])
         if scene in kind_death_shot:
             kind_death_shot[scene]["proj_sweep"] = sweep_of(kind_death_shot[scene])
+        if scene in kind_death_cross_shot:
+            kind_death_cross_shot[scene]["proj_sweep"] = sweep_of(kind_death_cross_shot[scene])
+        if scene in kind_death_delayed_shot:
+            kind_death_delayed_shot[scene]["proj_sweep"] = sweep_of(kind_death_delayed_shot[scene])
         if kind_finish_shot.get(scene):
             kind_finish_shot[scene]["proj_sweep"] = sweep_of(kind_finish_shot[scene])
         for row in kind_lockshot.get(scene, {}).get("rows", []):
@@ -3516,6 +3577,9 @@ def build(args):
         "kind_body": kind_body,
         "kind_land_shot": kind_land_shot,
         "kind_death_shot": kind_death_shot,
+        "kind_death_cross_shot": kind_death_cross_shot,
+        "kind_death_delayed_shot": kind_death_delayed_shot,
+        "kind_death_delay": kind_death_delay,
         "kind_lockshot": kind_lockshot,
         "kind_speed_cap": {s: parse_speed_cap(resolver, scene_info(s)["table"], s)
                            for s in enemy_kinds},
@@ -4636,7 +4700,9 @@ def emit_attacks(data, out_path):
 
     for scene in kinds:
         for a in [data["kind_attack"].get(scene), data["kind_land_shot"].get(scene),
-                  data["kind_death_shot"].get(scene)] + \
+                  data["kind_death_shot"].get(scene),
+                  data["kind_death_cross_shot"].get(scene),
+                  data["kind_death_delayed_shot"].get(scene)] + \
                  ((data["kind_trex"].get(scene) or {}).get("rows") or []) + \
                  ((data["kind_brachio"].get(scene) or {}).get("rows") or []) + \
                  ((data["kind_foot"].get(scene) or {}).get("rows") or []) + \
@@ -4717,18 +4783,40 @@ def emit_attacks(data, out_path):
     L.append("    " + ", ".join(str(land.index(s)) if s in land else "-1" for s in kinds))
     L.append("};")
     death = [s for s in kinds if s in data["kind_death_shot"]]
-    L.append("/* The root script's die() fires _death_shoot_projectiles_behavior.shoot()")
-    L.append(" * (the Normal child of a DetectEvolutionAttackBehavior); the per-kind row")
-    L.append(" * index into BT_DEATH_SHOTS, -1 for none. */")
-    L.append("#define BT_NDEATH_SHOTS %d" % max(1, len(death)))
-    L.append("BT_TABLE BtAttack BT_DEATH_SHOTS[BT_NDEATH_SHOTS] = {")
+    death_rows = []
+    death_index = {}
     for scene in death:
-        L.append(_attack_row(data["kind_death_shot"][scene], stem(scene)))
+        death_index[(scene, "first")] = len(death_rows)
+        death_rows.append((data["kind_death_shot"][scene], stem(scene)))
+        if scene in data["kind_death_cross_shot"]:
+            death_index[(scene, "cross")] = len(death_rows)
+            death_rows.append((data["kind_death_cross_shot"][scene], stem(scene) + " cross"))
+        if scene in data["kind_death_delayed_shot"]:
+            death_index[(scene, "delayed")] = len(death_rows)
+            death_rows.append((data["kind_death_delayed_shot"][scene], stem(scene) + " delayed"))
+    L.append("/* Death-shot rounds extracted from each root script's die() method.")
+    L.append(" * The per-kind indices select the immediate, cross and delayed rounds.")
+    L.append(" */")
+    L.append("#define BT_NDEATH_SHOTS %d" % max(1, len(death_rows)))
+    L.append("BT_TABLE BtAttack BT_DEATH_SHOTS[BT_NDEATH_SHOTS] = {")
+    for attack, label in death_rows:
+        L.append(_attack_row(attack, label))
     if not death:
         L.append(_attack_row(None, "none"))
     L.append("};")
     L.append("BT_TABLE short BT_KIND_DEATH_SHOT[BT_NATTACKS] = {")
-    L.append("    " + ", ".join(str(death.index(s)) if s in death else "-1" for s in kinds))
+    L.append("    " + ", ".join(str(death_index[(s, "first")]) if s in death else "-1" for s in kinds))
+    L.append("};")
+    L.append("BT_TABLE short BT_KIND_DEATH_CROSS_SHOT[BT_NATTACKS] = {")
+    L.append("    " + ", ".join(str(death_index[(s, "cross")])
+                                if (s, "cross") in death_index else "-1" for s in kinds))
+    L.append("};")
+    L.append("BT_TABLE short BT_KIND_DEATH_DELAYED_SHOT[BT_NATTACKS] = {")
+    L.append("    " + ", ".join(str(death_index[(s, "delayed")])
+                                if (s, "delayed") in death_index else "-1" for s in kinds))
+    L.append("};")
+    L.append("BT_TABLE unsigned short BT_KIND_DEATH_DELAY_FRAMES[BT_NATTACKS] = {")
+    L.append("    " + ", ".join(str(data["kind_death_delay"].get(s, 0)) for s in kinds))
     L.append("};")
     lock_rows, lock_specs = [], []
     for scene in kinds:
