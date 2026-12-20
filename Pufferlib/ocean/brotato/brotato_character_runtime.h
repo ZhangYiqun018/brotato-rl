@@ -175,7 +175,16 @@ BT_HD static void bt_character_apply(BT_DEVICE BtState* s) {
  * (source / nb)) where source is RunData.get_stat (+ TempStats when the row is
  * not permanent-only), i.e. the gained source value. */
 BT_HD static void bt_character_query_links(BT_DEVICE BtState* s) {
-    (void)s;
+    unsigned short c = bt_character_index(s->character);
+    BT_CONST_PTR(BtCharacterDef) d = &BT_CHARACTERS[c];
+    if (d->link_target >= BT_NSTATS || d->link_source >= BT_NSTATS ||
+        d->link_nb <= 0 || d->link_value == 0)
+        return;
+    float src = s->stat_raw[d->link_source];
+    if (!d->link_perm_only) src += s->temp_stat[d->link_source];
+    src *= s->stat_gain[d->link_source];
+    s->link_stat[d->link_target] += bt_stat_link_gain(
+        (float)d->link_value, src, (float)d->link_nb);
 }
 
 /* run_data.gd:1259 get_free_weapon_slots / :1271 has_weapon_slot_available. */
