@@ -186,6 +186,17 @@ BT_TABLE unsigned char BT_KIND_ZONE[BT_NKINDS] = {
 BT_TABLE unsigned char BT_KIND_PRIORITY_REMOVE[BT_KIND_PRIORITY_REMOVE_N] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 };
+/* Unit root collision_layer / collision_mask and should_collide_with_borders
+ * (unit.gd:16, _integrate_forces:219-226 clamps to the zone rect only when set). */
+BT_TABLE unsigned int BT_KIND_BODY_LAYER[BT_NKINDS] = {
+    4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u, 4u
+};
+BT_TABLE unsigned int BT_KIND_BODY_MASK[BT_NKINDS] = {
+    132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 4u, 132u, 132u, 132u, 132u, 4u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 4u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 4u, 132u, 132u, 132u, 0u, 132u, 0u, 132u, 132u, 132u, 4u, 132u, 132u, 132u, 132u, 128u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 132u, 4u, 132u
+};
+BT_TABLE unsigned char BT_KIND_BORDER_CLAMP[BT_NKINDS] = {
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
+};
 /* Standalone absolute speed jitter (== BT_KINDS[].speed_rand); not a pct. */
 #define BT_SPEED_RAND_N BT_NKINDS
 BT_TABLE unsigned short BT_SPEED_RAND[BT_SPEED_RAND_N] = {
@@ -1173,6 +1184,7 @@ BT_TABLE float BT_KIND_PROJ_CHANCE[BT_NKINDS] = {
 #define BT_INITBEH_MOV_TARGET_RAND_POS  12
 #define BT_INITBEH_MOV_STARGAZER        13
 #define BT_INITBEH_MOV_ANTICIPATE       14
+#define BT_INITBEH_MOV_BORDER_OPPOSITE  15
 #define BT_INITBEH_ATK_BASE       16
 #define BT_INITBEH_ATK_SHOOTING   17
 #define BT_INITBEH_ATK_CHARGING   18

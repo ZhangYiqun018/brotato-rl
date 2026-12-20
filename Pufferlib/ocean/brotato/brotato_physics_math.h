@@ -638,13 +638,15 @@ typedef struct BtIntegrateResult {
  * the clamp and snap apply to non-kinematic (enemy) bodies only. */
 BT_HD static inline BtIntegrateResult bt_integrate_forces(BtVec2 origin, BtVec2 velocity, float step,
                                                           float zone_x, float zone_y, float zone_w,
-                                                          float zone_h, int has_target, BtVec2 target,
+                                                          float zone_h, int collide_with_borders,
+                                                          int has_target, BtVec2 target,
                                                           int can_move, int move_locked) {
     BtIntegrateResult out;
     out.origin = origin;
     out.snapped = 0;
 
-    velocity = bt_zone_clamp_velocity(origin, velocity, step, zone_x, zone_y, zone_w, zone_h);
+    if (collide_with_borders)
+        velocity = bt_zone_clamp_velocity(origin, velocity, step, zone_x, zone_y, zone_w, zone_h);
 
     if (!has_target || bt_v2eq(velocity, bt_v2zero()) || !can_move || move_locked) {
         out.velocity = velocity;

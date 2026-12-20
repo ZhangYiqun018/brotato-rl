@@ -1541,9 +1541,9 @@ BT_TABLE BtMovSpec BT_MOV_ROOT[BT_NKINDS] = {
     { 14u, 0u, 0u, 2u, 0.3f, 30.0f },  /* graciliceratops */
     { 12u, 0u, 0u, 0u, 0.0f, 0.0f },  /* harpymimus_looter */
     { 5u, 0u, 0u, 0u, -1.0f, 0.0f },  /* hesperosaurus */
-    { 254u, 0u, 0u, 0u, 0.0f, 0.0f },  /* iguanodon */
+    { 15u, 0u, 0u, 0u, 1.5f, 3.0f },  /* iguanodon */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* lystrosaurus */
-    { 254u, 0u, 0u, 0u, 0.0f, 0.0f },  /* oviraptor */
+    { 15u, 0u, 0u, 0u, 0.35f, 3.0f },  /* oviraptor */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* pachycephalosaurus */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* pachyrhinosaurus */
     { 7u, 0u, 0u, 0u, 0.0f, 0.0f },  /* parasaurolorus */
@@ -2047,6 +2047,17 @@ BT_HD static void bt_enemy_motion_spawn(BT_DEVICE BtState* s, int slot, int fres
          * default is false too, so every spawn clears it. */
         s->pool_lungfull[inst] = 0;
     }
+    /* Unit.init and Oviraptor.respawn both run the border_opposite init(): the
+     * node state restarts and the unit spawns hidden. */
+    if (BT_MOV_ROOT[s->ekind[slot]].beh == BT_INITBEH_MOV_BORDER_OPPOSITE) {
+        if (inst != (unsigned short)BT_POOL_NO_INST) {
+            *bt_pool_mvtx(s, inst, BT_MAX_STATES) = 0.0f;
+            *bt_pool_mvty(s, inst, BT_MAX_STATES) = 0.0f;
+            *bt_pool_mvtime(s, inst, BT_MAX_STATES) = 0.0f;
+            *bt_pool_mvflag(s, inst, BT_MAX_STATES) = 0;
+        }
+        bt_enemy_hidden_bit(s, slot, 1);
+    }
     /* Stargazer members (stargazer.gd:24-28): _target_lung and the angry switch
      * are both null/false at spawn; Unit.respawn clears bonus_speed (unit.gd:85).
      * enemy.gd:24 source_spawner is null outside the spawn-attack path. */
@@ -2327,6 +2338,73 @@ BT_HD static BtVec2 bt_mov_anticipated(BT_DEVICE BtState* s, int slot,
     return bt_v2(ax, ay);
 }
 
+/* Hurtbox + Hitbox + body Collision of a border_opposite unit, toggled together
+ * (go_towards_border_opposite_movement_behavior.gd:25-41, 103-119). */
+BT_HD static void bt_enemy_set_hidden(BT_DEVICE BtState* s, int slot, int hidden) {
+    bt_enemy_hidden_bit(s, slot, hidden);
+    s->phys.bodies[slot].layer = bt_enemy_body_layer(s, slot);
+    s->phys.bodies[slot].mask = bt_enemy_body_mask(s, slot);
+}
+
+/* GoTowardsBorderOppositeMovementBehavior node state: mvflag bits, mvtime = the
+ * warning Timer's remaining frames and then target_pos.x, mvtx/mvty =
+ * saved_vector. */
+#define BT_MOVBO_WARNED   1u   /* warning_spawned */
+#define BT_MOVBO_STARTED  2u   /* movement_started */
+#define BT_MOVBO_VECTOR   4u   /* vector_done */
+#define BT_MOVBO_DESPAWN  8u   /* despawn_mob() reached this frame */
+
+BT_HD static int bt_mov_despawn_requested(BT_DEVICE BtState* s, int slot) {
+    unsigned short inst = s->e_instance[slot];
+    if (inst == (unsigned short)BT_POOL_NO_INST) return 0;
+    if (BT_MOV_ROOT[s->ekind[slot]].beh != BT_INITBEH_MOV_BORDER_OPPOSITE) return 0;
+    return (*bt_pool_mvflag(s, inst, BT_MAX_STATES) & BT_MOVBO_DESPAWN) != 0;
+}
+
+/* go_towards_border_opposite_movement_behavior.gd:43-90.  The first call starts
+ * the warning Timer (an IDLE Timer started from _physics_process, so its
+ * timeout is visible to the call bt_timer_frames(warning_time) frames later);
+ * until then the unit stands hidden.  The first moving call teleports it by
+ * rand_range(-100, 100) in y and fixes saved_vector toward
+ * ZoneService.get_map_opposite_direction (zone_service.gd:254-262).  The node
+ * rotation it sets turns circle shapes only, i.e. just their 8-10 px offsets
+ * (<= 14 degrees), which this model keeps unrotated.  get_target_position()
+ * draws a discarded rand_range in _integrate_forces every frame; that draw is
+ * not replayed (its point lies a map width away, so the arrival snap never
+ * fires). */
+BT_HD static BtVec2 bt_mov_border_opposite(BT_DEVICE BtState* s, int slot, int node,
+                                           BT_CONST_PTR(BtMovSpec) spec,
+                                           float self_x, float self_y) {
+    unsigned short inst = s->e_instance[slot];
+    BT_DEVICE unsigned char* fl = bt_pool_mvflag(s, inst, node);
+    BT_DEVICE float* clock = bt_pool_mvtime(s, inst, node);
+    if (!(*fl & BT_MOVBO_WARNED)) {
+        *fl |= BT_MOVBO_WARNED;
+        *clock = bt_timer_frames(spec->p0);
+    } else if (!(*fl & BT_MOVBO_STARTED)) {
+        *clock -= 1.0f;
+        if (*clock <= 0.0f) *fl |= BT_MOVBO_STARTED;
+    }
+    if (!(*fl & BT_MOVBO_STARTED)) return bt_v2zero();
+    bt_enemy_set_hidden(s, slot, 0);
+    if (!(*fl & BT_MOVBO_VECTOR)) {
+        self_y += bt_rand_range(s, -100.0f, 100.0f);
+        s->ey[slot] = self_y; s->ehy[slot] = self_y;
+        s->phys.bodies[slot].pos = bt_v2(self_x, self_y);
+        float reach = BT_ARENA_H * 0.5f / spec->p1;
+        float ty = bt_rand_range(s, self_y - reach, self_y + reach);
+        float tx = self_x < BT_ARENA_W * 0.5f ? self_x + BT_ARENA_W : self_x - BT_ARENA_W;
+        *bt_pool_mvtx(s, inst, node) = tx - self_x;
+        *bt_pool_mvty(s, inst, node) = ty - self_y;
+        *clock = tx;
+        *fl |= BT_MOVBO_VECTOR;
+    }
+    float vx = *bt_pool_mvtx(s, inst, node), vy = *bt_pool_mvty(s, inst, node);
+    if (vx < 0.0f ? self_x < *clock - 150.0f : self_x > *clock + 150.0f)
+        *fl |= BT_MOVBO_DESPAWN;
+    return bt_v2(vx, vy);
+}
+
 /* -------------------------------------------------------------------------
  * Dispatch.  Returns the source get_movement() vector for the slot's active
  * movement node (root or boss/elite state).  May mutate the node's target /
@@ -2340,6 +2418,9 @@ BT_HD static BtVec2 bt_mov_leaf(BT_DEVICE BtState* s, int slot, int node,
         /* FollowTargetMovementBehavior.get_movement: player - self (the
          * stop_close_to_target branch is inert for enemies). */
         return bt_v2(tgt_x - self_x, tgt_y - self_y);
+
+    case BT_INITBEH_MOV_BORDER_OPPOSITE:
+        return bt_mov_border_opposite(s, slot, node, spec, self_x, self_y);
 
     case BT_INITBEH_MOV_ANTICIPATE: {
         /* anticipate_target_movement_behavior.gd:11-18.  stop_close_to_target

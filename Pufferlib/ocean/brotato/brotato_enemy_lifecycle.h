@@ -114,11 +114,13 @@ BT_HD static void bt_enemy_lifecycle_angry(BT_DEVICE BtState* s, int slot) {
 /* Body layer/mask: enemy.tscn root layer ENEMIES / mask 132
  * (ENEMIES|OBSTACLES); charmed = PETS / PETS|OBSTACLES (charm:86-87). */
 BT_HD static unsigned int bt_enemy_body_layer(BT_DEVICE BtState* s, int slot) {
-    return s->e_charmed[slot] ? BT_LBIT_PETS : BT_LBIT_ENEMIES;
+    if (bt_enemy_hidden(s, slot)) return 0u;   /* _collision.disabled = true */
+    return s->e_charmed[slot] ? BT_LBIT_PETS : BT_KIND_BODY_LAYER[s->ekind[slot]];
 }
 BT_HD static unsigned int bt_enemy_body_mask(BT_DEVICE BtState* s, int slot) {
+    if (bt_enemy_hidden(s, slot)) return 0u;
     return s->e_charmed[slot]
-           ? (unsigned int)(BT_LBIT_PETS | BT_LBIT_OBSTACLES) : (unsigned int)BT_MASK_ENEMY;
+           ? (unsigned int)(BT_LBIT_PETS | BT_LBIT_OBSTACLES) : BT_KIND_BODY_MASK[s->ekind[slot]];
 }
 /* Contact Hitbox layer: ENEMIES (enemy.tscn Hitbox) -> PET_PROJECTILES (charm:88). */
 BT_HD static unsigned int bt_enemy_hitbox_layer(BT_DEVICE BtState* s, int slot) {
@@ -341,7 +343,7 @@ BT_HD static void bt_enemy_lifecycle_heal_step(BT_DEVICE BtState* s) {
         }
         for (int j = 0; j < (int)s->e_used; j++) {
             int want = 0;
-            if (!charmed && j != i && s->ealive[j] && !s->eneutral[j]) {
+            if (!charmed && j != i && s->ealive[j] && !s->eneutral[j] && !bt_enemy_hidden(s, j)) {
                 BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, j);
                 want = bt_circle_overlap_offset(bt_v2(s->ex[i], s->ey[i]), bt_v2zero(), r,
                                                 bt_v2(s->ex[j], s->ey[j]),

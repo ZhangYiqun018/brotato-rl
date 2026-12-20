@@ -292,7 +292,7 @@ BT_HD static int bt_ranged_pick_target(BT_DEVICE BtState* s, float ox, float oy,
     int best = -1;
     float best_d2 = 0.0f;
     float min2 = min_range * min_range;
-    for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
+    for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
         if (!s->ealive[j]) continue;
         /* Range.body_entered is delivered by Physics2DServer::flush_queries
          * before the Node callback walk (main.cpp:2392-2394). A deferred birth

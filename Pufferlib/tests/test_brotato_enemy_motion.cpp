@@ -147,7 +147,8 @@ static int is_dispatch_beh(int b) {
     case BT_INITBEH_MOV_GO_MAP_CENTER:
     case BT_INITBEH_MOV_TARGET_RAND_GOLD:
     case BT_INITBEH_MOV_STARGAZER:
-    case BT_INITBEH_MOV_ANTICIPATE: return 1;
+    case BT_INITBEH_MOV_ANTICIPATE:
+    case BT_INITBEH_MOV_BORDER_OPPOSITE: return 1;
     default: return 0;
     }
 }
@@ -459,6 +460,58 @@ int main(void) {
         BtVec2 g = bt_enemy_move(&A, 1);
         check_near(g.x, 600.0f - 300.0f * BT_MOV_ROOT[graci].p0, 1e-4f, "graciliceratops leads x");
         check_near(g.y, 400.0f, 0.0f, "graciliceratops keeps the player's y");
+    }
+
+    printf("[8d] go_towards_border_opposite: hidden warning, teleport, dash, despawn\n");
+    {
+        const int ovi = find_kind("oviraptor");
+        const int raptor = find_kind("velociraptor");
+        const int fly_k = find_kind("fly");
+        check(ovi >= 0, "oviraptor kind present");
+        BT_CONST_PTR(BtMovSpec) spec = &BT_MOV_ROOT[ovi];
+        check(spec->beh == BT_INITBEH_MOV_BORDER_OPPOSITE, "oviraptor runs border_opposite");
+        check_near(spec->p0, 0.35f, 0.0f, "oviraptor warning_time 0.35");
+        check_near(spec->p1, 3.0f, 0.0f, "oviraptor max_Y_diff 3");
+        check(BT_KIND_BODY_LAYER[ovi] == BT_LBIT_ENEMIES && BT_KIND_BODY_MASK[ovi] == 0u,
+              "oviraptor body: enemy layer, mask 0");
+        check(BT_KIND_BORDER_CLAMP[ovi] == 0, "oviraptor is not clamped to the zone");
+        check(BT_KIND_BODY_MASK[raptor] == BT_LBIT_OBSTACLES && BT_KIND_BORDER_CLAMP[raptor] == 0,
+              "velociraptor: mask 128, not clamped");
+        check(BT_KIND_BODY_MASK[fly_k] == BT_LBIT_ENEMIES && BT_KIND_BORDER_CLAMP[fly_k] == 1,
+              "fly: mask 4 (no walls), clamped");
+        check(BT_KIND_BODY_MASK[chaser] == BT_MASK_ENEMY, "chaser keeps enemy.tscn's mask 132");
+
+        reset_all(&A, 181u);
+        put(&A, 0, ovi, 64.0f, 700.0f);
+        A.e_hold_tick[0] = -1;   /* past the newborn frame: only the hidden flag gates */
+        check(bt_enemy_hidden(&A, 0), "spawns hidden");
+        check(A.phys.bodies[0].layer == 0u && A.phys.bodies[0].mask == 0u, "hidden body collides with nothing");
+        unsigned short tslot; float tdist;
+        check(!bt_ranged_pick_target(&A, 100.0f, 700.0f, 0.0f, 400.0f, &tslot, &tdist),
+              "a hidden unit is no weapon target");
+        int frames = (int)bt_timer_frames(spec->p0);
+        int still = 0;
+        BtVec2 m = bt_v2zero();
+        for (int k = 0; k < frames + 1; k++) {
+            m = bt_enemy_move(&A, 0);
+            if (m.x == 0.0f && m.y == 0.0f) still++;
+        }
+        check(still == frames, "stands still for exactly the warning Timer's frames");
+        check(!bt_enemy_hidden(&A, 0), "revealed when the dash starts");
+        check(A.phys.bodies[0].layer == BT_LBIT_ENEMIES && A.phys.bodies[0].mask == 0u,
+              "revealed body: kind layer and mask");
+        check(bt_fabsf(A.ey[0] - 700.0f) <= 100.0f && A.ey[0] == A.ehy[0],
+              "launch teleport within +/-100 in y");
+        check_near(m.x, BT_ARENA_W, 0.0f, "dash heads one map width to the right");
+        check(bt_fabsf(m.y) <= BT_ARENA_H * 0.5f / spec->p1, "dash y spread within H/2/max_Y_diff");
+        check(bt_ranged_pick_target(&A, 100.0f, A.ey[0], 0.0f, 400.0f, &tslot, &tdist) && tslot == 0,
+              "a dashing unit is a weapon target");
+        BtVec2 m2 = bt_enemy_move(&A, 0);
+        check(m2.x == m.x && m2.y == m.y, "saved_vector is held");
+        check(!bt_mov_despawn_requested(&A, 0), "no despawn while on the map");
+        A.ex[0] = A.ehx[0] = 64.0f + BT_ARENA_W + 151.0f;
+        (void)bt_enemy_move(&A, 0);
+        check(bt_mov_despawn_requested(&A, 0), "despawn once 150 px past the opposite target");
     }
 
     printf("[9] go_towards_map_center: state movement node\n");

@@ -673,7 +673,7 @@ BT_HD static void bt_wproj_slow(BT_DEVICE BtState* s, int i) {
     BT_DEVICE BtWProj* p = &s->wproj.p[i];
     if (!(p->flags & BT_WPROJ_F_SLOW)) return;
     float cx = p->x, cy = p->y;
-    for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
+    for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
         if (!s->ealive[j]) continue;
         BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, j);
         float dx = cx - (s->ex[j] + G->hurt_x), dy = cy - (s->ey[j] + G->hurt_y);
@@ -985,7 +985,7 @@ BT_HD static void bt_wproj_detect(BT_DEVICE BtState* s, int i, int first_hit_slo
         short cand[BT_WPROJ_ORDER_BATCH];
         unsigned int cuid[BT_WPROJ_ORDER_BATCH];
         int nc = 0;
-        for (int j = bt_enemy_next(s, jstart, 1); j < (int)s->e_used && nc < BT_WPROJ_ORDER_BATCH; j = bt_enemy_next(s, j + 1, 1)) {
+        for (int j = bt_enemy_next(s, jstart, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used && nc < BT_WPROJ_ORDER_BATCH; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
             if (!s->ealive[j]) continue;
             if (s->e_charmed[j]) continue;
             unsigned int id = bt_wproj_eid(s, j);
@@ -1009,7 +1009,7 @@ BT_HD static void bt_wproj_detect(BT_DEVICE BtState* s, int i, int first_hit_slo
     /* A target whose identity space is exhausted (id 0) can never be recorded,
      * so it is taken once per frame, in slot order, after the identified ones
      * -- the same single-per-frame behaviour this scan always had. */
-    for (int j = bt_enemy_next(s, jstart, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
+    for (int j = bt_enemy_next(s, jstart, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
         if (!s->ealive[j]) continue;
         if (s->e_charmed[j]) continue;
         if (bt_wproj_eid(s, j) != 0u) continue;

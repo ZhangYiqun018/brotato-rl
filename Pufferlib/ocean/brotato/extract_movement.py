@@ -66,6 +66,7 @@ BY_STEM = {
     "stargazer_movement_behavior": G.BT_INITBEH_MOV_STARGAZER,
     "scaled_stargazer_movement_behavior": G.BT_INITBEH_MOV_STARGAZER,
     "anticipate_target_movement_behavior": G.BT_INITBEH_MOV_ANTICIPATE,
+    "go_towards_border_opposite_movement_behavior": G.BT_INITBEH_MOV_BORDER_OPPOSITE,
 }
 
 BASE = G.BT_INITBEH_MOV_BASE
@@ -137,6 +138,10 @@ def spec_of(node, where):
             flags |= _FLAG_TARGET_VERTICALLY
         if G.get_bool(node, "stop_close_to_target", False):
             flags |= _FLAG_STOP_CLOSE
+    elif stem == "go_towards_border_opposite_movement_behavior":
+        # go_towards_border_opposite_movement_behavior.gd:4-5 export defaults.
+        p0 = G.get_float(node, "warning_time", 0.35)
+        p1 = G.get_float(node, "max_Y_diff", 6.0)
     return beh, pre, sub, flags, p0, p1
 
 
@@ -192,6 +197,7 @@ DISPATCHED = {
     G.BT_INITBEH_MOV_TARGET_RAND_GOLD,
     G.BT_INITBEH_MOV_STARGAZER,
     G.BT_INITBEH_MOV_ANTICIPATE,
+    G.BT_INITBEH_MOV_BORDER_OPPOSITE,
 }
 ZERO_ONLY = {
     G.BT_INITBEH_MOV_BASE: "movement_behavior (base)",
@@ -346,6 +352,12 @@ def main():
             for child in pair:
                 if child[0] != UNUSED_CHILD:
                     used.add(child[0])
+        # The core hides a border_opposite unit at spawn (its init() runs from
+        # Unit.init / Oviraptor.respawn), which only holds for the root node.
+        nested = [c[0] for pair in [root_children] + state_children for c in pair] + \
+                 [sp[0] for sp in state_specs]
+        if G.BT_INITBEH_MOV_BORDER_OPPOSITE in nested:
+            raise G.ExtractError("%s: border_opposite outside the root MovementBehavior" % stem)
         spr = table.get("Animation/Sprite")
         if spr is None or not isinstance(spr.get("texture"), tuple):
             raise G.ExtractError("%s: no Animation/Sprite texture" % stem)

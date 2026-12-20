@@ -653,7 +653,7 @@ BT_HD static int bt_item_expl_tick_cand(BT_DEVICE BtState* s, BT_THREAD float* r
         /* one node's kills for the herding reward below (per node, not per
          * tick: the i-loop visits every live explosion node). */
         int node_kills = 0;
-        for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
+        for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
             if (!s->ealive[j]) continue;
             /* source identity, not the reusable live slot: weapon.gd
              * Hitbox.ignored_objects holds the NODE, so an enemy killed and
@@ -771,7 +771,7 @@ BT_HD static void bt_item_expl_scan_range(BT_DEVICE BtState* s, BT_DEVICE unsign
     for (int i = i_lo; i < i_hi; i++) {
         BT_DEVICE BtExplosion* e = &s->expl.e[i];
         if (!e->alive || e->age == 0 || e->age > BT_EXPL_FRAMES) continue;
-        for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
+        for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
             if (!s->ealive[j]) continue;
             unsigned int uid = bt_object_uid(s, j);
             if (uid == 0u || uid > BT_OBJECT_UID_MAX) { s->object_uid_overflow = 1; continue; }
@@ -864,7 +864,7 @@ BT_HD static int bt_item_expl_landmine_inside(BT_DEVICE BtState* s, int p) {
     float cx = s->pet_x[p], cy = s->pet_y[p];
     int inside = bt_item_expl_lm_hits(cx, cy, s->px, s->py + BT_PLAYER_BODY_Y,
                                       BT_PLAYER_BODY_R);
-    for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used && !inside; j = bt_enemy_next(s, j + 1, 1)) {
+    for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used && !inside; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
         if (!s->ealive[j] || s->eneutral[j]) continue;
         BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, j);
         inside = bt_item_expl_lm_hits(cx, cy, s->ex[j] + G->body_x,

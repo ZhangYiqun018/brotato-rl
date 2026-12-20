@@ -278,46 +278,53 @@ static void test_integrate(void) {
 
     /* snap when the target sits at/just behind the step's end. */
     BtIntegrateResult r = bt_integrate_forces(bt_v2(0.0f, 0.0f), bt_v2(100.0f, 0.0f), 1.0f,
-                                              0.0f, 0.0f, 500.0f, 500.0f, 1, bt_v2(50.0f, 0.0f), 1, 0);
+                                              0.0f, 0.0f, 500.0f, 500.0f, 1, 1, bt_v2(50.0f, 0.0f), 1, 0);
     CHECK(r.snapped == 1);
     CHECK(r.velocity.x == 0.0f && r.velocity.y == 0.0f);
     CHECK(vnear(r.origin, bt_v2(50.0f, 0.0f), 0.0f));
 
     /* far target: keep velocity, do not teleport. */
     BtIntegrateResult r2 = bt_integrate_forces(bt_v2(0.0f, 0.0f), bt_v2(100.0f, 0.0f), 1.0f,
-                                               0.0f, 0.0f, 500.0f, 500.0f, 1, bt_v2(200.0f, 0.0f), 1, 0);
+                                               0.0f, 0.0f, 500.0f, 500.0f, 1, 1, bt_v2(200.0f, 0.0f), 1, 0);
     CHECK(r2.snapped == 0);
     CHECK(vnear(r2.velocity, bt_v2(100.0f, 0.0f), 0.0f));
     CHECK(vnear(r2.origin, bt_v2(0.0f, 0.0f), 0.0f));
 
     /* dot > 0 branch: target behind the origin but within step length. */
     BtIntegrateResult r3 = bt_integrate_forces(bt_v2(0.0f, 0.0f), bt_v2(60.0f, 80.0f), 1.0f,
-                                               0.0f, 0.0f, 500.0f, 500.0f, 1, bt_v2(-60.0f, -80.0f), 1, 0);
+                                               0.0f, 0.0f, 500.0f, 500.0f, 1, 1, bt_v2(-60.0f, -80.0f), 1, 0);
     CHECK(r3.snapped == 0);
     CHECK(vnear(r3.velocity, bt_v2(60.0f, 80.0f), 0.0f));
 
     /* empty velocity is an exact-zero early out. */
     BtIntegrateResult r4 = bt_integrate_forces(bt_v2(0.0f, 0.0f), bt_v2zero(), 1.0f,
-                                               0.0f, 0.0f, 500.0f, 500.0f, 1, bt_v2(50.0f, 0.0f), 1, 0);
+                                               0.0f, 0.0f, 500.0f, 500.0f, 1, 1, bt_v2(50.0f, 0.0f), 1, 0);
     CHECK(r4.snapped == 0);
     CHECK(r4.velocity.x == 0.0f && r4.velocity.y == 0.0f);
 
     /* can_move / move_locked / missing target all suppress the snap but keep
      * the velocity. */
     BtIntegrateResult r5 = bt_integrate_forces(bt_v2(0.0f, 0.0f), bt_v2(100.0f, 0.0f), 1.0f,
-                                               0.0f, 0.0f, 500.0f, 500.0f, 1, bt_v2(50.0f, 0.0f), 0, 0);
+                                               0.0f, 0.0f, 500.0f, 500.0f, 1, 1, bt_v2(50.0f, 0.0f), 0, 0);
     CHECK(r5.snapped == 0 && vnear(r5.velocity, bt_v2(100.0f, 0.0f), 0.0f));
     BtIntegrateResult r6 = bt_integrate_forces(bt_v2(0.0f, 0.0f), bt_v2(100.0f, 0.0f), 1.0f,
-                                               0.0f, 0.0f, 500.0f, 500.0f, 1, bt_v2(50.0f, 0.0f), 1, 1);
+                                               0.0f, 0.0f, 500.0f, 500.0f, 1, 1, bt_v2(50.0f, 0.0f), 1, 1);
     CHECK(r6.snapped == 0 && vnear(r6.velocity, bt_v2(100.0f, 0.0f), 0.0f));
     BtIntegrateResult r7 = bt_integrate_forces(bt_v2(0.0f, 0.0f), bt_v2(100.0f, 0.0f), 1.0f,
-                                               0.0f, 0.0f, 500.0f, 500.0f, 0, bt_v2(50.0f, 0.0f), 1, 0);
+                                               0.0f, 0.0f, 500.0f, 500.0f, 1, 0, bt_v2(50.0f, 0.0f), 1, 0);
     CHECK(r7.snapped == 0 && vnear(r7.velocity, bt_v2(100.0f, 0.0f), 0.0f));
 
     /* clamp happens first, and the clamped velocity can then snap. */
     BtIntegrateResult r8 = bt_integrate_forces(bt_v2(0.0f, 0.0f), bt_v2(1000.0f, 0.0f), 1.0f,
-                                               0.0f, 0.0f, 500.0f, 500.0f, 1, bt_v2(500.0f, 0.0f), 1, 0);
+                                               0.0f, 0.0f, 500.0f, 500.0f, 1, 1, bt_v2(500.0f, 0.0f), 1, 0);
     CHECK(r8.snapped == 1);
+    /* unit.gd:219-226: the zone clamp runs only when should_collide_with_borders */
+    BtIntegrateResult r9 = bt_integrate_forces(bt_v2(490.0f, 0.0f), bt_v2(100.0f, 0.0f), 1.0f,
+                                               0.0f, 0.0f, 500.0f, 500.0f, 0, 0, bt_v2zero(), 1, 0);
+    CHECK(vnear(r9.velocity, bt_v2(100.0f, 0.0f), 0.0f));
+    BtIntegrateResult r10 = bt_integrate_forces(bt_v2(490.0f, 0.0f), bt_v2(100.0f, 0.0f), 1.0f,
+                                                0.0f, 0.0f, 500.0f, 500.0f, 1, 0, bt_v2zero(), 1, 0);
+    CHECK(vnear(r10.velocity, bt_v2(10.0f, 0.0f), 1e-4f));
     CHECK(r8.velocity.x == 0.0f && r8.velocity.y == 0.0f);
     CHECK(vnear(r8.origin, bt_v2(500.0f, 0.0f), 0.0f));
 }

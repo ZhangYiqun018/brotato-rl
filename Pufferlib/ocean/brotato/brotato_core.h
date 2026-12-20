@@ -590,6 +590,8 @@ BT_HD static int bt_enemy_charm_absorb(BT_DEVICE BtState* s, int slot);
 BT_HD static int bt_enemy_can_boost(BT_DEVICE BtState* s, int slot);
 BT_HD static int bt_enemy_hits_enemies(BT_DEVICE BtState* s, int slot);
 BT_HD static int bt_enemy_hurtbox_enabled(BT_DEVICE BtState* s, int slot);
+BT_HD static unsigned int bt_enemy_body_layer(BT_DEVICE BtState* s, int slot);
+BT_HD static unsigned int bt_enemy_body_mask(BT_DEVICE BtState* s, int slot);
 BT_HD static int bt_enemy_boost_retargets(BT_DEVICE BtState* s, int slot);
 BT_HD static unsigned int bt_enemy_boost_zone_mask(BT_DEVICE BtState* s, int slot);
 BT_HD static int bt_enemy_lifecycle_charmed_by(BT_DEVICE BtState* s, int slot);
@@ -960,8 +962,9 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, slot);
     s->emass[slot] = G->mass > 0.0f ? G->mass : 1.0f;
     s->phys.bodies[slot] = bt_phys_body_circle(bt_v2(x, y), bt_v2(G->body_x, G->body_y),
-                          G->body_radius, s->emass[slot], neutral ? 1u : BT_LAYER_ENEMY,
-                          neutral ? 2177u : BT_MASK_ENEMY, /* neutral.tscn root filters */
+                          G->body_radius, s->emass[slot],
+                          neutral ? 1u : bt_enemy_body_layer(s, slot),
+                          neutral ? 2177u : bt_enemy_body_mask(s, slot), /* neutral.tscn root filters */
                           BT_PHYS_MODE_CHARACTER);
     /* DLC cursed enemy (curse_scene_effect_behavior.gd:50-65): the source runs
      * this on the spawner's `enemy_respawned` signal -- emitted AFTER every
@@ -2355,7 +2358,7 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
      * that have actually been allocated. */
     s->e_used = BT_MAX;
     for (int word = 0; word < (BT_MAX + 31) / 32; word++)
-        s->e_live_bits[word] = s->e_dying_bits[word] = 0u;
+        s->e_live_bits[word] = s->e_dying_bits[word] = s->e_hidden_bits[word] = 0u;
     s->pr_used = BT_MAX_PROJ;
     s->con_used = BT_MAX_CONS;
     s->mat_used = BT_MAX_MAT;
@@ -2579,7 +2582,7 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
     }
     s->e_used = 0;
     for (int word = 0; word < (BT_MAX + 31) / 32; word++)
-        s->e_live_bits[word] = s->e_dying_bits[word] = 0u;
+        s->e_live_bits[word] = s->e_dying_bits[word] = s->e_hidden_bits[word] = 0u;
     s->ecount = 0;
     bt_spawn_wave_extras(s);
 }
@@ -3118,7 +3121,8 @@ BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot
             if (sn_ht) {
                 BtIntegrateResult sn = bt_integrate_forces(
                     bt_v2(s->ex[j], s->ey[j]), bt_v2(s->e_cmdvx[j], s->e_cmdvy[j]), BT_DT,
-                    0.0f, 0.0f, BT_ARENA_W, BT_ARENA_H, sn_ht, sn_tg, 1, 0);
+                    0.0f, 0.0f, BT_ARENA_W, BT_ARENA_H, BT_KIND_BORDER_CLAMP[s->ekind[j]],
+                    sn_ht, sn_tg, 1, 0);
                 if (sn.snapped) { s->ex[j] = sn.origin.x; s->ey[j] = sn.origin.y; }
             }
         }
@@ -6108,7 +6112,7 @@ BT_HD static void bt_eproj_phase(BT_DEVICE BtState* s, BT_THREAD float* r,
             /* pet/turret shot: damage enemies */
             int jstart = first_hit ? first_hit[i] : 0;
             if (jstart < 0) jstart = BT_MAX;   /* snapshot found no candidate */
-            for (int j = bt_enemy_next(s, jstart, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
+            for (int j = bt_enemy_next(s, jstart, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
                 if (!s->ealive[j] || !bt_proj_hits_enemy(s, i, j)) continue;
                 /* fly.gd:6-11: the target's Hurtbox area_entered handler runs
                  * BEFORE the deferred damage (unit.gd:610-611 defers the hurt),
@@ -6286,7 +6290,7 @@ BT_HD static void bt_player_contact_phase(BT_DEVICE BtState* s, BT_THREAD float*
     bt_player_hurt_flush(s, r);
     s->epend = -1;
     bt_zero_u8(s->e_contact, s->e_used);
-    for (int i = bt_enemy_next(s, 0, 1); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, 1)) {
+    for (int i = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, BT_ENEMY_SCAN_HITTABLE)) {
         /* EVERY reported pair, not just the lowest: each one gets its own
          * deferred handler next frame (see BtState.e_contact). */
         if (!bt_player_contact_probe(s, i)) continue;
@@ -6772,7 +6776,8 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
              * body before the node walk computes this frame's new command. */
             BtIntegrateResult integrated = bt_integrate_forces(
                 s->phys.bodies[i].pos, s->phys.bodies[i].vel, BT_DT,
-                0.0f, 0.0f, BT_ARENA_W, BT_ARENA_H, has_target, target, 1, locked);
+                0.0f, 0.0f, BT_ARENA_W, BT_ARENA_H, BT_KIND_BORDER_CLAMP[s->ekind[i]],
+                has_target, target, 1, locked);
             s->phys.bodies[i].pos = integrated.origin;
             s->phys.bodies[i].vel = integrated.velocity;
         }
@@ -7014,6 +7019,11 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * math and receive this vector exactly as the source's
          * shoot_in_unit_direction case reads _parent.get_movement(). */
         BtVec2 movement = bt_enemy_move(s, i);
+        if (bt_mov_despawn_requested(s, i)) {
+            /* entity.gd:83-100 despawn(): cleaning_up die-args, no loot or credit */
+            bt_mark_enemy_dead(s, i, 0);
+            continue;
+        }
 
         BT_CONST_PTR(BtAttack) atk = &BT_ATTACKS[kind];
         BT_CONST_PTR(BtAtkState) sst = 0;
@@ -7304,7 +7314,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         if (!bt_enemy_charmed(s, i)) continue;
         BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, i);
         if (!G->has_hitbox) continue;
-        for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
+        for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
             if (j == i || !s->ealive[j] || s->eneutral[j]) continue;
             BT_CONST_PTR(BtBodyPhysics) H = bt_kgeom(s, j);
             if (!H->has_hurtbox) continue;

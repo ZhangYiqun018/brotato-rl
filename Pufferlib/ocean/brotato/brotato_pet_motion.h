@@ -248,7 +248,7 @@ BT_HD static int bt_pet_pick_enemy(BT_DEVICE BtState* s, BT_CONST_PTR(BtPetAI) A
     float r = A->zone_r[BT_PET_Z_TARGET];
     int best = -1;
     float bd = 0.0f;
-    for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
+    for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
         if (!s->ealive[j] || s->eneutral[j]) continue;
         /* a charmed unit is on PETS_BIT: the source's `charmed` signal drops it
          * from ClosestEnemyTargetBehavior's target list (closest_enemy_target_
@@ -341,7 +341,7 @@ BT_HD static void bt_pet_scapegoat(BT_DEVICE BtState* s, int p, BT_CONST_PTR(BtP
     if (hr > 0.0f && !s->pet_dead[p] && s->pet_hurt_cd[p] <= 0.0f) {
         int hit = 0;
         /* enemy contact Hitbox (same overlap the player contact test uses) */
-        for (int i = bt_enemy_next(s, 0, 1); i < (int)s->e_used && !hit; i = bt_enemy_next(s, i + 1, 1)) {
+        for (int i = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); i < (int)s->e_used && !hit; i = bt_enemy_next(s, i + 1, BT_ENEMY_SCAN_HITTABLE)) {
             if (!s->ealive[i] || s->esup[i] || s->eneutral[i]) continue;
             BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, i);
             if (!G->has_hitbox) continue;

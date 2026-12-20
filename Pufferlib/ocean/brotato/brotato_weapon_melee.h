@@ -375,7 +375,7 @@ BT_HD static int bt_melee_pick_target(BT_DEVICE BtState* s, float ox, float oy,
     int best = -1;
     float best_d2 = 0.0f;
     float min2 = min_range * min_range;
-    for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
+    for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
         if (!s->ealive[j]) continue;
         float dx = s->ex[j] - ox, dy = s->ey[j] - oy;
         float d2 = dx * dx + dy * dy;
@@ -1340,7 +1340,7 @@ BT_HD static int bt_melee_scan_slot(BT_DEVICE BtState* s, int slot,
     BT_DEVICE const float* fx_curse = s->wpn_fxcurse[slot];
 
     int break_slot = 0;
-    for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
+    for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
         /* Neutral trees are hitbox targets too: the swing's Hitbox is an
          * Area2D on layer 4 and every tree's Hurtbox monitors mask 1032
          * (neutral.tscn), so a tree inside the swing takes the hit --

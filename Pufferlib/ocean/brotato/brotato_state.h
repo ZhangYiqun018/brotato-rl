@@ -87,6 +87,7 @@
  * time_before_spawn = 60 frames before the entity is activated. */
 #define BT_SPAWN_DELAY  3      /* entity_spawner.gd:14 SPAWN_DELAY              */
 #define BT_BIRTH_FRAMES 60     /* entity_birth.gd:8 time_before_spawn          */
+#define BT_ENEMY_SCAN_HITTABLE 5 /* bt_enemy_next: live units with a Hurtbox/body */
 #define BT_GROUP_BIRTH_FRAMES 85 /* entity_group_birth.tscn time_before_spawn   */
 #define BT_BIRTH_RADIUS 72.0f  /* entity_birth.tscn CircleShape2D radius       */
 #define BT_QUEUE_LIMIT  100    /* entity_spawner.gd:15 QUEUE_LIMIT             */
@@ -1016,6 +1017,10 @@ typedef struct BtState {
     unsigned short e_used, pr_used, con_used, mat_used;
     unsigned int e_live_bits[(BT_MAX + 31) / 32];
     unsigned int e_dying_bits[(BT_MAX + 31) / 32];
+    /* Live units whose Hurtbox, Hitbox and body Collision are all disabled
+     * (go_towards_border_opposite_movement_behavior.gd init() until the warning
+     * ends): area and body scans skip them, list scans keep them. */
+    unsigned int e_hidden_bits[(BT_MAX + 31) / 32];
     /* entity_spawner.gd:398-411 appends every spawned enemy to `enemies` and
      * every boss to `bosses`, erasing on death: get_all_enemies(false) is
      * `enemies + bosses` minus charmed.  e_act is that array position (a
@@ -2045,9 +2050,17 @@ BT_HD static unsigned char bt_enemy_set_alive(BT_DEVICE BtState* s, int slot,
                                               unsigned char value) {
     unsigned int bit = 1u << (slot & 31);
     if (value) s->e_live_bits[slot >> 5] |= bit;
-    else s->e_live_bits[slot >> 5] &= ~bit;
+    else { s->e_live_bits[slot >> 5] &= ~bit; s->e_hidden_bits[slot >> 5] &= ~bit; }
     if (slot >= (int)s->e_used) s->e_used = (unsigned short)(slot + 1);
     return s->ealive[slot] = value;
+}
+BT_HD static void bt_enemy_hidden_bit(BT_DEVICE BtState* s, int slot, int value) {
+    unsigned int bit = 1u << (slot & 31);
+    if (value) s->e_hidden_bits[slot >> 5] |= bit;
+    else s->e_hidden_bits[slot >> 5] &= ~bit;
+}
+BT_HD static int bt_enemy_hidden(BT_DEVICE const BtState* s, int slot) {
+    return (s->e_hidden_bits[slot >> 5] >> (slot & 31)) & 1u;
 }
 BT_HD static unsigned char bt_enemy_set_dying(BT_DEVICE BtState* s, int slot,
                                               unsigned char value) {
@@ -2057,7 +2070,8 @@ BT_HD static unsigned char bt_enemy_set_dying(BT_DEVICE BtState* s, int slot,
     if (slot >= (int)s->e_used) s->e_used = (unsigned short)(slot + 1);
     return s->edying[slot] = value;
 }
-/* modes: 1 = live, 2 = dying, 3 = scene-tree nodes (observation). Re-read the
+/* modes: 1 = live, 2 = dying, 3 = scene-tree nodes (observation), with 4 added
+ * = drop hidden units (BT_ENEMY_SCAN_HITTABLE). Re-read the
  * current word after each slot: callbacks can spawn/kill a later slot while a
  * scan is running, and that must remain visible in this same ordered pass. */
 BT_HD static int bt_enemy_next(BT_DEVICE const BtState* s, int start, int mode) {
@@ -2068,6 +2082,7 @@ BT_HD static int bt_enemy_next(BT_DEVICE const BtState* s, int start, int mode) 
         unsigned int bits = 0u;
         if (mode & 1) bits = s->e_live_bits[word];
         if (mode & 2) bits |= s->e_dying_bits[word];
+        if (mode & 4) bits &= ~s->e_hidden_bits[word];
         bits &= keep;
         if (bits) {
 #if defined(__METAL_VERSION__)

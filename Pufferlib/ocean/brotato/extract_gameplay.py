@@ -1337,6 +1337,7 @@ BT_INITBEH_MOV_TARGET_RAND_GOLD = 11
 BT_INITBEH_MOV_TARGET_RAND_POS = 12
 BT_INITBEH_MOV_STARGAZER = 13
 BT_INITBEH_MOV_ANTICIPATE = 14
+BT_INITBEH_MOV_BORDER_OPPOSITE = 15
 BT_INITBEH_ATK_BASE = 16
 BT_INITBEH_ATK_SHOOTING = 17
 BT_INITBEH_ATK_CHARGING = 18
@@ -1379,6 +1380,7 @@ _INIT_BEH_NAMES = {
     BT_INITBEH_MOV_TARGET_RAND_POS: "mov_target_rand_pos",
     BT_INITBEH_MOV_STARGAZER: "mov_stargazer",
     BT_INITBEH_MOV_ANTICIPATE: "mov_anticipate",
+    BT_INITBEH_MOV_BORDER_OPPOSITE: "mov_border_opposite",
     BT_INITBEH_ATK_BASE: "atk_base", BT_INITBEH_ATK_SHOOTING: "atk_shooting",
     BT_INITBEH_ATK_CHARGING: "atk_charging", BT_INITBEH_ATK_SPAWNING: "atk_spawning"}
 
@@ -1482,6 +1484,7 @@ _MOVEMENT_SPECS = {
     # v1.2 verbatim copy of stargazer_movement_behavior.gd (only the lung type differs).
     "scaled_stargazer_movement_behavior": {"code": BT_INITBEH_MOV_STARGAZER},
     "anticipate_target_movement_behavior": {"code": BT_INITBEH_MOV_ANTICIPATE},
+    "go_towards_border_opposite_movement_behavior": {"code": BT_INITBEH_MOV_BORDER_OPPOSITE},
 }
 
 _ATTACK_INIT_CODE = {
@@ -2194,6 +2197,16 @@ def build(args):
     # Enemy.to_be_removed_in_priority (entities/units/enemies/enemy.gd:13,
     # overridden per .tscn; entity_spawner.gd:405 pushes to it on spawn).  The
     # scan is source-derived: only scenes that declare the override are 1.
+    # Unit root body filter and border clamp (unit.gd:16 should_collide_with_
+    # borders; enemy.tscn layer 4 / mask 132, neutral.tscn 1 / 2177), resolved
+    # through scene inheritance.  Godot's CollisionObject2D defaults are 1/1.
+    kind_body = {}
+    for scene in enemy_kinds + neutral_kinds:
+        root = scene_info(scene)["table"].get(".", {})
+        kind_body[scene] = (get_int(root, "collision_layer", 1),
+                            get_int(root, "collision_mask", 1),
+                            1 if get_bool(root, "should_collide_with_borders", True) else 0)
+
     kind_prio = {}
     for scene in enemy_kinds:
         table = scene_info(scene)["table"]
@@ -2332,6 +2345,7 @@ def build(args):
         "kind_class": kind_class,
         "kind_zone": kind_zone,
         "kind_prio": kind_prio,
+        "kind_body": kind_body,
         "kind_id": kind_id,
         "kind_stats": kind_stats,
         "kind_attack": kind_attack,
@@ -2513,6 +2527,17 @@ def emit_waves(data, out_path):
     L.append("#define BT_KIND_PRIORITY_REMOVE_N BT_NKINDS")
     L.append("BT_TABLE unsigned char BT_KIND_PRIORITY_REMOVE[BT_KIND_PRIORITY_REMOVE_N] = {")
     L.append("    " + ", ".join(str(data["kind_prio"][s]) for s in kinds))
+    L.append("};")
+    L.append("/* Unit root collision_layer / collision_mask and should_collide_with_borders")
+    L.append(" * (unit.gd:16, _integrate_forces:219-226 clamps to the zone rect only when set). */")
+    L.append("BT_TABLE unsigned int BT_KIND_BODY_LAYER[BT_NKINDS] = {")
+    L.append("    " + ", ".join("%du" % data["kind_body"][s][0] for s in kinds))
+    L.append("};")
+    L.append("BT_TABLE unsigned int BT_KIND_BODY_MASK[BT_NKINDS] = {")
+    L.append("    " + ", ".join("%du" % data["kind_body"][s][1] for s in kinds))
+    L.append("};")
+    L.append("BT_TABLE unsigned char BT_KIND_BORDER_CLAMP[BT_NKINDS] = {")
+    L.append("    " + ", ".join(str(data["kind_body"][s][2]) for s in kinds))
     L.append("};")
     L.append("/* Standalone absolute speed jitter (== BT_KINDS[].speed_rand); not a pct. */")
     L.append("#define BT_SPEED_RAND_N BT_NKINDS")
@@ -2806,6 +2831,7 @@ def emit_waves(data, out_path):
     L.append("#define BT_INITBEH_MOV_TARGET_RAND_POS  12")
     L.append("#define BT_INITBEH_MOV_STARGAZER        13")
     L.append("#define BT_INITBEH_MOV_ANTICIPATE       14")
+    L.append("#define BT_INITBEH_MOV_BORDER_OPPOSITE  15")
     L.append("#define BT_INITBEH_ATK_BASE       16")
     L.append("#define BT_INITBEH_ATK_SHOOTING   17")
     L.append("#define BT_INITBEH_ATK_CHARGING   18")
