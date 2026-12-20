@@ -1330,7 +1330,7 @@ def parse_state_speed(resolver, table, scene):
             continue   # parse_orbit_state_mul
         if line not in _STATE_KNOWN:
             extra = True
-    if extra and parse_finish_shot(resolver, table, scene) is None:
+    if extra and parse_finish_shot(resolver, table, scene) is None and extract_trex(resolver, table, scene) is None:
         record_gap("on_state_changed", script[1], scene)
     if calls(lines[:start] + lines[end:]):
         record_gap("speed_reset", script[1], scene)
@@ -4773,8 +4773,6 @@ def emit_attacks(data, out_path):
             "BT_STATE_SPEED_KEEP" if v == STATE_SPEED_KEEP else str(v) for v in vals), stem(scene)))
     L.append("};")
     finish = [s for s in kinds if data["kind_finish_shot"].get(s) is not None]
-    for scene in finish:
-        data["kind_finish_shot"][scene]["proj_sweep"] = 0
     L.append("#define BT_NFINISH_SHOTS %d" % max(1, len(finish)))
     L.append("BT_TABLE BtAttack BT_FINISH_SHOTS[BT_NFINISH_SHOTS] = {")
     for scene in finish:
