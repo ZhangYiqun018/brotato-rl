@@ -282,7 +282,7 @@ def test_header_shape(tmp_path):
     assert "BT_HOST_ONLY(static const BtUpgradeUnpooled" in header
     assert "BT_HOST_ONLY(static const char* const BT_STAT_KEYS[BT_NUPGRADE_STAT_IDS]" in header
     assert "BT_HOST_ONLY(static const char* const BT_STAT_NAMES[BT_NUPGRADE_STAT_IDS]" in header
-    assert "#define BT_NUPGRADE_STAT_IDS 19" in header
+    assert "#define BT_NUPGRADE_STAT_IDS 20" in header
     assert "BT_STAT_NONE" in header
     # floats always carry a decimal point
     assert " 3, }" not in header
@@ -300,7 +300,7 @@ def test_header_shape(tmp_path):
 # --------------------------------------------------------------------------
 def test_checked_in_header_contract_and_pool_boundaries():
     keys, names = gen_obs_tables.parse_stat_contract(UPGRADES_HEADER)
-    assert len(keys) == len(names) == 19
+    assert len(keys) == len(names) == 20
     assert keys[0] == "stat_max_hp" and keys[18] == "stat_range"
     assert names[13] == "curse" and names[14] == "accuracy"
     rows = gen_obs_tables.parse_upgrades(UPGRADES_HEADER)
@@ -346,7 +346,7 @@ def test_gen_obs_tables_payload_round_trip(tmp_path):
                                    BROTATO_H, ROOT / "ocean/brotato/brotato_core.h", STATE_H)
     assert payload["counts"]["upgrades"] == 64
     assert payload["counts"]["unpooled_upgrades"] == 13
-    assert payload["counts"]["stats"] == 19
+    assert payload["counts"]["stats"] == 20
     assert payload["stat_ids"]["stat_attack_speed"] == 15
     assert payload["stat_ids"]["stat_range"] == 18
     assert payload["stat_names"][16] == "engineering"

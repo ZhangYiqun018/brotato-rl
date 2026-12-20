@@ -631,6 +631,12 @@ void puf_init(Env* env, Dict* kwargs) {
     /* Same "after bt_core_init" placement and same reset-preserved contract as
      * particles_rng (bt_core_init defaults it to 0; bt_core_reset leaves it). */
     env->state.invulnerable = (unsigned char)(invulnerable ? 1 : 0);
+    /* ProgressData.is_evolution_active, an OPTIONAL [env] key: default 1 (both
+     * DLCs active); 0 runs without the DLC 2 rules and draws. */
+    {
+        DictItem* it_evo = dict_find(kwargs, "evolution");
+        env->state.evo_active = (unsigned char)((it_evo && it_evo->value == 0.0) ? 0 : 1);
+    }
     /* Endless-mode run option (RunData.is_endless_run), an OPTIONAL [env] key
      * (dict_find, like unlock_all below): a config without `endless` stays
      * campaign. Set AFTER bt_core_init (which defaults it to 0); bt_core_reset

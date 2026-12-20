@@ -77,9 +77,11 @@ int main(void) {
         BT_CONST_PTR(BtAttack) C = &BT_BRACHIO_ROWS[BT_KIND_BRACHIO[brachio]][1];
         check(C->beh == BT_BEH_SPAWN && C->spawn_kind == foot && C->spawn_at_player &&
               C->spawn_player_radius == 200, "charging behaviour spawns a foot near the target");
-        check(BT_FOOT_ROWS[BT_KIND_FOOT[foot]].damage == 0.0f &&
-              BT_FOOT_ROWS[BT_KIND_FOOT[foot]].damage_grow == 0.0f,
-              "the landing volley is never registered: projectile_damage 0");
+        int zero = 1;
+        for (int v = 0; v < 3; v++)
+            zero &= BT_FOOT_ROWS[BT_KIND_FOOT[foot]][v].damage == 0.0f &&
+                    BT_FOOT_ROWS[BT_KIND_FOOT[foot]][v].damage_grow == 0.0f;
+        check(zero, "no landing behaviour is registered: projectile_damage 0");
         check(BT_MOV_ROOT[brachio].beh == BT_INITBEH_MOV_STAY_EDGES, "StayEdgesOfMap movement");
     }
 

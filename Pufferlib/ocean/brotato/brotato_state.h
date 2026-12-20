@@ -177,7 +177,8 @@
  * row to instantiate; for the enemy queues `kind` is the unit kind and `row` 0.
  * `src` is the summoning enemy's live slot (enemy.gd:334 source_spawner), -1 for
  * a queue spawn with no source (wave groups, spawner death children). */
-typedef struct { unsigned short kind; unsigned short row; unsigned char neutral, is_boss; short src, charmed_by; float x, y; unsigned short group_count; } BtPending;
+/* evo: the camp a spawn request copied from its source (spawn_request.gd:25-31). */
+typedef struct { unsigned short kind; unsigned short row; unsigned char neutral, is_boss; short src, charmed_by; float x, y; unsigned short group_count; unsigned char evo; } BtPending;
 /* One active EntityBirth: kind/neutral/is_boss + position + the frame countdown.
  * `bclass` is the EntityType branch entity_birth.gd takes: 0 = ENEMY/BOSS/
  * NEUTRAL (player-overlap restart, enemy/neutral spawn), 1 = STRUCTURE, 2 = PET
@@ -185,7 +186,7 @@ typedef struct { unsigned short kind; unsigned short row; unsigned char neutral,
  * effect row and `kind` the summon_fx[] instance (0xFFFF = runtime spawn).
  * active: 1 = counting, 2 = ready for deferred birth, 3 = attached during the
  * current process-group walk and therefore not visited until its next walk. */
-typedef struct { unsigned short kind; unsigned short row; unsigned char neutral, is_boss, active, bclass; short src, charmed_by; float x, y, timer; unsigned short group_count; } BtBirth;
+typedef struct { unsigned short kind; unsigned short row; unsigned char neutral, is_boss, active, bclass; short src, charmed_by; float x, y, timer; unsigned short group_count; unsigned char evo; } BtBirth;
 
 /* One owned structure/pet effect INSTANCE. The source appends one instance per
  * item acquisition to Keys.structures_hash (StructureEffect/TurretEffect/
@@ -236,8 +237,10 @@ typedef struct { int price, curse, hp_start, modifier; } BtShopItemCopy;
 
 /* Core stat ids: 0..12 unchanged, 13 = DLC curse, 14..18 the five stats the
  * source upgrade pool also offers (accuracy, attack speed, engineering,
- * lifesteal, range).  See bt_core_stat_read/bt_core_stat_add. */
-#define BT_NSTATS 19
+ * lifesteal, range), 19 = DLC 2 evolution.  See bt_core_stat_read/
+ * bt_core_stat_add. */
+#define BT_NSTATS 20
+#define BT_STAT_EVOLUTION 19
 
 /* enemy_charge_prep_animation duration, in seconds. */
 #define BT_CHARGE_WINDUP 0.4f
@@ -1159,6 +1162,9 @@ typedef struct BtState {
      * and deliberately kept after the kill so the killer's weapon hook can read
      * it (the source's curse-ends-on-death is per-node-life). */
     unsigned char ecurse[BT_MAX];
+    /* DLC 2 evolution camp of this life (brotato_enemy_evolution.h): 0 none,
+     * BT_EVO_MECA, BT_EVO_MUTANT; same per-life contract as ecurse. */
+    unsigned char eevo[BT_MAX];
     float eelapsed[BT_MAX];                  /* boss/attack state clock (WHOLE seconds) */
     float estate_timer[BT_MAX];              /* 1 Hz CheckStateTimer accumulator */
     /* decaying_bonus_speed (contact slow).  The engine keeps this in a GDScript
@@ -1703,6 +1709,10 @@ typedef struct BtState {
      * those arrays in place.  Only draws are skipped, never gameplay logic.
      * Set from the `audio_rng` config key / the trace's `audio_rng` metadata. */
     unsigned char audio_rng;
+    /* ProgressData.is_evolution_active (progress_data.gd:256-257), fixed per
+     * run: 0 skips every evolution rule and draw.  spawn_evo is the camp the
+     * spawn being activated inherits (bt_spawn_kind_src). */
+    unsigned char evo_active, spawn_evo;
     /* Particle-RNG model for the CPUParticles2D per-particle draws the RL
      * bridge can suppress (brotato_player_visual.h models the source's
      * running-smoke node: Particle.seed + 9 randf per restarted particle).

@@ -756,7 +756,7 @@ def scene_states(resolver, scene_res, table):
         atk = extract_attack(resolver, attack_node(table, "States/%s/AttackBehavior" % name),
                              scene_res, "%s States/%s" % (scene_res, name))
         states.append({"hp_start": hp_start, "timer_start": timer_start,
-                       "attack": atk})
+                       "attack": atk, "path": "States/%s/AttackBehavior" % name})
     return states
 
 
@@ -1667,12 +1667,15 @@ def extract_brachio(resolver, table, scene, kind_index):
                            "%s LaserPhaseBehavior/AttackBehaviorNormal" % scene)
     if laser is None or laser["beh"] != BEH_SHOOT:
         raise ExtractError("%s: LaserPhaseBehavior Normal is not a ShootingAttackBehavior" % scene)
+    variants = evo_variant_rows(resolver, table, "LaserPhaseBehavior", scene)
+    if variants is None or variants[2:] != [1, 1] or any(r["beh"] != BEH_SHOOT for r in variants[:2]):
+        raise ExtractError("%s: LaserPhaseBehavior lacks shooting Meca/Mutant children" % scene)
     charging = extract_attack(resolver, table.get("ChargingShootProjectilesBehavior", {}), scene,
                               "%s ChargingShootProjectilesBehavior" % scene)
     if charging is None or charging["beh"] != BEH_SPAWN or charging.get("proj_scene") not in kind_index:
         raise ExtractError("%s: ChargingShootProjectilesBehavior is not a known-kind spawner" % scene)
     charging["spawn_kind"] = kind_index[charging["proj_scene"]]
-    return {"rows": [laser, charging], "laser_cd0": int(m.group(1)), "edge": edge}
+    return {"rows": [laser, charging] + variants[:2], "laser_cd0": int(m.group(1)), "edge": edge}
 
 
 def extract_foot(resolver, table, scene):
@@ -1686,18 +1689,20 @@ def extract_foot(resolver, table, scene):
         _require_lines(text, name, want, scene)
     consts = {k: _script_float(text, k, scene)
               for k in ("chase_time", "lock_time", "delay_after_shot", "follow_speed")}
-    land = extract_attack(resolver, table.get("AttackBehaviorNormal", {}), scene,
-                          "%s AttackBehaviorNormal" % scene)
-    if land is None or land["beh"] != BEH_SHOOT:
-        raise ExtractError("%s: AttackBehaviorNormal is not a ShootingAttackBehavior" % scene)
+    rows = []
+    for leaf in ("AttackBehaviorNormal", "AttackBehaviorMeca", "AttackBehaviorMutant"):
+        land = extract_attack(resolver, table.get(leaf, {}), scene, "%s %s" % (scene, leaf))
+        if land is None or land["beh"] != BEH_SHOOT:
+            raise ExtractError("%s: %s is not a ShootingAttackBehavior" % (scene, leaf))
+        # _ready only init()s the landing behaviours: set_attack_behavior_damage
+        # (enemy.gd:206-219) never runs for them, so projectile_damage keeps
+        # its member default 0.
+        land["damage"] = 0.0
+        land["damage_grow"] = 0.0
+        rows.append(land)
     if "register_attack_behavior" in text:
         raise ExtractError("%s: brachiosaurus_foot.gd now registers a behaviour" % scene)
-    # _ready only init()s the landing behaviours: set_attack_behavior_damage
-    # (enemy.gd:206-219) never runs for them, so projectile_damage keeps its
-    # member default 0.
-    land["damage"] = 0.0
-    land["damage_grow"] = 0.0
-    consts["row"] = land
+    consts["rows"] = rows
     return consts
 
 
@@ -2367,6 +2372,26 @@ def is_evolution_wrapper(node):
     script = (node or {}).get("script")
     text = script[1] if isinstance(script, tuple) else script
     return bool(text) and str(text).endswith(EVOLUTION_WRAPPER)
+
+
+def evo_variant_rows(resolver, table, path, scene):
+    """``[meca, mutant, has_meca, has_mutant]`` of the evolution wrapper at
+    ``path`` (detect_evolution_attack_behavior.gd:15-36: an evolved unit's
+    force_evolution makes its camp's child current, the Normal one where that
+    child is absent), or None when ``path`` holds no wrapper."""
+    if not is_evolution_wrapper(table.get(path)):
+        return None
+    rows, has = [], []
+    for leaf in ("AttackBehaviorMeca", "AttackBehaviorMutant"):
+        child = table.get(path + "/" + leaf)
+        has.append(1 if child is not None else 0)
+        if child is None:
+            child = table.get(path + "/AttackBehaviorNormal")
+        row = extract_attack(resolver, child, scene, "%s %s/%s" % (scene, path, leaf))
+        if row is None:
+            raise ExtractError("%s: %s/%s is no attack behaviour" % (scene, path, leaf))
+        rows.append(row)
+    return rows + has
 
 
 def attack_node(table, path):
@@ -3222,6 +3247,7 @@ def build(args):
     kind_death_shot = {}
     kind_lockshot = {}
     kind_trex_rows = {}
+    kind_evo_atk = {}
     kind_brachio = {}
     kind_foot = {}
     for scene in enemy_kinds:
@@ -3253,6 +3279,10 @@ def build(args):
                     death["nproj"] = int(nums.pop())
                 kind_death_shot[scene] = death
         kind_states[scene] = scene_states(resolver, scene, table)
+        kind_evo_atk[scene] = {
+            "root": evo_variant_rows(resolver, table, "AttackBehavior", scene),
+            "states": [evo_variant_rows(resolver, table, st["path"], scene)
+                       for st in kind_states[scene]]}
         lock = extract_lockshot(resolver, table, scene,
                                 [atk] + [st["attack"] for st in kind_states[scene]])
         if lock is not None:
@@ -3266,6 +3296,8 @@ def build(args):
     # Spawner references must resolve to a known enemy kind.
     for scene in enemy_kinds:
         entries = [kind_attack[scene]] + [s["attack"] for s in kind_states[scene]]
+        for ev in [kind_evo_atk[scene]["root"]] + kind_evo_atk[scene]["states"]:
+            entries += ev[:2] if ev else []
         for a in entries:
             if a and a["beh"] == BEH_SPAWN and a.get("proj_scene"):
                 if a["proj_scene"] not in kind_index:
@@ -3307,6 +3339,8 @@ def build(args):
     slash_keys = None
     for scene in enemy_kinds:
         entries = [kind_attack[scene]] + [s["attack"] for s in kind_states[scene]]
+        for ev in [kind_evo_atk[scene]["root"]] + kind_evo_atk[scene]["states"]:
+            entries += ev[:2] if ev else []
         for a in entries:
             if not a or a.get("proj_shape") not in (SHAPE_SLASH, SHAPE_SLASH2):
                 continue
@@ -3363,10 +3397,14 @@ def build(args):
         ft = extract_foot(resolver, scene_info(scene)["table"], scene)
         if ft:
             kind_foot[scene] = ft
-            ft["row"]["proj_sweep"] = sweep_of(ft["row"])
+            for row in ft["rows"]:
+                row["proj_sweep"] = sweep_of(row)
         for st in kind_states[scene]:
             if st["attack"]:
                 st["attack"]["proj_sweep"] = sweep_of(st["attack"])
+        for ev in [kind_evo_atk[scene]["root"]] + kind_evo_atk[scene]["states"]:
+            for row in (ev[:2] if ev else []):
+                row["proj_sweep"] = sweep_of(row)
 
     # ---- fresh/reuse RNG initialization ------------------------------------
     # One ordered op list per enemy kind (neutrals extend Unit, not Enemy, so
@@ -3407,6 +3445,7 @@ def build(args):
         "kind_state_speed": {s: parse_state_speed(resolver, scene_info(s)["table"], s)
                              for s in enemy_kinds},
         "kind_trex": kind_trex_rows,
+        "kind_evo_atk": kind_evo_atk,
         "kind_brachio": kind_brachio,
         "kind_foot": kind_foot,
         "kind_state_timer": {s: parse_state_timer(resolver, scene_info(s)["table"], s,
@@ -4511,7 +4550,9 @@ def emit_attacks(data, out_path):
                   data["kind_death_shot"].get(scene)] + \
                  ((data["kind_trex"].get(scene) or {}).get("rows") or []) + \
                  ((data["kind_brachio"].get(scene) or {}).get("rows") or []) + \
-                 ([data["kind_foot"][scene]["row"]] if scene in data["kind_foot"] else []) + \
+                 ((data["kind_foot"].get(scene) or {}).get("rows") or []) + \
+                 [r for ev in [data["kind_evo_atk"][scene]["root"]] + data["kind_evo_atk"][scene]["states"]
+                  for r in (ev[:2] if ev else [])] + \
                  data["kind_lockshot"].get(scene, {}).get("rows", []) + \
                  [s["attack"] for s in states[scene]]:
             if a is None:
@@ -4698,13 +4739,14 @@ def emit_attacks(data, out_path):
         L.append("#define BT_EDGE_APPEAR_FRAMES %d" % e["appear_duration_f"])
         L.append("#define BT_EDGE_DISAPPEAR_DIST %sf" % fmt_float(e["disappear_distance"]))
         L.append("#define BT_EDGE_DISAPPEAR_FRAMES %d" % e["disappear_duration_f"])
-    L.append("BT_TABLE BtAttack BT_BRACHIO_ROWS[BT_NBRACHIO][2] = {")
+    L.append("/* [0] laser Normal, [1] charging spawner, [2] laser Meca, [3] laser Mutant */")
+    L.append("BT_TABLE BtAttack BT_BRACHIO_ROWS[BT_NBRACHIO][4] = {")
     for scene in brachio:
         L.append("    { %s },  /* %s */" % (", ".join(_attack_row(r, stem(scene), inline=True)
                                                   for r in data["kind_brachio"][scene]["rows"]),
                                          stem(scene)))
     if not brachio:
-        L.append("    { %s }," % ", ".join(_attack_row(None, "none", inline=True) for _ in range(2)))
+        L.append("    { %s }," % ", ".join(_attack_row(None, "none", inline=True) for _ in range(4)))
     L.append("};")
     L.append("BT_TABLE short BT_KIND_BRACHIO[BT_NATTACKS] = {")
     L.append("    " + ", ".join(str(brachio.index(s)) if s in brachio else "-1" for s in kinds))
@@ -4723,12 +4765,55 @@ def emit_attacks(data, out_path):
         L.append("#define BT_FOOT_LOCK_TIME %s" % repr(f0["lock_time"]))
         L.append("#define BT_FOOT_DELAY_AFTER_SHOT %s" % repr(f0["delay_after_shot"]))
         L.append("#define BT_FOOT_FOLLOW_SPEED %s" % repr(f0["follow_speed"]))
-    L.append("BT_TABLE BtAttack BT_FOOT_ROWS[BT_NFOOT] = {")
+    L.append("/* [0] AttackBehaviorNormal, [1] Meca, [2] Mutant (the foot's own flags pick) */")
+    L.append("BT_TABLE BtAttack BT_FOOT_ROWS[BT_NFOOT][3] = {")
     for scene in foot:
-        L.append("    %s,  /* %s */" % (_attack_row(data["kind_foot"][scene]["row"], stem(scene), inline=True),
-                                      stem(scene)))
+        L.append("    { %s },  /* %s */" % (", ".join(_attack_row(r, stem(scene), inline=True)
+                                                  for r in data["kind_foot"][scene]["rows"]),
+                                         stem(scene)))
     if not foot:
-        L.append("    %s," % _attack_row(None, "none", inline=True))
+        L.append("    { %s }," % ", ".join(_attack_row(None, "none", inline=True) for _ in range(3)))
+    L.append("};")
+    # evolution wrappers: one row pair per wrapper node
+    evo_rows, root_idx, state_idx = [], [], []
+    for scene in kinds:
+        ev = data["kind_evo_atk"][scene]
+        root_idx.append(-1)
+        if ev["root"]:
+            root_idx[-1] = len(evo_rows)
+            evo_rows.append((scene, "AttackBehavior", ev["root"]))
+        row = []
+        for k in range(max_states):
+            sv = ev["states"][k] if k < len(ev["states"]) else None
+            if sv:
+                row.append(len(evo_rows))
+                evo_rows.append((scene, "State%d" % (k + 1), sv))
+            else:
+                row.append(-1)
+        state_idx.append(row)
+    L.append("/* DetectEvolutionAttackBehavior variants (detect_evolution_attack_behavior.gd:15-36):")
+    L.append(" * [0] Meca, [1] Mutant per wrapper node; BT_ATTACK_EVO_HAS says whether that")
+    L.append(" * child exists (else force_evolution keeps the Normal child, this row's copy). */")
+    L.append("#define BT_NATTACK_EVO %d" % max(1, len(evo_rows)))
+    L.append("BT_TABLE BtAttack BT_ATTACK_EVO_ROWS[BT_NATTACK_EVO][2] = {")
+    for scene, where, ev in evo_rows:
+        L.append("    { %s },  /* %s %s */" % (", ".join(_attack_row(r, stem(scene), inline=True)
+                                                     for r in ev[:2]), stem(scene), where))
+    if not evo_rows:
+        L.append("    { %s }," % ", ".join(_attack_row(None, "none", inline=True) for _ in range(2)))
+    L.append("};")
+    L.append("BT_TABLE unsigned char BT_ATTACK_EVO_HAS[BT_NATTACK_EVO][2] = {")
+    for scene, where, ev in evo_rows:
+        L.append("    { %d, %d },  /* %s %s */" % (ev[2], ev[3], stem(scene), where))
+    if not evo_rows:
+        L.append("    { 0, 0 },")
+    L.append("};")
+    L.append("BT_TABLE short BT_KIND_ATK_EVO_ROW[BT_NATTACKS] = {")
+    L.append("    " + ", ".join(str(v) for v in root_idx))
+    L.append("};")
+    L.append("BT_TABLE short BT_STATE_ATK_EVO_ROW[BT_NATTACKS][BT_MAX_STATES] = {")
+    for scene, row in zip(kinds, state_idx):
+        L.append("    { %s },  /* %s */" % (", ".join(str(v) for v in row), stem(scene)))
     L.append("};")
     L.append("BT_TABLE short BT_KIND_FOOT[BT_NATTACKS] = {")
     L.append("    " + ", ".join(str(foot.index(s)) if s in foot else "-1" for s in kinds))

@@ -596,8 +596,10 @@ BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, float base, in
     int neutral_death = bt_neutral_resolve_hit(s, j, from_player_index, has_from);
     if (s->ehp[j] <= 0.0f || neutral_death) {
         /* Curse behavior credits the purse directly, before death callbacks. */
-        if (from_player_index >= 0 && !s->eneutral[j])
+        if (from_player_index >= 0 && !s->eneutral[j]) {
             (void)bt_enemy_curse_player_kill_gold(s, j);
+            bt_enemy_evo_player_kill(s, j);   /* the next effect behaviour */
+        }
         /* unit.gd:344-356: die() is DEFERRED, so the death callbacks (loot /
          * XP / spawn_loot RNG) run after every hit of this flush, in hit order.
          * bt_queue_kill records the order; bt_drain_kill_q runs them. */

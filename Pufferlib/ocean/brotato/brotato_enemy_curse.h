@@ -457,7 +457,9 @@ BT_HD static void bt_enemy_curse_apply(BT_DEVICE BtState* s, int slot, int kind)
  * modifiers are summed and multiply the drop value; a cursed unit contributes
  * curse_enemy_effect_behavior.gd:20-21 -> 0.33.  Returns the multiplier. */
 BT_HD static float bt_enemy_curse_gold_value_mult(BT_DEVICE BtState* s, int slot) {
-    return bt_enemy_cursed(s, slot) ? (1.0f + BT_CURSED_ENEMIES_BONUS_GOLD) : 1.0f;
+    /* the evolved behaviour adds its own 0.33 to the same sum */
+    return 1.0f + (bt_enemy_cursed(s, slot) ? BT_CURSED_ENEMIES_BONUS_GOLD : 0.0f) +
+           bt_enemy_evo_gold_modifier(s, slot);
 }
 
 /* curse_enemy_effect_behavior.gd:24-41 on_taken_damage: a cursed enemy killed

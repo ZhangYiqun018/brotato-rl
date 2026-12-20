@@ -43,13 +43,13 @@
  * game effect key and BT_STAT_NAMES[i] the renderer's display name (one
  * table for the renderer and the GDScript bridge, so neither hardcodes a
  * stat name).  The count must equal BT_NSTATS (brotato_state.h). */
-#define BT_NUPGRADE_STAT_IDS 19
+#define BT_NUPGRADE_STAT_IDS 20
 BT_HOST_ONLY(static const char* const BT_STAT_KEYS[BT_NUPGRADE_STAT_IDS] = {
-    "stat_max_hp", "stat_hp_regeneration", "stat_armor", "stat_speed", "stat_dodge", "stat_percent_damage", "stat_melee_damage", "stat_ranged_damage", "stat_elemental_damage", "stat_crit_chance", "stat_luck", "stat_crit_damage", "stat_harvesting", "stat_curse", "stat_accuracy", "stat_attack_speed", "stat_engineering", "stat_lifesteal", "stat_range",
+    "stat_max_hp", "stat_hp_regeneration", "stat_armor", "stat_speed", "stat_dodge", "stat_percent_damage", "stat_melee_damage", "stat_ranged_damage", "stat_elemental_damage", "stat_crit_chance", "stat_luck", "stat_crit_damage", "stat_harvesting", "stat_curse", "stat_accuracy", "stat_attack_speed", "stat_engineering", "stat_lifesteal", "stat_range", "stat_evolution",
 };)
 
 BT_HOST_ONLY(static const char* const BT_STAT_NAMES[BT_NUPGRADE_STAT_IDS] = {
-    "max_hp", "regen", "armor", "speed", "dodge", "dmg%", "melee", "ranged", "elem", "crit", "luck", "crit_dmg", "harvest", "curse", "accuracy", "attack_speed", "engineering", "lifesteal", "range",
+    "max_hp", "regen", "armor", "speed", "dodge", "dmg%", "melee", "ranged", "elem", "crit", "luck", "crit_dmg", "harvest", "curse", "accuracy", "attack_speed", "engineering", "lifesteal", "range", "evolution",
 };)
 
 BT_HOST_ONLY(static inline const char* bt_stat_display_name(int stat) {

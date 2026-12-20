@@ -1,0 +1,217 @@
+/* tests/test_brotato_evolution.cpp
+ *
+ * DLC 2 evolved enemies.
+ *   team_evolution.gd:26-88                         chance, camps, magnitude
+ *   evolution_scene_effect_behavior.gd:36-146       the spawn decision and boost
+ *   detect_evolution_attack_behavior.gd:15-36       the camp's attack child
+ *   meca/mutant_enemy_effect_behavior.gd            gold modifier, kill payouts
+ *   spawn_request.gd:25-31                          children inherit the camp
+ *   multiply_value_effect.gd, effect.gd:93-97       the evolution stat
+ */
+
+#include "../ocean/brotato/brotato_core.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+static int g_failures = 0;
+static int g_checks = 0;
+
+static void check(int cond, const char* msg) {
+    g_checks++;
+    if (!cond) { g_failures++; printf("  FAIL: %s\n", msg); }
+}
+static void check_near(double got, double want, double tol, const char* msg) {
+    g_checks++;
+    if (!(fabs(got - want) <= tol)) {
+        g_failures++;
+        printf("  FAIL: %s (got %.6f want %.6f)\n", msg, got, want);
+    }
+}
+
+static BtState A;
+
+static int find_kind(const char* name) {
+    for (int i = 0; i < BT_NKINDS; i++)
+        if (BT_KIND_NAME[i] && strcmp(BT_KIND_NAME[i], name) == 0) return i;
+    return -1;
+}
+
+static void reset_arena(bt_u64 seed, int zone) {
+    bt_core_init(&A, seed, zone, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+    A.n_live_groups = 0;
+    for (int i = 0; i < BT_MAX; i++) bt_enemy_set_alive(&A, i, 0);
+    for (int i = 0; i < BT_MAX_PROJ; i++) A.pralive[i] = 0;
+    A.ecount = 0;
+    A.invulnerable = 1;
+}
+
+static void kill_slot(int slot) {
+    if (A.e_instance[slot] != BT_POOL_NO_INST) bt_enemy_pool_release(&A, A.e_instance[slot]);
+    A.e_instance[slot] = (unsigned short)BT_POOL_NO_INST;
+    bt_enemy_set_alive(&A, slot, 0);
+    A.phys.bodies[slot].active = 0;
+}
+
+int main(void) {
+    int chaser = find_kind("chaser"), looter = find_kind("looter"), predator = find_kind("predator");
+    int bary = find_kind("baryonyx_meca"), quetz = find_kind("quetzalcoatlus");
+    int trice = find_kind("triceratops"), spawner = find_kind("spawner");
+    check(chaser >= 0 && looter >= 0 && predator >= 0 && bary >= 0 && quetz >= 0 && trice >= 0 &&
+          spawner >= 0, "kinds exist");
+
+    printf("[1] extracted tables\n");
+    {
+        check(BT_KIND_EVO_SCENE[bary] == BT_EVO_MECA && BT_KIND_EVO_SCENE[quetz] == BT_EVO_MUTANT &&
+              BT_KIND_EVO_SCENE[chaser] == 0, "scene camps");
+        check(BT_ZONE_EVO_ELITES[0] == 0 && BT_ZONE_EVO_ELITES[1] == 0 && BT_ZONE_EVO_ELITES[2] == 1,
+              "only the jungle has evolved elites");
+        check(BT_KIND_EVO_ROLLS[looter] == 0 && BT_KIND_EVO_ROLLS[chaser] == 1, "loot aliens never evolve");
+        check(BT_KIND_ATK_EVO_ROW[trice] >= 0 && BT_KIND_ATK_EVO_ROW[chaser] < 0, "wrapper variant rows");
+    }
+
+    printf("[2] TeamEvolution\n");
+    {
+        reset_arena(81u, 0);
+        A.stat_raw[BT_STAT_EVOLUTION] = 10.0f;
+        BtTeamEvo T = bt_evo_team(&A);
+        double f = 100.0 * (1.0 - 1.0 / (1.0 + 10.0 / 50.0));
+        check_near(T.chance, f / 200.0, 1e-6, "chance = factor/100/2");
+        check_near(T.elite_chance, f / 200.0 * 4.0, 1e-6, "elite chance x4");
+        check(T.meca_w == 10.0f && T.mutant_w == 0.0f && T.meca_mag == 10.0f, "positive: meca camp");
+        A.stat_raw[BT_STAT_EVOLUTION] = -5.0f;
+        A.scalar_effect[BT_ISTR_ENEMY_EVOLUTION_CHANCE] = 100.0f;
+        T = bt_evo_team(&A);
+        check_near(T.chance, 100.0 * (1.0 - 1.0 / 1.2) / 200.0, 1e-6, "enemy_evolution_chance weights |evo|");
+        check(T.mutant_w == 5.0f && T.meca_w == 0.0f, "negative: mutant camp, unweighted magnitude");
+    }
+
+    printf("[3] no evolution: the spawn draws nothing extra\n");
+    {
+        reset_arena(82u, 0);
+        A.evo_active = 0;
+        BtRng r_off;
+        bt_spawn_kind_at(&A, 0, chaser, 900.0f, 500.0f, 0);
+        r_off = A.rng;
+        reset_arena(82u, 0);
+        bt_spawn_kind_at(&A, 0, chaser, 900.0f, 500.0f, 0);
+        check(A.rng.state == r_off.state && A.eevo[0] == 0, "evo 0: no camp weight, no draw");
+    }
+
+    printf("[4] meca: rate and boost\n");
+    {
+        reset_arena(83u, 0);
+        A.stat_raw[BT_STAT_EVOLUTION] = 60.0f;
+        BtTeamEvo T = bt_evo_team(&A);
+        int n = 1200, evolved = 0, meca = 0;
+        for (int t = 0; t < n; t++) {
+            bt_spawn_kind_at(&A, 0, chaser, 900.0f, 500.0f, 0);
+            evolved += A.eevo[0] != 0;
+            meca += A.eevo[0] == BT_EVO_MECA;
+            kill_slot(0);
+        }
+        double p = (double)evolved / n;
+        check_near(p, T.chance, 4.0 * sqrt(T.chance * (1.0 - T.chance) / n), "evolved fraction = chance");
+        check(meca == evolved, "every evolved chaser is meca");
+        int dmg = bt_evo_scaled_boost(25, 50, 60.0f), spd = bt_evo_scaled_boost(5, 25, 60.0f);
+        check(dmg == (int)lround(25.0 + 25.0 * sqrt(59.0 / 99.0)) && spd == (int)lround(5.0 + 20.0 * sqrt(59.0 / 99.0)),
+              "square-root curves");
+        do { bt_spawn_kind_at(&A, 0, chaser, 900.0f, 500.0f, 0); if (!A.eevo[0]) kill_slot(0); } while (!A.eevo[0]);
+        BT_CONST_PTR(BtUnitKind) K = bt_kunit(&A, 0);
+        float w1 = (float)(A.wave - 1);
+        check(A.emax[0] == bt_enemy_final_health(&A, bt_floorf(K->hp + K->hp_grow * w1), 50.0f + 60.0f * 2.0f),
+              "hp boost 50 + 2 per evolution");
+        check(A.e_dmg_pct[0] == (float)dmg && A.eboosted[0] && A.eboost_spd[0] == (float)spd, "damage / speed boost");
+        check_near(bt_enemy_curse_gold_value_mult(&A, 0), 1.33, 1e-6, "gold +0.33");
+        A.ecurse[0] = 1;
+        check_near(bt_enemy_curse_gold_value_mult(&A, 0), 1.66, 1e-6, "curse and evolution modifiers add");
+        kill_slot(0);
+    }
+
+    printf("[5] mutant boost; a cursed unit keeps its stats\n");
+    {
+        reset_arena(84u, 0);
+        A.stat_raw[BT_STAT_EVOLUTION] = -60.0f;
+        bt_spawn_kind_at(&A, 0, chaser, 900.0f, 500.0f, 0);
+        bt_enemy_evo_apply(&A, 0, chaser, 0, 60.0f);
+        check(A.eevo[0] == BT_EVO_MUTANT && A.eboost_hp[0] == 25.0f + 144.0f, "hp 25 + round(60 * 2.4)");
+        check(A.eboost_dmg[0] == (float)(int)lround(15.0 + 65.0 * 59.0 / 149.0), "linear damage curve");
+        kill_slot(0);
+        bt_spawn_kind_at(&A, 0, chaser, 900.0f, 500.0f, 0);
+        A.ecurse[0] = 1;
+        float hp = A.emax[0];
+        A.eboosted[0] = 0;
+        bt_enemy_evo_apply(&A, 0, chaser, 1, 60.0f);
+        check(A.eevo[0] == BT_EVO_MECA && A.emax[0] == hp && !A.eboosted[0], "can_be_boosted false: no boost");
+    }
+
+    printf("[6] bosses past the threshold always evolve; jungle elites carry their camp\n");
+    {
+        reset_arena(85u, 0);
+        A.stat_raw[BT_STAT_EVOLUTION] = 40.0f;
+        int all = 1;
+        for (int t = 0; t < 20; t++) {
+            bt_spawn_kind_at(&A, 0, predator, 900.0f, 500.0f, 0);
+            all &= A.eevo[0] == BT_EVO_MECA;
+            kill_slot(0);
+        }
+        check(all, "|evo| > 30: every boss evolves, meca");
+        reset_arena(86u, 2);
+        BtRng r0 = A.rng;
+        bt_spawn_kind_at(&A, 0, quetz, 900.0f, 500.0f, 0);
+        check(A.eevo[0] == BT_EVO_MUTANT, "quetzalcoatlus evolves mutant at evolution 0");
+        kill_slot(0);
+        reset_arena(86u, 2);
+        A.evo_active = 0;
+        bt_spawn_kind_at(&A, 0, quetz, 900.0f, 500.0f, 0);
+        check(A.eevo[0] == 0, "inactive: no camp");
+        (void)r0;
+    }
+
+    printf("[7] the camp's attack child, and children inherit the camp\n");
+    {
+        reset_arena(87u, 2);
+        bt_spawn_kind_at(&A, 0, trice, 900.0f, 500.0f, 0);
+        check(bt_enemy_root_attack(&A, 0, trice) == &BT_ATTACKS[trice], "plain: Normal child");
+        bt_enemy_evo_apply(&A, 0, trice, 1, 5.0f);
+        short er = BT_KIND_ATK_EVO_ROW[trice];
+        check(bt_enemy_root_attack(&A, 0, trice) == &BT_ATTACK_EVO_ROWS[er][0], "meca: Meca child");
+        reset_arena(88u, 0);
+        bt_spawn_kind_at(&A, 3, spawner, 900.0f, 500.0f, 0);
+        A.eevo[3] = BT_EVO_MUTANT;
+        bt_queue_summon_src(&A, chaser, 950.0f, 500.0f, 3, -1);
+        check(A.pend_summons[A.n_pend_summons - 1].evo == BT_EVO_MUTANT, "the request copies the source's camp");
+        BtRng r0 = A.rng;
+        bt_spawn_kind_src(&A, chaser, 950.0f, 500.0f, 3, -1, BT_EVO_MUTANT);
+        int child = -1;
+        for (int i = 0; i < (int)A.e_used; i++) if (A.ealive[i] && i != 3) child = i;
+        check(child >= 0 && A.eevo[child] == BT_EVO_MUTANT && A.spawn_evo == 0, "the child evolves mutant");
+        (void)r0;
+    }
+
+    printf("[8] the evolution stat\n");
+    {
+        reset_arena(89u, 0);
+        A.stat_raw[BT_STAT_EVOLUTION] = 3.0f;
+        bt_apply_item(&A, BT_ITEM_IDX_MECA_EVOLVED_LEAP);
+        check(A.stat_raw[BT_STAT_EVOLUTION] == 8.0f, "evolved leap: x2, then +2");
+        check(bt_core_stat_read(&A, BT_STAT_EVOLUTION) == 8.0f, "stat id 19 reads it");
+    }
+
+    printf("[9] lethal player hits on evolved enemies pay out\n");
+    {
+        reset_arena(90u, 0);
+        bt_spawn_kind_at(&A, 0, chaser, 900.0f, 500.0f, 0);
+        A.e_hold_tick[0] = -1;
+        A.eevo[0] = BT_EVO_MECA;
+        A.scalar_effect[BT_ISTR_MATERIAL_ON_EVOLVED_ENEMY_KILL] = 1.0f;
+        float m0 = A.materials;
+        int k = 0;
+        (void)bt_item_expl_hit_enemy(&A, 0, 100000.0f, 0, 1.5f, 0, 0, 0, 0, 0, 0, 1, &k, 0);
+        check(k == 1 && A.materials == m0 + 1.0f, "material_on_evolved_enemy_kill");
+    }
+
+    printf("\n%d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

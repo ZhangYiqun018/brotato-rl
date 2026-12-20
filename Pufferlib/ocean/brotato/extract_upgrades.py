@@ -94,6 +94,7 @@ CORE_STATS = (
     (16, "stat_engineering", "engineering"),
     (17, "stat_lifesteal", "lifesteal"),
     (18, "stat_range", "range"),
+    (19, "stat_evolution", "evolution"),
 )
 STAT_ID = {key: sid for sid, key, _name in CORE_STATS}
 STAT_KEYS = [key for _sid, key, _name in CORE_STATS]

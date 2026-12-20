@@ -530,6 +530,10 @@ BT_HD static int bt_enemy_force_target(BT_DEVICE BtState* s, int slot, BT_THREAD
  * bt_enemy_cursed is the published accessor the weapon kill hooks use. */
 BT_HD static int bt_enemy_cursed(BT_DEVICE BtState* s, int slot);
 BT_HD static void bt_enemy_curse_roll(BT_DEVICE BtState* s, int slot, int kind);
+/* brotato_enemy_evolution.h, included after the curse slice. */
+BT_HD static void bt_enemy_evo_roll(BT_DEVICE BtState* s, int slot, int kind, int inherited);
+BT_HD static float bt_enemy_evo_gold_modifier(BT_DEVICE BtState* s, int slot);
+BT_HD static int bt_evo_dual(BT_DEVICE BtState* s);
 BT_HD static float bt_enemy_curse_gold_value_mult(BT_DEVICE BtState* s, int slot);
 /* brotato_item_explosions.h (included after the other slices): the shared
  * enemy-hit primitive and the position-based triggers. Forward-declared here
@@ -1079,6 +1083,9 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
      * exactly the end of this activation.  Neutrals never emit it.  A zero curse
      * stat makes bt_chance draw nothing, so the baseline RNG stream is intact. */
     if (!neutral) bt_enemy_curse_roll(s, slot, kind);
+    /* evolution_scene_effect_behavior.gd:106-146 runs right after it. */
+    if (!neutral) bt_enemy_evo_roll(s, slot, kind, (int)s->spawn_evo);
+    else s->eevo[slot] = 0;
 }
 
 /* Find a free enemy slot, culling a random live enemy (no loot, no credit) to
@@ -1143,10 +1150,12 @@ BT_HD static int bt_spawn_kind(BT_DEVICE BtState* s, int kind, float x, float y)
  * stargazer listens to (stargazer.gd:46-54).  Everything else matches
  * bt_spawn_kind. */
 BT_HD static int bt_spawn_kind_src(BT_DEVICE BtState* s, int kind, float x, float y, int src,
-                                   int charmed_by) {
+                                   int charmed_by, int evo) {
     int slot = bt_reserve_slot_kind(s, kind, 0);
     if (slot < 0) return 0;
+    s->spawn_evo = (unsigned char)evo;
     bt_spawn_kind_at(s, slot, kind, x, y, 0);
+    s->spawn_evo = 0;
     if (!s->ealive[slot]) return 0;
     s->e_source[slot] = (short)src;
     bt_enemy_motion_link_spawner(s, slot);
@@ -1326,6 +1335,7 @@ BT_HD static int bt_pend_push(BT_DEVICE BtState* s, BT_DEVICE BtPending* q, BT_D
     q[*n].src = (short)src;
     q[*n].charmed_by = (short)charmed_by;
     q[*n].x = x; q[*n].y = y;
+    q[*n].evo = 0;
     (*n)++;
     return 1;
 }
@@ -1352,6 +1362,8 @@ BT_HD static void bt_queue_summon_src(BT_DEVICE BtState* s, int kind, float x, f
                                       int charmed_by) {
     if (!bt_pend_push(s, s->pend_summons, &s->n_pend_summons, BT_MAX_PEND_SMALL, kind, 0, 0, x, y, src, charmed_by))
         s->pend_drop_summons++;
+    else if (src >= 0 && src < BT_MAX)
+        s->pend_summons[s->n_pend_summons - 1].evo = s->eevo[src];
 }
 BT_HD static void bt_queue_summon(BT_DEVICE BtState* s, int kind, float x, float y) {
     bt_queue_summon_src(s, kind, x, y, -1, -1);
@@ -1424,6 +1436,7 @@ BT_HD static int bt_pop_to_birth(BT_DEVICE BtState* s, BT_DEVICE BtPending* q, B
     s->births[bi].active = 3; /* absent from this walk's process-group snapshot */
     s->births[bi].src = e.src;
     s->births[bi].charmed_by = e.charmed_by;
+    s->births[bi].evo = e.evo;
     s->births[bi].x = e.x; s->births[bi].y = e.y;
     s->births[bi].group_count = e.group_count;
     /* entity_spawner.gd:282-285: group_count > 0 starts an EntityGroupBirth,
@@ -1536,7 +1549,7 @@ BT_HD static void bt_birth_flush(BT_DEVICE BtState* s) {
                 int count = b.group_count > 0 ? (int)b.group_count : 1;
                 for (int k = 0; k < count; k++)
                     (void)bt_spawn_kind_src(s, (int)b.kind, b.x, b.y, (int)b.src,
-                                            (int)b.charmed_by);
+                                            (int)b.charmed_by, (int)b.evo);
             }
             continue;                       /* consumed: birth returned to the pool */
         }
@@ -2828,6 +2841,10 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
     s->character = character;
     s->starting_weapon = starting_weapon;
     s->audio_rng = audio_rng;   /* 1 = source audio draws; 0 = bridge-neutralized */
+    /* both DLCs active (the v1.2 run this core models); brotato.h's optional
+     * `evolution` key turns the DLC 2 rules off */
+    s->evo_active = 1;
+    s->spawn_evo = 0;
     s->player_speed = BT_PLAYER_SPEED;
     s->wave_ovr = 0.0f;   /* table wave durations unless a replay hook sets it */
     /* Particle-RNG model: 1 (legacy) = the sim consumes the source's
@@ -3900,6 +3917,7 @@ BT_HD static int bt_core_id_from_istr(unsigned short k) {
     case BT_ISTR_STAT_LUCK: return 10;
     case BT_ISTR_STAT_HARVESTING: return 12;
     case BT_ISTR_STAT_CURSE: return 13;   /* DLC curse stat */
+    case BT_ISTR_STAT_EVOLUTION: return BT_STAT_EVOLUTION;
     /* Source upgrade-only stats. The shipped pool (UpgradePool measurement:
      * 16 stats x 4 tiers) covers ids 0..10, 12, 15, 16, 17, 18; accuracy (14)
      * and crit_damage (11) are NOT pooled, so id 14 currently has no producer
@@ -5505,7 +5523,22 @@ BT_HD static void bt_apply_item(BT_DEVICE BtState* s, unsigned short it) {
             }
             int id = bt_core_id_from_istr(E->key);
             if (id == 255) break;                       /* unmapped stat key */
+            /* effect.gd:93-97 get_applied_value: under dual_evolution a
+             * stat_evolution effect applies its absolute value */
+            if (id == BT_STAT_EVOLUTION && bt_evo_dual(s)) nv = nv < 0 ? -nv : nv;
             bt_core_stat_add(s, id, (float)nv);
+            break;
+        }
+        case BT_ITEMEFF_MULTIPLY_VALUE: {
+            /* multiply_value_effect.gd apply: effects[key] *= value
+             * (meca/mut_evolved_leap double the evolution before adding 2) */
+            int id = bt_core_id_from_istr(E->key);
+            if (id != 255) {
+                s->stat_raw[id] *= (float)nv;
+                bt_core_stat_sync(s);
+            } else if (E->key != BT_ISTR_NONE) {
+                s->scalar_effect[E->key] *= (float)nv;
+            }
             break;
         }
         case BT_ITEMEFF_GAIN_STAT_FOR_EVERY_STAT: {
@@ -6116,6 +6149,21 @@ BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mv
  * current and the root script's on_state_changed(st) runs (unit.gd:141-149
  * reset_speed_stat for the percent BT_KIND_STATE_SPEED carries).  The new
  * attack behaviour starts from its own _ready cooldown plus initial_cooldown. */
+/* The current root / state attack behaviour: an evolved unit's wrapper runs
+ * its camp's child (detect_evolution_attack_behavior.gd:15-36). */
+BT_HD static BT_CONST_PTR(BtAttack) bt_enemy_root_attack(BT_DEVICE BtState* s, int i, int kind) {
+    short er = BT_KIND_ATK_EVO_ROW[kind];
+    int v = (int)s->eevo[i] - 1;
+    if (er >= 0 && v >= 0 && BT_ATTACK_EVO_HAS[er][v]) return &BT_ATTACK_EVO_ROWS[er][v];
+    return &BT_ATTACKS[kind];
+}
+BT_HD static BT_CONST_PTR(BtAttack) bt_enemy_state_attack(BT_DEVICE BtState* s, int i, int kind, int st) {
+    short er = BT_STATE_ATK_EVO_ROW[kind][st];
+    int v = (int)s->eevo[i] - 1;
+    if (er >= 0 && v >= 0 && BT_ATTACK_EVO_HAS[er][v]) return &BT_ATTACK_EVO_ROWS[er][v];
+    return &BT_ATTACK_STATES[kind][st].atk;
+}
+
 /* tyranosaurus.gd's current attack behaviour */
 #define BT_TREX_ROOT   0   /* the root AttackBehavior (the laser wrapper) */
 #define BT_TREX_CHANGE 1   /* ShootOnChangePhaseBehavior */
@@ -6160,9 +6208,13 @@ BT_HD static void bt_enemy_enter_state(BT_DEVICE BtState* s, int i, int kind, in
                                           (float)BT_KIND_STATE_SPEED[kind][st]);
     s->echarge[i] = 0.0f; s->ewind[i] = 0;
     s->eshots[i] = 0; s->espawn_n[i] = 0;
-    float initial_cd = (float)ss->atk.initial_cd_f;
+    /* an evolved unit's state wrapper starts its camp's child */
+    BT_CONST_PTR(BtAttack) SA = bt_enemy_state_attack(s, i, kind, st);
+    int cd_dest = SA == &ss->atk ? BT_INITDEST_ATK_CD
+                : (s->eevo[i] == 1 ? BT_INITDEST_ATK_CD_MECA : BT_INITDEST_ATK_CD_MUTANT);
+    float initial_cd = (float)SA->initial_cd_f;
     bt_u64 sampled_cd;
-    if (bt_enemy_init_find(s, i, BT_INITDEST_ATK_CD, st, &sampled_cd))
+    if (bt_enemy_init_find(s, i, cd_dest, st, &sampled_cd))
         initial_cd += bt_rng_f64_to_float_bits(sampled_cd);
     s->eatk[i] = initial_cd;   /* frames */
 }
@@ -6636,6 +6688,9 @@ BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dod
 /* DLC cursed enemies (brotato_enemy_curse.h): needs bt_enemy_final_* (above) and
  * bt_loot_endless_factor (brotato_loot.h, above). */
 #include "brotato_enemy_curse.h"
+/* DLC 2 evolved enemies: after the curse slice (it reads ecurse) and
+ * bt_enemy_can_boost (brotato_enemy_motion.h). */
+#include "brotato_enemy_evolution.h"
 #include "brotato_item_explosions.h"
 #include "brotato_bullet_hell.h"
 /* Enemy-specific lifecycle (brotato_enemy_lifecycle.h: stargazer/iron_lung and
@@ -6682,6 +6737,12 @@ BT_HD static int bt_spawn_attack_volley(BT_DEVICE BtState* s, int i, int kind, B
         }
     }
     return n;
+}
+
+/* LaserPhaseBehavior.force_evolution: the camp's laser child. */
+BT_HD static BT_CONST_PTR(BtAttack) bt_brachio_laser_row(BT_DEVICE BtState* s, int i, int kind) {
+    short br = BT_KIND_BRACHIO[kind];
+    return &BT_BRACHIO_ROWS[br][s->eevo[i] == BT_EVO_MECA ? 2 : (s->eevo[i] == BT_EVO_MUTANT ? 3 : 0)];
 }
 
 /* Setting global_position: the body and the Node transform move together. */
@@ -6797,7 +6858,7 @@ BT_HD static void bt_brachio_state_changed(BT_DEVICE BtState* s, int i) {
     if (n == 0) {
         s->e_br_flags[i] = (unsigned char)((s->e_br_flags[i] | BT_BR_LASER) & ~BT_BR_DID_MOVE);
         bt_enemy_bank_switch(s, i, BT_BRACHIO_LASER);
-        bt_fire_shot(s, i, BT_BRACHIO_ROWS[br][0], 0.0f, 0.0f);
+        bt_fire_shot(s, i, *bt_brachio_laser_row(s, i, (int)s->ekind[i]), 0.0f, 0.0f);
         s->e_br_laser_cd[i] = BT_BRACHIO_LASER_CD0;
     } else if (n == 1) {
         s->e_br_flags[i] = (unsigned char)(s->e_br_flags[i] & ~(BT_BR_LASER | BT_BR_DID_MOVE));
@@ -6822,7 +6883,7 @@ BT_HD static void bt_brachio_script(BT_DEVICE BtState* s, int i, int kind) {
             s->espawn_n[i] = (unsigned char)(s->espawn_n[i] +
                                              bt_spawn_attack_volley(s, i, kind, &BT_ATTACKS[kind]));
         else
-            bt_fire_shot(s, i, BT_BRACHIO_ROWS[br][0], 0.0f, 0.0f);
+            bt_fire_shot(s, i, *bt_brachio_laser_row(s, i, kind), 0.0f, 0.0f);
     }
     s->e_br_laser_cd[i] = bt_maxf(0.0f, s->e_br_laser_cd[i] - 1.0f);
     unsigned char f = s->e_br_flags[i];
@@ -6836,7 +6897,7 @@ BT_HD static void bt_brachio_script(BT_DEVICE BtState* s, int i, int kind) {
     }
     if ((s->e_br_flags[i] & BT_BR_LASER) && s->e_br_laser_cd[i] <= 0.0f) {
         bt_enemy_bank_switch(s, i, BT_BRACHIO_LASER);
-        bt_fire_shot(s, i, BT_BRACHIO_ROWS[br][0], 0.0f, 0.0f);
+        bt_fire_shot(s, i, *bt_brachio_laser_row(s, i, kind), 0.0f, 0.0f);
         s->e_br_laser_cd[i] = BT_BRACHIO_LASER_CD0;
         s->e_br_flags[i] = (unsigned char)(s->e_br_flags[i] & ~BT_BR_DID_MOVE);
     }
@@ -6872,7 +6933,9 @@ BT_HD static int bt_foot_script(BT_DEVICE BtState* s, int i, int kind) {
     if (t <= 0.1 && !(f & BT_FT_STOMP_END)) {
         if (!(f & BT_FT_RELEASE)) {
             unsigned char shots = s->eshots[i];   /* the landing behaviour's own count */
-            bt_fire_shot(s, i, BT_FOOT_ROWS[fr], 0.0f, 0.0f);
+            /* _is_meca / _is_mutant pick the landing behaviour */
+            bt_fire_shot(s, i, BT_FOOT_ROWS[fr][s->eevo[i] == BT_EVO_MECA ? 1 : (s->eevo[i] == BT_EVO_MUTANT ? 2 : 0)],
+                         0.0f, 0.0f);
             s->eshots[i] = shots;
         }
         f = (unsigned char)(f | BT_FT_RELEASE);
@@ -6984,7 +7047,10 @@ BT_HD static void bt_burn_tick_one(BT_DEVICE BtState* s, int i, BT_THREAD float*
          * (apply_burning's weaker-replacement ownership rule,
          * unit.gd:624-646, is therefore vacuous: there is one owner.)
          * Neutral targets are excluded with the source's curse domain. */
-        if (!s->eneutral[i]) (void)bt_enemy_curse_player_kill_gold(s, i);
+        if (!s->eneutral[i]) {
+            (void)bt_enemy_curse_player_kill_gold(s, i);
+            bt_enemy_evo_player_kill(s, i);
+        }
         /* unit.gd:344-356: the burn tick's die() is deferred too, and it is
          * drained in the flush's Timer rank -- after every area hit, before the
          * area hits' own dies (see bt_queue_burn_kill). */
@@ -7001,6 +7067,7 @@ BT_HD static void bt_burn_tick_one(BT_DEVICE BtState* s, int i, BT_THREAD float*
         if (s->ehp[mom] < 0.0f) s->ehp[mom] = 0.0f;
         if (s->ehp[mom] <= 0.0f) {
             (void)bt_enemy_curse_player_kill_gold(s, mom);
+            bt_enemy_evo_player_kill(s, mom);
             bt_queue_burn_kill(s, mom);
             *r += R_KILL;
         }
@@ -8143,24 +8210,28 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             continue;
         }
 
-        BT_CONST_PTR(BtAttack) atk = &BT_ATTACKS[kind];
+        BT_CONST_PTR(BtAttack) root_atk = bt_enemy_root_attack(s, i, kind);
+        BT_CONST_PTR(BtAttack) atk = root_atk;
         BT_CONST_PTR(BtAtkState) sst = 0;
         int ns = (int)BT_NKIND_STATES[kind];
         if (ns > 0 && (int)s->estate[i] < ns) sst = &BT_ATTACK_STATES[kind][s->estate[i]];
         if (sst) {
-            atk = &sst->atk;
-            beh = (int)sst->atk.beh;
+            atk = bt_enemy_state_attack(s, i, kind, (int)s->estate[i]);
+            beh = (int)atk->beh;
+            s->ebeh[i] = (unsigned char)beh;
+        } else if (atk != &BT_ATTACKS[kind]) {
+            beh = (int)atk->beh;
             s->ebeh[i] = (unsigned char)beh;
         }
         if (BT_KIND_TREX[kind] >= 0 && s->e_cur_beh[i] != BT_TREX_STATE) {
             int cb = (int)s->e_cur_beh[i];
-            atk = cb == BT_TREX_ROOT ? &BT_ATTACKS[kind]
+            atk = cb == BT_TREX_ROOT ? root_atk
                 : &BT_TREX_ROWS[BT_KIND_TREX[kind]][cb == BT_TREX_CHANGE ? 0 : 2];
             beh = (int)atk->beh;
             s->ebeh[i] = (unsigned char)beh;
         }
         if (BT_KIND_BRACHIO[kind] >= 0 && s->e_cur_beh[i] == BT_BRACHIO_LASER) {
-            atk = &BT_BRACHIO_ROWS[BT_KIND_BRACHIO[kind]][0];
+            atk = bt_brachio_laser_row(s, i, kind);
             beh = (int)atk->beh;
             s->ebeh[i] = (unsigned char)beh;
         }
