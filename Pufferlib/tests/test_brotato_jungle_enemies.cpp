@@ -500,6 +500,7 @@ int main(void) {
     {
         int spino = find_kind("spinosaurus"), quetz = find_kind("quetzalcoatlus");
         int narw = find_kind("narwhal"), crab = find_kind("crab");
+        int whale = find_kind("dead_whale");
         BT_CONST_PTR(BtLockShot) SP = &BT_KIND_LOCKSHOT[spino];
         check(SP->mode == BT_LOCKSHOT_PERIODIC && SP->switch_state == 0 && SP->row[1] >= 0 &&
               SP->cd[0] == 20.0f && SP->cd[1] == 20.0f, "spinosaurus: two behaviours, 20 frames, switch at state 0");
@@ -509,6 +510,10 @@ int main(void) {
         check(BT_KIND_LOCKSHOT[crab].cd[0] == 60.0f, "crab: the behaviour's default cooldown 60");
         check(BT_KIND_LOCKSHOT[narw].mode == BT_LOCKSHOT_ONCE, "narwhal: once per lock");
         check(BT_KIND_LOCKSHOT[find_kind("walrus")].mode == 0, "walrus never fires its node");
+        check(BT_KIND_LOCKSHOT[whale].mode == BT_LOCKSHOT_PERIODIC &&
+              BT_KIND_LOCKSHOT[whale].switch_state == 0 &&
+              BT_KIND_LOCKSHOT[whale].cd[0] == 45.0f && BT_KIND_LOCKSHOT[whale].cd[1] == 75.0f,
+              "dead_whale: lock or last phase selects 45/75 frame volleys (dead_whale.gd:27-29,35-40)");
 
         float obs[BT_OBS_SIZE], rew, term;
         struct { int kind; int state; float lock; int want; const char* msg; } cases[] = {

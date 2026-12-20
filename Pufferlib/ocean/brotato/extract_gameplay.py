@@ -1139,6 +1139,10 @@ _LOCKSHOT_PERIODIC_RE = re.compile(
     r"\tif _move_locked and current_projectiles_cooldown <= 0\.0 and not dead:\n"
     r"\t\tcurrent_projectiles_cooldown = ([\w.]+)\n"
     r"\t\t(\w+)\.shoot\(\)\n")
+_LOCKSHOT_LAST_PHASE_RE = re.compile(
+    r"\tif \(_move_locked or is_in_last_phase\) and current_projectiles_cooldown <= 0\.0 and not dead:\n"
+    r"\t\tcurrent_projectiles_cooldown = ([\w.]+)\n"
+    r"\t\t(\w+)\.shoot\(\)\n")
 _LOCKSHOT_ONCE_RE = re.compile(
     r"\tif _move_locked and not shot and not dead:\n"
     r"\t\tshot = true\n"
@@ -1146,7 +1150,8 @@ _LOCKSHOT_ONCE_RE = re.compile(
     r"\telif not _move_locked:\n"
     r"\t\tshot = false\n")
 _LOCKSHOT_SWITCH_RE = re.compile(
-    r"\tif new_state == (\d+):\n"
+    r"\t(?:if|elif) new_state == (\d+):\n"
+    r"(?:\t.*\n)*?"
     r"\t\tcurrent_charging_projectile_behavior = _charging_shoot_projectiles_behavior_2\n")
 _LOCKSHOT_CURRENT_INIT = "current_charging_projectile_behavior = _charging_shoot_projectiles_behavior\n"
 LOCKSHOT_PERIODIC = 1
@@ -1169,12 +1174,15 @@ def extract_lockshot(resolver, table, scene, attacks):
     nodes = dict(_LOCKSHOT_VAR_RE.findall(text))
     if "_charging_shoot_projectiles_behavior" not in nodes or "_move_locked" not in text:
         return None   # walrus.gd / cool_walrus.gd register the node and never fire it
+    if "_shoot_on_charge_last_phase_behavior.shoot()" in text:
+        record_gap("lockshot", script[1], scene)
+        return None
     once = _LOCKSHOT_ONCE_RE.search(text)
-    periodic = _LOCKSHOT_PERIODIC_RE.search(text)
+    periodic = _LOCKSHOT_PERIODIC_RE.search(text) or _LOCKSHOT_LAST_PHASE_RE.search(text)
     n_reads = text.count("_move_locked")
     if once and n_reads == 2:
         mode, cd_expr, shooter = LOCKSHOT_ONCE, None, once.group(1)
-    elif periodic and n_reads == 1 and _LOCKSHOT_DECAY in text:
+    elif periodic and _LOCKSHOT_DECAY in text:
         mode, cd_expr, shooter = LOCKSHOT_PERIODIC, periodic.group(1), periodic.group(2)
     else:
         record_gap("lockshot", script[1], scene)
