@@ -22,6 +22,27 @@
  * the Hitbox node sits at (165,-15) instead of (0,-15), so the sweep origin
  * differs and the shape code carries that (tentacle, mom). */
 #define BT_SHAPE_SLASH2 4
+/* projectiles/laser_enemy (extract_gameplay.py validates the geometry):
+ * enemy_laser.gd / enemy_laser_follow.gd shoot() disable the Hitbox and count
+ * `delay` 0.5 s down in their own _physics_process, enable it (deferred, so the
+ * physics step of that frame already sees it), then count `delayAfterShot`
+ * 0.4 s down from the same frame.  Counting the shot's frames k = 1, 2, ...:
+ * 0.5 - 30 * float(1/60) < 0 enables at k = 30 and 0.4 - 24 * float(1/60) < 0
+ * ends the beam at k = 53, so the steps k = 30..52 test the rectangle.
+ * enemy_laser.gd then stop()s; enemy_laser_follow.gd only disables its Hitbox,
+ * which the core treats the same.  A hit stops either (_on_Hitbox_hit_something).
+ * The Hitbox rectangle has half extents 2000 x 15 at local (2000, 0)
+ * (enemy_laser.tscn, enemy_laser_follow.tscn) or (0, 0)
+ * (enemy_laser_infinite.tscn).  Neither script runs Projectile._physics_process,
+ * so the leaving-screen rule never applies. */
+#define BT_SHAPE_LASER        5   /* follows the shooter at its spawn offset */
+#define BT_SHAPE_LASER_CENTER 6   /* the same script, rectangle centred */
+#define BT_SHAPE_LASER_FOLLOW 7   /* fixed origin, lerp_angle toward the target */
+#define BT_LASER_ON_FRAMES   30
+#define BT_LASER_STOP_FRAMES 53
+#define BT_LASER_OFF_X 2000.0f
+#define BT_LASER_TRACKING 1.5f    /* enemy_laser_follow.tscn tracking_speed */
+#define BT_SHAPE_IS_LASER(sh) ((sh) >= BT_SHAPE_LASER && (sh) <= BT_SHAPE_LASER_FOLLOW)
 
 /* The animated Hitbox/Collision sweep of a slash projectile at animation
  * position `pos` (seconds, AnimationPlayer.current_animation_position for

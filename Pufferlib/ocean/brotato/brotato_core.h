@@ -163,6 +163,7 @@ using namespace metal;
 #define bt_atan2f(y, x) metal::precise::atan2((y), (x))
 #define bt_cosf(x)     metal::precise::cos(x)
 #define bt_sinf(x)     metal::precise::sin(x)
+#define bt_fmodf(x, y) metal::fmod((x), (y))
 #elif defined(__CUDACC__) || defined(__CUDA_ARCH__) || defined(BT_CUDA)
 #include <math.h>
 /* Included in BOTH passes, not just the device one: brotato_math_cuda.h defines
@@ -190,6 +191,7 @@ using namespace metal;
 #define bt_atan2f(y, x) bt_mc_atan2f((y), (x))
 #define bt_cosf(x)     bt_mc_cosf(x)
 #define bt_sinf(x)     bt_mc_sinf(x)
+#define bt_fmodf(x, y) fmodf((x), (y))   /* exact */
 #else
 /* Host pass of a .cu: the same arithmetic the CPU build uses, so the host half
  * of a CPU-vs-CUDA comparison is the CPU environment's own arithmetic. */
@@ -201,6 +203,7 @@ using namespace metal;
 #define bt_atan2f(y, x) bt_mc_atan2f((y), (x))
 #define bt_cosf(x)     cosf(x)
 #define bt_sinf(x)     sinf(x)
+#define bt_fmodf(x, y) fmodf((x), (y))   /* exact */
 #endif
 #else
 #include <math.h>
@@ -217,6 +220,7 @@ using namespace metal;
 #define bt_atan2f(y, x) bt_mc_atan2f((y), (x))
 #define bt_cosf(x)     cosf(x)
 #define bt_sinf(x)     sinf(x)
+#define bt_fmodf(x, y) fmodf((x), (y))   /* exact */
 #endif
 
 /* BT_HAS_F64 (FP64 availability: 0 on Metal, 1 elsewhere) is defined by
@@ -5458,6 +5462,9 @@ BT_HD static void bt_item_remove(BT_DEVICE BtState* s, unsigned short it) {
  * it), and `stop` fires at 0.63 s.  Both slash scenes share the keyframe grid. */
 BT_HD static int bt_proj_shape_active(int shape, float age) {
     if (shape == BT_SHAPE_PILLAR) return (age >= BT_PILLAR_ON && age <= BT_PILLAR_OFF) ? 1 : 0;
+    if (BT_SHAPE_IS_LASER(shape))
+        return (age >= ((float)BT_LASER_ON_FRAMES - 0.5f) * BT_DT &&
+                age < ((float)BT_LASER_STOP_FRAMES - 0.5f) * BT_DT) ? 1 : 0;
     if (shape == BT_SHAPE_SLASH || shape == BT_SHAPE_SLASH2)
         return (age >= BT_SLASH_ON && age < BT_SLASH_OFF) ? 1 : 0;
     return 1;
@@ -5465,11 +5472,12 @@ BT_HD static int bt_proj_shape_active(int shape, float age) {
 BT_HD static float bt_proj_shape_stop(int shape) {
     if (shape == BT_SHAPE_PILLAR) return BT_PILLAR_STOP;
     if (shape == BT_SHAPE_SLASH || shape == BT_SHAPE_SLASH2) return BT_SLASH_STOP;
+    if (BT_SHAPE_IS_LASER(shape)) return ((float)BT_LASER_STOP_FRAMES - 0.5f) * BT_DT;
     return -1.0f;   /* circle bullets: only the leaving-screen rule stops them */
 }
 BT_HD static int bt_proj_shape_leaves(int shape) {
     /* slash_projectile.tscn:146 destroy_on_leaving_screen = false */
-    return (shape == BT_SHAPE_SLASH || shape == BT_SHAPE_SLASH2) ? 0 : 1;
+    return (shape == BT_SHAPE_SLASH || shape == BT_SHAPE_SLASH2 || BT_SHAPE_IS_LASER(shape)) ? 0 : 1;
 }
 /* radius (circle/pillar) or half extents (slash) + root-local shape offset.
  * Takes the geometry scalars by value so the caller may pass either a table row
@@ -5487,9 +5495,31 @@ BT_HD static void bt_proj_shape_geom(int shape, float pr, float phx, float phy,
         *ox = BT_SLASH_OFF_X; *oy = BT_SLASH_OFF_Y;
     } else if (shape == BT_SHAPE_PILLAR) {
         *rad = r; *ox = BT_PILLAR_OFF_X; *oy = BT_PILLAR_OFF_Y;
+    } else if (BT_SHAPE_IS_LASER(shape)) {
+        *rad = r; *hx = phx; *hy = phy;
+        *ox = shape == BT_SHAPE_LASER_CENTER ? 0.0f : BT_LASER_OFF_X;
     } else {
         *rad = r;
     }
+}
+
+/* The rotated Hitbox rectangle of a slash (animated sweep) or a laser (fixed):
+ * its centre in the projectile root's local frame and its half extents. */
+BT_HD static int bt_proj_rect(BT_DEVICE BtState* s, int p, BT_THREAD float* lx0, BT_THREAD float* ly0,
+                              BT_THREAD float* hx, BT_THREAD float* hy) {
+    int sh = s->prshape[p];
+    if (sh == BT_SHAPE_SLASH || sh == BT_SHAPE_SLASH2) {
+        bt_slash_shape(sh, s->prage[p], lx0, ly0, hx, hy);
+        return 1;
+    }
+    if (BT_SHAPE_IS_LASER(sh)) {
+        /* the beam starts at the origin: its centre sits one half length ahead */
+        *lx0 = sh == BT_SHAPE_LASER_CENTER ? 0.0f : s->prhx[p];
+        *ly0 = 0.0f;
+        *hx = s->prhx[p]; *hy = s->prhy[p];
+        return 1;
+    }
+    return 0;
 }
 
 /* Projectile vs player Hurtbox (21 @ (0,-12)): discrete overlap, current
@@ -5504,10 +5534,9 @@ BT_HD static int bt_proj_hits_player(BT_DEVICE BtState* s, int p) {
     float px = s->px, py = s->py + BT_PLAYER_HURT_Y;
     float cx = s->prx[p], cy = s->pry[p];
     int sh = s->prshape[p];
-    if (sh == BT_SHAPE_SLASH || sh == BT_SHAPE_SLASH2) {
+    float lx0, ly0, hx, hy;
+    if (bt_proj_rect(s, p, &lx0, &ly0, &hx, &hy)) {
         float sc = bt_cosf(s->prrot[p]), ss = bt_sinf(s->prrot[p]);
-        float lx0, ly0, hx, hy;
-        bt_slash_shape(sh, s->prage[p], &lx0, &ly0, &hx, &hy);
         float ox = cx + (sc * lx0 - ss * ly0);
         float oy = cy + (ss * lx0 + sc * ly0);
         float dx = px - ox, dy = py - oy;
@@ -5534,10 +5563,9 @@ BT_HD static int bt_proj_hits_enemy_at(BT_DEVICE BtState* s, int p, int j, float
     BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, j);
     float px = s->ex[j] + G->hurt_x, py = s->ey[j] + G->hurt_y;
     int sh = s->prshape[p];
-    if (sh == BT_SHAPE_SLASH || sh == BT_SHAPE_SLASH2) {
+    float lx0, ly0, hx, hy;
+    if (bt_proj_rect(s, p, &lx0, &ly0, &hx, &hy)) {
         float sc = bt_cosf(s->prrot[p]), ss = bt_sinf(s->prrot[p]);
-        float lx0, ly0, hx, hy;
-        bt_slash_shape(sh, s->prage[p], &lx0, &ly0, &hx, &hy);
         float ox = cx + (sc * lx0 - ss * ly0);
         float oy = cy + (ss * lx0 + sc * ly0);
         float dx = px - ox, dy = py - oy;
@@ -5603,6 +5631,9 @@ BT_HD static int bt_spawn_projectile(BT_DEVICE BtState* s, float x, float y, flo
     s->prcre[pj] = (unsigned short)(++s->pr_cre_next);   /* creation ordinal */
     return pj;
 }
+
+BT_HD static void bt_enemy_charm_target(BT_DEVICE BtState* s, int slot,
+                                        BT_THREAD float* tx, BT_THREAD float* ty);
 
 /* shooting_attack_behavior.gd:83-155 shoot(), with every flag from the table.
  * `A` is taken BY VALUE so a thread-local state override and a constant table
@@ -5738,7 +5769,17 @@ BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mv
         int friendly = bt_enemy_hits_enemies(s, i);
         int pjx = bt_spawn_projectile(s, posx, posy, rot, spd, dmg, shape, rad * scale,
                                       hx * scale, hy * scale, A.rotate_proj ? rot : 0.0f, friendly);
-        if (pjx >= 0) s->prsrc[pjx] = (unsigned short)i;   /* dodge/riposte source */
+        if (pjx >= 0) {
+            s->prsrc[pjx] = (unsigned short)i;   /* dodge/riposte source */
+            /* enemy_laser.gd:31-33 offset_from_parent; enemy_laser_follow.gd:47-54
+             * aims at the shooter's current_target from its own origin */
+            s->pr_lox[pjx] = posx - ex; s->pr_loy[pjx] = posy - ey;
+            if (shape == BT_SHAPE_LASER_FOLLOW) {
+                float tgx = s->px, tgy = s->py;
+                if (s->e_charmed[i]) bt_enemy_charm_target(s, i, &tgx, &tgy);
+                s->prrot[pjx] = bt_atan2f(tgy - posy, tgx - posx);
+            }
+        }
     }
     s->eshots[i]++;
 }
@@ -6436,8 +6477,24 @@ BT_HD static void bt_eproj_phase(BT_DEVICE BtState* s, BT_THREAD float* r,
         if (!s->pralive[i]) continue;
         int hell = s->pr_bhgen[i] != BT_BH_NOT_HELL;
         if (hell && bt_bh_projectile_out(s, i)) { s->pralive[i] = 0; continue; }
+        int lsh = (int)s->prshape[i];
         if (hell) {
             bt_bh_projectile_move(s, i);
+        } else if (lsh == BT_SHAPE_LASER || lsh == BT_SHAPE_LASER_CENTER) {
+            /* enemy_laser.gd:60-63: glued to the shooter's node, which outlives
+             * the 53-frame beam even when the shooter dies (death clip) */
+            int src = (int)s->prsrc[i];
+            if (src < BT_MAX) { s->prx[i] = s->ex[src] + s->pr_lox[i]; s->pry[i] = s->ey[src] + s->pr_loy[i]; }
+        } else if (lsh == BT_SHAPE_LASER_FOLLOW) {
+            /* enemy_laser_follow.gd:69-83: lerp_angle(current, desired,
+             * tracking_speed * delta) toward the target, origin fixed */
+            int src = (int)s->prsrc[i];
+            float tgx = s->px, tgy = s->py;
+            if (src < BT_MAX && s->e_charmed[src]) bt_enemy_charm_target(s, src, &tgx, &tgy);
+            float want = bt_atan2f(tgy - s->pry[i], tgx - s->prx[i]);
+            float diff = bt_fmodf(want - s->prrot[i], 2.0f * BT_PI);
+            float dist = bt_fmodf(2.0f * diff, 2.0f * BT_PI) - diff;
+            s->prrot[i] += dist * (BT_LASER_TRACKING * BT_DT);
         } else {
             s->prx[i] += s->prvx[i] * BT_DT;
             s->pry[i] += s->prvy[i] * BT_DT;

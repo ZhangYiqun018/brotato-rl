@@ -655,6 +655,69 @@ int main(void) {
         }
     }
 
+    printf("[13] enemy lasers: 0.5 s charge, 0.4 s beam, glued / centred / tracking\n");
+    {
+        int trex = find_kind("tyranosaurus"), bary = find_kind("baryonyx_meca");
+        check(BT_ATTACKS[trex].proj_shape == BT_SHAPE_LASER, "tyranosaurus laser: enemy_laser.tscn");
+        check(BT_ATTACK_STATES[bary][0].atk.proj_shape == BT_SHAPE_LASER_CENTER,
+              "baryonyx_meca State1: enemy_laser_infinite.tscn");
+        float r = 0.0f;
+        int shapes[3] = { BT_SHAPE_LASER, BT_SHAPE_LASER_CENTER, BT_SHAPE_LASER_FOLLOW };
+        for (int c = 0; c < 3; c++) {
+            reset_arena(180u + (bt_u64)c);
+            bt_spawn_kind_at(&A, 0, trex, 400.0f, 700.0f, 0);
+            A.px = 1400.0f; A.py = 700.0f - BT_PLAYER_HURT_Y;
+            A.hitq.np = 0;
+            int pj = bt_spawn_projectile(&A, 400.0f, 700.0f, 0.0f, 0.0f, 7.0f, shapes[c], 2000.0f,
+                                         2000.0f, 15.0f, 0.0f, 0);
+            A.prsrc[pj] = 0; A.pr_lox[pj] = 0.0f; A.pr_loy[pj] = 0.0f;
+            int first = -1;
+            for (int k = 1; k <= 60 && first < 0; k++) {
+                if (c == 0) A.ex[0] += 1.0f;
+                bt_eproj_phase(&A, &r, 0);
+                if (A.hitq.np > 0) first = k;
+            }
+            check(first == BT_LASER_ON_FRAMES, "the beam first tests the player on frame 30");
+            if (c == 0) check(A.prx[pj] == A.ex[0], "enemy_laser.gd follows its shooter");
+        }
+        /* nothing in the beam: it ends on frame 53 */
+        reset_arena(190u);
+        bt_spawn_kind_at(&A, 0, trex, 400.0f, 700.0f, 0);
+        A.px = 400.0f; A.py = 200.0f;
+        A.hitq.np = 0;
+        int pj = bt_spawn_projectile(&A, 400.0f, 700.0f, 0.0f, 0.0f, 7.0f, BT_SHAPE_LASER, 2000.0f,
+                                     2000.0f, 15.0f, 0.0f, 0);
+        A.prsrc[pj] = 0; A.pr_lox[pj] = 0.0f; A.pr_loy[pj] = 0.0f;
+        int gone = -1;
+        for (int k = 1; k <= 60 && gone < 0; k++) {
+            bt_eproj_phase(&A, &r, 0);
+            if (!A.pralive[pj]) gone = k;
+        }
+        check(gone == BT_LASER_STOP_FRAMES && A.hitq.np == 0, "an unobstructed beam stops on frame 53");
+        /* the centred rectangle reaches behind its origin, the forward one does not */
+        for (int c = 0; c < 2; c++) {
+            reset_arena(195u + (bt_u64)c);
+            bt_spawn_kind_at(&A, 0, trex, 1400.0f, 700.0f, 0);
+            A.px = 600.0f; A.py = 700.0f - BT_PLAYER_HURT_Y;
+            A.hitq.np = 0;
+            pj = bt_spawn_projectile(&A, 1400.0f, 700.0f, 0.0f, 0.0f, 7.0f,
+                                     c ? BT_SHAPE_LASER_CENTER : BT_SHAPE_LASER, 2000.0f, 2000.0f, 15.0f, 0.0f, 0);
+            A.prsrc[pj] = 0; A.pr_lox[pj] = 0.0f; A.pr_loy[pj] = 0.0f;
+            for (int k = 1; k <= 31; k++) bt_eproj_phase(&A, &r, 0);
+            check((A.hitq.np > 0) == (c == 1), c ? "the centred beam hits behind" : "the forward beam misses behind");
+        }
+        /* tracking: lerp_angle(cur, want, 1.5 / 60) per frame */
+        reset_arena(197u);
+        bt_spawn_kind_at(&A, 0, trex, 400.0f, 700.0f, 0);
+        A.px = 400.0f; A.py = 1700.0f;
+        pj = bt_spawn_projectile(&A, 400.0f, 700.0f, 0.0f, 0.0f, 7.0f, BT_SHAPE_LASER_FOLLOW, 2000.0f,
+                                 2000.0f, 15.0f, 0.0f, 0);
+        A.prsrc[pj] = 0;
+        bt_eproj_phase(&A, &r, 0);
+        check_near(A.prrot[pj], (BT_PI / 2.0f) * (1.5f / 60.0f), 1e-5f, "one lerp_angle step toward the target");
+        check(A.prx[pj] == 400.0f && A.pry[pj] == 700.0f, "the tracking beam keeps its origin");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

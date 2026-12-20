@@ -1186,6 +1186,8 @@ typedef struct BtState {
      * projectile.gd sinusoidal_time. */
     unsigned char pr_bhgen[BT_MAX_PROJ];
     float pr_sint_x[BT_MAX_PROJ], pr_sint_y[BT_MAX_PROJ];
+    /* enemy_laser.gd offset_from_parent (global_position - from.global_position) */
+    float pr_lox[BT_MAX_PROJ], pr_loy[BT_MAX_PROJ];
     unsigned char prfriendly[BT_MAX_PROJ];   /* 1 = pet/turret shot (hits enemies) */
     /* 1 = the shot came from a PET whose scene sets shoot_projectiles=true
      * (pet.gd:6; only catling_gun.tscn and bot_o_mine.tscn do), which is what
