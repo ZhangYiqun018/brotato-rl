@@ -459,6 +459,11 @@ BT_HD static float bt_curse_value_f(float value, int eff_sign, float mod, int ov
 BT_HD static float bt_meca_power_mod(int power);
 BT_HD static int bt_meca_boost_damage(int damage, int power);
 BT_HD static float bt_meca_boost_crit(float crit_damage, int power);
+/* evolution puddles (brotato_puddles.h) */
+BT_HD static void bt_puddle_reset(BT_DEVICE BtState* s);
+BT_HD static void bt_puddle_projectile(BT_DEVICE BtState* s, int i);
+BT_HD static void bt_puddle_enemy_spawn(BT_DEVICE BtState* s, int slot, int small);
+BT_HD static void bt_puddle_step(BT_DEVICE BtState* s, BT_THREAD float* r);
 /* stats with no core stat id: scalar_effect buckets under their emitted keys
  * (defined with the summon/burning block, used earlier by bt_explode) */
 BT_HD static float bt_structure_percent_damage(BT_DEVICE BtState* s);
@@ -978,6 +983,8 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     s->e_lockshot_cd[slot] = 0.0f; s->e_lockshot_done[slot] = 0;
     s->e_state_req[slot] = 0; s->e_move_locked[slot] = 0; s->e_cant_move[slot] = 0;
     s->e_box[slot] = 0;
+    s->e_chg_frames[slot] = 0;
+    s->e_acid_pud[slot] = -1;
     if (!neutral && BT_KIND_TREX[kind] >= 0) {
         /* tyranosaurus.gd:5-10 member values; each extra behaviour's _ready
          * cooldown (max_cd_randomization 0) after its initial_cooldown */
@@ -2353,7 +2360,7 @@ BT_HD static void bt_bullet_hell_start(BT_DEVICE BtState* s);
  * LiveStats speed (p_speed_pct; bonus_speed, decaying_bonus_speed and
  * petrol_malus are not modelled for the player). */
 BT_HD static float bt_player_move_speed(BT_DEVICE BtState* s) {
-    return bt_maxf(0.0f, BT_PLAYER_SPEED * (1.0f + s->p_speed_pct * 0.01f));
+    return bt_maxf(0.0f, BT_PLAYER_SPEED * (1.0f + s->p_speed_pct * 0.01f) / (1.0f + s->petrol_malus));
 }
 
 /* main.gd:246-311: the fog flag and the bullet-hell decision of a new wave.
@@ -2966,6 +2973,7 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
     s->wave = w;
     if (w > s->endless_max_wave) s->endless_max_wave = w;
     s->evo_mut_dropped = 0; s->evo_meca_dropped = 0;   /* run_data.gd:627-628 */
+    bt_puddle_reset(s);   /* a fresh main.tscn: no puddle, a fresh Player */
     /* player.gd:110 Player._ready: the per-wave hit_protection charges are
      * re-armed from the owned effect value (tardigrade; a run can own more
      * than one copy, max_nb -1). */
@@ -5558,7 +5566,8 @@ BT_HD static void bt_apply_item(BT_DEVICE BtState* s, unsigned short it) {
             }
             if (E->storage == 1 && (E->custom_key == BT_ISTR_STATS_NEXT_WAVE ||
                     E->custom_key == BT_ISTR_TEMP_STATS_ON_HIT ||
-                    E->custom_key == BT_ISTR_TEMP_STATS_WHILE_NOT_MOVING)) {
+                    E->custom_key == BT_ISTR_TEMP_STATS_WHILE_NOT_MOVING ||
+                    E->custom_key == BT_ISTR_TEMP_STATS_WHILE_BEING_IN_PUDDLE)) {
                 int modifier = E->custom_key == BT_ISTR_STATS_NEXT_WAVE ? 0 :
                     (cursed ? (int)bt_roundf(mod * 100.0f) : 0);
                 bt_temporal_bucket_register(s, row, nv, modifier);
@@ -6110,6 +6119,7 @@ BT_HD static int bt_spawn_projectile(BT_DEVICE BtState* s, float x, float y, flo
     s->prcrit_dmg[pj] = 0.0f;
     s->pr_expl[pj] = BT_ITEM_EFF_NONE;   /* no carried explosion until the owner names one */
     s->prsrc[pj] = 0xFFFFu;     /* no source enemy until an enemy shot names one */
+    s->pr_evo[pj] = 0;
     s->prx[pj] = x; s->pry[pj] = y;
     s->prvx[pj] = bt_cosf(rot) * spd;
     s->prvy[pj] = bt_sinf(rot) * spd;
@@ -6264,6 +6274,11 @@ BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mv
                                       hx * scale, hy * scale, A.rotate_proj ? rot : 0.0f, friendly);
         if (pjx >= 0) {
             s->prsrc[pjx] = (unsigned short)i;   /* dodge/riposte source */
+            /* EnemyProjectile / AcidProjectile carry the shooter's camp; the
+             * laser scenes are no Projectile */
+            if (shape != BT_SHAPE_LASER && shape != BT_SHAPE_LASER_CENTER &&
+                shape != BT_SHAPE_LASER_FOLLOW && !s->e_charmed[i])
+                s->pr_evo[pjx] = s->eevo[i];
             /* enemy_laser.gd:31-33 offset_from_parent; enemy_laser_follow.gd:47-54
              * aims at the shooter's current_target from its own origin */
             s->pr_lox[pjx] = posx - ex; s->pr_loy[pjx] = posy - ey;
@@ -6823,6 +6838,7 @@ BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dod
  * bt_enemy_can_boost (brotato_enemy_motion.h). */
 #include "brotato_enemy_evolution.h"
 #include "brotato_weapon_meca.h"
+#include "brotato_puddles.h"
 #include "brotato_item_explosions.h"
 #include "brotato_bullet_hell.h"
 /* Enemy-specific lifecycle (brotato_enemy_lifecycle.h: stargazer/iron_lung and
@@ -7517,6 +7533,7 @@ BT_HD static void bt_player_hitq_apply(BT_DEVICE BtState* s, BT_THREAD float* r)
         }
         float taken = bt_player_damage(s, dmg, 1, (int)s->prsrc[i], r);
         s->pralive[i] = 0;             /* enemy_projectile.gd:12-13: stop on hit */
+        bt_puddle_projectile(s, i);    /* enemy_projectile.gd:41-45 */
         if (taken > 0.0f) *r += R_DMG * taken;
     }
 }
@@ -8219,6 +8236,9 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
     if (s->hp < s->p_max_hp * 0.85f) r += R_REGEN;
     });
 
+    /* player.gd:805-807 the puddle pairs, the acid DOT and the petrol malus */
+    BT_SERIAL({ bt_puddle_step(s, &r); });
+
     /* Player-node interval effects run after the player's movement callback. */
     BT_SERIAL({
     (void)bt_scalar_hot_tick(s);
@@ -8435,6 +8455,11 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         } else if (beh == BT_BEH_CHARGE) {
             float cdur = atk->charge_duration;
             float cspd = atk->charge_speed;
+            /* charging_attack_behavior.gd:72-76: an evolved charger leaves a
+             * puddle every 30 frames while move-locked */
+            s->e_chg_frames[i]++;
+            if (s->e_move_locked[i] && s->e_chg_frames[i] % BT_PUDDLE_CHARGE_PERIOD == 0)
+                bt_puddle_enemy_spawn(s, i, 0);
             /* the recovery Timer runs beside the cooldown clock: only movement
              * is held, a new wind-up may still start */
             if (s->erecover[i] > 0) { s->erecover[i]--; can_move = 0; }

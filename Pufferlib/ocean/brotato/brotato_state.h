@@ -323,6 +323,8 @@ BT_HD static inline int bt_geom_index(int kind) {
 /* ModularEffect rows one mechanized copy can carry: one per distinct meca stat
  * (item_service.gd:1497-1509 merges by key), checked against BT_MECA_NSTATS. */
 #define BT_MECA_MOD_MAX 16
+/* Pool slots per puddle type: the 40 live ones plus the despawning ones. */
+#define BT_PUDDLE_SLOTS 64
 /* Pending deferred weapon-hit deliveries (BtState.mhit_*).  A single frame
  * cannot produce more than a handful of NEW overlaps, but a wide sweep can
  * touch many enemies at once; 64 covers that with room to spare, and the
@@ -1116,6 +1118,10 @@ typedef struct BtState {
      * BT_EBOX_NO_HIT the contact Hitbox disabled, BT_EBOX_NO_DAMAGE
      * prevent_damage (take_damage returns [0, 0, false] before any roll). */
     unsigned char e_box[BT_MAX];
+    /* charging_attack_behavior.gd _frame_counter and ankylosaurus.gd
+     * acid_puddle (the held BT_PUDDLE_ACID slot, -1 none). */
+    unsigned int e_chg_frames[BT_MAX];
+    short e_acid_pud[BT_MAX];
     /* brachiosaurus.gd: first_attack_done / is_laser_attack / did_move_edge
      * (BT_BR_*), nb_move_done, current_state and laser_cd (frames). */
     unsigned char e_br_flags[BT_MAX], e_br_nb_move[BT_MAX], e_br_state_n[BT_MAX];
@@ -1290,6 +1296,9 @@ typedef struct BtState {
     /* BulletHellProjectile: its BT_BULLET_GENS row (BT_BH_NOT_HELL otherwise) and
      * projectile.gd sinusoidal_time. */
     unsigned char pr_bhgen[BT_MAX_PROJ];
+    /* projectile.gd:189-203 evolution_puddle_type: the shooter's camp at
+     * set_from (BT_EVO_*, 0 none). */
+    unsigned char pr_evo[BT_MAX_PROJ];
     float pr_sint_x[BT_MAX_PROJ], pr_sint_y[BT_MAX_PROJ];
     /* enemy_laser.gd offset_from_parent (global_position - from.global_position) */
     float pr_lox[BT_MAX_PROJ], pr_loy[BT_MAX_PROJ];
@@ -1749,6 +1758,21 @@ typedef struct BtState {
     /* PlayerRunData.meca_parts / pending_mutations, the run-wide pity counters
      * (run_data.gd:220-221) and this wave's drops (run_data.gd:222-223). */
     int meca_parts, pending_mutations;
+    /* gpe_spawner.gd evolution puddles, [0] acid [1] petrol: pud_state 0 free,
+     * 1 live, 2 despawning (collision off until it returns to the pool);
+     * pud_t is the age, then the despawn time; pud_seq the pool order. */
+    unsigned char pud_state[2][BT_PUDDLE_SLOTS], pud_small[2][BT_PUDDLE_SLOTS], pud_in[2][BT_PUDDLE_SLOTS];
+    float pud_x[2][BT_PUDDLE_SLOTS], pud_y[2][BT_PUDDLE_SLOTS];
+    double pud_t[2][BT_PUDDLE_SLOTS];
+    unsigned int pud_seq[2][BT_PUDDLE_SLOTS], pud_seq_next;
+    short pud_owner[2][BT_PUDDLE_SLOTS];
+    unsigned char pud_overflow;
+    /* player.gd:92-103 the acid DOT and the petrol malus, :25 the in-puddle
+     * temp stats. */
+    unsigned char acid_dot_active, acid_in_puddle, petrol_in_puddle, puddle_bonus_on;
+    short acid_puddle_count, petrol_puddle_count;
+    double acid_dot_remaining, acid_tick_timer;
+    float acid_damage_per_tick, petrol_malus;
     unsigned short evo_mut_misses, evo_meca_misses;
     unsigned char evo_mut_dropped, evo_meca_dropped;
     /* Particle-RNG model for the CPUParticles2D per-particle draws the RL

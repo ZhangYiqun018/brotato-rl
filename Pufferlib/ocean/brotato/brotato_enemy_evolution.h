@@ -351,6 +351,11 @@ BT_TABLE unsigned char BT_KIND_EVO_ROLLS[BT_NKINDS] = {
     1u,  /* tyranosaurus */
 };
 
+/* ankylosaurus.gd:18-30: a mutant one keeps one acid puddle at its feet. */
+BT_TABLE unsigned char BT_KIND_ACID_TRAIL[BT_NKINDS] = {
+    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u
+};
+
 /* zone_service.gd:343-346 has_evolved_elites, per zone id. */
 #define BT_EVO_NZONES 3
 BT_TABLE unsigned char BT_ZONE_EVO_ELITES[BT_EVO_NZONES] = { 0u, 0u, 1u };
@@ -370,6 +375,24 @@ BT_TABLE unsigned char BT_ZONE_EVO_ELITES[BT_EVO_NZONES] = { 0u, 0u, 1u };
 BT_TABLE unsigned char BT_MECA_CAT_FIRST[BT_MECA_NCATS] = { 0u, 5u, 9u, 12u };
 BT_TABLE unsigned char BT_MECA_CAT_COUNT[BT_MECA_NCATS] = { 5u, 4u, 3u, 4u };
 BT_TABLE unsigned char BT_MECA_STATS[BT_MECA_NSTATS] = { 0u, 2u, 4u, 1u, 17u, 3u, 18u, 10u, 12u, 5u, 15u, 9u, 6u, 7u, 16u, 8u };
+/* The evolution puddles (entities/gpe acid_puddle and petrol_puddle,
+ * gpe_spawner.gd): index 0 acid, 1 petrol. */
+#define BT_PUDDLE_CHARGE_PERIOD 30
+#define BT_ACID_DAMAGE_PER_TICK 1.0f
+#define BT_ACID_DAMAGE_PER_WAVE 0.12f
+#define BT_ACID_TICK_INTERVAL 1.0f
+#define BT_ACID_DOT_AFTER_EXIT 0.0f
+BT_TABLE int BT_PUDDLE_MAX[2] = { 40, 40 };
+BT_TABLE int BT_PUDDLE_SPRITES[2] = { 3, 3 };
+BT_TABLE float BT_PUDDLE_LIFETIME[2] = { 5.0f, 5.0f };
+BT_TABLE float BT_PUDDLE_SPAWN_DUR[2] = { 0.3f, 0.3f };
+BT_TABLE float BT_PUDDLE_DESPAWN_DUR[2] = { 0.5f, 0.5f };
+BT_TABLE float BT_PUDDLE_RADIUS[2] = { 40.0f, 30.0f };
+BT_TABLE float BT_PUDDLE_BASE_SX[2] = { 1.0f, 1.0f };
+BT_TABLE float BT_PUDDLE_BASE_SY[2] = { 0.7f, 0.7f };
+BT_TABLE float BT_PUDDLE_NORMAL[2] = { 2.0f, 3.0f };
+BT_TABLE float BT_PUDDLE_SMALL[2] = { 1.0f, 1.5f };
+
 BT_TABLE short BT_MECA_STAT_VALUE[BT_MECA_NSTATS][BT_MECA_STAT_MAX_RANK] = {
     { 3, 4, 6, 7, 8, 9, 11, 12 },  /* stat_max_hp */
     { 1, 1, 2, 2, 3, 3, 4, 4 },  /* stat_armor */

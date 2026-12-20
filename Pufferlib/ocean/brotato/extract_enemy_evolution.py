@@ -17,6 +17,10 @@ SOURCE (recovered single-pack v1.2)
   * zones/*/zone_*_data.tres  meca_elites / mutant_elites
         (zone_service.gd:343-346 has_evolved_elites)
   * dlcs/dlc_2/dlc_2_data.gd
+  * entities/gpe/acid_puddle, entities/gpe/petrol_puddle (.gd exports + the
+    .tscn overrides, the CircleShape2D radius, the node scale), global/gpe_spawner.gd
+    (pool caps and size consts), the charging behaviours' puddle period
+  * dlcs/dlc_2/dlc_2_data.gd
         :208-233 meca_stat_categories, :299-333 get_meca_stat_value over the
                 ItemService.upgrades value cache, MECA_STAT_MAX_RANK,
                 DAMAGE_PER_EVOLUTION_COUNT, CRIT_DAMAGE_PER_EVOLUTION_COUNT
@@ -169,12 +173,67 @@ def read_meca(game_root):
     }
 
 
+PUDDLE_EXPORTS = {
+    "acid": ("damage_per_tick", "damage_increase_each_wave", "tick_interval",
+             "dot_duration_after_exit", "spawn_duration", "despawn_duration", "lifetime"),
+    "petrol": ("spawn_duration", "despawn_duration", "lifetime"),
+}
+
+
+def read_puddles(game_root):
+    """The two evolution puddles: script exports overridden by the scene root,
+    the circle radius, the root node's scale, the sprite count (init's
+    rand_range(0, size - 1)), and gpe_spawner.gd's pool caps and size consts."""
+    out = {}
+    for name in ("acid", "petrol"):
+        gd = _read(os.path.join(game_root, "entities/gpe/%s_puddle/%s_puddle.gd" % (name, name)))
+        tscn_path = os.path.join(game_root, "entities/gpe/%s_puddle/%s_puddle.tscn" % (name, name))
+        tscn = _read(tscn_path)
+        root = re.search(r'\[node name="%s_puddle" type="Area2D"\]\n(.*?)\n\n' % name, tscn, re.S)
+        if not root:
+            raise G.ExtractError("%s: root Area2D node" % tscn_path)
+        props = {}
+        for key in PUDDLE_EXPORTS[name]:
+            m = re.search(r"^%s = (-?[0-9.]+)$" % key, root.group(1), re.M)
+            props[key] = float(m.group(1)) if m else _scalar(gd, key, "%s_puddle.gd" % name)
+        scale = re.search(r"^scale = Vector2\( ([0-9.]+), ([0-9.]+) \)$", root.group(1), re.M)
+        if not scale:
+            raise G.ExtractError("%s: root scale" % tscn_path)
+        props["scale_x"], props["scale_y"] = float(scale.group(1)), float(scale.group(2))
+        radius = re.findall(r'\[sub_resource type="CircleShape2D" id=\d+\]\nradius = ([0-9.]+)', tscn)
+        if len(radius) != 1:
+            raise G.ExtractError("%s: expected one CircleShape2D" % tscn_path)
+        props["radius"] = float(radius[0])
+        sprites = re.search(r"^puddle_sprites = \[([^\]]*)\]$", root.group(1), re.M)
+        props["sprites"] = len(re.findall(r"ExtResource", sprites.group(1))) if sprites else 0
+        out[name] = props
+    gpe = _read(os.path.join(game_root, "global/gpe_spawner.gd"))
+    for name in ("acid", "petrol"):
+        out[name]["max"] = _scalar(gpe, "max_%s_puddles" % name, "gpe_spawner.gd", int)
+        for size in ("NORMAL", "SMALL"):
+            m = re.search(r"const %s_%s_SCALE = Vector2\(([0-9.]+), ([0-9.]+)\)" % (size, name.upper()), gpe)
+            if not m or m.group(1) != m.group(2):
+                raise G.ExtractError("gpe_spawner.gd: %s_%s_SCALE" % (size, name.upper()))
+            out[name][size.lower()] = float(m.group(1))
+    periods = set()
+    for path in ("charging_attack_behavior.gd", "charging_attack_with_warning_line.gd"):
+        text = _read(os.path.join(game_root, "entities/units/enemies/attack_behaviors", path))
+        found = re.findall(r"_move_locked and _frame_counter % (\d+) == 0", text)
+        if len(found) != 1:
+            raise G.ExtractError("%s: the puddle period" % path)
+        periods.add(int(found[0]))
+    if len(periods) != 1:
+        raise G.ExtractError("charging behaviours disagree on the puddle period: %r" % periods)
+    out["charge_period"] = periods.pop()
+    return out
+
+
 def extract(args):
     data = G.build(args)
     resolver = data["resolver"]
     order = sorted(data["enemy_kinds"], key=lambda s: data["kind_index"][s])
 
-    camp, rolls = [], []
+    camp, rolls, trail = [], [], []
     for scene in order:
         rnode = physics.flatten_scene(resolver, scene, {}).get(".") or {}
         stem = data["scene_stem"](scene)
@@ -184,6 +243,8 @@ def extract(args):
             raise G.ExtractError("%s: both _is_meca and _is_mutant" % scene)
         camp.append((1 if meca else (2 if mutant else 0), stem))
         rolls.append((0 if G.get_bool(rnode, "is_loot", False) else 1, stem))
+        script = rnode.get("script")
+        trail.append((1 if isinstance(script, tuple) and script[1].endswith("/ankylosaurus.gd") else 0, stem))
 
     zones = []
     for z in sorted(data["elite_camps"]):
@@ -195,7 +256,16 @@ def extract(args):
     scene_tscn = os.path.join(eb, "scenes", "evolution_scene_effect_behavior.tscn")
     text = _read(scene_gd)
     overrides = _read(scene_tscn) if os.path.isfile(scene_tscn) else ""
-    out = {"camp": camp, "rolls": rolls, "zones": zones}
+    anky = _read(os.path.join(args.game_root, "entities/units/enemies/jungle/basic/ankylosaurus/ankylosaurus.gd"))
+    for line in ("if _is_mutant and _is_charmed == false:",
+                 "if not is_instance_valid(acid_puddle):",
+                 "acid_puddle = Utils.get_scene_node()._gpe_spawner.get_new_acid_puddle_at_pos(global_position, false, false)",
+                 "acid_puddle = null"):
+        if line not in anky:
+            raise G.ExtractError("ankylosaurus.gd drifted: %r" % line)
+    if not any(v for v, _s in trail):
+        raise G.ExtractError("no scene runs ankylosaurus.gd")
+    out = {"camp": camp, "rolls": rolls, "zones": zones, "trail": trail}
     for key, cast in BOOSTS:
         if re.search(r"^%s\s*=" % key, overrides, re.M):
             out[key] = _scalar(overrides, key, scene_tscn, cast)
@@ -229,6 +299,7 @@ def extract(args):
     out["elite_mult"] = _scalar(_read(os.path.join(args.game_root, "global", "team_evolution.gd")),
                                 "ELITE_CHANCE_MULTIPLIER", "team_evolution.gd")
     out["meca"] = read_meca(args.game_root)
+    out["puddles"] = read_puddles(args.game_root)
     return out
 
 
@@ -279,6 +350,11 @@ def render(data):
         L.append("    %du,  /* %s */" % (v, stem))
     L.append("};")
     L.append("")
+    L.append("/* ankylosaurus.gd:18-30: a mutant one keeps one acid puddle at its feet. */")
+    L.append("BT_TABLE unsigned char BT_KIND_ACID_TRAIL[BT_NKINDS] = {")
+    L.append("    " + ", ".join("%du" % v for v, _s in data["trail"]))
+    L.append("};")
+    L.append("")
     L.append("/* zone_service.gd:343-346 has_evolved_elites, per zone id. */")
     L.append("#define BT_EVO_NZONES %d" % len(data["zones"]))
     L.append("BT_TABLE unsigned char BT_ZONE_EVO_ELITES[BT_EVO_NZONES] = { %s };"
@@ -306,6 +382,24 @@ def render(data):
              % ", ".join("%du" % len(s) for _n, s in meca["cats"]))
     L.append("BT_TABLE unsigned char BT_MECA_STATS[BT_MECA_NSTATS] = { %s };"
              % ", ".join("%du" % v for v in flat))
+    pud = data["puddles"]
+    L.append("/* The evolution puddles (entities/gpe acid_puddle and petrol_puddle,")
+    L.append(" * gpe_spawner.gd): index 0 acid, 1 petrol. */")
+    L.append("#define BT_PUDDLE_CHARGE_PERIOD %d" % pud["charge_period"])
+    L.append("#define BT_ACID_DAMAGE_PER_TICK %sf" % f(pud["acid"]["damage_per_tick"]))
+    L.append("#define BT_ACID_DAMAGE_PER_WAVE %sf" % f(pud["acid"]["damage_increase_each_wave"]))
+    L.append("#define BT_ACID_TICK_INTERVAL %sf" % f(pud["acid"]["tick_interval"]))
+    L.append("#define BT_ACID_DOT_AFTER_EXIT %sf" % f(pud["acid"]["dot_duration_after_exit"]))
+    for key, field in (("MAX", "max"), ("SPRITES", "sprites")):
+        L.append("BT_TABLE int BT_PUDDLE_%s[2] = { %d, %d };"
+                 % (key, pud["acid"][field], pud["petrol"][field]))
+    for key, field in (("LIFETIME", "lifetime"), ("SPAWN_DUR", "spawn_duration"),
+                       ("DESPAWN_DUR", "despawn_duration"), ("RADIUS", "radius"),
+                       ("BASE_SX", "scale_x"), ("BASE_SY", "scale_y"),
+                       ("NORMAL", "normal"), ("SMALL", "small")):
+        L.append("BT_TABLE float BT_PUDDLE_%s[2] = { %sf, %sf };"
+                 % (key, f(pud["acid"][field]), f(pud["petrol"][field])))
+    L.append("")
     L.append("BT_TABLE short BT_MECA_STAT_VALUE[BT_MECA_NSTATS][BT_MECA_STAT_MAX_RANK] = {")
     for sid in flat:
         L.append("    { %s },  /* %s */" % (", ".join(str(v) for v in meca["values"][sid]),
