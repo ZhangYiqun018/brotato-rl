@@ -131,6 +131,11 @@ def _one_ref(parsed, value, where):
     return hits[0]
 
 
+# ProgressData.active_dlc_stats of the simulated run: every DLC is active, so
+# abyssal_terrors contributes "curse" and primal_dread "evolution".
+ACTIVE_DLC_STATS = ("curse", "evolution")
+
+
 def get_str(props, key, default=None):
     value = props.get(key)
     if value is None:
@@ -1081,12 +1086,18 @@ def parse_group(resolver, res_path):
         "min_interval": get_float(rp, "min_repeating_interval", 1),
         "area": get_int(rp, "area", -1),
         "spawn_edge": get_bool(rp, "spawn_edge_of_map", False),
+        "spawn_together": get_bool(rp, "spawn_edge_of_map_together", False),
+        "spawn_at_player_v": get_bool(rp, "spawn_at_player_vertically", False),
         "spawn_dist": get_int(rp, "spawn_dist_away_from_edges", 0),
         "is_neutral": get_bool(rp, "is_neutral", False),
         "is_boss": get_bool(rp, "is_boss", False),
         "is_horde": get_bool(rp, "is_horde", False),
         "is_loot": get_bool(rp, "is_loot", False),
         "min_difficulty": get_int(rp, "min_difficulty", 0),
+        "max_difficulty": get_int(rp, "max_difficulty", 9999),
+        "prevent_if_elite": get_bool(rp, "prevent_if_elite", False),
+        "prevent_if_horde": get_bool(rp, "prevent_if_horde", False),
+        "required_dlc_stat": get_str(rp, "required_dlc_stat", ""),
         "min_wave": get_int(rp, "min_wave", 0),
         "max_wave": get_int(rp, "max_wave", 99999),
         "units": units,
@@ -2035,6 +2046,12 @@ def build(args):
         all_zone_groups += [parse_group(resolver, r)
                             for r in _refs(dlc_parsed,
                                            dlc_parsed.root_props.get("groups_in_all_zones", ""))]
+    # wave_manager.gd:155 skips a group whose required_dlc_stat is inactive; the
+    # simulated run enables every DLC, so every stat in ACTIVE_DLC_STATS is on.
+    for g in all_zone_groups:
+        if g["required_dlc_stat"] not in ("",) + ACTIVE_DLC_STATS:
+            raise ExtractError("%s: required_dlc_stat %r is not an active DLC stat"
+                               % (g["src"], g["required_dlc_stat"]))
 
     # Item-granted extra groups (ExtraEnemyEffect.extra_group_data).  They are
     # emitted as a zone-paired tail block of BT_GROUPS so BtItemEff.extra_group
@@ -2960,9 +2977,12 @@ def emit_waves(data, out_path):
     L.append("    float min_interval;           /* min_repeating_interval */")
     L.append("    short area;                   /* -1 = anywhere, else radius */")
     L.append("    unsigned char spawn_edge_of_map;")
+    L.append("    unsigned char spawn_edge_of_map_together, spawn_at_player_vertically;")
     L.append("    unsigned int spawn_dist_away_from_edges;")
     L.append("    unsigned char is_neutral, is_boss, is_horde, is_loot;")
-    L.append("    unsigned char min_difficulty; /* D5 (5) runs every group with min<=5 */")
+    L.append("    unsigned char prevent_if_elite, prevent_if_horde;")
+    L.append("    unsigned char min_difficulty;")
+    L.append("    unsigned short max_difficulty;")
     L.append("    unsigned int min_wave, max_wave;")
     L.append("    unsigned short unit_first, unit_count; /* zone-local into units */")
     L.append("    unsigned short group_id;      /* stable index into BT_GROUPS */")
@@ -2989,14 +3009,17 @@ def emit_waves(data, out_path):
     L.append("BT_TABLE BtSpawnGroup BT_GROUPS[BT_NGROUPS] = {")
     for e in groups:
         g = e["row"]
-        L.append("    { %d, %d, %sf, %d, %sf, %sf, %sf, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d },  /* %s */"
+        L.append("    { %d, %d, %sf, %d, %sf, %sf, %sf, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d },  /* %s */"
                  % (e["zone"], g["timing"], fmt_float(g["chance"]), g["repeat"],
                     fmt_float(g["repeat_interval"]), fmt_float(g["reduce_interval"]),
                     fmt_float(g["min_interval"]), g["area"],
-                    1 if g["spawn_edge"] else 0, g["spawn_dist"],
+                    1 if g["spawn_edge"] else 0,
+                    1 if g["spawn_together"] else 0, 1 if g["spawn_at_player_v"] else 0,
+                    g["spawn_dist"],
                     1 if g["is_neutral"] else 0, 1 if g["is_boss"] else 0,
                     1 if g["is_horde"] else 0, 1 if g["is_loot"] else 0,
-                    g["min_difficulty"], g["min_wave"], g["max_wave"],
+                    1 if g["prevent_if_elite"] else 0, 1 if g["prevent_if_horde"] else 0,
+                    g["min_difficulty"], g["max_difficulty"], g["min_wave"], g["max_wave"],
                     e["unit_first"], e["unit_count"], e["id"],
                     g["src"].split("/")[-1]))
     L.append("};")
@@ -3141,14 +3164,17 @@ def emit_waves(data, out_path):
     L.append(" * extra group from these two templates; the per-copy fields are overwritten")
     L.append(" * at runtime, so only these constants and the roster are data. */")
     L.append("BT_TABLE BtSpawnGroup BT_ENDLESS_GROUP_TMPL[1] = {")
-    L.append("    { 0, %d, %sf, %d, %sf, %sf, %sf, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d },  /* %s */"
+    L.append("    { 0, %d, %sf, %d, %sf, %sf, %sf, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d },  /* %s */"
              % (eg["timing"], fmt_float(eg["chance"]), eg["repeat"],
                 fmt_float(eg["repeat_interval"]), fmt_float(eg["reduce_interval"]),
                 fmt_float(eg["min_interval"]), eg["area"],
-                1 if eg["spawn_edge"] else 0, eg["spawn_dist"],
+                1 if eg["spawn_edge"] else 0,
+                1 if eg["spawn_together"] else 0, 1 if eg["spawn_at_player_v"] else 0,
+                eg["spawn_dist"],
                 1 if eg["is_neutral"] else 0, 1 if eg["is_boss"] else 0,
                 1 if eg["is_horde"] else 0, 1 if eg["is_loot"] else 0,
-                eg["min_difficulty"], eg["min_wave"], eg["max_wave"],
+                1 if eg["prevent_if_elite"] else 0, 1 if eg["prevent_if_horde"] else 0,
+                eg["min_difficulty"], eg["max_difficulty"], eg["min_wave"], eg["max_wave"],
                 0, 0, 0, eg["src"].split("/")[-1]))
     L.append("};")
     L.append("/* unit_endless.tres: the runtime assigns unit_scene (-> BT_ZONE_ENDLESS_KINDS)")

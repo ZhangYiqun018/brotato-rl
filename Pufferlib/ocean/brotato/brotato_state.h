@@ -87,6 +87,7 @@
  * time_before_spawn = 60 frames before the entity is activated. */
 #define BT_SPAWN_DELAY  3      /* entity_spawner.gd:14 SPAWN_DELAY              */
 #define BT_BIRTH_FRAMES 60     /* entity_birth.gd:8 time_before_spawn          */
+#define BT_GROUP_BIRTH_FRAMES 85 /* entity_group_birth.tscn time_before_spawn   */
 #define BT_BIRTH_RADIUS 72.0f  /* entity_birth.tscn CircleShape2D radius       */
 #define BT_QUEUE_LIMIT  100    /* entity_spawner.gd:15 QUEUE_LIMIT             */
 
@@ -167,7 +168,7 @@
  * row to instantiate; for the enemy queues `kind` is the unit kind and `row` 0.
  * `src` is the summoning enemy's live slot (enemy.gd:334 source_spawner), -1 for
  * a queue spawn with no source (wave groups, spawner death children). */
-typedef struct { unsigned short kind; unsigned short row; unsigned char neutral, is_boss; short src, charmed_by; float x, y; } BtPending;
+typedef struct { unsigned short kind; unsigned short row; unsigned char neutral, is_boss; short src, charmed_by; float x, y; unsigned short group_count; } BtPending;
 /* One active EntityBirth: kind/neutral/is_boss + position + the frame countdown.
  * `bclass` is the EntityType branch entity_birth.gd takes: 0 = ENEMY/BOSS/
  * NEUTRAL (player-overlap restart, enemy/neutral spawn), 1 = STRUCTURE, 2 = PET
@@ -175,7 +176,7 @@ typedef struct { unsigned short kind; unsigned short row; unsigned char neutral,
  * effect row and `kind` the summon_fx[] instance (0xFFFF = runtime spawn).
  * active: 1 = counting, 2 = ready for deferred birth, 3 = attached during the
  * current process-group walk and therefore not visited until its next walk. */
-typedef struct { unsigned short kind; unsigned short row; unsigned char neutral, is_boss, active, bclass; short src, charmed_by; float x, y, timer; } BtBirth;
+typedef struct { unsigned short kind; unsigned short row; unsigned char neutral, is_boss, active, bclass; short src, charmed_by; float x, y, timer; unsigned short group_count; } BtBirth;
 
 /* One owned structure/pet effect INSTANCE. The source appends one instance per
  * item acquisition to Keys.structures_hash (StructureEffect/TurretEffect/

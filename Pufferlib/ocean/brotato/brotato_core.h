@@ -1117,6 +1117,7 @@ BT_HD static int bt_pend_push(BT_DEVICE BtState* s, BT_DEVICE BtPending* q, BT_D
     if (*n >= cap) { s->pend_overflow = 1; return 0; }
     q[*n].kind = (unsigned short)kind;
     q[*n].row = 0;
+    q[*n].group_count = 0;
     q[*n].neutral = (unsigned char)(neutral ? 1 : 0);
     q[*n].is_boss = (unsigned char)(is_boss ? 1 : 0);
     q[*n].src = (short)src;
@@ -1179,6 +1180,7 @@ BT_HD static int bt_queue_struct(BT_DEVICE BtState* s, int fx, unsigned short ro
     s->pend_struct[s->n_pend_struct].charmed_by = -1;
     s->pend_struct[s->n_pend_struct].x = x;
     s->pend_struct[s->n_pend_struct].y = y;
+    s->pend_struct[s->n_pend_struct].group_count = 0;
     s->n_pend_struct++;
     return 1;
 }
@@ -1192,6 +1194,7 @@ BT_HD static int bt_queue_pet(BT_DEVICE BtState* s, int fx, unsigned short row, 
     s->pend_pet[s->n_pend_pet].charmed_by = -1;
     s->pend_pet[s->n_pend_pet].x = x;
     s->pend_pet[s->n_pend_pet].y = y;
+    s->pend_pet[s->n_pend_pet].group_count = 0;
     s->n_pend_pet++;
     return 1;
 }
@@ -1219,9 +1222,16 @@ BT_HD static int bt_pop_to_birth(BT_DEVICE BtState* s, BT_DEVICE BtPending* q, B
     s->births[bi].src = e.src;
     s->births[bi].charmed_by = e.charmed_by;
     s->births[bi].x = e.x; s->births[bi].y = e.y;
-    s->births[bi].timer = (float)BT_BIRTH_FRAMES;
-    (void)bt_rand_range(s, 0.0f, 360.0f); /* entity_birth.gd:47 */
-    s->draw_site[1] += 3u;
+    s->births[bi].group_count = e.group_count;
+    /* entity_spawner.gd:282-285: group_count > 0 starts an EntityGroupBirth,
+     * whose start() (entity_group_birth.gd:7-22) has no rotation draw. */
+    if (e.group_count > 0) {
+        s->births[bi].timer = (float)BT_GROUP_BIRTH_FRAMES;
+    } else {
+        s->births[bi].timer = (float)BT_BIRTH_FRAMES;
+        (void)bt_rand_range(s, 0.0f, 360.0f); /* entity_birth.gd:47 */
+        s->draw_site[1] += 3u;
+    }
     bt_birth_audio_enqueue(s, 0);
     return 1;
 }
@@ -1269,7 +1279,8 @@ BT_HD static void bt_birth_advance(BT_DEVICE BtState* s) {
             bt_rand_pos(s, BT_EDGE_MAP_DIST, &nx, &ny);
             s->draw_site[2] += 6u;
             s->births[i].x = nx; s->births[i].y = ny;
-            s->births[i].timer = (float)BT_BIRTH_FRAMES;
+            s->births[i].timer = (float)(s->births[i].group_count > 0 ? BT_GROUP_BIRTH_FRAMES
+                                                                       : BT_BIRTH_FRAMES);
             s->births[i].active = 1;
             continue;
         }
@@ -1317,8 +1328,13 @@ BT_HD static void bt_birth_flush(BT_DEVICE BtState* s) {
                 }
             }
             else if (b.neutral) bt_spawn_neutral(s, (int)b.kind, b.x, b.y);
-            else (void)bt_spawn_kind_src(s, (int)b.kind, b.x, b.y, (int)b.src,
-                                        (int)b.charmed_by);
+            else {
+                /* on_entity_group_birth_timeout: group_count spawns at one point */
+                int count = b.group_count > 0 ? (int)b.group_count : 1;
+                for (int k = 0; k < count; k++)
+                    (void)bt_spawn_kind_src(s, (int)b.kind, b.x, b.y, (int)b.src,
+                                            (int)b.charmed_by);
+            }
             continue;                       /* consumed: birth returned to the pool */
         }
         s->births[w++] = b;
@@ -1450,6 +1466,25 @@ BT_HD static int bt_spawn_group(BT_DEVICE BtState* s, unsigned short grp_idx) {
         float total = number * su->chance;
         int n = (int)total;
         if (bt_chance(s, total - (float)n)) n++;
+        if (grp->spawn_edge_of_map_together) {
+            /* entity_spawner.gd:199-206 + get_group_edge_spawn_pos (:538-575):
+             * one request for the whole count at the left/right edge, then the
+             * function returns, so later units of the group never spawn. */
+            float ex = bx < BT_ARENA_W * 0.5f ? BT_EDGE_MAP_DIST : BT_ARENA_W - BT_EDGE_MAP_DIST;
+            float ey = bt_rand_range(s, 0.0f, BT_ARENA_H);
+            if (grp->spawn_at_player_vertically) {
+                (void)bt_rng_randi_range(&s->utils_rng, 0, 0);   /* player_index */
+                ey = s->py;
+            }
+            float x = ex + bt_rand_range(s, -25.0f, 25.0f);
+            float y = ey + bt_rand_range(s, -50.0f, 50.0f);
+            if (bt_pend_push(s, s->pend_enemy, &s->n_pend_enemy, BT_MAX_PEND_ENEMY,
+                             (int)su->index, 0, 0, x, y, -1, -1))
+                s->pend_enemy[s->n_pend_enemy - 1].group_count = (unsigned short)n;
+            else
+                s->pend_drop_enemy++;
+            return 1;
+        }
         for (int k = 0; k < n; k++) {
             float x, y;
             bt_pos_in_area(s, bx, by, (float)grp->area, (float)grp->spawn_dist_away_from_edges,
@@ -1480,9 +1515,11 @@ BT_HD static int bt_spawn_dyn_group(BT_DEVICE BtState* s, int g) {
     grp.repeat_interval = 0.0f; grp.reduce_interval = 0.0f; grp.min_interval = 0.0f;
     grp.area = (short)(int)s->lg_area[g];
     grp.spawn_edge_of_map = s->lg_edge[g];
+    grp.spawn_edge_of_map_together = 0; grp.spawn_at_player_vertically = 0;
     grp.spawn_dist_away_from_edges = 0;
     grp.is_neutral = 0; grp.is_boss = 0; grp.is_horde = 0; grp.is_loot = 0;
-    grp.min_difficulty = 0; grp.min_wave = 0; grp.max_wave = 0;
+    grp.prevent_if_elite = 0; grp.prevent_if_horde = 0;
+    grp.min_difficulty = 0; grp.max_difficulty = 9999; grp.min_wave = 0; grp.max_wave = 0;
     grp.unit_first = 0; grp.unit_count = 0; grp.group_id = 0;
     bt_group_perf_cull(s);
     float bx, by;
@@ -1510,10 +1547,18 @@ BT_HD static int bt_spawn_dyn_group(BT_DEVICE BtState* s, int g) {
 /* True when this wave's elite event rolled a HORDE (run_data elite schedule).
  * wave_manager.gd:140-147 appends zone_data.horde_groups to the wave's group
  * list, so the horde fires on its own per-group spawn_timing. */
-BT_HD static int bt_wave_is_horde(BT_DEVICE BtState* s, int w) {
+/* RunData.is_elite_wave(type) (run_data.gd:1302-1310) over elites_spawn: the
+ * initial events, then the endless reschedules appended to the same list.
+ * type 0 = EliteType.ELITE, 1 = HORDE. */
+BT_HD static int bt_wave_has_elite_event(BT_DEVICE BtState* s, int w, int type) {
     for (int i = 0; i < BT_ELITE_EVENTS; i++)
-        if ((int)s->elite_wave[i] == w && s->elite_type[i] == 1) return 1;
+        if ((int)s->elite_wave[i] == w && (int)s->elite_type[i] == type) return 1;
+    for (int i = 0; i < (int)s->oe_n; i++)
+        if ((int)s->oe_wave[i] == w && (int)s->oe_type[i] == type) return 1;
     return 0;
+}
+BT_HD static int bt_wave_is_horde(BT_DEVICE BtState* s, int w) {
+    return bt_wave_has_elite_event(s, w, 1);
 }
 
 /* ENDLESS generated groups: ZoneService.get_additional_groups
@@ -1692,6 +1737,8 @@ BT_HD static void bt_build_live_groups(BT_DEVICE BtState* s) {
 
 /* wave manager _physics_process + add_group_to_repeat/emit_and_update_repeat_group */
 BT_HD static void bt_fire_groups(BT_DEVICE BtState* s, float elapsed) {
+    int horde_wave = bt_wave_has_elite_event(s, s->wave, 1);
+    int elite_wave = bt_wave_has_elite_event(s, s->wave, 0);
     /* wave_manager.gd:175-190: exhaust first-time groups before the separate
      * repeat list, whose order is activation order rather than table order. */
     for (int pass = 0; pass < 2; ++pass)
@@ -1705,10 +1752,13 @@ BT_HD static void bt_fire_groups(BT_DEVICE BtState* s, float elapsed) {
                                                     : &BT_GROUPS[s->live_group[g]];
         float timing = (dyn != 0) ? (float)s->lg_timing[g] : (float)grp->timing;
         float interval = (dyn == 1) ? s->lg_interval[g] : grp->repeat_interval;
+        /* wave_manager.gd:192-196 gate every group, the generated ones included. */
+        if (grp->prevent_if_horde && horde_wave) continue;
+        if (grp->prevent_if_elite && elite_wave) continue;
+        if ((int)grp->min_difficulty > (int)s->difficulty ||
+            (int)grp->max_difficulty < (int)s->difficulty) continue;
         if (dyn == 0) {
             if (grp->unit_count == 0) continue;
-            /* wave_manager.gd:181: RunData.current_difficulty >= min_difficulty */
-            if ((int)grp->min_difficulty > (int)s->difficulty) continue;
             if (s->wave < (int)grp->min_wave || s->wave > (int)grp->max_wave) continue;
         }
         int fire = 0, first = 0;
@@ -1824,8 +1874,10 @@ BT_HD static void bt_spawn_boss_group_kinds(BT_DEVICE BtState* s, const int* kin
     grp.timing = 0; grp.chance = 0.0f; grp.repeat = 0;
     grp.repeat_interval = 0.0f; grp.reduce_interval = 0.0f; grp.min_interval = 0.0f;
     grp.area = -1; grp.spawn_edge_of_map = 1; grp.spawn_dist_away_from_edges = 0;
+    grp.spawn_edge_of_map_together = 0; grp.spawn_at_player_vertically = 0;
     grp.is_neutral = 0; grp.is_boss = 1; grp.is_horde = 0; grp.is_loot = 0;
-    grp.min_difficulty = 0; grp.min_wave = 0; grp.max_wave = 0;
+    grp.prevent_if_elite = 0; grp.prevent_if_horde = 0;
+    grp.min_difficulty = 0; grp.max_difficulty = 9999; grp.min_wave = 0; grp.max_wave = 0;
     grp.unit_first = 0; grp.unit_count = 0; grp.group_id = 0;
     float bx, by;
     bt_group_pos(s, &grp, &bx, &by);
