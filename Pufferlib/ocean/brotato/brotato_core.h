@@ -943,6 +943,10 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
             -(float)K->speed_rand, (float)K->speed_rand);
     } else {
         bt_enemy_init_run(s, slot, kind, instance, fresh);
+        /* detect_evolution_attack_behavior.gd:11-14: a fresh node's first frame
+         * runs the wrapper (force_evolution), so the variant's clock starts one
+         * frame later; respawn() selects the variant directly. */
+        if (fresh && BT_KIND_ATK_EVO[kind]) s->eatk[slot] += 1.0f;
         /* MovementBehavior node state (bt_mov_node targets / timers / detected
          * flag) is per pool instance: a fresh scene.instance() starts at the
          * member defaults, a pooled respawn() keeps it.  Unit.bonus_speed is

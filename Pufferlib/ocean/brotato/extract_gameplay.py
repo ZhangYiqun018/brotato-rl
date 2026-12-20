@@ -668,7 +668,7 @@ def scene_states(resolver, scene_res, table):
         st = table.get("States/" + name, {})
         hp_start = get_float(st, "hp_start", 0.5)
         timer_start = get_float(st, "timer_start", 45.0)
-        atk = extract_attack(resolver, table.get("States/%s/AttackBehavior" % name, {}),
+        atk = extract_attack(resolver, attack_node(table, "States/%s/AttackBehavior" % name),
                              scene_res, "%s States/%s" % (scene_res, name))
         states.append({"hp_start": hp_start, "timer_start": timer_start,
                        "attack": atk})
@@ -1322,6 +1322,9 @@ BT_INITDEST_MOV_ACTUAL_RANGE = 4  # stay_in_range `_actual_target_range` (float)
 BT_INITDEST_MOV_PHASE = 5       # patrol_around_the_map `_phase` (float)
 BT_INITDEST_MOV_DIST_X = 6      # follow_rand_pos `_distance_from_player.x`
 BT_INITDEST_MOV_DIST_Y = 7      # follow_rand_pos `_distance_from_player.y`
+BT_INITDEST_ATK_CD_MUTANT = 8   # AttackBehaviorMutant._current_cd (evolution variant)
+BT_INITDEST_ATK_CD_MECA = 9     # AttackBehaviorMeca._current_cd (evolution variant)
+BT_INITDEST_DISCARD = 10        # drawn by a node the core does not run
 
 # BtEnemyInitOp.behavior -- the node/script the draw belongs to (provenance)
 BT_INITBEH_UNIT = 0xFF
@@ -1366,7 +1369,8 @@ _INIT_DEST_NAMES = {
     BT_INITDEST_ATK_CD: "atk_cd", BT_INITDEST_MOV_ACTUAL: "mov_actual",
     BT_INITDEST_MOV_ACTUAL_RANGE: "mov_actual_range",
     BT_INITDEST_MOV_PHASE: "mov_phase", BT_INITDEST_MOV_DIST_X: "mov_dist_x",
-    BT_INITDEST_MOV_DIST_Y: "mov_dist_y"}
+    BT_INITDEST_MOV_DIST_Y: "mov_dist_y", BT_INITDEST_ATK_CD_MUTANT: "atk_cd_mutant",
+    BT_INITDEST_ATK_CD_MECA: "atk_cd_meca", BT_INITDEST_DISCARD: "discard"}
 _INIT_BEH_NAMES = {
     BT_INITBEH_UNIT: "unit", BT_INITBEH_MOV_BASE: "mov_base",
     BT_INITBEH_MOV_STAY_IN_RANGE: "mov_stay_in_range",
@@ -1516,9 +1520,37 @@ def movement_stem(script):
     text = str(script)
     match = re.search(r"/movement_behaviors/([a-z_]+)\.gd", text)
     if match:
-        return match.group(1)
+        # detect_evolution_attack_behavior.gd sits in movement_behaviors/ but
+        # extends AttackBehavior.
+        return None if match.group(1).endswith("_attack_behavior") else match.group(1)
     match = re.search(r"/([a-z_]+_movement_behavior)\.gd", text)
     return match.group(1) if match else None
+
+
+# DetectEvolutionAttackBehavior (movement_behaviors/detect_evolution_attack_
+# behavior.gd): force_evolution makes AttackBehaviorNormal current unless the
+# unit is meca/mutant, so with evolution off the Normal child is the attack.
+EVOLUTION_WRAPPER = "detect_evolution_attack_behavior.gd"
+EVOLUTION_VARIANT_DEST = {"AttackBehaviorNormal": BT_INITDEST_ATK_CD,
+                          "AttackBehaviorMutant": BT_INITDEST_ATK_CD_MUTANT,
+                          "AttackBehaviorMeca": BT_INITDEST_ATK_CD_MECA}
+
+
+def is_evolution_wrapper(node):
+    script = (node or {}).get("script")
+    text = script[1] if isinstance(script, tuple) else script
+    return bool(text) and str(text).endswith(EVOLUTION_WRAPPER)
+
+
+def attack_node(table, path):
+    """The AttackBehavior that runs at ``path``: the Normal child of a wrapper."""
+    node = table.get(path, {})
+    if not is_evolution_wrapper(node):
+        return node
+    child = table.get(path + "/AttackBehaviorNormal")
+    if child is None:
+        raise ExtractError("%s: evolution wrapper without AttackBehaviorNormal" % path)
+    return child
 
 
 def attack_behavior_code(script):
@@ -1758,8 +1790,16 @@ def extract_kind_init(resolver, scene, table, is_boss, speed_rand):
         lo, hi, _every = _attack_cd_bounds(node, beh, fresh=True)
         if lo is None:
             continue
+        dest = BT_INITDEST_ATK_CD
+        parent, _sep, leaf = path.rpartition("/")
+        if is_evolution_wrapper(table.get(parent)):
+            if re.match(r"^(States/State\d+/)?AttackBehavior$", parent) and leaf in EVOLUTION_VARIANT_DEST:
+                dest = EVOLUTION_VARIANT_DEST[leaf]
+            else:
+                record_gap("evolution_wrapper", parent, scene)
+                dest = BT_INITDEST_DISCARD
         fresh.append(_init_op(
-            BT_INIT_PHASE_FRESH, BT_INITSITE_ATK_READY, BT_INITDEST_ATK_CD,
+            BT_INIT_PHASE_FRESH, BT_INITSITE_ATK_READY, dest,
             _ATTACK_INIT_CODE[beh], state_of(path), _ATK_READY_SRC[beh],
             lo=lo, hi=hi))
 
@@ -2169,6 +2209,8 @@ def build(args):
             nodes = [table.get("AttackBehavior", {})]
             nodes += [table[k] for k in table
                       if re.match(r"States/State\d+/AttackBehavior$", k)]
+            nodes += [table[k] for k in table
+                      if re.match(r"(States/State\d+/)?AttackBehavior/AttackBehavior(Normal|Mutant|Meca)$", k)]
             for node in nodes:
                 if behavior_code(node.get("script")) == BEH_SPAWN:
                     target = node.get("enemy_to_spawn")
@@ -2273,7 +2315,7 @@ def build(args):
 
     for scene in enemy_kinds:
         table = scene_info(scene)["table"]
-        atk = extract_attack(resolver, table.get("AttackBehavior", {}), scene, scene)
+        atk = extract_attack(resolver, attack_node(table, "AttackBehavior"), scene, scene)
         kind_attack[scene] = atk
         kind_states[scene] = scene_states(resolver, scene, table)
         if atk and atk.get("proj_scene"):
@@ -2395,6 +2437,8 @@ def build(args):
         "kind_prio": kind_prio,
         "difficulties": difficulties,
         "kind_body": kind_body,
+        "kind_atk_evo": {s: 1 if is_evolution_wrapper(scene_info(s)["table"].get("AttackBehavior"))
+                         else 0 for s in enemy_kinds},
         "kind_id": kind_id,
         "kind_stats": kind_stats,
         "kind_attack": kind_attack,
@@ -2577,6 +2621,12 @@ def emit_waves(data, out_path):
     L.append("#define BT_KIND_PRIORITY_REMOVE_N BT_NKINDS")
     L.append("BT_TABLE unsigned char BT_KIND_PRIORITY_REMOVE[BT_KIND_PRIORITY_REMOVE_N] = {")
     L.append("    " + ", ".join(str(data["kind_prio"][s]) for s in kinds))
+    L.append("};")
+    L.append("/* 1 = the root AttackBehavior is a DetectEvolutionAttackBehavior: a fresh unit")
+    L.append(" * runs force_evolution on its first frame, so the chosen variant ticks from the")
+    L.append(" * second (detect_evolution_attack_behavior.gd:11-14). */")
+    L.append("BT_TABLE unsigned char BT_KIND_ATK_EVO[BT_NKINDS] = {")
+    L.append("    " + ", ".join(str(data["kind_atk_evo"][s]) for s in kinds))
     L.append("};")
     L.append("/* Unit root collision_layer / collision_mask and should_collide_with_borders")
     L.append(" * (unit.gd:16, _integrate_forces:219-226 clamps to the zone rect only when set). */")
@@ -2865,6 +2915,9 @@ def emit_waves(data, out_path):
     L.append("#define BT_INITDEST_MOV_PHASE       5  /* patrol `_phase` (float) */")
     L.append("#define BT_INITDEST_MOV_DIST_X      6  /* follow_rand `_distance.x` */")
     L.append("#define BT_INITDEST_MOV_DIST_Y      7  /* follow_rand `_distance.y` */")
+    L.append("#define BT_INITDEST_ATK_CD_MUTANT   8  /* evolution Mutant variant _current_cd */")
+    L.append("#define BT_INITDEST_ATK_CD_MECA     9  /* evolution Meca variant _current_cd */")
+    L.append("#define BT_INITDEST_DISCARD        10  /* drawn by a node the core does not run */")
     L.append("#define BT_INITBEH_UNIT                255")
     L.append("#define BT_INITBEH_MOV_BASE              0")
     L.append("#define BT_INITBEH_MOV_STAY_IN_RANGE     1")
