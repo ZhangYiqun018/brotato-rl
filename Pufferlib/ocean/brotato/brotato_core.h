@@ -2090,6 +2090,8 @@ BT_HD static void bt_spawn_wave_extras_endless(BT_DEVICE BtState* s) {
  * placement.  The new wave's main.tscn creates the player at the zone centre
  * before the WaveManager callback runs (entity_spawner.gd:89-101), so the
  * away-from-players geometry of that frame sees the centre. */
+BT_HD static void bt_bullet_hell_start(BT_DEVICE BtState* s);
+
 /* main.gd:246-311: the fog flag and the bullet-hell decision of a new wave.
  * fog_of_war_permanent (caveman) is a character effect the core does not model
  * yet, so only the scheduled fog applies. */
@@ -2109,6 +2111,8 @@ BT_HD static void bt_nightmare_wave_start(BT_DEVICE BtState* s) {
     s->wave_bullet_hell = (unsigned char)(
         (s->constant_projectile == 2 || bt_nm_has(s->nm_bh_mask, s->nm_origin, s->wave)) &&
         could_bh && !s->wave_fog);
+    s->bh_active = 0;
+    if (s->wave_bullet_hell) bt_bullet_hell_start(s);
 }
 
 BT_HD static void bt_spawn_wave_extras(BT_DEVICE BtState* s) {
@@ -2761,6 +2765,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->regen_timer = bt_regen_period(s->regen);
     bt_zero_u8(s->pralive, s->pr_used);
     bt_zero_u8(s->prfriendly, s->pr_used);
+    s->bh_active = 0; s->bh_n = 0; s->bh_wait = 0; s->bh_overflow = 0;
     bt_zero_u8(s->pr_pet, s->pr_used);
     s->pr_overflow = 0;
     s->pr_dropped = 0;
@@ -3376,6 +3381,7 @@ BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot
  * 1680), while a weapon kill keeps its node 60 rows (norm_ref row 163 -> the
  * count drops on 223; match41 rows 321/427/544/665/784/871/1103 -> +60 each). */
 BT_HD static void bt_enemy_clean_up_room(BT_DEVICE BtState* s) {
+    s->bh_active = 0;   /* main.gd:1226 frees _enemy_projectiles with the BulletHell */
     int kills0 = s->kills;
     int pe = s->n_pend_enemy, pt = s->n_pend_tree;
     int pb = s->n_pend_boss, ps = s->n_pend_summons;
@@ -5541,6 +5547,7 @@ BT_HD static int bt_spawn_projectile(BT_DEVICE BtState* s, float x, float y, flo
     /* rotation is only written when rotate_projectile is set (shooting_attack_behavior.gd:198-199) */
     s->prdmg[pj] = dmg; s->prrot[pj] = prot; s->prage[pj] = 0.0f;
     s->prshape[pj] = (unsigned char)shape;
+    s->pr_bhgen[pj] = (unsigned char)BT_BH_NOT_HELL;
     s->prrad[pj] = rad; s->prhx[pj] = hx; s->prhy[pj] = hy;
     s->pralive[pj] = 1;
     if (pj >= (int)s->pr_used) s->pr_used = (unsigned short)(pj + 1);
@@ -5966,6 +5973,7 @@ BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dod
  * bt_loot_endless_factor (brotato_loot.h, above). */
 #include "brotato_enemy_curse.h"
 #include "brotato_item_explosions.h"
+#include "brotato_bullet_hell.h"
 /* Enemy-specific lifecycle (brotato_enemy_lifecycle.h: stargazer/iron_lung and
  * evil_mob gold).  Included last: it uses bt_enemy_final_health/damage/speed
  * from brotato_enemy_modifiers.h and the movement helpers. */
@@ -6207,8 +6215,14 @@ BT_HD static void bt_eproj_phase(BT_DEVICE BtState* s, BT_THREAD float* r,
                                  const int* first_hit) {
     for (int i = 0; i < (int)s->pr_used; i++) {
         if (!s->pralive[i]) continue;
-        s->prx[i] += s->prvx[i] * BT_DT;
-        s->pry[i] += s->prvy[i] * BT_DT;
+        int hell = s->pr_bhgen[i] != BT_BH_NOT_HELL;
+        if (hell && bt_bh_projectile_out(s, i)) { s->pralive[i] = 0; continue; }
+        if (hell) {
+            bt_bh_projectile_move(s, i);
+        } else {
+            s->prx[i] += s->prvx[i] * BT_DT;
+            s->pry[i] += s->prvy[i] * BT_DT;
+        }
         s->prage[i] += BT_DT;
         int sh = (int)s->prshape[i];
         float tstop = bt_proj_shape_stop(sh);
@@ -6216,8 +6230,9 @@ BT_HD static void bt_eproj_phase(BT_DEVICE BtState* s, BT_THREAD float* r,
         /* projectile.gd:43-44 destroy_on_leaving_screen tests
          * ZoneService.current_zone_max_camera_rect.has_point(position), i.e.
          * Rect2(-96,-192,2240,1824) for the campaign zone -- NOT the
-         * 0..BT_ARENA_W/H box (brotato_combat.h has the full derivation). */
-        if (bt_proj_shape_leaves(sh) && !bt_cam_rect_has_point(s->prx[i], s->pry[i])) {
+         * 0..BT_ARENA_W/H box (brotato_combat.h has the full derivation).
+         * bullet_hell_projectile.tscn sets destroy_on_leaving_screen = false. */
+        if (!hell && bt_proj_shape_leaves(sh) && !bt_cam_rect_has_point(s->prx[i], s->pry[i])) {
             s->pralive[i] = 0;
             continue;
         }
@@ -7457,6 +7472,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
 
     /* --- projectiles (projectile.gd:28-64; shapes from the attack table) --- */
     BT_COOP( BT_EPROJ_PHASE(s, &r); );
+    BT_SERIAL( bt_bullet_hell_step(s); );
 
     /* --- consumables: the Item lifecycle + pickup (consumable.gd extends Item) ---
      * During the wave-end window the attraction/pickup is driven by

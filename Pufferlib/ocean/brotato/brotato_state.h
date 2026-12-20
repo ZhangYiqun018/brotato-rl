@@ -87,6 +87,10 @@
  * time_before_spawn = 60 frames before the entity is activated. */
 #define BT_SPAWN_DELAY  3      /* entity_spawner.gd:14 SPAWN_DELAY              */
 #define BT_BIRTH_FRAMES 60     /* entity_birth.gd:8 time_before_spawn          */
+/* BulletSpawner nodes of one BulletHell: the largest standard-map scene places
+ * 34; a larger map (explorer) adds duplications. */
+#define BT_BH_MAX_EMITTERS 64
+#define BT_BH_NOT_HELL 0xFFu   /* pr_bhgen of an ordinary enemy shot */
 #define BT_ENEMY_SCAN_HITTABLE 5 /* bt_enemy_next: live units with a Hurtbox/body */
 #define BT_GROUP_BIRTH_FRAMES 85 /* entity_group_birth.tscn time_before_spawn   */
 #define BT_BIRTH_RADIUS 72.0f  /* entity_birth.tscn CircleShape2D radius       */
@@ -1144,6 +1148,10 @@ typedef struct BtState {
     unsigned char pralive[BT_MAX_PROJ];
     unsigned short prcre[BT_MAX_PROJ];   /* this shot's creation ordinal        */
     unsigned char prshape[BT_MAX_PROJ];      /* BT_SHAPE_* */
+    /* BulletHellProjectile: its BT_BULLET_GENS row (BT_BH_NOT_HELL otherwise) and
+     * projectile.gd sinusoidal_time. */
+    unsigned char pr_bhgen[BT_MAX_PROJ];
+    float pr_sint_x[BT_MAX_PROJ], pr_sint_y[BT_MAX_PROJ];
     unsigned char prfriendly[BT_MAX_PROJ];   /* 1 = pet/turret shot (hits enemies) */
     /* 1 = the shot came from a PET whose scene sets shoot_projectiles=true
      * (pet.gd:6; only catling_gun.tscn and bot_o_mine.tscn do), which is what
@@ -2011,6 +2019,14 @@ typedef struct BtState {
     unsigned char constant_projectile;
     /* main.gd:246-311: this wave's _is_fog_wave and whether a BulletHell starts. */
     unsigned char wave_fog, wave_bullet_hell;
+    /* The wave's BulletHell (brotato_bullet_hell.h): scene, parameters after
+     * _update_bullet_hell_parameters, and its BulletSpawner nodes. */
+    unsigned char bh_active, bh_scene, bh_n, bh_wait, bh_overflow;
+    double bh_spawn_rate, bh_speed;
+    float bh_damage;
+    double bh_tick[BT_BH_MAX_EMITTERS];
+    float bh_x[BT_BH_MAX_EMITTERS], bh_y[BT_BH_MAX_EMITTERS];
+    unsigned char bh_gen[BT_BH_MAX_EMITTERS];
 
     float player_speed, danger_hp, danger_dmg, spawn_rate;
     /* danger_speed_factor (entity_service.gd:106) and get_value's base_inflation
