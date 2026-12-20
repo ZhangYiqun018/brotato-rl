@@ -441,7 +441,7 @@ BT_HD static void bt_wshop_ban(BT_DEVICE BtState* s, int slot) {
 BT_HD static int bt_wshop_item_value(BT_DEVICE BtState* s, float base, int affected) {
     float ipf = affected ? 1.0f + s->scalar_effect[BT_ISTR_ITEMS_PRICE] * 0.01f : 1.0f;
     float ef = affected ? bt_loot_endless_factor(s->wave) / 5.0f : 0.0f;
-    float v = (base + (float)s->wave + base * (float)s->wave * 0.1f) * ipf * (1.0f + ef);
+    float v = (base + (float)s->wave + base * (float)s->wave * s->base_inflation) * ipf * (1.0f + ef);
     int r = (int)v;
     return r < 1 ? 1 : r;
 }

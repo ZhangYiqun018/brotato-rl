@@ -893,7 +893,7 @@ BT_HD static int bt_weapon_value_from_at(BT_DEVICE BtState* s, int wave, float b
     float vawp = affected ? base * (1.0f + s->scalar_effect[BT_ISTR_WEAPONS_PRICE] * 0.01f) : base;
     float ipf = affected ? 1.0f + s->scalar_effect[BT_ISTR_ITEMS_PRICE] * 0.01f : 1.0f;
     float ef = affected ? bt_weapon_endless_factor(wave) / 5.0f : 0.0f;
-    float v = (vawp + (float)wave + vawp * (float)wave * 0.1f) * ipf * (1.0f + ef);
+    float v = (vawp + (float)wave + vawp * (float)wave * s->base_inflation) * ipf * (1.0f + ef);
     int r = (int)v;                 /* `as int` truncates */
     return r < 1 ? 1 : r;
 }

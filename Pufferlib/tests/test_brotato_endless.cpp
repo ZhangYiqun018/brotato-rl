@@ -121,15 +121,15 @@ int main(void) {
         bt_enter_wave(&S, 20);
         float h20 = bt_enemy_final_health(&S, 100.0f, 0.0f);
         float d20 = bt_enemy_final_damage(&S, 100.0f, 0.0f);
-        check_near(h20, bt_roundf(100.0f * BT_DANGER_HP), 1e-4f, "wave-20 hp == round(100*danger_hp)");
-        check_near(d20, bt_roundf(100.0f * BT_DANGER_DMG), 1e-4f, "wave-20 dmg == round(100*danger_dmg)");
+        check_near(h20, bt_roundf(100.0f * S.danger_hp), 1e-4f, "wave-20 hp == round(100*danger_hp)");
+        check_near(d20, bt_roundf(100.0f * S.danger_dmg), 1e-4f, "wave-20 dmg == round(100*danger_dmg)");
         /* wave 21: the endless factors engage. */
         bt_enter_wave(&S, 21);
         float h21 = bt_enemy_final_health(&S, 100.0f, 0.0f);
         float d21 = bt_enemy_final_damage(&S, 100.0f, 0.0f);
-        check_near(h21, bt_roundf(100.0f * BT_DANGER_HP * bt_endless_enemy_health_mult(21)), 1e-3f,
+        check_near(h21, bt_roundf(100.0f * S.danger_hp * bt_endless_enemy_health_mult(21)), 1e-3f,
                    "wave-21 hp scaled by endless health factor");
-        check_near(d21, bt_roundf(100.0f * BT_DANGER_DMG * bt_endless_enemy_damage_mult(21)), 1e-3f,
+        check_near(d21, bt_roundf(100.0f * S.danger_dmg * bt_endless_enemy_damage_mult(21)), 1e-3f,
                    "wave-21 dmg scaled by endless damage factor");
         check(h21 > h20, "endless hp > campaign hp at the same base");
         check(d21 > d20, "endless dmg > campaign dmg at the same base");
@@ -318,10 +318,10 @@ int main(void) {
         /* the endless factors are character-independent (they read only wave) */
         bt_enter_wave(&D, 40);
         check_near(bt_enemy_final_health(&D, 100.0f, 0.0f),
-                   bt_roundf(100.0f * BT_DANGER_HP * bt_endless_enemy_health_mult(40)), 1e-3f,
+                   bt_roundf(100.0f * D.danger_hp * bt_endless_enemy_health_mult(40)), 1e-3f,
                    "Demon wave-40 enemy hp uses the same endless factor as Bull");
         check_near(bt_enemy_final_damage(&D, 100.0f, 0.0f),
-                   bt_roundf(100.0f * BT_DANGER_DMG * bt_endless_enemy_damage_mult(40)), 1e-3f,
+                   bt_roundf(100.0f * D.danger_dmg * bt_endless_enemy_damage_mult(40)), 1e-3f,
                    "Demon wave-40 enemy dmg uses the same endless factor");
         /* wave-20 continuation with the Demon loadout */
         bt_enter_wave(&D, 20);
@@ -368,7 +368,7 @@ int main(void) {
         check(S.wpn_count == 1, "the starting weapon is granted at the boot wave");
         check(S.endless == 1, "endless survives the reset");
         check_near(bt_enemy_final_health(&S, 100.0f, 0.0f),
-                   bt_roundf(100.0f * BT_DANGER_HP * bt_endless_enemy_health_mult(40)), 1e-3f,
+                   bt_roundf(100.0f * S.danger_hp * bt_endless_enemy_health_mult(40)), 1e-3f,
                    "endless enemy hp scaling is live at the boot wave");
         check(S.n_pend_boss == 4, "wave-40 boot queues the endless boss/elite group (2 bosses + 2 elites)");
         S.hp = S.max_hp;

@@ -2656,7 +2656,25 @@ BT_TABLE unsigned char BT_ZONE_NBOSSES[BT_ZONES] = { 2, 2, 2 };
 #define BT_ELITE_BASE_WAVE 10
 #define BT_ELITE_HORDE_CHANCE 0.4f
 #define BT_ELITE_EVENTS 3
-BT_TABLE unsigned char BT_ELITE_NB_BY_DIFFICULTY[6] = { 0, 0, 1, 1, 3, 3 };
+#define BT_NDIFFICULTIES 7
+BT_TABLE unsigned char BT_ELITE_NB_BY_DIFFICULTY[BT_NDIFFICULTIES] = { 0, 0, 1, 1, 3, 3, 3 };
+
+/* ItemService.difficulties effects by DifficultyData.value (run_data.gd:944-948
+ * applies the chosen one to player 0).  Percent values as in the resources. */
+typedef struct {
+    short enemy_health, enemy_damage, enemy_speed;   /* danger_enemy_* */
+    short inflation_modifier;
+    unsigned char double_boss, bullet_hell_event, fog_of_war_event;
+} BtDifficulty;
+BT_TABLE BtDifficulty BT_DIFFICULTIES[BT_NDIFFICULTIES] = {
+    { 0, 0, 0, 0, 0, 0, 0 },  /* 0: difficulty_0.tres */
+    { 0, 0, 0, 0, 0, 0, 0 },  /* 1: difficulty_1.tres */
+    { 0, 0, 0, 0, 0, 0, 0 },  /* 2: difficulty_2.tres */
+    { 12, 12, 0, 0, 0, 0, 0 },  /* 3: difficulty_3.tres */
+    { 26, 26, 0, 0, 0, 0, 0 },  /* 4: difficulty_4.tres */
+    { 40, 40, 0, 0, 1, 0, 0 },  /* 5: difficulty_5.tres */
+    { 60, 60, 10, 10, 1, 1, 1 },  /* 6: difficulty_6.tres */
+};
 BT_TABLE unsigned char BT_ELITE_WAVE_LO[BT_ELITE_EVENTS] = { 1, 4, 7 };
 BT_TABLE unsigned char BT_ELITE_WAVE_HI[BT_ELITE_EVENTS] = { 2, 5, 8 };
 BT_TABLE unsigned char BT_ELITE_FORCED_ELITE[BT_ELITE_EVENTS] = { 0, 0, 1 };

@@ -2028,9 +2028,51 @@ def validate(data):
             _check(u["max_n"], "u8", u["src"] + ".max")
 
 
+# Difficulty effect keys the run reads (run_data.gd:944-948 applies the chosen
+# difficulty's effects to player 0).  The null_effect markers only carry UI text.
+_DIFFICULTY_KEYS = {
+    "danger_enemy_health": "enemy_health",     # entity_service.gd:80
+    "danger_enemy_damage": "enemy_damage",     # entity_service.gd:53
+    "danger_enemy_speed": "enemy_speed",       # entity_service.gd:106
+    "inflation_modifier": "inflation_modifier",  # item_service.gd:1091-1094
+    "double_boss": "double_boss",              # run_data.gd:603-621
+    "bullet_hell_event": "bullet_hell_event",  # main.gd:248
+    "fog_of_war_event": "fog_of_war_event",    # main.gd:249
+}
+_DIFFICULTY_MARKERS = {"EFFECT_NEW_ENEMIES", "effect_elites", "effect_more_elites",
+                       "effect_no_modifiers"}
+
+
+def read_difficulties(resolver, game_root):
+    """ItemService.difficulties as rows indexed by DifficultyData.value."""
+    svc, props = item_sets.item_service_props(game_root)
+    rows = {}
+    for path in item_sets.array_refs(svc, props, "difficulties"):
+        parsed = resolver.parse(path)
+        rp = parsed.root_props
+        value = get_int(rp, "value", -1)
+        row = {v: 0 for v in _DIFFICULTY_KEYS.values()}
+        row["src"] = path
+        for eff_path in _refs(parsed, rp.get("effects", "")):
+            ep = resolver.parse(eff_path).root_props
+            key = get_str(ep, "key", "")
+            if key in _DIFFICULTY_MARKERS:
+                continue
+            if key not in _DIFFICULTY_KEYS:
+                raise ExtractError("%s: unmodelled difficulty effect %r" % (eff_path, key))
+            row[_DIFFICULTY_KEYS[key]] = get_int(ep, "value", 0)
+        if value in rows:
+            raise ExtractError("%s: duplicate difficulty value %d" % (path, value))
+        rows[value] = row
+    if sorted(rows) != list(range(len(rows))):
+        raise ExtractError("difficulty values are not 0..N-1: %s" % sorted(rows))
+    return [rows[v] for v in range(len(rows))]
+
+
 def build(args):
     resolver = physics.Resolver([args.game_root])
     sets = item_sets.read_item_sets(resolver, args.game_root)
+    difficulties = read_difficulties(resolver, args.game_root)
     zone_res = zone_paths(resolver)
     zones = [parse_zone(resolver, path, z) for z, path in enumerate(zone_res)]
     zone_ids = range(len(zones))
@@ -2345,6 +2387,7 @@ def build(args):
         "kind_class": kind_class,
         "kind_zone": kind_zone,
         "kind_prio": kind_prio,
+        "difficulties": difficulties,
         "kind_body": kind_body,
         "kind_id": kind_id,
         "kind_stats": kind_stats,
@@ -2974,7 +3017,26 @@ def emit_waves(data, out_path):
     L.append("#define BT_ELITE_BASE_WAVE 10")
     L.append("#define BT_ELITE_HORDE_CHANCE 0.4f")
     L.append("#define BT_ELITE_EVENTS 3")
-    L.append("BT_TABLE unsigned char BT_ELITE_NB_BY_DIFFICULTY[6] = { 0, 0, 1, 1, 3, 3 };")
+    diffs = data["difficulties"]
+    L.append("#define BT_NDIFFICULTIES %d" % len(diffs))
+    # run_data.gd get_nb_elites_per_batch: < 2 -> 0, < 4 -> 1, else 3.
+    L.append("BT_TABLE unsigned char BT_ELITE_NB_BY_DIFFICULTY[BT_NDIFFICULTIES] = { %s };"
+             % ", ".join(str(0 if d < 2 else 1 if d < 4 else 3) for d in range(len(diffs))))
+    L.append("")
+    L.append("/* ItemService.difficulties effects by DifficultyData.value (run_data.gd:944-948")
+    L.append(" * applies the chosen one to player 0).  Percent values as in the resources. */")
+    L.append("typedef struct {")
+    L.append("    short enemy_health, enemy_damage, enemy_speed;   /* danger_enemy_* */")
+    L.append("    short inflation_modifier;")
+    L.append("    unsigned char double_boss, bullet_hell_event, fog_of_war_event;")
+    L.append("} BtDifficulty;")
+    L.append("BT_TABLE BtDifficulty BT_DIFFICULTIES[BT_NDIFFICULTIES] = {")
+    for d, row in enumerate(diffs):
+        L.append("    { %d, %d, %d, %d, %d, %d, %d },  /* %d: %s */"
+                 % (row["enemy_health"], row["enemy_damage"], row["enemy_speed"],
+                    row["inflation_modifier"], row["double_boss"], row["bullet_hell_event"],
+                    row["fog_of_war_event"], d, row["src"].split("/")[-1]))
+    L.append("};")
     L.append("BT_TABLE unsigned char BT_ELITE_WAVE_LO[BT_ELITE_EVENTS] = { 1, 4, 7 };")
     L.append("BT_TABLE unsigned char BT_ELITE_WAVE_HI[BT_ELITE_EVENTS] = { 2, 5, 8 };")
     L.append("BT_TABLE unsigned char BT_ELITE_FORCED_ELITE[BT_ELITE_EVENTS] = { 0, 0, 1 };")

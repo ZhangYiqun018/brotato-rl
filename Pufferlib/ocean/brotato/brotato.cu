@@ -261,7 +261,7 @@ __global__ void bt_gpu_init_kernel(Env* __restrict__ envs, int num_envs,
         int zone, int shop_steps, unsigned short character, unsigned short starting_weapon,
         int audio_rng, int particles_rng, int invulnerable, unsigned short start_wave, struct BtReward rew_cfg, obs_t* __restrict__ observations,
         float* __restrict__ rewards, float* __restrict__ terminals,
-        int endless, int unlock_all) {
+        int endless, int unlock_all, int difficulty) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= num_envs) return;
     Env* e = &envs[i];
@@ -291,6 +291,7 @@ __global__ void bt_gpu_init_kernel(Env* __restrict__ envs, int num_envs,
     /* Endless-mode run option, mirroring brotato.h puf_init (set after
      * bt_core_init, which defaults it to 0). */
     e->state.endless = (unsigned char)(endless ? 1 : 0);
+    e->state.difficulty = (unsigned char)difficulty;   /* brotato.h puf_init `difficulty` */
     /* Loot pool unlock profile, mirroring brotato.h puf_init's `unlock_all`
      * (progress_data.gd:884-895): default 1 = fully unlocked, 0 = fresh save. */
     e->state.lock_default_items = (unsigned char)(unlock_all ? 0 : 1);
@@ -386,6 +387,18 @@ Env* puf_vec_create(int n, Dict* env_kwargs,
         DictItem* it_endless = dict_find(env_kwargs, "endless");
         if (it_endless && it_endless->value != 0.0) endless = 1;
     }
+    /* RunData.current_difficulty, an OPTIONAL [env] key: a config without
+     * `difficulty` keeps the bt_core_init default (BT_RUN_DIFFICULTY).  Set AFTER
+     * bt_core_init; bt_core_reset re-applies its effects every run. */
+    int difficulty = BT_RUN_DIFFICULTY;
+    {
+        DictItem* it_diff = dict_find(env_kwargs, "difficulty");
+        if (it_diff != NULL) difficulty = (int)it_diff->value;
+        if (difficulty < 0 || difficulty >= BT_NDIFFICULTIES) {
+            fprintf(stderr, "brotato: [env] difficulty %d outside 0..%d\n", difficulty, BT_NDIFFICULTIES - 1);
+            exit(1);
+        }
+    }
     /* Loot pool unlock profile, mirroring brotato.h puf_init (progress_data.gd:
      * 884-895): an OPTIONAL `unlock_all` key, default 1 = fully unlocked (the
      * guide's setup); 0 models a fresh save. */
@@ -443,7 +456,7 @@ Env* puf_vec_create(int n, Dict* env_kwargs,
     bt_gpu_cap_reset();   // clean latch before the init kernels write it
     bt_gpu_init_kernel<<<bt_gpu_grid(n), BT_GPU_BLOCK>>>(envs, n, zone, shop_steps, character,
         starting_weapon, audio_rng, particles_rng, invulnerable, start_wave, rew_cfg, observations, rewards,
-        terminals, endless, unlock_all);
+        terminals, endless, unlock_all, difficulty);
     bt_gpu_check(cudaGetLastError(), "init kernel launch");
     bt_gpu_check(cudaDeviceSynchronize(), "env init");
     if (bt_gpu_cap_faulted("puf_vec_create/bt_gpu_init_kernel")) exit(1);

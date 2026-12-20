@@ -855,6 +855,8 @@ int main(void) {
      * source default they were written for. */
     S.audio_rng = 1;
     S.particles_rng = 1;
+    S.difficulty = 5;              /* the D5 price inflation the expectations use */
+    bt_apply_difficulty(&S);
     printf("brotato_weapon_inventory\n");
     test_bull_zero_slot();
     test_capacity_and_add();

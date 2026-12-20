@@ -650,6 +650,20 @@ void puf_init(Env* env, Dict* kwargs) {
             env->state.start_wave = (unsigned short)it_start_wave->value;
         }
     }
+    /* RunData.current_difficulty, an OPTIONAL [env] key: a config without
+     * `difficulty` keeps the bt_core_init default (BT_RUN_DIFFICULTY).  Set AFTER
+     * bt_core_init; bt_core_reset re-applies its effects every run. */
+    {
+        DictItem* it_diff = dict_find(kwargs, "difficulty");
+        if (it_diff != NULL) {
+            int d = (int)it_diff->value;
+            if (d < 0 || d >= BT_NDIFFICULTIES) {
+                fprintf(stderr, "brotato: [env] difficulty %d outside 0..%d\n", d, BT_NDIFFICULTIES - 1);
+                exit(1);
+            }
+            env->state.difficulty = (unsigned char)d;
+        }
+    }
     /* Loot pool unlock profile (progress_data.gd:884-895): the ini's
      * `unlock_all` defaults to 1 = fully unlocked (the guide's setup); a missing
      * key keeps the bt_core_init default, so an ini that sets nothing is

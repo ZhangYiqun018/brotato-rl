@@ -140,7 +140,8 @@ BT_HD static float bt_enemy_final_health(BT_DEVICE BtState* s, float from_value,
 BT_HD static float bt_enemy_final_speed(BT_DEVICE BtState* s, float from_value, float percent_modifier) {
     /* entity_service.gd:60 endless term = 1 + min(1.75, E/13.33). */
     float factor = bt_enemy_speed_effects_factor(s) *
-                   bt_endless_enemy_speed_mult(s->wave);   /* * accessibility */
+                   bt_endless_enemy_speed_mult(s->wave) *   /* * accessibility */
+                   s->danger_speed;
     float boost = 1.0f + percent_modifier * 0.01f;     /* get_final_enemy_speed: no clamp */
     return bt_roundf(from_value * factor * boost);
 }

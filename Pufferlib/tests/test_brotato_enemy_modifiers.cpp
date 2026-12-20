@@ -76,8 +76,8 @@ enum { SLOT_ENEMY = 0, SLOT_ELITE = 1, SLOT_BOSS = 2, SLOT_NEUTRAL = 3 };
 /* Fresh environment: nothing owned, D5 danger, four typed slots. */
 static void fresh(void) {
     for (int i = 0; i < BT_NITEM_STRS; i++) { A.scalar_effect[i] = 0.0f; A.temp_scalar[i] = 0.0f; }
-    A.danger_hp = BT_DANGER_HP;
-    A.danger_dmg = BT_DANGER_DMG;
+    A.difficulty = 5;
+    bt_apply_difficulty(&A);
     for (int j = 0; j < BT_MAX; j++) {
         bt_enemy_set_alive(&A, j, 0); A.eneutral[j] = 0; A.eelite[j] = 0; A.ekind[j] = 0;
     }

@@ -213,8 +213,10 @@ int main(void) {
     check(A.ecount == BT_MAX, "enemy count capped (no silent drop / no overflow)");
 
     printf("[11] wave-scaled item price + reroll cost\n");
-    check_near(bt_item_price(1, 20), 23.0f, 0.0f, "price wave1 base20 = 20+1+2 = 23");
-    check_near(bt_item_price(10, 20), 50.0f, 0.0f, "price wave10 base20 = 50 (audit example)");
+    check_near(bt_item_price(1, 20, 0.1f), 23.0f, 0.0f, "price wave1 base20 = 20+1+2 = 23");
+    check_near(bt_item_price(10, 20, 0.1f), 50.0f, 0.0f, "price wave10 base20 = 50 (audit example)");
+    /* D6 inflation_modifier 10: base_inflation (1 + 10/100) / 10 = 0.11 */
+    check_near(bt_item_price(10, 20, 0.11f), 52.0f, 0.0f, "D6 price wave10 base20 = 20+10+22 = 52");
     check(bt_reroll_cost(10, 0) == (int)(10.0f * 0.75f) + 4, "reroll wave10 first = int(7.5)+4");
     check(bt_reroll_cost(10, 1) > bt_reroll_cost(10, 0), "reroll grows with count");
 

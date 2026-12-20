@@ -89,8 +89,8 @@ static int first_elite_or_boss_kind(void) {
 
 static void fresh(void) {
     for (int i = 0; i < BT_NITEM_STRS; i++) A.scalar_effect[i] = 0.0f;
-    A.danger_hp = BT_DANGER_HP;   /* 1.40 (difficulty_5_effect_2) */
-    A.danger_dmg = BT_DANGER_DMG; /* 1.40 */
+    A.difficulty = 5;
+    bt_apply_difficulty(&A);      /* D5: danger_enemy_health/damage +40 */
     A.wave = 5;
     A.curse = 0.0f;
     A.materials = 0.0f;

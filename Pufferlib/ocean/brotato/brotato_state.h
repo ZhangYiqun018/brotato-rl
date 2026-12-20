@@ -404,8 +404,6 @@ BT_HD static inline int bt_geom_index(int kind) {
  * DebugService.starting_gold (debug_service.gd:6 = 30). */
 #define BT_START_MATERIALS 30.0f
 #define BT_PLAYER_SPEED 450.0f  /* player_stats.tres speed = 450 */
-#define BT_DANGER_HP 1.40f      /* difficulty_5_effect_2 */
-#define BT_DANGER_DMG 1.40f     /* difficulty_5_effect_5 */
 
 /* bull_explosion_stats.tres */
 #define BT_EXPLODE_R 147.34f    /* explosion.tscn Hitbox CircleShape2D radius */
@@ -2004,6 +2002,9 @@ typedef struct BtState {
     int oe_last_base;
 
     float player_speed, danger_hp, danger_dmg, spawn_rate;
+    /* danger_speed_factor (entity_service.gd:106) and get_value's base_inflation
+     * (item_service.gd:1091-1094), both from the run's difficulty. */
+    float danger_speed, base_inflation;
 
     /* Persistent GodotPhysics contact world: enemies 0..BT_MAX-1, walls after.
      * One per env; never reallocated. ~1.03 MiB. */

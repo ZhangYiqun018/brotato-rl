@@ -640,9 +640,9 @@ BT_HD static float bt_wave_duration(int zone, int wave) {
 BT_HD static float bt_loot_endless_factor(int wave);
 
 /* item_service.gd:701 get_value -- wave-scaled list price. */
-BT_HD static float bt_item_price(int wave, int base) {
+BT_HD static float bt_item_price(int wave, int base, float base_inflation) {
     float v = (float)base;
-    float p = v + (float)wave + v * (float)wave * 0.1f;
+    float p = v + (float)wave + v * (float)wave * base_inflation;
     p = (float)(int)p;   /* item_service.gd:719 truncates, rather than rounds */
     return p < 1.0f ? 1.0f : p;
 }
@@ -655,7 +655,7 @@ BT_HD static float bt_item_price(int wave, int base) {
  * reproduced exactly by passing that wave (shop_item.gd:129-140). */
 BT_HD static float bt_shop_price_at(BT_DEVICE BtState* s, int wave, unsigned short item) {
     float base = (float)BT_ITEMS[item].price;
-    float price = (base + (float)wave + base * (float)wave * 0.1f) *
+    float price = (base + (float)wave + base * (float)wave * s->base_inflation) *
         (1.0f + s->scalar_effect[BT_ISTR_ITEMS_PRICE] * 0.01f) *
         (1.0f + bt_loot_endless_factor(wave) / 5.0f);
     return bt_maxf(1.0f, (float)(int)price);
@@ -821,7 +821,7 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
          * core models).  With it off, a final wave past 12 takes no *0.75 and
          * the third clause applies in a DLC zone. */
         if (s->wave <= 8) hp = bt_roundf(hp * 0.5f);
-        else if ((s->difficulty >= BT_RUN_DIFFICULTY && s->wave == BT_WAVES) ||
+        else if ((BT_DIFFICULTIES[s->difficulty].double_boss && s->wave == BT_WAVES) ||
                  s->wave <= 12)
             hp = bt_roundf(hp * 0.75f);
         else if (s->wave == BT_WAVES && s->difficulty <= 0 && s->zone != 0)
@@ -1809,7 +1809,7 @@ BT_HD static void bt_schedule_elites(BT_DEVICE BtState* s) {
     for (int i = 0; i < BT_ELITE_EVENTS; i++) {
         s->elite_wave[i] = 0; s->elite_type[i] = 0; s->elite_kind[i] = 0; s->elite_fired[i] = 0;
     }
-    int nb = (int)BT_ELITE_NB_BY_DIFFICULTY[5];
+    int nb = (int)BT_ELITE_NB_BY_DIFFICULTY[s->difficulty];
     int remaining = (int)BT_ZONE_NELITES[s->zone];
     unsigned short available[BT_MAX_ELITES];
     for (int i = 0; i < remaining; i++) available[i] = BT_ZONE_ELITES[s->zone][i];
@@ -1843,7 +1843,7 @@ BT_HD static void bt_schedule_bosses(BT_DEVICE BtState* s) {
     unsigned short available[BT_MAX_BOSSES];
     int remaining = (int)BT_ZONE_NBOSSES[s->zone];
     for (int i = 0; i < remaining; i++) available[i] = BT_ZONE_BOSSES[s->zone][i];
-    int nb = (s->difficulty >= BT_RUN_DIFFICULTY) ? 2 : 1;
+    int nb = BT_DIFFICULTIES[s->difficulty].double_boss ? 2 : 1;   /* run_data.gd:1027-1035 */
     for (int i = 0; i < nb && remaining > 0; i++) {
         int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)remaining);
         s->boss_kind[i] = available[pick];
@@ -1938,7 +1938,7 @@ BT_HD static void bt_schedule_elites_endless(BT_DEVICE BtState* s, int base_wave
     }
     s->oe_n = (unsigned char)w;
 
-    int nb = (int)BT_ELITE_NB_BY_DIFFICULTY[5];
+    int nb = (int)BT_ELITE_NB_BY_DIFFICULTY[s->difficulty];
     int remaining = (int)BT_ZONE_NELITES[s->zone];
     unsigned short available[BT_MAX_ELITES];
     for (int i = 0; i < remaining; i++) available[i] = BT_ZONE_ELITES[s->zone][i];
@@ -2048,7 +2048,7 @@ BT_HD static void bt_spawn_wave_extras(BT_DEVICE BtState* s) {
          * current_difficulty >= 5 and a single boss below it. */
         int nb = (int)BT_ZONE_NBOSSES[s->zone];
         if (nb > 2) nb = 2;
-        if (s->difficulty < BT_RUN_DIFFICULTY) nb = 1;
+        if (!BT_DIFFICULTIES[s->difficulty].double_boss) nb = 1;
         if (nb > 0) bt_spawn_boss_group(s, (int)s->boss_kind[0],
                                         nb > 1 ? (int)s->boss_kind[1] : -1, nb);
     } else if (s->endless) {
@@ -2368,8 +2368,6 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
     s->starting_weapon = starting_weapon;
     s->audio_rng = audio_rng;   /* 1 = source audio draws; 0 = bridge-neutralized */
     s->player_speed = BT_PLAYER_SPEED;
-    s->danger_hp = BT_DANGER_HP;
-    s->danger_dmg = BT_DANGER_DMG;
     s->wave_ovr = 0.0f;   /* table wave durations unless a replay hook sets it */
     /* Particle-RNG model: 1 (legacy) = the sim consumes the source's
      * CPUParticles2D per-particle draws; 0 = the bridge cleared every
@@ -2597,7 +2595,23 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
 #if defined(__METAL_VERSION__) || defined(__CUDACC__)
 __attribute__((noinline))
 #endif
+/* run_data.gd:944-948 applies the chosen difficulty's effects at run start; the
+ * factors are the entity_service.gd / item_service.gd expressions over them. */
+BT_HD static float bt_danger_factor(int percent) {
+    double f = 1.0 + (double)percent / 100.0;   /* max(0.01, 1.0 + value / 100.0) */
+    return (float)(f > 0.01 ? f : 0.01);
+}
+BT_HD static void bt_apply_difficulty(BT_DEVICE BtState* s) {
+    BT_CONST_PTR(BtDifficulty) D = &BT_DIFFICULTIES[s->difficulty];
+    s->danger_hp = bt_danger_factor(D->enemy_health);
+    s->danger_dmg = bt_danger_factor(D->enemy_damage);
+    s->danger_speed = bt_danger_factor(D->enemy_speed);
+    s->base_inflation = D->inflation_modifier > 0
+        ? (float)((1.0 + (double)D->inflation_modifier / 100.0) / 10.0) : 0.1f;
+}
+
 BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
+    bt_apply_difficulty(s);
     if (!s->rng_ready) {
         bt_rng_seed(&s->rng, s->seed);
         bt_rng_seed(&s->utils_rng, s->seed);   /* Utils singleton stream */
