@@ -3286,6 +3286,8 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->regen_timer = bt_regen_period(s->regen);
     for (int i = 0; i < BT_NITEMS; i++) { s->item_owned[i] = 0; s->item_cursed_owned[i] = 0; }
     s->meca_parts = 0; s->pending_mutations = 0;
+    s->tumor_mutations = 0;
+    for (int i = 0; i < BT_NITEM_EFF_ROWS; i++) s->row_mut_removed[i] = 0;
     s->evo_mut_misses = 0; s->evo_meca_misses = 0;   /* run_data.gd:967-968 */
     for (int i = 0; i < BT_MAX_PET; i++) {
         s->pet_alive[i] = 0; s->pet_perm[i] = 0; s->pet_isstruct[i] = 0;
@@ -6861,6 +6863,7 @@ BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dod
 #include "brotato_enemy_evolution.h"
 #include "brotato_weapon_meca.h"
 #include "brotato_puddles.h"
+#include "brotato_mutation.h"
 #include "brotato_item_explosions.h"
 #include "brotato_bullet_hell.h"
 /* Enemy-specific lifecycle (brotato_enemy_lifecycle.h: stargazer/iron_lung and

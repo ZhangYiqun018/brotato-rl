@@ -177,7 +177,7 @@
       "status": "MODELLED",
       "sites": ["dlcs/dlc_2/dlc_2_data.gd:516,532,574,591", "singletons/item_service.gd:1413", "ui/menus/shop/shop_item.gd:495,502", "ui/menus/shop/base_shop.gd:629,934"],
       "core": "brotato_weapon_meca.h bt_meca_roll_options( bt_meca_pick_in_category( bt_weapon_preferred_flavor( bt_wshop_sound_draw(",
-      "evidence": "get_random_2_meca_stats shuffles the allowed categories (Array::shuffle, n-1 global words) and picks one stat in each of the first two with Array.pick_random, BUILD_DAMAGE after narrowing to the highest stat and the weapon's highest scaling; the shop offer draws them when its meca roll succeeds, the owned copy's preview when the mechanize button becomes usable (item_popup.gd caches it per copy and shop visit); get_preferred_flavor draws only for a dual-evolution character; the option button, the dismantle and the mechanize each play one single-clip sound (one pick + the pitch roll under audio_rng); the mutation sites dlc_2_data.gd:630,637,665 belong to the mutation mechanism"
+      "evidence": "get_random_2_meca_stats shuffles the allowed categories (Array::shuffle, n-1 global words) and picks one stat in each of the first two with Array.pick_random, BUILD_DAMAGE after narrowing to the highest stat and the weapon's highest scaling; the shop offer draws them when its meca roll succeeds, the owned copy's preview when the mechanize button becomes usable (item_popup.gd caches it per copy and shop visit); get_preferred_flavor draws only for a dual-evolution character; the option button, the dismantle and the mechanize each play one single-clip sound (one pick + the pitch roll under audio_rng); the mutation sites dlc_2_data.gd:630,637,665 are the item-mutation row's"
     },
     {
       "id": "evolution-puddles",
@@ -186,6 +186,14 @@
       "sites": ["entities/gpe/acid_puddle/acid_puddle.gd:53,56", "entities/gpe/petrol_puddle/petrol_puddle.gd:47,50"],
       "core": "brotato_puddles.h bt_puddle_spawn(",
       "evidence": "init() draws int(rand_range(0, puddle_sprites.size() - 1)) and rand_range(0, 360) on the global stream for every puddle taken from the pool, including a pooled node; the puddle's CPUParticles2D emission belongs to the particles_rng model"
+    },
+    {
+      "id": "item-mutation",
+      "mechanism": "the mutated copy pick, the remove-or-copy coin, the removed row and the copied effect",
+      "status": "MODELLED",
+      "sites": ["singletons/run_data.gd:473", "dlcs/dlc_2/dlc_2_data.gd:630,637,665"],
+      "core": "brotato_mutation.h bt_mut_random_item( bt_mut_mutate_item(",
+      "evidence": "mutate_random_item picks among the uncursed mutable copies with one Array.pick_random; mutant_item draws randf() < 0.5 only when a negative row is removable AND a copy candidate exists, then one pick_random among the removable rows or among every owned copy's copyable effect; try_mutate_item_on_equip's chance roll is a get_chance_success (no draw at 0); the better-tier roll (run_data.gd:343) is not modelled"
     },
     {
       "id": "screenshake",

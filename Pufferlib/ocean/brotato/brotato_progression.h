@@ -56,6 +56,9 @@ BT_HD static void bt_loot_wave_end_drop_remaining(BT_DEVICE BtState* s);
 BT_HD static void bt_temporal_reset(BT_DEVICE BtState* s);
 /* brotato_weapon_meca.h (included after the evolution header) */
 BT_HD static void bt_meca_offer_modify(BT_DEVICE BtState* s, int slot);
+/* brotato_mutation.h */
+BT_HD static void bt_mut_wave_end(BT_DEVICE BtState* s);
+BT_HD static void bt_mut_on_equip(BT_DEVICE BtState* s, int it, int cursed);
 BT_HD static void bt_meca_refresh_previews(BT_DEVICE BtState* s);
 BT_HD static int bt_meca_offer_live(BT_DEVICE BtState* s, int slot);
 BT_HD static void bt_meca_dismantle(BT_DEVICE BtState* s, int slot);
@@ -694,6 +697,7 @@ BT_HD static float bt_progress_crate_take(BT_DEVICE BtState* s) {
     s->curse_apply = s->crate_cursed ? 1 : 0;
     s->curse_maxmod = 0.0f;
     bt_apply_item(s, s->crate_id);
+    bt_mut_on_equip(s, (int)s->crate_id, s->crate_cursed);   /* main.gd:1486 */
     s->curse_apply = 0;
     bt_progress_next_crate_offer(s);
     if (s->crate_kind == BT_SHOP_NONE) bt_progress_after_crates(s);
@@ -884,6 +888,7 @@ BT_HD static float bt_progress_shop_action_core(BT_DEVICE BtState* s, int action
         s->curse_apply = s->shop_cursed[action] ? 1 : 0;
         s->curse_maxmod = 0.0f;
         bt_progress_buy_item(s, offer);     /* mirror duplication + the purchase */
+        bt_mut_on_equip(s, (int)offer, s->curse_apply);   /* base_shop.gd:755 */
         s->curse_apply = 0;
     }
     s->shop_available &= (unsigned char)~(1u << action);
@@ -1059,6 +1064,8 @@ BT_HD static void bt_progress_wave_end_finish(BT_DEVICE BtState* s) {
     /* The room is torn down with the scene change: items that never reached their
      * attractor inside the 2 s window are freed and LOST (no bank, no pickup). */
     bt_loot_wave_end_drop_remaining(s);
+    /* main.gd:1431 RunData.on_wave_end: the wave's pending mutations */
+    bt_mut_wave_end(s);
     /* A fresh main.tscn per wave resets the level-up container's own reroll
      * counter (upgrades_ui_player_container.gd:16,57-75). */
     s->lvl_reroll_count = 0;

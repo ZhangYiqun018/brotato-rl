@@ -1374,12 +1374,207 @@ def emit_items(data, out_path, game_root):
     lines.append("")
     _append_evo_camps(lines, data)
     lines.append("")
+    _append_mutation(lines, data)
+    lines.append("")
     _append_bans(lines, data)
     lines.append("")
     return _write("\n".join(lines), out_path)
 
 
 _EVO_CAMP_LISTS = (("items", 0), ("meca_items", 1), ("mutant_items", 2), ("evolution_items", 3))
+
+# BT_ITEM_EFF_MUT bits (dlc_2_data.gd:621-1142 mutant_item / tumor rules).
+_MUT_BITS = (
+    ("COPY", "can_effect_be_copied_by_mutation's static gates pass"),
+    ("REMOVE", "_get_removable_negative_effect_indexes accepts the row"),
+    ("UNSCALED", "mutation_unscaled_keys"),
+    ("SCALE_V2", "mutation_scaled_value2_keys on a DoubleValueEffect"),
+    ("SCALE_EXPL_DMG", "mutation_scaled_explosion_damage_keys"),
+    ("MIN_SCALE", "mutation_min_scale (MUTATION_MIN_SCALE_VALUE)"),
+    ("ENTITY", "StructureEffect / PetEffect (MUTATION_ENTITY_MIN_SCALE)"),
+    ("SATURATING", "mutation_saturating_chance_keys"),
+    ("SATURATING_CUSTOM", "mutation_saturating_chance_custom_keys"),
+    ("CUMULATIVE_EXPL", "mutation_cumulative_explosion_keys"),
+    ("CHANCE_STAT", "ChanceStatDamageEffect"),
+    ("ITEM_EXPLODING", "ItemExplodingEffect"),
+    ("BURN", "BurnChanceEffect"),
+    ("FIRE_TRAIL", "FireTrailEffect (FirePuddleOnBurningDeathEffect scales its chance too)"),
+    ("FOG", "stat_fog_visibility (difficulty gate)"),
+    ("JELLYSHIELD", "stat_jellyshield_count (MAX_JELLYSHIELD_COUNT gate)"),
+)
+
+
+def _gd_list(text, name):
+    m = re.search(r"^var %s: Array = \[(.*?)\n\]" % name, text, re.S | re.M)
+    if not m:
+        raise ExtractError("dlc_2_data.gd: var %s" % name)
+    return re.findall(r"Keys\.(\w+)_hash", m.group(1)), m.group(1)
+
+
+def _gd_dict(text, name):
+    m = re.search(r"^var %s: Dictionary = \{(.*?)\n\}" % name, text, re.S | re.M)
+    if not m:
+        raise ExtractError("dlc_2_data.gd: var %s" % name)
+    return m.group(1)
+
+
+def _mutation_config(game_root):
+    text = open(os.path.join(game_root, "dlcs/dlc_2/dlc_2_data.gd"), encoding="utf-8").read()
+    cfg = {}
+    for name in ("mutation_copy_blacklist", "mutation_boolean_keys", "mutation_saturating_chance_keys",
+                 "mutation_saturating_chance_custom_keys", "mutation_remove_blacklist",
+                 "mutation_unscaled_keys", "mutation_scaled_value2_keys",
+                 "mutation_cumulative_explosion_keys", "mutation_scaled_explosion_damage_keys"):
+        cfg[name] = set(_gd_list(text, name)[0])
+    _keys, raw = _gd_list(text, "mutation_copy_blacklist_scenes")
+    cfg["blacklist_scenes"] = set(re.findall(r'"(res://[^"]+)"', raw))
+    by_item = {}
+    for item, keys in re.findall(r"Keys\.(\w+)_hash:\s*\[(.*?)\]",
+                                 _gd_dict(text, "mutation_remove_blacklist_by_item"), re.S):
+        by_item[item] = set(re.findall(r"Keys\.(\w+)_hash", keys))
+    cfg["remove_by_item"] = by_item
+    min_scale = {}
+    for key, value in re.findall(r"Keys\.(\w+)_hash:\s*([0-9.]+)", _gd_dict(text, "mutation_min_scale")):
+        min_scale[key] = float(value)
+    if len(set(min_scale.values())) != 1:
+        raise ExtractError("dlc_2_data.gd: mutation_min_scale values differ: %r" % min_scale)
+    cfg["min_scale"] = min_scale
+    cfg["markers"] = set(re.findall(r"Keys\.(\w+)_hash", _gd_dict(text, "mutation_marker_text_keys")))
+    consts = {}
+    for name in ("MUTATION_SCALE_BASE", "MUTATION_SCALE_MAX_EVOLUTION", "MUTATION_SCALE_EXPONENT",
+                 "MUTATION_ENTITY_MIN_SCALE", "NIGHTMARE_MIN_DIFFICULTY", "MAX_JELLYSHIELD_COUNT",
+                 "MAX_USEFUL_CHANCE"):
+        m = re.search(r"^const %s: = ([0-9.]+)$" % name, text, re.M)
+        if not m:
+            raise ExtractError("dlc_2_data.gd: const %s" % name)
+        consts[name] = float(m.group(1))
+    cfg["consts"] = consts
+    if "func can_effect_be_copied_by_mutation" not in text or "func _get_removable_negative_effect_indexes" not in text:
+        raise ExtractError("dlc_2_data.gd: the mutation gates moved")
+    return cfg
+
+
+def _effect_sign(row):
+    """Effect.get_sign(effect_sign, value): FROM_VALUE / FROM_ARG read the value."""
+    if row["sign"] in (3, 4):
+        return 0 if row["value"] > 0 else (1 if row["value"] < 0 else 2)
+    return row["sign"]
+
+
+def _append_mutation(lines, data):
+    """A project without dlcs/dlc_2 has no DLC2Data: nothing ever mutates
+    (run_data.gd mutate_item returns at dlc_data == null), so every flag and
+    can-mutate entry is 0 and the constants keep the shipped defaults' shape."""
+    builder = data["builder"]
+    strings = builder.strings
+    has_dlc2 = os.path.isfile(os.path.join(data["game_root"], "dlcs/dlc_2/dlc_2_data.gd"))
+    cfg = _mutation_config(data["game_root"]) if has_dlc2 else None
+    parent = builder.class_parent
+    bit = {name: 1 << i for i, (name, _d) in enumerate(_MUT_BITS)}
+    flags = [0] * len(builder.rows)
+
+    def key_of(row, field):
+        return strings.values[row[field]] if row[field] else ""
+
+    for item in (builder.items if has_dlc2 else []):
+        item_id = item["id"]
+        protected = cfg["remove_by_item"].get(item_id, set())
+        for slot in builder.eff_index[item["eff_first"]:item["eff_first"] + item["eff_count"]]:
+            row = builder.rows[slot]
+            chain = ancestry(row["opcode"], parent)
+            key, ckey, text_key = key_of(row, "key"), key_of(row, "custom_key"), key_of(row, "text_key")
+            sign = _effect_sign(row)
+            entity = "StructureEffect" in chain or "PetEffect" in chain
+            f = 0
+            copy_ok = not any(c in chain for c in ("BuilderTurretEffect", "BuilderTurretUpgradeEffect",
+                                                   "MultiplyValueEffect", "ConvertStatEffect"))
+            copy_ok = copy_ok and row["opcode"] != "NullEffect"
+            copy_ok = copy_ok and not (key == "" and not entity)
+            scene = key_of(row, "scene")
+            copy_ok = copy_ok and not (entity and scene in cfg["blacklist_scenes"])
+            copy_ok = copy_ok and not (text_key == "[EMPTY]" and key not in cfg["markers"])
+            copy_ok = copy_ok and sign == 0
+            copy_ok = copy_ok and key not in cfg["mutation_boolean_keys"]
+            copy_ok = copy_ok and not (key == "instant_gold_attracting" and row["value"] >= 100)
+            copy_ok = copy_ok and not (key == "weapon_slot" and row["storage"] == 2)
+            copy_ok = copy_ok and not ("ExplodingEffect" in chain and row["explode_chance"] >= 1.0)
+            copy_ok = copy_ok and key not in cfg["mutation_copy_blacklist"] and ckey not in cfg["mutation_copy_blacklist"]
+            if copy_ok:
+                f |= bit["COPY"]
+            remove_ok = key not in ("", "stat_evolution") and key not in protected
+            remove_ok = remove_ok and key not in cfg["mutation_remove_blacklist"] and ckey not in cfg["mutation_remove_blacklist"]
+            remove_ok = remove_ok and key not in cfg["mutation_boolean_keys"]
+            remove_ok = remove_ok and not (text_key == "[EMPTY]" and key not in cfg["markers"])
+            remove_ok = remove_ok and sign == 1
+            if remove_ok:
+                f |= bit["REMOVE"]
+            if key in cfg["mutation_unscaled_keys"] or ckey in cfg["mutation_unscaled_keys"]:
+                f |= bit["UNSCALED"]
+            if "DoubleValueEffect" in chain and (key in cfg["mutation_scaled_value2_keys"]
+                                                 or ckey in cfg["mutation_scaled_value2_keys"]):
+                f |= bit["SCALE_V2"]
+            if key in cfg["mutation_scaled_explosion_damage_keys"]:
+                f |= bit["SCALE_EXPL_DMG"]
+            if ckey in cfg["min_scale"] or key in cfg["min_scale"]:
+                f |= bit["MIN_SCALE"]
+            if entity:
+                f |= bit["ENTITY"]
+            if key in cfg["mutation_saturating_chance_keys"]:
+                f |= bit["SATURATING"]
+            if ckey in cfg["mutation_saturating_chance_custom_keys"]:
+                f |= bit["SATURATING_CUSTOM"]
+            if key in cfg["mutation_cumulative_explosion_keys"]:
+                f |= bit["CUMULATIVE_EXPL"]
+            if "ChanceStatDamageEffect" in chain:
+                f |= bit["CHANCE_STAT"]
+            if "ItemExplodingEffect" in chain:
+                f |= bit["ITEM_EXPLODING"]
+            if "BurnChanceEffect" in chain:
+                f |= bit["BURN"]
+            if "FireTrailEffect" in chain:
+                f |= bit["FIRE_TRAIL"]
+            if key == "stat_fog_visibility":
+                f |= bit["FOG"]
+            if key == "stat_jellyshield_count":
+                f |= bit["JELLYSHIELD"]
+            flags[slot] = f
+    c = cfg["consts"] if has_dlc2 else {"MUTATION_SCALE_BASE": 0.0, "MUTATION_SCALE_MAX_EVOLUTION": 1.0,
+                                        "MUTATION_SCALE_EXPONENT": 1.0, "MUTATION_ENTITY_MIN_SCALE": 0.0,
+                                        "NIGHTMARE_MIN_DIFFICULTY": 0, "MAX_JELLYSHIELD_COUNT": 0,
+                                        "MAX_USEFUL_CHANCE": 0}
+    min_scale = next(iter(cfg["min_scale"].values())) if has_dlc2 else 0.0
+    lines.append("/* dlc_2_data.gd mutation constants and the per-row static gates of")
+    lines.append(" * can_effect_be_copied_by_mutation / _get_removable_negative_effect_indexes")
+    lines.append(" * and the scaling rules (top-level item effects only; sub-effects stay 0). */")
+    lines.append("#define BT_MUT_SCALE_BASE %s" % cfloat(c["MUTATION_SCALE_BASE"]))
+    lines.append("#define BT_MUT_SCALE_MAX_EVOLUTION %s" % cfloat(c["MUTATION_SCALE_MAX_EVOLUTION"]))
+    lines.append("#define BT_MUT_SCALE_EXPONENT %s" % cfloat(c["MUTATION_SCALE_EXPONENT"]))
+    lines.append("#define BT_MUT_ENTITY_MIN_SCALE %s" % cfloat(c["MUTATION_ENTITY_MIN_SCALE"]))
+    lines.append("#define BT_MUT_MIN_SCALE_VALUE %s" % cfloat(min_scale))
+    lines.append("#define BT_MUT_NIGHTMARE_MIN_DIFFICULTY %d" % int(c["NIGHTMARE_MIN_DIFFICULTY"]))
+    lines.append("#define BT_MUT_MAX_JELLYSHIELD_COUNT %d" % int(c["MAX_JELLYSHIELD_COUNT"]))
+    lines.append("#define BT_MUT_MAX_USEFUL_CHANCE %d" % int(c["MAX_USEFUL_CHANCE"]))
+    for i, (name, desc) in enumerate(_MUT_BITS):
+        lines.append("#define BT_MUT_%s 0x%04xu   /* %s */" % (name, 1 << i, desc))
+    lines.append("BT_TABLE unsigned short BT_ITEM_EFF_MUT[%d] = {" % len(builder.rows))
+    _emit_ushort_table(lines, flags)
+    lines.append("};")
+    if has_dlc2:
+        svc = open(os.path.join(data["game_root"], "singletons/item_service.gd"), encoding="utf-8").read()
+        rule = ('if "item_builder_turret" in item.my_id or "evolved_leap" in item.my_id or '
+                'item.my_id == "item_tumor" or item.my_id == "item_axolotl":')
+        if rule not in svc:
+            raise ExtractError("item_service.gd: can_item_be_mutated drifted")
+    can = []
+    for item in builder.items:
+        iid = item["id"]
+        can.append(0 if (not has_dlc2 or "item_builder_turret" in iid or "evolved_leap" in iid or
+                         iid in ("item_tumor", "item_axolotl")) else 1)
+    lines.append("/* item_service.gd:1362-1366 can_item_be_mutated by id (a cursed copy is")
+    lines.append(" * refused at runtime). */")
+    lines.append("BT_TABLE unsigned char BT_ITEM_CAN_MUTATE[BT_NITEMS] = {")
+    lines.append("    " + ", ".join(str(v) for v in can))
+    lines.append("};")
 
 
 def _append_evo_camps(lines, data):

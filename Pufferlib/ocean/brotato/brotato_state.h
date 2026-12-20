@@ -1761,6 +1761,10 @@ typedef struct BtState {
     /* PlayerRunData.meca_parts / pending_mutations, the run-wide pity counters
      * (run_data.gd:220-221) and this wave's drops (run_data.gd:222-223). */
     int meca_parts, pending_mutations;
+    /* dlc_2_data.gd mutant_item: removed negative-effect instances per item
+     * effect row, and the tumor's EFFECT_TUMOR_MUTATION_COUNT. */
+    unsigned short row_mut_removed[BT_NITEM_EFF_ROWS];
+    int tumor_mutations;
     /* gpe_spawner.gd evolution puddles, [0] acid [1] petrol: pud_state 0 free,
      * 1 live, 2 despawning (collision off until it returns to the pool);
      * pud_t is the age, then the despawn time; pud_seq the pool order. */
