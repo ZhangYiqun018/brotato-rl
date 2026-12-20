@@ -857,6 +857,10 @@ def parse_slash_sweep(resolver, scene_res, where):
 # and are not this rule.  The script is matched by its class_name because v1.2
 # moved the enemy scripts into per-zone directories.
 _PURSUER_CLASS_RE = re.compile(r"^class_name\s+Pursuer\s*$", re.M)
+# A root script deriving from Pursuer (jungle baby_trex.gd) keeps the self-boost.
+_EXTENDS_PURSUER_RE = re.compile(r"^extends\s+Pursuer\s*$", re.M)
+_SPEED_CAP_RE = re.compile(
+    r"export\s*\([^)]*\)\s*var\s+max_player_speed_multiplier\s*(?::[^=]*)?=\s*([0-9.]+)")
 
 # (BtSelfBoost field, exported property, c type) -- pursuer.gd:5-12.
 SELF_BOOST_EXPORTS = (
@@ -939,6 +943,32 @@ def kind_scene_ready(resolver, scene, table):
     return ops
 
 
+def parse_skip_on_hurt(resolver, table, scene):
+    """1 when the root script overrides Enemy._on_hurt without calling the base
+    (ankylosaurus.gd:14-16, pachycephalosaurus.gd:21-23)."""
+    script = table.get(".", {}).get("script")
+    if not isinstance(script, tuple) or script[0] != "ext":
+        return 0
+    if script[1] == "res://entities/units/enemies/enemy.gd":
+        return 0          # the base definition itself
+    text = open(resolver.find(script[1]), "r", encoding="utf-8", errors="replace").read()
+    return 1 if "func _on_hurt(" in text and "._on_hurt(" not in text else 0
+
+
+def parse_speed_cap(resolver, table, scene):
+    """baby_trex.gd:5-21: speed capped at max_player_speed_multiplier times the
+    target player's get_move_speed(); 0.0 for an uncapped kind."""
+    root = table.get(".", {})
+    script = root.get("script")
+    if not isinstance(script, tuple) or script[0] != "ext":
+        return 0.0
+    text = open(resolver.find(script[1]), "r", encoding="utf-8", errors="replace").read()
+    m = _SPEED_CAP_RE.search(text)
+    if m is None or "func _get_capped_speed(" not in text:
+        return 0.0
+    return get_float(root, "max_player_speed_multiplier", float(m.group(1)))
+
+
 def parse_self_boost(resolver, table, scene):
     """``BtSelfBoost`` row for a base-Pursuer scene, or ``None``."""
     root = table.get(".", {})
@@ -946,10 +976,13 @@ def parse_self_boost(resolver, table, scene):
     if not isinstance(script, tuple) or script[0] != "ext":
         return None
     text = open(resolver.find(script[1]), "r", encoding="utf-8", errors="replace").read()
-    if not _PURSUER_CLASS_RE.search(text):
+    base = _PURSUER_CLASS_RE.search(text)
+    if not base and not _EXTENDS_PURSUER_RE.search(text):
         return None
-    if "func boost_self(" not in text:
+    if base and "func boost_self(" not in text:
         raise ExtractError("%s: %s defines no boost_self" % (scene, script[1]))
+    if not base and "func boost_self(" in text:
+        record_gap("pursuer_override", "boost_self", scene)
     timer = table.get("BoostTimer")
     if timer is None:
         raise ExtractError("%s: pursuer.gd without a BoostTimer node" % scene)
@@ -992,6 +1025,10 @@ def parse_react_chance(resolver, table, scene):
     text = open(resolver.find(script[1]), "r", encoding="utf-8", errors="replace").read()
     m = _REACT_CHANCE_RE.search(text)
     if m is None:
+        return None
+    # pterosaur.gd declares the export but its hurtbox handler only calls the
+    # base, so a reaction also needs the chance roll in the script.
+    if "get_chance_success(proj_chance)" not in text:
         return None
     return get_float(root, "proj_chance", float(m.group(1)))
 
@@ -2475,6 +2512,10 @@ def build(args):
         "kind_prio": kind_prio,
         "difficulties": difficulties,
         "kind_body": kind_body,
+        "kind_speed_cap": {s: parse_speed_cap(resolver, scene_info(s)["table"], s)
+                           for s in enemy_kinds},
+        "kind_skip_on_hurt": {s: parse_skip_on_hurt(resolver, scene_info(s)["table"], s)
+                              for s in enemy_kinds},
         "kind_atk_evo": {s: 1 if is_evolution_wrapper(scene_info(s)["table"].get("AttackBehavior"))
                          else 0 for s in enemy_kinds},
         "kind_id": kind_id,
@@ -2665,6 +2706,16 @@ def emit_waves(data, out_path):
     L.append(" * second (detect_evolution_attack_behavior.gd:11-14). */")
     L.append("BT_TABLE unsigned char BT_KIND_ATK_EVO[BT_NKINDS] = {")
     L.append("    " + ", ".join(str(data["kind_atk_evo"][s]) for s in kinds))
+    L.append("};")
+    L.append("/* 1 = the root script replaces Enemy._on_hurt (enemy.gd:364-386) without the")
+    L.append(" * base call: remove_speed and the on-hit slows never touch the kind. */")
+    L.append("BT_TABLE unsigned char BT_KIND_SKIP_ON_HURT[BT_NKINDS] = {")
+    L.append("    " + ", ".join(str(data["kind_skip_on_hurt"][s]) for s in kinds))
+    L.append("};")
+    L.append("/* baby_trex.gd _get_capped_speed: speed + bonus_speed is capped at this")
+    L.append(" * fraction of the player's get_move_speed(); 0 = uncapped. */")
+    L.append("BT_TABLE float BT_KIND_SPEED_CAP[BT_NKINDS] = {")
+    L.append("    " + ", ".join(fmt_float(data["kind_speed_cap"][s]) + "f" for s in kinds))
     L.append("};")
     L.append("/* Unit root collision_layer / collision_mask and should_collide_with_borders")
     L.append(" * (unit.gd:16, _integrate_forces:219-226 clamps to the zone rect only when set). */")

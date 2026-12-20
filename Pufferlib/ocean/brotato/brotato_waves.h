@@ -192,6 +192,16 @@ BT_TABLE unsigned char BT_KIND_PRIORITY_REMOVE[BT_KIND_PRIORITY_REMOVE_N] = {
 BT_TABLE unsigned char BT_KIND_ATK_EVO[BT_NKINDS] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1
 };
+/* 1 = the root script replaces Enemy._on_hurt (enemy.gd:364-386) without the
+ * base call: remove_speed and the on-hit slows never touch the kind. */
+BT_TABLE unsigned char BT_KIND_SKIP_ON_HURT[BT_NKINDS] = {
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+};
+/* baby_trex.gd _get_capped_speed: speed + bonus_speed is capped at this
+ * fraction of the player's get_move_speed(); 0 = uncapped. */
+BT_TABLE float BT_KIND_SPEED_CAP[BT_NKINDS] = {
+    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.95f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f
+};
 /* Unit root collision_layer / collision_mask and should_collide_with_borders
  * (unit.gd:16, _integrate_forces:219-226 clamps to the zone rect only when set). */
 BT_TABLE unsigned int BT_KIND_BODY_LAYER[BT_NKINDS] = {
@@ -975,7 +985,7 @@ BT_TABLE unsigned char BT_KIND_SCENE_READY_N[BT_NKINDS] = {
 #define BT_NSELFBOOST BT_NKINDS
 BT_TABLE BtSelfBoost BT_KIND_SELFBOOST[BT_NSELFBOOST] = {
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* anemone */
-    { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* anglerfish */
+    { 1.0f, 1.0f, 20.0f, 10, 0, 1, 0.02f, -1, 0.0f },  /* anglerfish */
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* bloated_pufferfish */
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* blobfish */
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* brainy_squid */
@@ -1039,7 +1049,7 @@ BT_TABLE BtSelfBoost BT_KIND_SELFBOOST[BT_NSELFBOOST] = {
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* alamosaurus */
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* ankylosaurus */
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* baby_pterosaur */
-    { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* baby_trex */
+    { 1.0f, 1.0f, 20.0f, 2, 10, 0, 0.1f, 2, 200.0f },  /* baby_trex */
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* baby_triceratops */
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* carnivorus_plant_mother */
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* carnivorus_plant */
@@ -1111,7 +1121,7 @@ BT_TABLE BtSelfBoost BT_KIND_SELFBOOST[BT_NSELFBOOST] = {
  * call_deferred()s the attack behavior's shoot().  0 = the kind has
  * no such reaction. */
 BT_TABLE float BT_KIND_PROJ_CHANCE[BT_NKINDS] = {
-    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.25f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f
+    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f
 };
 
 /* Fresh-vs-reuse RNG initialization (entity_spawner.gd:346-420).

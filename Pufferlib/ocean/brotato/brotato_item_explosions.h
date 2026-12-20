@@ -551,7 +551,8 @@ BT_HD static float bt_item_expl_hit_enemy(BT_DEVICE BtState* s, int j, float bas
             vsum += bt_row_sum_v(s, r, E);
             if (bt_row_max_v2(s, r, E) * 0.01f > vmax) vmax = bt_row_max_v2(s, r, E) * 0.01f;
         }
-        if (vsum > 0.0f && s->espd[j] > s->espd[j] * (1.0f - vmax))
+        int skip = !s->eneutral[j] && BT_KIND_SKIP_ON_HURT[s->ekind[j]];
+        if (!skip && vsum > 0.0f && s->espd[j] > s->espd[j] * (1.0f - vmax))
             s->espd[j] -= s->espd[j] * (vsum * 0.01f);
     }
     if (ctx) {

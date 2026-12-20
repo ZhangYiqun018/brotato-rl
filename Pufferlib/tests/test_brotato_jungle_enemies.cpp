@@ -280,6 +280,36 @@ int main(void) {
         check(!restarted, "no new shot before the recovery ends");
     }
 
+    printf("[4] pterosaur reaction, baby_trex pursuer + speed cap, _on_hurt overrides\n");
+    {
+        check(BT_KIND_PROJ_CHANCE[find_kind("pterosaur")] == 0.0f,
+              "pterosaur's unused proj_chance never fires a reaction");
+        check(BT_KIND_PROJ_CHANCE[find_kind("fly")] == 0.5f, "fly keeps its 0.5 reaction");
+
+        int trex = find_kind("baby_trex");
+        BT_CONST_PTR(BtSelfBoost) SB = &BT_KIND_SELFBOOST[trex];
+        check(SB->max_boosts == 2 && SB->change_after == 2 && SB->speed == 20.0f,
+              "baby_trex inherits the Pursuer self-boost (2 boosts, switch after 2)");
+        check_near(BT_KIND_SPEED_CAP[trex], 0.95f, 0.0f, "baby_trex caps at 0.95 player speed");
+        check(BT_KIND_SPEED_CAP[find_kind("pursuer")] == 0.0f, "the base pursuer is uncapped");
+        reset_arena(61u);
+        A.invulnerable = 1;
+        A.px = 1800.0f; A.py = 700.0f;
+        bt_spawn_kind_at(&A, 0, trex, 300.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        A.espd[0] = 1000.0f;
+        float obs[BT_OBS_SIZE], rew, term;
+        bt_core_step(&A, 0, obs, &rew, &term);
+        float v = bt_sqrtf(A.e_cmdvx[0] * A.e_cmdvx[0] + A.e_cmdvy[0] * A.e_cmdvy[0]);
+        check_near(v, bt_player_move_speed(&A) * 0.95f, 0.05f, "a fast baby_trex runs at 0.95 player speed");
+
+        int skip = 0;
+        for (int k = 0; k < BT_NKINDS; k++) skip += BT_KIND_SKIP_ON_HURT[k];
+        check(skip == 2 && BT_KIND_SKIP_ON_HURT[find_kind("ankylosaurus")] &&
+              BT_KIND_SKIP_ON_HURT[find_kind("pachycephalosaurus")],
+              "only ankylosaurus and pachycephalosaurus skip Enemy._on_hurt");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

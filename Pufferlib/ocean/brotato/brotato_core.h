@@ -2097,6 +2097,13 @@ BT_HD static void bt_spawn_wave_extras_endless(BT_DEVICE BtState* s) {
  * away-from-players geometry of that frame sees the centre. */
 BT_HD static void bt_bullet_hell_start(BT_DEVICE BtState* s);
 
+/* player.gd:236 get_move_speed with the core's player terms: the DEFERRED
+ * LiveStats speed (p_speed_pct; bonus_speed, decaying_bonus_speed and
+ * petrol_malus are not modelled for the player). */
+BT_HD static float bt_player_move_speed(BT_DEVICE BtState* s) {
+    return bt_maxf(0.0f, BT_PLAYER_SPEED * (1.0f + s->p_speed_pct * 0.01f));
+}
+
 /* main.gd:246-311: the fog flag and the bullet-hell decision of a new wave.
  * fog_of_war_permanent (caveman) is a character effect the core does not model
  * yet, so only the scheduled fog applies. */
@@ -7015,7 +7022,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         /* player.gd:352 max_stats.speed / unit.gd:615 get_movement speed: the
          * player moves at the DEFERRED LiveStats speed (p_speed_pct), which
          * lags a stat_speed change by the stat-sync pipeline. */
-        float spd = bt_maxf(0.0f, BT_PLAYER_SPEED * (1.0f + s->p_speed_pct * 0.01f));
+        float spd = bt_player_move_speed(s);
         BtVec2 vel = s->end_wave_active ? bt_v2(0.0f, 0.0f)
                                         : bt_v2mul(bt_v2(BT_MOVE_X[action], BT_MOVE_Y[action]), spd);
         /* get_move_input_without_bonus_speed (unit.gd:262-269): the player has no
@@ -7475,14 +7482,20 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * dropped the term and let a decaying-slowed unit keep its hitbox
          * ENABLED (enemy.gd:102-105) exactly while the slow was at its largest. */
         BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, i);
-        BtVec2 mv = can_move ? bt_move_input(movement, s->espd[i], bonus, s->edecay[i]) : bt_v2zero();
+        float base_spd = s->espd[i];
+        if (BT_KIND_SPEED_CAP[kind] > 0.0f) {
+            /* baby_trex.gd:5-21: min(speed + bonus_speed, player speed * cap) */
+            float cap = bt_player_move_speed(s) * BT_KIND_SPEED_CAP[kind];
+            if (base_spd + bonus > cap) { base_spd = cap; bonus = 0.0f; }
+        }
+        BtVec2 mv = can_move ? bt_move_input(movement, base_spd, bonus, s->edecay[i]) : bt_v2zero();
         BtVec2 kb = bt_v2mul(bt_v2(s->ekbx[i], s->ekby[i]), bt_knockback_scale(G->knockback_resistance));
         s->esup[i] = (bt_v2lensq(kb) > bt_v2lensq(mv)) ? 1 : 0;
 
         /* cached velocity: movement input + decayed stored knockback */
         BtVec2 stored = bt_v2(s->ekbx[i], s->ekby[i]);
         BtVec2 out_stored;
-        BtVec2 vel = bt_next_velocity(can_move ? movement : bt_v2zero(), s->espd[i], bonus,
+        BtVec2 vel = bt_next_velocity(can_move ? movement : bt_v2zero(), base_spd, bonus,
                                       s->edecay[i], G->knockback_resistance, stored, &out_stored);
         s->ekbx[i] = out_stored.x; s->ekby[i] = out_stored.y;
         /* unit.gd:158-161: bonus-speed decay AFTER this tick's velocity.  The
