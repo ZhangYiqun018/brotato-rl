@@ -744,6 +744,16 @@ int main(void) {
                    "Droid spends materials before health on player.gd:531-535");
         check_near(A.hp, droid_hp, 0.0f,
                    "Droid materials absorb damage before health changes");
+        A.materials = 2.0f; A.hp = droid_hp; A.done = 0; A.iframe = 0.0f;
+        float droid_reward_lethal = 0.0f;
+        bt_player_damage(&A, 3.0f, 1, -1, &droid_reward_lethal);
+        check_near(A.materials, 0.0f, 0.0f,
+                   "Droid removes all remaining materials on lethal overflow");
+        check_near(A.hp, droid_hp, 0.0f,
+                   "Droid lethal materials damage still leaves health unchanged");
+        check(A.done == 1, "Droid materials depletion follows player death flow");
+        check_near(A.iframe, bt_iframe_frames(bt_iframes(&A, 2.0f, A.p_max_hp)), 0.0f,
+                   "Droid iframe duration uses truncated dmg_taken=2");
         init(BT_CHARACTER_ARCHAEOLOGIST);
         A.crates_collected = 2;
         bt_recompute_links(&A);
