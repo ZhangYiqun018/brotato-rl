@@ -29,6 +29,7 @@ typedef struct BtSnapPreserve {
     int shop_steps;
     unsigned char endless;
     unsigned char difficulty;
+    unsigned char pending_difficulty;
     unsigned char audio_rng;
     unsigned char particles_rng;
     unsigned char invulnerable;
@@ -40,6 +41,13 @@ typedef struct BtSnapPreserve {
 
 BT_HD static inline void bt_snap_env_rng_init(BT_DEVICE BtRng* r, bt_u64 env_seed) {
     bt_rng_seed(r, env_seed ^ BT_SNAP_ENV_SEED_XOR);
+}
+
+/* Pack character and difficulty into one 16-bit slot key so multi-difficulty
+ * and curriculum runs never restore a snapshot from another danger level. */
+BT_HD static inline unsigned short bt_snap_make_key(unsigned short character,
+        unsigned char difficulty) {
+    return (unsigned short)((character & 0x0FFFu) | (((unsigned short)difficulty & 0x000Fu) << 12));
 }
 
 /* Save only on the exact transition into shop phase (phase != 1 -> phase == 1),
@@ -102,6 +110,7 @@ BT_HD static inline void bt_snap_capture_preserve(BT_DEVICE const BtState* s,
     p->shop_steps = s->shop_steps;
     p->endless = s->endless;
     p->difficulty = s->difficulty;
+    p->pending_difficulty = s->pending_difficulty;
     p->audio_rng = s->audio_rng;
     p->particles_rng = s->particles_rng;
     p->invulnerable = s->invulnerable;
@@ -123,6 +132,7 @@ BT_HD static inline void bt_snap_post_restore(BT_DEVICE BtState* s,
     s->shop_steps = p->shop_steps;
     s->endless = p->endless;
     s->difficulty = p->difficulty;
+    s->pending_difficulty = p->pending_difficulty;
     s->audio_rng = p->audio_rng;
     s->particles_rng = p->particles_rng;
     s->invulnerable = p->invulnerable;

@@ -386,6 +386,92 @@ static void run_exact_resume_test(const char* tmp_dir) {
     puf_ini_free(&ini_wide);
 }
 
+static void run_curriculum_resume_test(const char* tmp_dir) {
+    const int total_agents = 16;
+    const int horizon = 16;
+    const int minibatch_size = 256;
+    const char* test_hash = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+
+    char ckpt_path[1024];
+    snprintf(ckpt_path, sizeof(ckpt_path), "%s/0000000000000256_curr.bin", tmp_dir);
+    TrainContext ctx = {.rank = 0, .world_size = 1, .gpu_id = 0, .artifact_owner = 1, .nccl_id = NULL};
+
+    auto configure_curr = [&](Ini* ini, int agents, int seed) {
+        init_minimal_ini(ini, agents, horizon, minibatch_size, seed, "resume_curr_test", test_hash);
+        puf_ini_put(ini, "env.curriculum", "auto");
+        puf_ini_put(ini, "env.curriculum_start", "0");
+        puf_ini_put(ini, "env.curriculum_promote_wave", "8.0");
+        puf_ini_put(ini, "env.curriculum_keep_top", "0.25");
+        puf_ini_put(ini, "env.curriculum_promote_frac", "0.5");
+        puf_ini_put(ini, "env.curriculum_window", "4");
+    };
+
+    Ini ini_a = {0};
+    configure_curr(&ini_a, total_agents, 41);
+    PuffeRL* p_a = create_pufferl(&ini_a, &ctx);
+
+    // 16 envs -> 12 trainable at D0 (0..11), 4 pinned at D6 (12..15).
+    // Inject 4 wave-1 episodes at wave 10 on D0 envs -> promotes 6 envs (0..5) to D1.
+    std::vector<Env> host_envs((size_t)total_agents);
+    assert(cudaMemcpy(host_envs.data(), p_a->vec->envs,
+        (size_t)total_agents * sizeof(Env), cudaMemcpyDeviceToHost) == cudaSuccess);
+    for (int i = 0; i < 4; i++) {
+        host_envs[i].state.ep_start_wave = 1;
+        host_envs[i].state.ep_from_snapshot = 0;
+        host_envs[i].state.wave = 10;
+        bt_core_add_log(&host_envs[i].state);
+    }
+    assert(cudaMemcpy(p_a->vec->envs, host_envs.data(),
+        (size_t)total_agents * sizeof(Env), cudaMemcpyHostToDevice) == cudaSuccess);
+    puf_sync_env_step(p_a);
+    puf_reset(p_a->vec->envs);
+    cudaDeviceSynchronize();
+
+    puf_save_weights(p_a, ckpt_path);
+    puf_save_train_state(&ini_a, p_a, ckpt_path);
+    close_pufferl(p_a);
+    puf_ini_free(&ini_a);
+
+    // Same-count resume (16 -> 16): 6 envs at D1 (0..5), 6 at D0 (6..11), 4 at D6 (12..15).
+    Ini ini_b = {0};
+    configure_curr(&ini_b, total_agents, 99);
+    PuffeRL* p_b = create_pufferl(&ini_b, &ctx);
+    check_cond(puf_resume_train_checkpoint(&ini_b, p_b, ckpt_path) == 1,
+        "curriculum same-count resume returned full state");
+    assert(cudaMemcpy(host_envs.data(), p_b->vec->envs,
+        (size_t)total_agents * sizeof(Env), cudaMemcpyDeviceToHost) == cudaSuccess);
+    int c0 = 0, c1 = 0, c6 = 0;
+    for (int i = 0; i < total_agents; i++) {
+        if (host_envs[i].state.difficulty == 0) c0++;
+        else if (host_envs[i].state.difficulty == 1) c1++;
+        else if (host_envs[i].state.difficulty == 6) c6++;
+    }
+    check_cond(c1 == 6 && c0 == 6 && c6 == 4,
+        "curriculum same-count resume restored 6 D1, 6 D0, 4 D6 on device");
+    close_pufferl(p_b);
+    puf_ini_free(&ini_b);
+
+    // Cross-agent-count resume (16 -> 32): 12 D1, 12 D0, 8 D6 on device.
+    Ini ini_c = {0};
+    configure_curr(&ini_c, 32, 101);
+    PuffeRL* p_c = create_pufferl(&ini_c, &ctx);
+    check_cond(puf_resume_train_checkpoint(&ini_c, p_c, ckpt_path) == 1,
+        "curriculum cross-agent-count resume (16->32) succeeded");
+    std::vector<Env> wide_envs(32);
+    assert(cudaMemcpy(wide_envs.data(), p_c->vec->envs,
+        32 * sizeof(Env), cudaMemcpyDeviceToHost) == cudaSuccess);
+    int w0 = 0, w1 = 0, w6 = 0;
+    for (int i = 0; i < 32; i++) {
+        if (wide_envs[i].state.difficulty == 0) w0++;
+        else if (wide_envs[i].state.difficulty == 1) w1++;
+        else if (wide_envs[i].state.difficulty == 6) w6++;
+    }
+    check_cond(w1 == 12 && w0 == 12 && w6 == 8,
+        "curriculum cross-agent-count resume (16->32) preserved 12 D1, 12 D0, 8 D6");
+    close_pufferl(p_c);
+    puf_ini_free(&ini_c);
+}
+
 int main() {
     setbuf(stdout, NULL);
     char tmpl[] = "/tmp/brotato_resume_test_XXXXXX";
@@ -394,6 +480,7 @@ int main() {
     printf("Running test_brotato_resume in %s\n", tmp_dir);
 
     run_exact_resume_test(tmp_dir);
+    run_curriculum_resume_test(tmp_dir);
 
     printf("test_brotato_resume: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

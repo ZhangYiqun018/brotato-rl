@@ -181,6 +181,29 @@ def resolve_eval_roster(args) -> list[tuple[str, int, str, int]]:
             roster.append((char_id, CHARACTERS[char_id], canonical, sim_w))
     return roster
 
+
+def resolve_eval_difficulties(args) -> list[int]:
+    raw = (getattr(args, "difficulties", "") or "").strip()
+    if not raw:
+        return [int(args.danger)]
+    if raw.lower() == "all":
+        return list(range(7))
+    out: list[int] = []
+    for tok in raw.split(","):
+        s = tok.strip()
+        if not s:
+            continue
+        try:
+            d = int(s)
+        except ValueError as exc:
+            raise EvalError("invalid difficulty %r in --difficulties (expected 0..6 or 'all')" % s) from exc
+        if d < 0 or d > 6:
+            raise EvalError("difficulty %d outside 0..6 in --difficulties" % d)
+        out.append(d)
+    if not out:
+        raise EvalError("--difficulties produced an empty list")
+    return out
+
 # Wave durations, zone 0 (brotato_waves.h BT_ZONE_WAVE_DUR[0]); the 20-wave
 # campaign is 1050 simulated seconds before shop/level-up ticks.
 TOTAL_WAVE_SECONDS = 1050
@@ -2604,12 +2627,15 @@ def prepare_run_dir(run_root: Path, tag: str, stage: Path) -> tuple[Path, Path]:
 def run_game_episode(args, tag: str, seed: int, stage: Path,
                      launcher: Path, char_id: str | None = None,
                      weapon_id: str | None = None,
-                     env_index: int = 0) -> dict:
+                     env_index: int = 0,
+                     danger: int | None = None) -> dict:
     eff_char = char_id if char_id is not None else args.game_char
     eff_weapon = weapon_id if weapon_id is not None else args.game_weapon
+    eff_danger = int(danger) if danger is not None else int(args.danger)
     metrics = new_metrics(seed, "game")
     metrics["character"] = eff_char
     metrics["weapon"] = eff_weapon
+    metrics["danger"] = eff_danger
     metrics["endless"] = bool(args.endless)
     metrics["invulnerable"] = bool(args.invulnerable)
     metrics["start_wave"] = int(args.start_wave)
@@ -2638,7 +2664,7 @@ def run_game_episode(args, tag: str, seed: int, stage: Path,
         "BROTATO_RL_SAMPLE_EVERY": str(args.sample_every),
         "BROTATO_CHAR": eff_char,
         "BROTATO_RL_CHAR": eff_char,
-        "BROTATO_RL_DANGER": str(args.danger),
+        "BROTATO_RL_DANGER": str(eff_danger),
         "BROTATO_RL_SEED": str(seed),
         "BROTATO_RL_NO_SAVE": "0",     # let the game save its own run stats
         "BROTATO_ACTION_SOURCE": args.action_source,
@@ -2649,6 +2675,9 @@ def run_game_episode(args, tag: str, seed: int, stage: Path,
         env["BROTATO_RL_ENV_INDEX"] = str(env_index)
         if getattr(args, "weapons", ""):
             env["BROTATO_RL_WEAPONS"] = args.weapons
+    if getattr(args, "difficulties", ""):
+        env["BROTATO_RL_DIFFICULTIES"] = args.difficulties
+        env["BROTATO_RL_ENV_INDEX"] = str(env_index)
     if args.start_wave:
         env["BROTATO_RL_WAVE"] = str(args.start_wave)
     if eff_weapon:
@@ -3360,6 +3389,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--weapons", default="",
                    help="comma-separated starting weapons aligned with --characters (none/auto for default)")
     p.add_argument("--danger", type=int, choices=range(7), default=5)
+    p.add_argument("--difficulties", default="",
+                   help="comma-separated danger levels 0..6 (or 'all'); seed i uses entry i %% K")
     p.add_argument("--endless", action="store_true",
                    help="endless run on both sides (game BROTATO_ENDLESS=1, core "
                         "[env] endless): defaults --character/--weapon to Demon + "
@@ -3461,7 +3492,9 @@ def main(argv=None) -> int:
             if not args.game_weapon:
                 args.game_weapon = ENDLESS_WEAPON
     roster = resolve_eval_roster(args)
+    diff_roster = resolve_eval_difficulties(args)
     args.game_char, _, args.game_weapon, sim_weapon = roster[0]
+    args.danger = diff_roster[0]
     if args.watchdog is None:
         args.watchdog = max(300, args.max_seconds * 4)
     init_action_gate()
@@ -3575,21 +3608,24 @@ def main(argv=None) -> int:
         def job(idx_seed_tag):
             idx, seed, tag = idx_seed_tag
             r_char, _, r_weapon, _ = roster[idx % len(roster)]
+            r_danger = diff_roster[idx % len(diff_roster)]
             if stage is None:
                 row = new_metrics(seed, "game")
                 row["character"] = r_char
                 row["weapon"] = r_weapon
+                row["danger"] = r_danger
                 row["status"] = "bridge_failure"
                 row["failure"] = "staging/build failed: %s" % stage_error[:300]
                 return row
             try:
                 return run_game_episode(args, tag, seed, stage, launcher,
                                         char_id=r_char, weapon_id=r_weapon,
-                                        env_index=idx)
+                                        env_index=idx, danger=r_danger)
             except Exception as exc:      # noqa: BLE001 - reported per episode
                 row = new_metrics(seed, "game")
                 row["character"] = r_char
                 row["weapon"] = r_weapon
+                row["danger"] = r_danger
                 row["status"] = "bridge_failure"
                 row["failure"] = "%s: %s" % (type(exc).__name__, exc)
                 return row
@@ -3648,9 +3684,11 @@ def main(argv=None) -> int:
                       "gate=%s" % (weights.name, *dims, gate_spec()))
         for index, seed in enumerate(seeds):
             r_char, r_char_idx, r_weapon, r_sim_weapon = roster[index % len(roster)]
+            r_danger = diff_roster[index % len(diff_roster)]
             row = new_metrics(seed, "sim")
             row["character"] = r_char
             row["weapon"] = r_weapon
+            row["danger"] = r_danger
             row["endless"] = bool(args.endless)
             if binary is None:
                 row["status"] = "sim_failure"
@@ -3692,9 +3730,10 @@ def main(argv=None) -> int:
                 mask_selectors=mask_selectors, mask_phase_field=mask_phase_field,
                 audio_rng=args.audio_rng, start_wave=args.start_wave,
                 particles_rng=args.particles_rng, invulnerable=int(args.invulnerable),
-                action_stream=action_stream, action_mode=args.action_mode, danger=args.danger)
+                action_stream=action_stream, action_mode=args.action_mode, danger=r_danger)
             row["character"] = r_char
             row["weapon"] = r_weapon
+            row["danger"] = r_danger
 
             if args.sim_include:
                 row["notes"].append("core include %s" % args.sim_include)
@@ -3799,8 +3838,15 @@ def main(argv=None) -> int:
             {"character": c, "character_id": ci, "weapon": w, "sim_weapon": sw}
             for c, ci, w, sw in roster
         ]
+    if len(diff_roster) > 1:
+        result["difficulties"] = list(diff_roster)
     if game_rows:
         result["game_aggregate"] = aggregate(game_rows)
+        if len(diff_roster) > 1:
+            g_by_diff: dict[str, list[dict]] = {}
+            for r in game_rows:
+                g_by_diff.setdefault("d%d" % int(r.get("danger", args.danger)), []).append(r)
+            result["game_by_difficulty"] = {k: aggregate(v) for k, v in sorted(g_by_diff.items())}
     if sim_rows:
         result["sim_aggregate"] = aggregate(sim_rows)
         if len(roster) > 1:
@@ -3808,6 +3854,11 @@ def main(argv=None) -> int:
             for r in sim_rows:
                 by_char.setdefault(r.get("character", ""), []).append(r)
             result["sim_by_character"] = {k: aggregate(v) for k, v in by_char.items()}
+        if len(diff_roster) > 1:
+            by_diff: dict[str, list[dict]] = {}
+            for r in sim_rows:
+                by_diff.setdefault("d%d" % int(r.get("danger", args.danger)), []).append(r)
+            result["sim_by_difficulty"] = {k: aggregate(v) for k, v in sorted(by_diff.items())}
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(json.dumps(result, indent=1))

@@ -81,8 +81,19 @@ static func from_env() -> Dictionary:
 	var env_index := int(max(0, env_int("BROTATO_RL_ENV_INDEX", 0)))
 	var chars_list := _parse_string_list(env_string("BROTATO_RL_CHARS", ""))
 	var weapons_list := _parse_string_list(env_string("BROTATO_RL_WEAPONS", ""))
+	var raw_diffs := env_string("BROTATO_RL_DIFFICULTIES", "")
+	var diffs_list := []
+	if raw_diffs.to_lower() == "all":
+		diffs_list = [0, 1, 2, 3, 4, 5, 6]
+	elif not raw_diffs.empty():
+		for d in _parse_int_list(raw_diffs):
+			if d >= 0 and d <= 6:
+				diffs_list.push_back(d)
 	var resolved_char := env_string("BROTATO_RL_CHAR", DEFAULT_CHARACTER)
 	var resolved_weapon := env_string("BROTATO_RL_WEAPON", "")
+	var resolved_danger := env_int("BROTATO_RL_DANGER", DEFAULT_DANGER)
+	if diffs_list.size() > 0:
+		resolved_danger = int(diffs_list[env_index % diffs_list.size()])
 	if chars_list.size() > 0:
 		var rslot := env_index % chars_list.size()
 		var tok := str(chars_list[rslot])
@@ -100,9 +111,10 @@ static func from_env() -> Dictionary:
 		"enabled": env_bool("BROTATO_RL", false),
 		"character_id": resolved_char,
 		"characters_list": chars_list,
+		"difficulties_list": diffs_list,
 		"env_index": env_index,
 		"starting_weapon": resolved_weapon,
-		"danger": env_int("BROTATO_RL_DANGER", DEFAULT_DANGER),
+		"danger": resolved_danger,
 		"zone": env_int("BROTATO_RL_ZONE", DEFAULT_ZONE),
 		# 0 means "leave DebugService.starting_wave alone" (retail default is 1).
 		"wave": env_int("BROTATO_RL_WAVE", 0),
@@ -249,6 +261,8 @@ static func from_env() -> Dictionary:
 			"BROTATO_RL_CHAR": _env("BROTATO_RL_CHAR"),
 			"BROTATO_RL_WEAPON": _env("BROTATO_RL_WEAPON"),
 			"BROTATO_RL_DANGER": _env("BROTATO_RL_DANGER"),
+			"BROTATO_RL_DIFFICULTIES": _env("BROTATO_RL_DIFFICULTIES"),
+			"BROTATO_RL_ENV_INDEX": _env("BROTATO_RL_ENV_INDEX"),
 			"BROTATO_RL_ZONE": _env("BROTATO_RL_ZONE"),
 			"BROTATO_RL_WAVE": _env("BROTATO_RL_WAVE"),
 			"BROTATO_RL_TRACE": _env("BROTATO_RL_TRACE"),

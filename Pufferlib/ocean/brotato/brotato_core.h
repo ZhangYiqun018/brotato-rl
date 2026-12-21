@@ -3673,6 +3673,7 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
      * (BT_RUN_DIFFICULTY) unless a harness overrides it; bt_core_reset never
      * clears it, like `endless`. */
     s->difficulty = BT_RUN_DIFFICULTY;
+    s->pending_difficulty = 0;
     s->log.perf = 0.0f; s->log.score = 0.0f; s->log.episode_return = 0.0f;
     s->log.episode_length = 0.0f; s->log.n = 0.0f;
     s->log.endless_wave = 0.0f;
@@ -3905,6 +3906,10 @@ BT_HD static void bt_apply_difficulty(BT_DEVICE BtState* s) {
 }
 
 BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
+    if (s->pending_difficulty > 0 && s->pending_difficulty <= BT_NDIFFICULTIES) {
+        s->difficulty = (unsigned char)(s->pending_difficulty - 1);
+        s->pending_difficulty = 0;
+    }
     bt_apply_difficulty(s);
     if (!s->rng_ready) {
         bt_rng_seed(&s->rng, s->seed);
