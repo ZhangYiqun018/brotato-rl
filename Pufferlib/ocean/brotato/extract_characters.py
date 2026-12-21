@@ -199,6 +199,12 @@ IMPLEMENTED_EFFECT_KEYS = {
     "trees": ("bt_neutral_tree_count_modifier", "test_brotato_characters"),
     "trees_start_wave": ("bt_generation_set_trees_start_wave", "test_brotato_generation"),
     "weapons_price": ("bt_weapon_price", "test_brotato_characters"),
+    "mutant_only": ("bt_evo_mutant_only", "test_brotato_evolution"),
+    "mutation_fruit_chance": ("bt_evo_loot", "test_brotato_evolution"),
+    "mutate_item_on_equip_chance": ("bt_mut_on_equip", "test_brotato_mutation"),
+    "effect_mutate_end_of_wave": ("bt_mut_wave_end", "test_brotato_mutation"),
+    "dual_evolution": ("bt_evo_dual", "test_brotato_evolution"),
+    "stat_evolution": ("bt_core_stat_add", "test_brotato_evolution"),
 }
 IMPLEMENTED_CUSTOM_KEYS = {
     "starting_item": ("bt_character_starting_apply", "test_brotato_characters"),
