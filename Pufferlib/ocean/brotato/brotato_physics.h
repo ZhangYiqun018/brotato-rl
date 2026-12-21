@@ -1692,10 +1692,8 @@ BT_HD static inline void bt_phys_setup_pairs(BT_AS_WORLD BtPhysWorld *w) {
     }
 }
 
-/* Step2DSW::_solve_island (step_2d_sw.cpp:78-85): `iterations` passes over the
- * live set only. */
-BT_HD static inline void bt_phys_solve_pairs(BT_AS_WORLD BtPhysWorld *w) {
-    int it, k;
+BT_HD static inline void bt_phys_sort_pairs(BT_AS_WORLD BtPhysWorld *w) {
+    int k;
     /* The engine walks a PREPENDED pair list, so the newest live pair is solved
      * first.  active_pairs arrives in ascending pair-index order; re-order it by
      * DESCENDING creation stamp once per solve call (tiny n, insertion sort). */
@@ -1706,6 +1704,12 @@ BT_HD static inline void bt_phys_solve_pairs(BT_AS_WORLD BtPhysWorld *w) {
         }
         w->active_pairs[j] = sv;
     }
+}
+
+/* Step2DSW::_solve_island (step_2d_sw.cpp:78-85): `iterations` passes over the
+ * live set only. */
+BT_HD static inline void bt_phys_solve_sorted(BT_AS_WORLD BtPhysWorld *w) {
+    int it, k;
     for (it = 0; it < w->iterations; it++) {
         for (k = 0; k < w->active_pair_count; k++) {
             BT_AS_PAIRS BtPhysPair *p = &w->pairs[w->active_pairs[k]];
@@ -1719,6 +1723,15 @@ BT_HD static inline void bt_phys_solve_pairs(BT_AS_WORLD BtPhysWorld *w) {
         }
     }
 }
+
+BT_HD static inline void bt_phys_solve_pairs(BT_AS_WORLD BtPhysWorld *w) {
+    bt_phys_sort_pairs(w);
+    bt_phys_solve_sorted(w);
+}
+
+#if defined(__CUDA_ARCH__)
+#include "brotato_physics_grid.h"
+#endif
 
 /* One body of Body2DSW::integrate_velocities, body_2d_sw.cpp:535-567:
  *   p' = p + h * (linear_velocity + biased_linear_velocity)
@@ -1750,6 +1763,13 @@ BT_HD static inline void bt_phys_integrate_velocities(BT_AS_WORLD BtPhysWorld *w
  * regression tests do); bt_phys_step is the convenience wrapper. */
 BT_HD static inline void bt_phys_step(BT_AS_WORLD BtPhysWorld *w) {
     bt_phys_begin_step(w);
+#if defined(__CUDA_ARCH__)
+    if (w->active_pair_count >= BT_PHYS_GRID_THRESHOLD) {
+        bt_phys_grid_contacts(w);
+        bt_phys_integrate_velocities(w);
+        return;
+    }
+#endif
     bt_phys_update_pairs(w);
     bt_phys_setup_pairs(w);
     bt_phys_solve_pairs(w);
