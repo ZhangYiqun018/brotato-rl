@@ -75,6 +75,18 @@ static void init_weapon(unsigned short character, unsigned short starting_weapon
     bt_core_init(&A, 5100u + character, 0, 1, character, starting_weapon);
 }
 
+static int character_link_row(unsigned short character, unsigned short source,
+                              unsigned short target) {
+    BT_CONST_PTR(BtCharacterDef) d = &BT_CHARACTERS[character];
+    for (int i = 0; i < (int)d->effect_count; i++) {
+        int row = BT_CHARACTER_EFFECT_ROWS[d->effect_first + i];
+        BT_CONST_PTR(BtItemEff) e = &BT_ITEM_EFF_ROWS[row];
+        if (e->opcode == BT_ITEMEFF_GAIN_STAT_FOR_EVERY_STAT &&
+            e->aux_key == source && e->key == target) return row;
+    }
+    return -1;
+}
+
 /* ---------------------------------------------------------------------------
  * Scripted Demon episode (driver). Drives several real end-of-wave -> shop
  * cycles through the core paths: bt_progress_end_wave (materials -> Max HP
@@ -677,6 +689,167 @@ int main(void) {
         init(BT_CHARACTER_RENEGADE);
         check_near(A.accuracy, -50.0f, 0.0f,
                    "Renegade applies accuracy=-50 through the stat dispatcher");
+    }
+
+    printf("[17] dynamic character links and stat-gain modifiers\n");
+    {
+        /* gain_stat_for_every_stat_effect.gd:21-25 and linked_stats.gd:29-68. */
+        unsigned short pistol = bt_weapon_id_from_name("weapon_pistol_1");
+        init_weapon(BT_CHARACTER_CAPTAIN, pistol);
+        check_near(A.scalar_effect[BT_ISTR_XP_GAIN], 300.0f, 0.0f,
+                   "Captain uses 5 free slots after its starting weapon is added");
+
+        unsigned short screwdriver = bt_weapon_id_from_name("weapon_screwdriver_1");
+        init_weapon(BT_CHARACTER_TECHNOMAGE, screwdriver);
+        check_near(A.elemental, 6.0f, 0.0f,
+                   "Technomage refreshes its link after the screwdriver structure is added");
+
+        init(BT_CHARACTER_ARCHAEOLOGIST);
+        A.crates_collected = 2;
+        bt_recompute_links(&A);
+        check_near(A.scalar_effect[BT_ISTR_XP_GAIN], 6.0f, 0.0f,
+                   "Archaeologist gains 3 XP per collected crate");
+        A.crates_collected = 0;
+        bt_recompute_links(&A);
+        check_near(A.scalar_effect[BT_ISTR_XP_GAIN], 0.0f, 0.0f,
+                   "crate link refresh removes the stale XP bonus");
+
+        init(BT_CHARACTER_CAPTAIN);
+        A.wpn_count = 2;
+        bt_recompute_links(&A);
+        check_near(A.scalar_effect[BT_ISTR_XP_GAIN], 240.0f, 0.0f,
+                   "Captain gains 60 XP per free weapon slot");
+        A.wpn_count = 6;
+        bt_recompute_links(&A);
+        check_near(A.scalar_effect[BT_ISTR_XP_GAIN], 0.0f, 0.0f,
+                   "free weapon slot link reaches zero at full capacity");
+
+        init(BT_CHARACTER_CURIOUS);
+        float curious_xp = A.scalar_effect[BT_ISTR_XP_GAIN];
+        A.item_owned[BT_ITEM_IDX_COFFEE] = 1;
+        A.item_owned[BT_ITEM_IDX_SNAKE] = 1;
+        bt_recompute_links(&A);
+        check_near(A.scalar_effect[BT_ISTR_XP_GAIN] - curious_xp, 4.0f, 0.0f,
+                   "Curious gains 2 XP per different item");
+        A.item_owned[BT_ITEM_IDX_COFFEE] = 3;
+        bt_recompute_links(&A);
+        check_near(A.dmg_pct, -20.0f, 0.0f,
+                   "Curious duplicate-item link applies -10 per duplicate");
+
+        init(BT_CHARACTER_FISHERMAN);
+        float fisherman_harvest = A.harvest;
+        A.item_owned[BT_ITEM_IDX_BAIT] = 3;
+        bt_recompute_links(&A);
+        check_near(A.harvest - fisherman_harvest, 6.0f, 0.0f,
+                   "Fisherman gains 2 harvesting per bait");
+
+        init(BT_CHARACTER_RENEGADE);
+        float renegade_damage = A.dmg_pct;
+        A.item_owned[BT_ITEM_IDX_COFFEE] = 2;
+        A.item_owned[BT_ITEM_IDX_SNAKE] = 1;
+        bt_recompute_links(&A);
+        check_near(A.link_stat[5], 20.0f, 0.0f,
+                   "Renegade gains 10 percent damage per common item");
+
+        init(BT_CHARACTER_KING);
+        float king_hp = A.max_hp;
+        A.item_owned[BT_ITEM_IDX_COFFEE] = 1;
+        A.item_owned[BT_ITEM_IDX_SNAKE] = 1;
+        A.item_owned[BT_ITEM_IDX_TUMOR] = 1;
+        bt_recompute_links(&A);
+        check_near(A.link_stat[0], -4.0f, 0.0f,
+                   "King counts common items and excludes tumor from the item link");
+        int legendary_item = -1;
+        for (int i = 0; i < BT_NITEMS; i++)
+            if (i != BT_ITEM_IDX_TUMOR && BT_ITEMS[i].tier == 3) { legendary_item = i; break; }
+        A.item_owned[BT_ITEM_IDX_COFFEE] = 0;
+        A.item_owned[BT_ITEM_IDX_SNAKE] = 0;
+        A.item_owned[BT_ITEM_IDX_TUMOR] = 0;
+        if (legendary_item >= 0) A.item_owned[legendary_item] = 1;
+        bt_recompute_links(&A);
+        check_near(A.link_stat[0], 5.0f, 0.0f,
+                   "King gains 5 max HP per legendary item");
+
+        init(BT_CHARACTER_BEAST_MASTER);
+        int pet_row = -1;
+        for (int i = 0; i < BT_NITEM_EFF_ROWS; i++)
+            if (BT_ITEM_EFF_ROWS[i].opcode == BT_ITEMEFF_PET &&
+                BT_ITEM_EFF_ROWS[i].scene != BT_ISTR_NONE) { pet_row = i; break; }
+        A.n_summon_fx = 1;
+        A.summon_fx[0].row = (unsigned short)pet_row;
+        A.summon_fx[0].is_pet = 1;
+        A.summon_fx[0].copies = 2;
+        float beast_speed = A.speed_pct;
+        bt_recompute_links(&A);
+        check_near(A.link_stat[3], 2.0f, 0.0f,
+                   "Beast Master gains 2 speed per owned pet effect");
+
+        init(BT_CHARACTER_CRYPTID);
+        A.e_used = 2;
+        A.ealive[0] = 1; A.eneutral[0] = 1;
+        A.ealive[1] = 1; A.eneutral[1] = 1;
+        bt_recompute_links(&A);
+        check_near(A.regen, 6.0f, 0.0f,
+                   "Cryptid gains 3 regeneration per living tree");
+
+        init(BT_CHARACTER_STREAMER);
+        int structure_row = -1;
+        for (int i = 0; i < BT_NITEM_EFF_ROWS; i++)
+            if (BT_ITEM_EFF_ROWS[i].opcode == BT_ITEMEFF_STRUCTURE &&
+                BT_ITEM_EFF_ROWS[i].scene != BT_ISTR_NONE) { structure_row = i; break; }
+        A.n_summon_fx = 1;
+        A.summon_fx[0].row = (unsigned short)structure_row;
+        A.summon_fx[0].is_pet = 0;
+        A.summon_fx[0].copies = 1;
+        float streamer_armor = A.armor;
+        bt_recompute_links(&A);
+        check_near(A.armor - streamer_armor, 2.0f, 0.0f,
+                   "Streamer gains 2 armor per owned structure effect");
+
+        init(BT_CHARACTER_TECHNOMAGE);
+        float techno_elem = A.elemental;
+        A.stat_raw[8] = 3.0f;
+        bt_recompute_links(&A);
+        check_near(A.structure_attack_speed, 15.0f, 0.0f,
+                   "Technomage gains 5 structure attack speed per elemental damage");
+        check_near(A.elemental - techno_elem, 3.0f, 0.0f,
+                   "Technomage structure link leaves its source stat unchanged");
+
+        init(BT_CHARACTER_VAMPIRE);
+        float vampire_damage = A.dmg_pct;
+        float vampire_armor = A.armor;
+        A.hp = A.max_hp * 0.5f;
+        bt_recompute_links(&A);
+        check_near(A.dmg_pct - vampire_damage, 100.0f, 0.0f,
+                   "Vampire damage link uses rounded missing-health percent");
+        check_near(A.armor - vampire_armor, 10.0f, 0.0f,
+                   "Vampire armor link uses five-percent chunks");
+        check_near(A.lifesteal, 16.0f, 0.0f,
+                   "Vampire lifesteal link truncates three-percent chunks");
+        A.hp = A.max_hp;
+        bt_recompute_links(&A);
+        check_near(A.link_stat[5], 0.0f, 0.0f,
+                   "Vampire missing-health links are zero at full health");
+
+        init(BT_CHARACTER_ARMS_DEALER);
+        check_near(A.gain_explosion_damage, 1.33f, 1e-6f,
+                   "Arms Dealer increases explosion damage gains by 33 percent");
+        check_near(A.gain_piercing_damage, 1.33f, 1e-6f,
+                   "Arms Dealer increases piercing damage gains by 33 percent");
+        check_near(A.gain_bounce_damage, 1.33f, 1e-6f,
+                   "Arms Dealer increases bounce damage gains by 33 percent");
+        check_near(A.gain_damage_against_bosses, 1.33f, 1e-6f,
+                   "Arms Dealer increases boss damage gains by 33 percent");
+        A.scalar_effect[BT_ISTR_EXPLOSION_DAMAGE] = 10.0f;
+        A.scalar_effect[BT_ISTR_DAMAGE_AGAINST_BOSSES] = 10.0f;
+        check_near(bt_explosion_damage(&A), 13.3f, 1e-5f,
+                   "explosion damage uses the modified gain");
+        check_near(bt_temporal_target_damage_mult(&A, BT_ISTR_DAMAGE_AGAINST_BOSSES), 1.133f, 1e-5f,
+                   "boss damage uses the modified gain");
+        check_near(A.scalar_effect[BT_ISTR_PIERCING_DAMAGE] * A.gain_piercing_damage,
+                   0.0f, 0.0f, "piercing damage gain bucket is available to weapon stats");
+        check_near(A.scalar_effect[BT_ISTR_BOUNCE_DAMAGE] * A.gain_bounce_damage,
+                   0.0f, 0.0f, "bounce damage gain bucket is available to weapon stats");
     }
 
     demon_episode();

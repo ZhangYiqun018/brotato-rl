@@ -113,6 +113,18 @@ BT_HD static float bt_progress_xp_gain(BT_DEVICE BtState* s) {
     return s->scalar_effect[BT_ISTR_XP_GAIN];
 }
 
+BT_HD static void bt_character_apply_noncore_stat_gains(BT_DEVICE BtState* s,
+                                                         BT_CONST_PTR(BtItemEff) effect) {
+    if (s->character != BT_CHARACTER_ARMS_DEALER) return;
+    if (effect->key != BT_ISTR_EFFECT_INCREASE_STAT_GAINS &&
+        effect->custom_key != BT_ISTR_EFFECT_INCREASE_STAT_GAINS) return;
+    float multiplier = 1.0f + (float)effect->value * 0.01f;
+    s->gain_explosion_damage *= multiplier;
+    s->gain_piercing_damage *= multiplier;
+    s->gain_bounce_damage *= multiplier;
+    s->gain_damage_against_bosses *= multiplier;
+}
+
 /* stat_gains_modification_effect.gd / effect.gd SUM on a stat key:
  * profile stat adds land in the permanent stat_raw layer and gain deltas in
  * the gain multiplier the core derives (stat_gain = 1 + gain/100). */
@@ -139,6 +151,10 @@ BT_HD static void bt_character_apply(BT_DEVICE BtState* s) {
         }
         if (effect->opcode == BT_ITEMEFF_WEAPON_TYPE_BONUS) {
             bt_wstats_type_bonus_add(s, effect->value2, effect->aux2_key, effect->value);
+            continue;
+        }
+        if (effect->opcode == BT_ITEMEFF_STAT_GAINS_MODIFICATION) {
+            bt_character_apply_noncore_stat_gains(s, effect);
             continue;
         }
         BtShopItemCopy copy = {0, 0, 0, 0};
@@ -400,6 +416,7 @@ BT_HD static void bt_character_starting_apply(BT_DEVICE BtState* s) {
         if (weapon < BT_NWEAPONS) bt_weapon_starting_enqueue(s, weapon, 0);
     }
     (void)bt_weapon_starting_apply(s);
+    bt_recompute_links(s);
     if (s->scalar_effect[BT_ISTR_WEAPON_SET_BONUS] != 0.0f &&
             s->stat_raw[4] != 0.0f && s->stat_raw[9] == 0.0f)
         bt_core_stat_add(s, 9, s->stat_raw[4]);

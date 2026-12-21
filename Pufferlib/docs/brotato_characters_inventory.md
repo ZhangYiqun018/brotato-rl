@@ -850,3 +850,16 @@
 | `res://items/characters/wounded/wounded_effect_4.tres` | `Effect` | `stat_harvesting` | 8 | 现有分派已覆盖 |
 | `res://items/characters/wounded/wounded_effect_5.tres` | `Effect` | `` | 0 | 现有分派已覆盖 |
 
+## 第六批动态属性联动与属性成长修正实现登记
+
+| 来源 | 运行时函数 | 行为测试 | 源码依据 |
+| --- | --- | --- | --- |
+| `crates_collected` | `bt_link_special_source`、`bt_loot_consumable_take` | `test_brotato_characters` 动态链接段 | `linked_stats.gd:29-68`、`main.gd:957-959` |
+| `different_item`、`common_item`、`legendary_item`、`duplicate_item` | `bt_link_special_source` | `test_brotato_characters` 动态链接段 | `linked_stats.gd:53-64`、`run_data.gd:2317-2350` |
+| `free_weapon_slots` | `bt_link_special_source` | `test_brotato_characters` 动态链接段 | `run_data.gd:1953-1955` |
+| `item_bait` | `bt_link_special_source` | `test_brotato_characters` 动态链接段 | `linked_stats.gd:65-66`、`run_data.gd:2305-2314` |
+| `pet`、`structure` | `bt_link_special_source` | `test_brotato_characters` 动态链接段 | `linked_stats.gd:34-39`、`run_data.gd:2275-2292` |
+| `living_tree` | `bt_link_special_source` | `test_brotato_characters` 动态链接段 | `linked_stats.gd:46-48`、`main.gd:654`、`main.gd:1820` |
+| `percent_player_missing_health` | `bt_link_special_source` | `test_brotato_characters` 动态链接段 | `linked_stats.gd:49-52`、`weapon_service.gd:540-544` |
+| `stat_elemental_damage`、`structure_attack_speed`、`explosion_size` | `bt_recompute_links` | `test_brotato_characters` 动态链接段 | `linked_stats.gd:68-78` |
+| `explosion_damage`、`piercing_damage`、`bounce_damage`、`damage_against_bosses` | `bt_character_apply_noncore_stat_gains`、`bt_explosion_damage`、`bt_weapon_stats`、`bt_temporal_target_damage_mult` | `test_brotato_characters` 动态链接段 | `stat_gains_modification_effect.gd:15-19`、`arms_dealer_effect_1b.tres` |

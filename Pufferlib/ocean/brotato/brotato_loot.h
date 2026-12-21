@@ -744,6 +744,7 @@ BT_HD static void bt_loot_consumable_take(BT_DEVICE BtState* s, int i) {
     float heal = s->conkind[i] == 2 ? BT_LEGENDARY_HEAL : BT_HEAL;
     s->materials += bt_scalar_item_box_gold(s, (int)s->conkind[i]);
     if (s->conkind[i] == 1 || s->conkind[i] == 2) {
+        s->crates_collected++;
         if (s->pending_items >= BT_MAX_PENDING) { s->pend_overflow = 1; s->pend_drop_box++; }
         else s->pending_item_kind[s->pending_items++] = s->conkind[i];
     }

@@ -359,6 +359,8 @@ BT_HD static float bt_temporal_scalar_effective(BT_DEVICE BtState* s, unsigned s
 BT_HD static float bt_temporal_target_damage_mult(BT_DEVICE BtState* s, unsigned short key) {
     float raw = s->scalar_effect[key];
     if (raw <= 0.0f) return 1.0f;                 /* gate: get_player_effect > 0 */
+    if (key == BT_ISTR_DAMAGE_AGAINST_BOSSES)
+        raw *= s->gain_damage_against_bosses > 0.0f ? s->gain_damage_against_bosses : 1.0f;
     int id = bt_core_id_from_istr(key);
     float eff = (id != 255) ? bt_core_stat_read(s, id) : raw;
     return 1.0f + eff * 0.01f;
