@@ -122,6 +122,28 @@ static void charge_puddle(int evolution, int type) {
     assert(false && "冲刺未在 30 帧边界触发");
 }
 
+static void invoker_phase() {
+    start(20);
+    state.n_live_groups = state.n_group_repeats = state.n_births = 0;
+    state.n_pend_enemy = state.n_pend_boss = state.n_pend_tree = state.n_pend_summons = 0;
+    state.wpn_count = state.constant_projectile = 0;
+    int k = kind("invoker");
+    int j = bt_reserve_slot(&state);
+    bt_spawn_kind_at(&state, j, k, 1324, 768, 0);
+    float obs[BT_OBS_SIZE], reward, terminal;
+    bt_core_step(&state, BT_ACT_HOLD, obs, &reward, &terminal);
+    state.eatk[j] = 1;
+    // Godot 3.7-dev1，种子 101 的 Invoker 在第 165 帧开始蓄力，第 188 帧发射。
+    for (int tick = 0; tick <= 23; ++tick) {
+        if (tick == 8) bt_enemy_enter_state(&state, j, k, 0);
+        bt_core_step(&state, BT_ACT_HOLD, obs, &reward, &terminal);
+        assert(!terminal);
+        // enemy.gd:309–310，invoker.tscn:98–105，阶段切换保留动画，发射由新行为决定。
+        assert(state.pr_cre_next == (tick == 23 ? 30u : 0u));
+    }
+    assert(BT_ATTACK_STATES[kind("predator")][0].atk.shoot_at_f == 48);
+}
+
 static int victim(unsigned seed, int ordered) {
     start(9);
     state.seed = seed;
@@ -149,6 +171,7 @@ static int victim(unsigned seed, int ordered) {
 }
 
 int main() {
+    invoker_phase();
     // gargoyle.tscn:109、invoker.tscn:105、colossus.tscn:79。
     volley("gargoyle", 0, 25);
     volley("invoker", 0, 30);

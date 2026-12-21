@@ -522,7 +522,22 @@ def _anim_frames(seconds, speed, where):
     return int(math.ceil(seconds * 60.0 / speed - 1e-9))
 
 
-def _shoot_animation_frames(resolver, kind_scene, speed, where):
+def _shoot_end_delay(length, speed, where):
+    # animation_player.cpp:776–799 使用单精度逐帧累加，播放当帧已推进一次。
+    def f32(value):
+        return struct.unpack("<f", struct.pack("<f", value))[0]
+
+    step = f32(f32(1.0 / 60) * f32(speed))
+    end = f32(length)
+    pos = step
+    for delay in range(65536):
+        if pos >= end:
+            return delay
+        pos = f32(pos + step)
+    raise ExtractError("%s: invalid animation length or speed" % where)
+
+
+def _shoot_animation_frames(resolver, kind_scene, speed, where, beh):
     """``(shoot_at_f, anim_len_f)`` for the kind scene's ``anims/shoot``."""
     found = _raw_anim_props(resolver, kind_scene)
     if found is None:
@@ -536,6 +551,9 @@ def _shoot_animation_frames(resolver, kind_scene, speed, where):
     if at > length + 1e-9:
         raise ExtractError("%s: %s fires `shoot` at %.6f after length %.6f"
                            % (where, src, at, length))
+    if beh == BEH_SHOOT and at == length:
+        delay = _shoot_end_delay(length, speed, where)
+        return delay, delay
     return _anim_frames(at, speed, where), _anim_frames(length, speed, where)
 
 
@@ -723,7 +741,7 @@ def extract_attack(resolver, node, kind_scene, where):
     # behaviors share that structure, so the frames are per-behavior data.
     if beh in (BEH_SHOOT, BEH_CHARGE, BEH_SPAWN):
         speed = get_float(node, "attack_anim_speed", 1.0)
-        frames = _shoot_animation_frames(resolver, kind_scene, speed, where)
+        frames = _shoot_animation_frames(resolver, kind_scene, speed, where, beh)
         out["shoot_at_f"], out["anim_len_f"] = frames
         # slasher_egg.gd:4-6 / iron_lung.gd:27-30: the root script dies in its
         # wanted_to_spawn handler, one frame-visible death per spawn volley.

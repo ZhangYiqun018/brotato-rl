@@ -13,7 +13,7 @@ sys.path.insert(0, str(BRIDGE))
 from compare_distribution import compile_sim, method_lines, simulate
 from distribution_stats import Comparison
 from eval_game import MIN_GAME_MEMORY_KIB, available_kib, game_parallel
-from wave_distribution import reach_comparison, wave_data
+from wave_distribution import reach_comparison, reach_interval, wave_data
 
 
 def recorded():
@@ -27,6 +27,8 @@ def test_recorded_death_and_shop():
     early = [r for r in data if not r["items"]]
     late = [r for r in data if r["items"]]
     comparison = Comparison(list(zip(early, late, strict=True)), 4095, 609)
+    same_ratio = [{"game": a, "sim": b} for a, b in comparison.pairs]
+    assert reach_interval(same_ratio, 4096) == (1, 1, 0)
     result = comparison.compute()
     wave, life = result[:2]
     assert (wave.game, wave.sim, wave.gap, wave.statistic) == (1, 2, 1, 8)
@@ -117,6 +119,20 @@ def test_focused_distribution(tmp_path):
     # predator.tscn:51–87 与 enemy.gd:309–310。第 45 秒保留蓄力，余下 15 秒有 7 轮齐射。
     assert 2700 < shots["predator"]["added"][0] <= 2700 + 48
     assert shots["predator"]["count"] == 7 * 16
+    # v1.2.0.7 的 Main.spawn_consumables、spawn_evolution_fruit 与花园真实场景，种子 600000 至 632767。
+    env = dict(os.environ, BROTATO_ORACLE_DROPS=str(BRIDGE / "drop_cases.txt"))
+    sources = {x["case"]: x["counts"] for x in map(json.loads, subprocess.check_output(
+        [str(exe), "32768"], env=env).splitlines())}
+    assert sources["tree 6 6 1 0 1 0 0 0"] == {"consumable_fruit": 29421, "consumable_item_box": 3347}
+    assert sources["chaser 6 6 1 0 0 0 1 0"] == {"consumable_fruit": 928, "consumable_item_box": 19}
+    assert sources["garden 6 6 1 15 0 0 4 33"] == {"consumable_poisoned_fruit": 10784, "consumable_fruit": 21984}
+    assert sources["evolution 30 6 1 0 0 0 0 0"] == {"meca_consumable_fruit": 338, "mutant_consumable_fruit": 290}
+    assert sources["invoker 20 6 1 0 1 0 0 0"] == {"consumable_legendary_item_box": 32768}
+    env = dict(os.environ, BROTATO_ORACLE_WAVE="20")
+    wave20 = [json.loads(line) for line in subprocess.check_output([str(exe), "1"], env=env).splitlines()]
+    assert {x["id"] for x in wave20} == {"invoker", "predator", "mad_slasher", "dire_junkie"}
+    for x in wave20:
+        assert len(x["added"]) == len(x["life"]) + x["alive"]
     for ordered in ("0", "1"):
         combat = [json.loads(line) for line in subprocess.check_output([str(exe), "1", ordered]).splitlines()]
         assert [r["wave"] for r in combat] == [9, 10]

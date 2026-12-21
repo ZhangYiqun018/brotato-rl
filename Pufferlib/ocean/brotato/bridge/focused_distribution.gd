@@ -22,6 +22,8 @@ var active := false
 var metrics := {}
 var states := {}
 var ordered
+var selected_wave := int(OS.get_environment("BROTATO_ORACLE_WAVE"))
+var wave20 := selected_wave == 20
 
 
 func _initialize() -> void:
@@ -40,6 +42,7 @@ func _run() -> void:
 	debug.disable_saving = true
 	debug.invulnerable = true
 	var combat := OS.get_environment("BROTATO_ORACLE_COMBAT") == "1"
+	var cases := OS.get_environment("BROTATO_ORACLE_DROPS")
 	debug.no_entities = not combat
 	debug.custom_wave_duration = -1 if combat else 180
 	var progress = root.get_node("ProgressData")
@@ -49,9 +52,13 @@ func _run() -> void:
 	if out.open(OS.get_environment("BROTATO_ORACLE_OUT"), File.WRITE) != OK:
 		quit(2)
 		return
-	connect("node_added", self, "_added")
 	var trials := int(OS.get_environment("BROTATO_ORACLE_COUNT"))
-	if trials < 1:
+	if trials < 1 or not selected_wave in [0, 6, 20] or (selected_wave == 6 and not combat):
+		quit(2)
+		return
+	if cases.empty():
+		connect("node_added", self, "_added")
+	elif combat or wave20 or not File.new().file_exists(cases):
 		quit(2)
 		return
 	if combat:
@@ -60,14 +67,19 @@ func _run() -> void:
 			ordered._hurt_order = true
 			root.add_child(ordered)
 		for i in range(trials):
-			for wave in [9, 10]:
-				yield(_fight(wave, 101+i), "completed")
+			for wave in ([selected_wave] if selected_wave else [9, 10]):
+				yield(_fight(wave, max(101, int(OS.get_environment("BROTATO_ORACLE_FIRST")))+i), "completed")
+		disconnect("node_added", self, "_added")
 		out.close()
 		quit(0)
 		return
-	connect("node_removed", self, "_removed")
 	_setup(30, 101, 6)
-	_groups()
+	if cases.empty():
+		connect("node_removed", self, "_removed")
+		if wave20:
+			run.current_wave = 20
+		else:
+			_groups()
 	change_scene("res://main.tscn")
 	yield(self, "physics_frame")
 	var main = current_scene
@@ -78,12 +90,25 @@ func _run() -> void:
 	main._entity_spawner.set_physics_process(false)
 	main._wave_timer.stop()
 	out.store_line(JSON.print({"case":"bounds","rect":str(zone.current_zone_max_camera_rect)}))
-	yield(_loot(main), "completed")
-	run.current_wave = 30
+	if not cases.empty():
+		yield(_drop_cases(main, cases, trials), "completed")
+		out.close()
+		main.queue_free()
+		yield(self, "physics_frame")
+		quit(0)
+		return
+	var groups = GROUPS
+	if wave20:
+		groups = {"basic":["dire_junkie", "mad_slasher"], "bosses":["invoker", "predator"]}
+	else:
+		yield(_loot(main), "completed")
+		run.current_wave = 30
 	for i in range(trials):
-		for group in GROUPS:
-			for id in GROUPS[group]:
+		for group in groups:
+			for id in groups[group]:
 				yield(_shoot(main, group, id, 101+i), "completed")
+	disconnect("node_removed", self, "_removed")
+	disconnect("node_added", self, "_added")
 	out.close()
 	main.queue_free()
 	yield(self, "physics_frame")
@@ -143,12 +168,24 @@ func _added(node: Node) -> void:
 	if not active:
 		return
 	if not metrics.empty():
+		if wave20 and node.get_parent() == current_scene._enemy_projectiles:
+			call_deferred("_record_shot", node, frame)
 		if node.get_parent() == current_scene._player_projectiles:
 			metrics.shots += 1
 		return
 	if node.get_parent() == current_scene._enemy_projectiles:
 		added.append(frame)
 		births[node.get_instance_id()] = frame
+
+
+func _record_shot(node, tick):
+	var origin = node._hitbox.from
+	var label = origin.filename.get_file().get_basename()
+	if label == "invoker":
+		label += "_" + str(origin._current_state)
+	if not metrics.fired.has(label):
+		metrics.fired[label] = []
+	metrics.fired[label].append(tick)
 
 
 func _removed(node: Node) -> void:
@@ -167,11 +204,19 @@ func _shoot(main, group, id, s):
 	active = true
 	var enemy = _spawn(main, group, id)
 	enemy.mode = RigidBody2D.MODE_STATIC
-	for i in range(3600):
+	var events := []
+	var last := ""
+	for i in range(5400 if wave20 else 3600):
 		frame = i+1
 		yield(self, "physics_frame")
+		if wave20 and group == "bosses":
+			var a = enemy._current_attack_behavior
+			var key = str(enemy._current_state) + "/" + str(enemy.is_playing_shoot_animation())
+			if key != last:
+				events.append([frame, key, a._current_cd, enemy._animation_player.current_animation_position])
+				last = key
 	active = false
-	out.store_line(JSON.print({"case":"shot","id":id,"seed":s,"count":added.size(),
+	out.store_line(JSON.print({"events":events,"case":"shot","id":id,"seed":s,"count":added.size(),
 			"added":added,"life":removed,"alive":births.size(),"pos":str(enemy.global_position),
 			"player":str(main._players[0].global_position),"hp":enemy.max_stats.health}))
 	for node in main._enemy_projectiles.get_children():
@@ -248,7 +293,7 @@ func _loot(main):
 
 func _fight(wave, s):
 	_setup(wave,s,6)
-	metrics = {"case":"combat", "wave":wave, "seed":s, "ordered":int(ordered != null),
+	metrics = {"case":"combat", "fired":{}, "types":{}, "kills":{}, "wave":wave, "seed":s, "ordered":int(ordered != null),
 			"shots":0, "hits":0, "drops":0, "chaser":0, "damaged":0, "repeat":0}
 	change_scene("res://main.tscn")
 	yield(self,"physics_frame")
@@ -259,13 +304,25 @@ func _fight(wave, s):
 	for enemy in main._entity_spawner.enemies:
 		_enemy(enemy)
 	active = true
+	var previous := {}
 	var actions := ["analog_move_right", "analog_move_down", "analog_move_left", "analog_move_up"]
-	for i in range(3599):
+	for i in range(5399 if wave == 20 else 3599):
+		frame = i+1
 		if i%90 == 0:
 			for action in actions:
 				Input.action_release(action)
 			Input.action_press(actions[int(i/90)%4])
 		yield(self, "physics_frame")
+		if wave == 6:
+			var current := {}
+			for drop in main._consumables:
+				var token = drop.get_instance_id()
+				current[token] = true
+				if previous.has(token):
+					continue
+				var id = drop.consumable_data.my_id
+				metrics.types[id] = metrics.types.get(id, 0) + 1
+			previous = current
 		if main._players[0].dead:
 			quit(5)
 			return
@@ -303,8 +360,92 @@ func _hurt(enemy, hp, maximum):
 func _dead(enemy, _args):
 	if active and not _args.cleaning_up and enemy.can_drop_loot:
 		metrics.chaser += int(enemy.filename.ends_with("chaser.tscn"))
+		if metrics.wave == 6 and enemy.current_stats.health <= 0 and _args.enemy_killed_by_player and enemy.stats.can_drop_consumables:
+			var unit = enemy.filename.get_file().get_basename()
+			metrics.kills[unit] = metrics.kills.get(unit, 0) + 1
 
 
 func _drop():
 	if active:
 		metrics.drops += 1
+
+
+func _drop_cases(main, path, samples):
+	var file := File.new()
+	if file.open(path, File.READ) != OK:
+		quit(6)
+		return
+	var groups := {"mom":"elites", "invoker":"bosses"}
+	var units := {}
+	var effects = run.get_player_effects(0)
+	main.on_structure_wanted_to_spawn_fruit(POS)
+	yield(self, "physics_frame")
+	if main._consumables.size() != 1:
+		quit(7)
+		return
+	main.despawn_consumable(main._consumables[0])
+	while not file.eof_reached():
+		var line := file.get_line().strip_edges()
+		if line.empty():
+			continue
+		var fields = line.split(" ", false)
+		if fields.size() != 9:
+			quit(9)
+			return
+		var source = fields[0]
+		run.current_wave = int(fields[1])
+		run.current_difficulty = int(fields[2])
+		run.is_endless_run = bool(int(fields[3]))
+		var luck := int(fields[4])
+		var prior := int(fields[5])
+		effects[keys.crate_chance_hash] = int(fields[6])
+		effects[keys.enemy_fruit_drops_hash] = int(fields[7])
+		effects[keys.poisoned_fruit_hash] = int(fields[8])
+		run.add_stat(keys.stat_luck_hash, luck - int(utils.get_stat(keys.stat_luck_hash, 0)), 0)
+		var id = "chaser" if source in ["evolution", "mutation", "meca", "garden"] else source
+		if not units.has(id):
+			if id == "tree":
+				var spawner = main._entity_spawner
+				var args = spawner._spawn_entity_args
+				args._init(POS, 2)
+				units[id] = spawner.spawn_entity(load("res://entities/units/neutral/tree.tscn"), args)
+			else:
+				units[id] = _spawn(main, groups.get(id, "basic"), id)
+		var unit = units[id]
+		if id == "chaser":
+			unit._is_mutant = source == "mutation"
+			unit._is_meca = source == "meca"
+		var counts := {}
+		for i in range(samples):
+			seed(600000+i)
+			utils.set_rng_seed(600000+i)
+			main._items_spawned_this_wave = prior
+			match source:
+				"evolution":
+					main.spawn_evolution_fruit(unit, utils.default_die_args)
+				"mutation":
+					run.mutation_fruit_misses = 0
+					run.mutation_fruits_dropped_this_wave = 0
+					main.spawn_mutation_fruit(unit)
+				"meca":
+					run.meca_parts_drop_misses = 0
+					run.meca_parts_dropped_this_wave = 0
+					main.spawn_meca_parts(unit)
+				"garden":
+					main.on_structure_wanted_to_spawn_fruit(POS)
+				_:
+					main.spawn_consumables(unit)
+			if main._consumables.empty():
+				continue
+			var drop = main._consumables[0]
+			var name = drop.consumable_data.my_id
+			counts[name] = counts.get(name, 0)+1
+			var box = name in ["consumable_item_box", "consumable_legendary_item_box"]
+			if main._items_spawned_this_wave != prior + int(box):
+				quit(8)
+				return
+			main.despawn_consumable(drop)
+		out.store_line(JSON.print({"case":line, "samples":samples, "counts":counts,
+				"luck":utils.get_stat(keys.stat_luck_hash, 0), "evo":get_root().get_node("ProgressData").is_evolution_active()}))
+		out.flush()
+	file.close()

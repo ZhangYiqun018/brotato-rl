@@ -6795,7 +6795,8 @@ BT_HD static void bt_enemy_enter_state(BT_DEVICE BtState* s, int i, int kind, in
     /* an evolved unit's state wrapper starts its camp's child */
     BT_CONST_PTR(BtAttack) SA = bt_enemy_state_attack(s, i, kind, st);
     /* boss.gd:114–129 只切换行为，enemy.gd:309–310 由当前行为接收在途动画的 shoot。 */
-    if (s->ewind[i] == 1 && s->ebeh[i] == BT_BEH_CHARGE && SA->beh == BT_BEH_SHOOT)
+    if (s->ewind[i] == 1 && SA->beh == BT_BEH_SHOOT &&
+        (s->ebeh[i] == BT_BEH_CHARGE || s->ebeh[i] == BT_BEH_SHOOT))
         return;
     s->ewind[i] = 0;
     int cd_dest = SA == &ss->atk ? BT_INITDEST_ATK_CD
