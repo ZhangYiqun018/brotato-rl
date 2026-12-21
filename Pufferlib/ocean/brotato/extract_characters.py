@@ -211,6 +211,10 @@ IMPLEMENTED_EFFECT_KEYS = {
     "no_cure_between_wave": ("bt_progress_shop_go", "test_brotato_progression"),
     "no_fruit_attracted_end_of_wave": ("bt_loot_wave_end_begin", "test_brotato_loot"),
     "pacifist": ("bt_progress_end_wave", "test_brotato_progression"),
+    "extra_loot_aliens": ("bt_build_live_groups", "test_brotato_g6"),
+    "stronger_elites_on_kill": ("bt_spawn_kind_at", "test_brotato_g6"),
+    "stronger_loot_aliens_on_kill": ("bt_spawn_kind_at", "test_brotato_g6"),
+    "more_horde": ("bt_schedule_elites", "test_brotato_g6"),
 }
 DESCRIPTIVE_EFFECT_KEYS = {
     "burn_weapon": (

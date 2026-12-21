@@ -480,7 +480,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 43, 0,
       0x0000u, 15, 0, 23, 1, 329, 28,
       0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 77, 6, 6, 1, 6, 1, 0, 0, 0, 1 },  /* res://dlcs/dlc_1/characters/curious/curious_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 77, 6, 6, 1, 6, 1, 0, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/curious/curious_data.tres */
     { BT_HOST_ONLY("character_cyborg", "cyborg",)
       6, 0, 0, 0, 99, 0, 0, 0,
       255, 255, 0, 7, 16, 100, 43, 4,
@@ -780,7 +780,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 154, 2,
       0x0070u, 84, 0, 88, 0, 1404, 7,
       0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20002u, 250, 4, 15, 0, 15, 0, 2, 0, 0, 1 },  /* res://items/characters/veteran/veteran_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20002u, 250, 4, 15, 0, 15, 0, 2, 0, 1, 1 },  /* res://items/characters/veteran/veteran_data.tres */
     { BT_HOST_ONLY("character_well_rounded", "well_rounded",)
       6, 0, 0, 0, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 156, 3,

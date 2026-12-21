@@ -4469,7 +4469,7 @@ def emit_waves(data, out_path):
     L.append(" * Count per difficulty: <2 -> 0, 2-3 -> 1, >=4 -> 3. */")
     L.append("#define BT_ELITE_BASE_WAVE 10")
     L.append("#define BT_ELITE_HORDE_CHANCE 0.4f")
-    L.append("#define BT_ELITE_EVENTS 3")
+    L.append("#define BT_ELITE_EVENTS 6")
     diffs = data["difficulties"]
     L.append("#define BT_NDIFFICULTIES %d" % len(diffs))
     # run_data.gd get_nb_elites_per_batch: < 2 -> 0, < 4 -> 1, else 3.
