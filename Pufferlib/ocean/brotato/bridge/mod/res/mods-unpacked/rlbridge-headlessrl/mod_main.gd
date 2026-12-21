@@ -175,6 +175,114 @@ var _fast_eval := false
 var _cached_player = null
 var _cached_ftm = null
 var _pinned_scene_id := -1
+var _measure := false
+var _counts := {"waves": {}, "ticks": 0, "materials": 0, "consumables": 0,
+		"crates": 0, "damage": 0, "items": {}, "weapons": {}, "dead": false}
+var _drops := {}
+var _last_health := 0
+var _measured_scene := 0
+var _measured_tick := 0
+var _measure_shop := true
+var _wave_stats := {}
+var _until_wave := 0
+
+
+func _count_enemy(enemy) -> void:
+	var kinds: Dictionary = _counts.waves[str(RunData.current_wave)]
+	var key := str(enemy.enemy_id)
+	kinds[key] = int(kinds.get(key, 0)) + 1
+	if _until_wave == 0:
+		return
+	if enemy is Boss:
+		if enemy.is_elite:
+			_wave_stats.elites += 1
+		else:
+			_wave_stats.bosses += 1
+	var hp := int(enemy.max_stats.health)
+	var dmg := int(enemy.current_stats.damage)
+	if not _wave_stats.stats.has(key):
+		_wave_stats.stats[key] = [0, 0, 0, hp, dmg]
+	var totals: Array = _wave_stats.stats[key]
+	totals[0] += 1
+	totals[1] += hp
+	totals[2] += dmg
+
+
+func _count_health(_unit, hp, _max_hp) -> void:
+	_counts.damage += int(max(0, _last_health - hp))
+	_last_health = int(hp)
+
+
+func _forget_pickup(item, _index) -> void:
+	_drops.erase(item.get_instance_id())
+
+
+func _count_pickup(item, gold: bool) -> void:
+	var key = item.get_instance_id()
+	var value := int(item.value) if gold else 1
+	var added := value - int(_drops.get(key, 0))
+	if added <= 0:
+		return
+	_drops[key] = value
+	if not item.is_connected("picked_up", self, "_forget_pickup"):
+		item.connect("picked_up", self, "_forget_pickup")
+	if gold:
+		_counts.materials += added
+		if _until_wave:
+			_wave_stats.materials += added
+		return
+	var kind = item.consumable_data.my_id_hash
+	if kind == Keys.consumable_item_box_hash or kind == Keys.consumable_legendary_item_box_hash:
+		_counts.crates += 1
+		if _until_wave:
+			_wave_stats.crates += 1
+	else:
+		_counts.consumables += 1
+		if _until_wave:
+			_wave_stats.consumables += 1
+
+
+func _measure_arena(scene, player) -> void:
+	if _measured_scene != scene.get_instance_id():
+		_measured_scene = scene.get_instance_id()
+		_measured_tick = 0
+		_measure_shop = true
+		_drops.clear()
+		_counts.waves[str(RunData.current_wave)] = {}
+		if _until_wave:
+			_wave_stats = {"ticks": 0, "materials": 0, "consumables": 0, "crates": 0,
+					"projectiles": 0, "elites": 0, "bosses": 0, "stats": {}, "shot_types": {},
+					"horde": int(RunData.is_elite_wave(EliteType.HORDE)),
+					"invulnerable": int(RunData.invulnerable),
+					"factor": RunData.get_endless_factor(),
+					"duration": scene.get_node("WaveTimer").wait_time}
+			_counts.by_wave[str(RunData.current_wave)] = _wave_stats
+		var spawner = scene.get("_entity_spawner")
+		# entity_spawner.gd:414,450 新建实例也会发出 enemy_respawned。
+		spawner.connect("enemy_respawned", self, "_count_enemy")
+		_last_health = int(player.current_stats.health)
+		player.connect("health_updated", self, "_count_health")
+	for gold in scene._active_golds:
+		_count_pickup(gold, true)
+	for item in scene._consumables:
+		_count_pickup(item, false)
+	if player.dead or scene._is_run_lost:
+		_counts.dead = true
+		_finish("death")
+		return
+	if scene.get_node("WaveTimer").time_left > 0:
+		_counts.ticks += 1
+		if _until_wave:
+			_wave_stats.ticks += 1
+
+
+func _count_offers(scene) -> void:
+	for entry in _obs._live_shop_offers(_obs.live_shop_container(scene)):
+		if entry == null or entry.item_data == null:
+			continue
+		var tiers: Dictionary = _counts.weapons if entry.item_data is WeaponData else _counts.items
+		var tier := str(entry.item_data.tier)
+		tiers[tier] = int(tiers.get(tier, 0)) + 1
 
 
 func _init() -> void:
@@ -196,6 +304,11 @@ func _ready() -> void:
 	if not config["enabled"]:
 		return
 	_fast_eval = (OS.get_environment("BROTATO_RL_FAST_EVAL") == "1")
+	_measure = OS.get_environment("BROTATO_RL_DISTRIBUTION") == "1"
+	if _measure:
+		_until_wave = int(OS.get_environment("BROTATO_RL_UNTIL_WAVE"))
+		if _until_wave > 0:
+			_counts["by_wave"] = {}
 	_force_pre_boot_state()
 	var tree := get_tree()
 	if tree != null and not tree.is_connected("node_added", self, "_on_node_added"):
@@ -297,6 +410,10 @@ func _viewport_snapshot(scene) -> Dictionary:
 
 
 func _on_node_added(node: Node) -> void:
+	if _until_wave and not _wave_stats.empty() and node is Projectile and node.get_parent().name == "EnemyProjectiles":
+		_wave_stats.projectiles += 1
+		var key := str(node.get_script().resource_path).get_file()
+		_wave_stats.shot_types[key] = int(_wave_stats.shot_types.get(key, 0)) + 1
 	_register_particle_node(node)
 	_register_hurt_diag(node)
 	_install_hurt_order(node)
@@ -509,6 +626,8 @@ func _force_pre_boot_state() -> void:
 			printerr("RLBRIDGE: full unlock NOT applied - DebugService is not available")
 		else:
 			DebugService.generate_full_unlocked_save_file = true
+			if _measure:
+				DebugService.disable_saving = true
 			_full_unlock_report["flag_set"] = true
 			_full_unlock_report["generate_full_unlocked_save_file"] = true
 			prints("RLBRIDGE: DebugService.generate_full_unlocked_save_file = true (before ProgressData._ready)")
@@ -1018,6 +1137,10 @@ func _physics_process(_delta: float) -> void:
 	if player != null:
 		_last_position = player.global_position
 		_player_seen = true
+		if _measure:
+			_measure_arena(scene, player)
+			if _finished:
+				return
 
 	# Per-wave arena bookkeeping so the stall diagnostics stay meaningful across
 	# waves (the run continues through the shop into wave 2 and beyond).
@@ -1044,6 +1167,9 @@ func _physics_process(_delta: float) -> void:
 
 	# --- progression phases -------------------------------------------------
 	if is_shop:
+		if _until_wave > 0 and _counts.waves.has(str(_until_wave)):
+			_finish("wave_limit")
+			return
 		_shop_ticks += 1
 		_out_of_scene_ticks = 0
 		_phase_counts["shop"] += 1
@@ -1106,7 +1232,7 @@ func _physics_process(_delta: float) -> void:
 
 	var observed: Dictionary = {}
 	var obs := PoolRealArray()
-	if not hold_subtick or need_sample:
+	if need_sample or (not hold_subtick and not (_measure and _inject.source == "script")):
 		observed = _obs.observe(tree, player, PHASE_COMBAT, wave_timer, _last_position)
 		obs = observed["obs"]
 	if need_enemy_diag:
@@ -1126,11 +1252,13 @@ func _physics_process(_delta: float) -> void:
 		if _policy != null:
 			var cmask: PoolByteArray = _progress.live_action_mask(PHASE_COMBAT, scene) if _progress.clean_actions else PoolByteArray()
 			policy_result = _policy.step(obs, cmask)
-		choice = _inject.choose_action(step_index, _policy, policy_result)
+		choice = _inject.choose_action(_measured_tick if _measure else step_index, _policy, policy_result)
 		if _combat_frame_skip > 1:
 			_combat_skip_rem = _combat_frame_skip - 1
 			_combat_held_choice = choice
 			_combat_held_policy = policy_result
+	if _measure:
+		_measured_tick += 1
 	if _policy_mode() and str(choice["source"]) != "policy":
 		_fail_policy(step_index, str(choice.get("reason", "policy did not produce an action")))
 		return
@@ -1184,7 +1312,11 @@ func _drive_shop(scene, step_index: int) -> void:
 		_fail_policy(step_index, "shop: " + str(choice.get("reason", "policy did not produce an action")))
 		return
 	var snapshot: Dictionary = _progress.shop_snapshot(scene, SHOP_SCENE_HINT)
+	if _measure and _measure_shop:
+		_count_offers(scene)
 	var result: Dictionary = _progress.shop_action(scene, int(choice["action"]))
+	if _measure:
+		_measure_shop = int(choice["action"]) == 4 and bool(result.get("ok", false))
 	_obs.on_shop_step()
 	var verify := {"applied": 0, "error": str(result.get("error", ""))}
 	if bool(result.get("ok", false)):
@@ -1305,6 +1437,8 @@ func _progression_action(step_index: int, phase_kind: String, obs: PoolRealArray
 		var configured_lu: Array = config.get("script_level_up_actions_list", [])
 		if configured_lu.empty():
 			scripted = _progress.scripted_level_up_action(step_index)
+			if _inject.source == "script" and _progress.live_action_mask(PHASE_LEVEL_UP, scene)[30]:
+				scripted = 30
 		else:
 			# Same one-action-per-attempt cadence as the shop sequence, so a crate
 			# offer (29 take / 30 recycle) gets the settle ticks its container needs.
@@ -2044,6 +2178,7 @@ func _finish(reason: String) -> void:
 		_enemy_diag_events_file = null
 
 	var summary := {
+		"distribution": _counts if _measure else null,
 		"ok": _failure.empty() and _player_seen,
 		"audio_rng": int(config["audio_rng"]),
 		"particles_rng": _particles_rng_effective(),

@@ -2176,8 +2176,8 @@ typedef struct BtState {
      * Unit: global PCG outputs, i.e. 3 per rand_range/randd, 1 per randf.
      *   [0] bt_spawn_poll's Utils.shuffled_range(4) shuffle  (3 per poll frame)
      *   [1] the per-birth pop rotation entity_birth.gd:47  (3 per popped birth)
-     *   [2] a finished birth's overlap relocation, entity_birth.gd:102 via
-     *       ZoneService.get_rand_pos() -> bt_rand_pos            (6 per event)
+     *   [2] entity_birth.gd:94, ZoneService.get_rand_pos() -> bt_rand_pos
+     *       (cell selection, rejection and resampling draws)
      *   [3] the enemy-init op draws (unit.gd:77 / enemy.gd:25 / movement and
      *       attack get_cd ops) — 3 per executed op, 0 for the COND_SHOTS
      *       long-cooldown branch that samples nothing.  Where this lands

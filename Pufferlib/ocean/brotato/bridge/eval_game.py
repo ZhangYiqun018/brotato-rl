@@ -41,12 +41,15 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+from contextlib import contextmanager
+import errno
 import hashlib
 import json
 import math
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -56,6 +59,54 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]                      # .../Pufferlib
 RUN_GAME = HERE / "run_game.sh"
 POLICY_DIR = REPO / "ocean" / "brotato" / "policy"
+MAX_GAME_JOBS = 6
+MIN_GAME_MEMORY_KIB = 12 * 1024 * 1024
+
+
+def game_parallel(requested):
+    if requested < 1:
+        raise ValueError("--parallel 必须为正数")
+    return min(requested, MAX_GAME_JOBS)
+
+
+def available_kib(path):
+    for line in path.read_text().splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1])
+    raise RuntimeError(f"{path} 缺少 MemAvailable")
+
+
+def wait_for_game_memory():
+    if not sys.platform.startswith("linux"):
+        return
+    notified = False
+    while available_kib(Path("/proc/meminfo")) < MIN_GAME_MEMORY_KIB:
+        if not notified:
+            print("可用内存不足 12 GiB，暂停启动新实例", file=sys.stderr, flush=True)
+            notified = True
+        time.sleep(5)
+
+
+@contextmanager
+def game_slot():
+    if not sys.platform.startswith("linux"):
+        yield
+        return
+    # Linux 抽象套接字在进程退出时自动释放，让多个评估命令共享上限。
+    while True:
+        for i in range(MAX_GAME_JOBS):
+            with socket.socket(socket.AF_UNIX) as slot:
+                try:
+                    slot.bind(f"\0brotato-game-{os.getuid()}-{i}")
+                except OSError as exc:
+                    if exc.errno != errno.EADDRINUSE:
+                        raise
+                    continue
+                wait_for_game_memory()
+                yield
+                return
+        time.sleep(2)
+
 
 def _load_characters() -> dict[str, int]:
     # Parse all BT_CHARACTER_* ids from brotato_characters.h so eval covers the full roster.
@@ -581,11 +632,11 @@ static void update_masks(const float* obs) {
 }
 
 static void emit_row(const float* obs, int tick, int action, float reward) {
-    std::printf("{\"t\":%d,\"a\":%d,\"ph\":%d,\"w\":%d,\"hp\":%.9g,"
+    std::printf("{\"crate\":%d,\"t\":%d,\"a\":%d,\"ph\":%d,\"w\":%d,\"hp\":%.9g,"
                 "\"mhp\":%.9g,\"mat\":%.9g,\"lvl\":%d,\"kills\":%d,"
                 "\"wc\":%d,\"x\":%.9g,\"y\":%.9g,\"r\":%.9g,"
                 "\"m\":%llu,\"am\":%llu,\"pm\":%d",
-                tick, action, g_state.phase, g_state.wave, g_state.hp, g_state.max_hp,
+                g_state.crate_kind != BT_SHOP_NONE, tick, action, g_state.phase, g_state.wave, g_state.hp, g_state.max_hp,
                 g_state.materials, g_state.level, g_state.kills, g_state.waves_cleared,
                 g_state.px, g_state.py, reward, g_core_mask, g_applied_mask,
                 g_mask_phase_now);
@@ -632,6 +683,7 @@ int main(int argc, char** argv) {
     long max_steps = 0, bench = 0;
     int audio_rng = 0;      /* 0 = the bridge's audiovisual neutralization */
     int particles_rng = 0;  /* 0 = the bridge suppresses particle RNG draws */
+    int danger = BT_RUN_DIFFICULTY;
     int start_wave = 0;     /* 0 = the core's campaign default (wave 1) */
     int invulnerable = 0;   /* 0 = the normal player hurtbox; 1 = DebugService.invulnerable */
     float bonus_hp = 0.0f;
@@ -670,6 +722,7 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(k, "--max-steps")) { max_steps = std::atol(v); i++; }
         else if (!std::strcmp(k, "--bonus-hp")) { bonus_hp = (float)std::atof(v); i++; }
         else if (!std::strcmp(k, "--audio-rng")) { audio_rng = std::atoi(v); i++; }
+        else if (!std::strcmp(k, "--danger")) { danger = std::atoi(v); i++; }
         else if (!std::strcmp(k, "--start-wave")) { start_wave = std::atoi(v); i++; }
         else if (!std::strcmp(k, "--particles-rng")) { particles_rng = std::atoi(v); i++; }
         else if (!std::strcmp(k, "--invulnerable")) { invulnerable = std::atoi(v); i++; }
@@ -690,7 +743,8 @@ int main(int argc, char** argv) {
      * core's RNG, so sampling never shifts a gameplay draw. */
     bt_sampler_seed(&g_rng_state, (unsigned long long)seed);
 
-    bt_core_init(&g_state, (bt_u64)seed, zone, shop_steps,
+    if (danger < 0 || danger >= BT_NDIFFICULTIES) return 2;
+    bt_core_init_rng(&g_state, (bt_u64)seed, zone, shop_steps,
                  (unsigned short)character, (unsigned short)weapon,
                  (unsigned char)audio_rng);
     /* Run options set AFTER init (brotato.h puf_init): bt_core_init -> reset
@@ -709,16 +763,9 @@ int main(int argc, char** argv) {
      * keeps it until the episode terminates (bt_core_reset clears it, and that
      * only runs when done -> this one-episode process ends there). */
     if (endless) g_state.endless = 1;
-    /* Deep-start boot: bt_core_init's own reset already ran at the campaign
-     * wave 1, so a `start_wave` set above would otherwise only take effect at
-     * the NEXT reset -- and on an invulnerable run there is no terminal, hence
-     * no next reset, so the run would sit at wave 1 forever while the game
-     * starts at N.  Re-run the deterministic reset on FRESH streams (clearing
-     * rng_ready makes it replay the run prologue instead of appending a second
-     * one), exactly like tests/brotato_core_trace.cpp, so the FIRST episode
-     * enters start_wave directly.  A campaign run (start_wave 0 or 1) keeps the
-     * historical call shape and a byte-identical state. */
-    if (start_wave > 1) {
+    /* 难度效果和首波均在 reset 中生效，必须从相同种子重放开局。 */
+    if (start_wave > 1 || danger != g_state.difficulty) {
+        g_state.difficulty = (unsigned char)danger;
         g_state.rng_ready = 0;
         bt_core_reset(&g_state);
     }
@@ -768,12 +815,12 @@ int main(int argc, char** argv) {
     std::printf("{\"hello\":1,\"obs\":%d,\"actions\":%d,\"waves\":%d,"
                 "\"endless\":%d,\"forward\":\"%s\",\"audio_rng\":%d,"
                 "\"particles_rng\":%d,\"start_wave\":%d,\"invulnerable\":%d,"
-                "\"action_mode\":\"%s\","
+                "\"danger\":%d,\"action_mode\":\"%s\","
                 "\"mask0\":%llu,\"mask1\":%llu,\"mask2\":%llu}\n",
                 (int)BT_OBS_SIZE, (int)BT_ACTIONS, (int)BT_WAVES, endless,
                 policy_ok ? "native" : (use_bot ? "bot" : "extern"),
                 audio_rng, particles_rng, (int)g_state.start_wave, invulnerable,
-                g_action_mode ? "sample" : "argmax",
+                (int)g_state.difficulty, g_action_mode ? "sample" : "argmax",
                 mask_phase[0], mask_phase[1], mask_phase[2]);
     std::fflush(stdout);
 
@@ -1517,7 +1564,7 @@ def run_sim_bench(binary: Path, args, weights, dims, bot, character: int,
             "--endless", "1" if args.endless else "0",
             "--print-every", "1000000", "--obs-every", "0",
             "--max-steps", "1000000000", "--bench", str(args.sim_bench),
-            "--action-mode", args.action_mode,
+            "--action-mode", args.action_mode, "--danger", str(args.danger),
             "--gate", gate_spec()]
     if bot is not None:
         argv += ["--bot", "1", "--bot-pivot", str(bot[0]), "--bot-stay", str(bot[1])]
@@ -1536,7 +1583,7 @@ def run_sim_bench(binary: Path, args, weights, dims, bot, character: int,
 
 def run_sim_episode(binary: Path, seed: int, character: int, weapon: int,
                     zone: int, shop_steps: int, policy, script, max_steps: int,
-                    wall_timeout: int, endless: bool = False,
+                    wall_timeout: int, danger: int, endless: bool = False,
                     weights: Path | None = None, dims: tuple | None = None,
                     gate_spec: str = "", print_every: int = 1,
                     obs_every: int = 0, bot: tuple | None = None,
@@ -1568,7 +1615,7 @@ def run_sim_episode(binary: Path, seed: int, character: int, weapon: int,
             "--print-every", str(max(1, print_every)), "--obs-every", str(obs_every),
             "--max-steps", str(max_steps), "--audio-rng", str(int(audio_rng)),
             "--particles-rng", str(int(particles_rng)),
-            "--action-mode", action_mode]
+            "--danger", str(danger), "--action-mode", action_mode]
     if invulnerable:
         argv += ["--invulnerable", str(int(invulnerable))]
     if start_wave:
@@ -1685,6 +1732,7 @@ def run_sim_episode(binary: Path, seed: int, character: int, weapon: int,
             row = json.loads(line)
             if row.get("hello") is not None:
                 metrics["sim_obs_size"] = int(row.get("obs", 0))
+                metrics["danger"] = row["danger"]
                 metrics["sim_actions"] = int(row.get("actions", 0))
                 metrics["sim_forward"] = str(row.get("forward", ""))
                 if str(row.get("action_mode", action_mode)) != action_mode:
@@ -1747,7 +1795,7 @@ def run_sim_episode(binary: Path, seed: int, character: int, weapon: int,
                 stall_steps[2] = 0
             if metrics["death_wave"] is None and row["hp"] <= 0.0:
                 metrics["death_wave"] = int(row["w"])
-            if row.get("m") is not None:
+            if row.get("m") is not None and (weights is not None or policy is not None):
                 core_mask = int(row["m"])
                 applied_mask = int(row.get("am", core_mask))
                 # The mask the DRIVER actually applied (the artifact's, as the
@@ -1829,7 +1877,7 @@ def run_sim_episode(binary: Path, seed: int, character: int, weapon: int,
                     break
                 action = int(action_stream[steps])
             else:
-                action = script.act(row.get("obs"), phase)
+                action = 30 if phase == 2 and row["crate"] else script.act(row.get("obs"), phase)
             if collect_actions:
                 actions_seen.append((ticks, int(action)))
             if phase == 1:
@@ -2144,8 +2192,13 @@ def run_launcher(launcher: Path, env: dict, display_num: int = 199,
         # logs/captures and stays rejected instead of being masked.
         attempts = kwargs.pop("display_attempts", 3)
         result = None
+        waited = 0.0
         for attempt in range(max(1, attempts)):
-            result = subprocess.run(cmd, env=env, cwd=str(REPO), **kwargs)
+            before = time.monotonic()
+            with game_slot():
+                waited += time.monotonic() - before
+                result = subprocess.run(cmd, env=env, cwd=str(REPO), **kwargs)
+            result.game_wait_s = waited
             text = (result.stdout or "") + (result.stderr or "")
             if not wraps or "X11 Display is not available" not in text:
                 return result
@@ -2643,6 +2696,7 @@ def run_game_episode(args, tag: str, seed: int, stage: Path,
                             capture_output=True, text=True,
                             timeout=args.watchdog + 120)
         rc, stdout, stderr = proc.returncode, proc.stdout, proc.stderr
+        metrics["game_wait_s"] = proc.game_wait_s
     except subprocess.TimeoutExpired as exc:
         rc, stdout, stderr = 124, exc.stdout or "", exc.stderr or ""
         metrics["status"] = "bridge_failure"
@@ -2654,7 +2708,7 @@ def run_game_episode(args, tag: str, seed: int, stage: Path,
                 policy_srv.wait(timeout=3)
             except Exception:
                 policy_srv.kill()
-    metrics["wall_s"] = round(time.time() - started, 2)
+    metrics["wall_s"] = round(time.time() - started - metrics.get("game_wait_s", 0.0), 2)
     metrics["rc"] = rc
     (out_dir / ("harness.%s.log" % tag)).write_text(
         "harness: xvfb display :%d (run root %s)\n" % (display_num, args.run_root)
@@ -3272,7 +3326,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seeds", default="",
                    help="comma list, e.g. 1,2,3,4 (not needed by --sim-bench)")
     p.add_argument("--parallel", type=int, default=4,
-                   help="game episodes to run at once (default 4)")
+                   help="并发真机局数，默认 4，上限 6，Linux 可用内存低于 12 GiB 时等待")
     p.add_argument("--max-seconds", type=int, default=1200,
                    help="simulated seconds per episode (default 1200, > the 1050 s "
                         "20-wave campaign)")
@@ -3300,7 +3354,7 @@ def build_parser() -> argparse.ArgumentParser:
                    help="comma-separated character roster (or 'all'); seed i uses entry i %% K")
     p.add_argument("--weapons", default="",
                    help="comma-separated starting weapons aligned with --characters (none/auto for default)")
-    p.add_argument("--danger", type=int, default=5)
+    p.add_argument("--danger", type=int, choices=range(7), default=5)
     p.add_argument("--endless", action="store_true",
                    help="endless run on both sides (game BROTATO_ENDLESS=1, core "
                         "[env] endless): defaults --character/--weapon to Demon + "
@@ -3373,6 +3427,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    args.parallel = game_parallel(args.parallel)
     if getattr(args, "fast_eval", False):
         args.native_policy = True
         if args.sample_every == 6:
@@ -3632,7 +3687,7 @@ def main(argv=None) -> int:
                 mask_selectors=mask_selectors, mask_phase_field=mask_phase_field,
                 audio_rng=args.audio_rng, start_wave=args.start_wave,
                 particles_rng=args.particles_rng, invulnerable=int(args.invulnerable),
-                action_stream=action_stream, action_mode=args.action_mode)
+                action_stream=action_stream, action_mode=args.action_mode, danger=args.danger)
             row["character"] = r_char
             row["weapon"] = r_weapon
 
