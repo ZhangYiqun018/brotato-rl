@@ -243,13 +243,15 @@ __global__ void bt_gpu_step_kernel(Env* __restrict__ envs,
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= count) return;
     int idx = start + i;
-    float reward = 0.0f;
-    float terminal = 0.0f;
     float action = actions[(long)idx * NUM_ATNS];
+    rewards[idx] = 0.0f;
+    terminals[idx] = 0.0f;
+    // Pass the global outputs, never &local: ptxas 13.3 (sm_120) kept &reward in
+    // a uniform register that bt_core_observe reuses, so lanes that returned
+    // early clobbered the pointer for a lane still on a divergent path (illegal
+    // local write).  Per-lane global pointers cannot live in uniform registers.
     bt_core_step(&envs[idx].state, (int)action,
-        observations + (long)idx * OBS_SIZE, &reward, &terminal);
-    rewards[idx] = reward;
-    terminals[idx] = terminal;
+        observations + (long)idx * OBS_SIZE, rewards + idx, terminals + idx);
     if (masks) bt_gpu_write_mask(&envs[idx].state, masks + (long)idx * mask_size, mask_size);
     bt_gpu_cap_latch(&envs[idx].state, idx);
 }
