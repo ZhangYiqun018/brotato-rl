@@ -714,9 +714,14 @@ BT_HD static float bt_item_price(int wave, int base, float base_inflation) {
  * with a floor of 1.  get_value's own `wave` argument drives BOTH the wave term
  * and get_endless_factor(wave), so a shop offer priced at its creation wave is
  * reproduced exactly by passing that wave (shop_item.gd:129-140). */
+BT_HD static float bt_specific_items_price_pct(BT_DEVICE BtState* s, unsigned short key) {
+    for (int i = 0; i < s->n_sip; i++)
+        if (s->sip_key[i] == key) return (float)s->sip_val[i];
+    return 0.0f;
+}
 BT_HD static float bt_shop_price_at(BT_DEVICE BtState* s, int wave, unsigned short item) {
     float base = (float)BT_ITEMS[item].price;
-    float specific = item == BT_ITEM_IDX_BAIT ? (float)s->specific_bait_price_pct : 0.0f;
+    float specific = item == BT_ITEM_IDX_BAIT ? bt_specific_items_price_pct(s, BT_ISTR_ITEM_BAIT) : 0.0f;
     float price = (base + (float)wave + base * (float)wave * s->base_inflation) *
         (1.0f + (s->scalar_effect[BT_ISTR_ITEMS_PRICE] + specific) * 0.01f) *
         (1.0f + bt_loot_endless_factor(wave) / 5.0f);
@@ -3562,7 +3567,6 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->n_pend_pet = 0;
     s->structure_attack_speed = 0.0f;
     s->guaranteed_bait_count = 0;
-    s->specific_bait_price_pct = 0;
     s->bonus_gold_total = 0;
     s->bonus_gold_convert_row = BT_ITEM_EFF_NONE;
     s->gold_step_value = 0;
@@ -6049,10 +6053,6 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
                 int count = E->ca_count > 0 ? BT_ITEM_CUSTOMARGS[E->ca_first].arg_value : 1;
                 s->guaranteed_bait_count = (unsigned short)(s->guaranteed_bait_count + count);
             }
-            break;
-        }
-        if (E->storage == 1 && E->custom_key == BT_ISTR_SPECIFIC_ITEMS_PRICE) {
-            if (E->key == BT_ISTR_ITEM_BAIT) s->specific_bait_price_pct += (short)nv;
             break;
         }
         /* A plain Effect whose key is a *_cap stat (items/all/ghost_outfit:
