@@ -1422,6 +1422,9 @@ typedef struct BtState {
      * dropped coin absorbs (main.gd:720-731) and that an evil_mob's pickup banks
      * (main.gd:854 with player_index -1).  Clamped to >= 0 on write. */
     int bonus_gold;
+    int bonus_gold_total;
+    unsigned short bonus_gold_convert_row;
+    int gold_step_value, gold_step_interval, gold_step_count;
     int matcount;
     /* pets/turrets/structures from items: real WeaponStats (damage/cooldown/
      * range/scaling) from BT_ITEM_WSTATS, not a scalar DPS. */
@@ -1655,6 +1658,7 @@ typedef struct BtState {
     float temp_stat[BT_NSTATS];
     float temp_scalar[BT_NITEM_STRS]; /* TempStats keys outside the core stat IDs */
     unsigned char moving_bonuses_applied, not_moving_bonuses_applied;
+    float gold_stat_timer;
     /* enemy_percent_damage_taken debuff records (brotato_enemy_hit_effects.h).
      * The retired player-scoped `pd_*` reading of PercentDamageEffect (a temp
      * stat on the PLAYER from an item pickup) was the wrong pool: the source

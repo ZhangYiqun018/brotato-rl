@@ -510,7 +510,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 54, 5,
       0x0070u, 63, 1, 29, 2, 393, 27,
       0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20002u, 98, 3, 7, 0, 7, 0, 2, 0, 0, 1 },  /* res://dlcs/dlc_1/characters/druid/druid_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20002u, 98, 3, 7, 0, 7, 0, 2, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/druid/druid_data.tres */
     { BT_HOST_ONLY("character_dwarf", "dwarf",)
       6, 0, 1, 0, 99, 0, 0, 0,
       6, 16, 1, 255, 255, 0, 59, 3,
@@ -588,7 +588,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 87, 1,
       0x0000u, 77, 0, 51, 1, 655, 22,
       0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 149, 3, 9, 0, 9, 0, 2, 0, 0, 1 },  /* res://dlcs/dlc_1/characters/hiker/hiker_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 149, 3, 9, 0, 9, 0, 2, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/hiker/hiker_data.tres */
     { BT_HOST_ONLY("character_hunter", "hunter",)
       6, 0, 0, 0, 99, 0, 0, 0,
       5, 18, 0, 255, 255, 0, 88, 4,
@@ -738,7 +738,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       5, 255, 0, 255, 255, 0, 141, 0,
       0x0000u, 83, 0, 82, 1, 1226, 35,
       -1, 15, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 218, 7, 13, 0, 13, 0, 2, 0, 0, 1 },  /* res://items/characters/streamer/streamer_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 218, 7, 13, 0, 13, 0, 2, 0, 1, 1 },  /* res://items/characters/streamer/streamer_data.tres */
     { BT_HOST_ONLY("character_survivor", "survivor",)
       8, 0, 0, 0, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 141, 0,

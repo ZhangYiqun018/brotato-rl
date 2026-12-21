@@ -62,6 +62,7 @@
 #define BT_CONS_MUTANT_FRUIT 4    /* mutant_consumable_fruit */
 #define BT_CONS_MUTATION_FRUIT 5  /* mutation_consumable_fruit */
 #define BT_CONS_MECA_PARTS 6      /* meca_parts_consumable */
+#define BT_CONS_POISONED_FRUIT 7  /* consumable_poisoned_fruit */
 #define BT_CONS_NONE (-1)
 
 /* item_service.gd Tier enum (items/global/tier.gd) = the index into
@@ -262,6 +263,9 @@ BT_HD static int bt_loot_consumable_for_tier(BT_DEVICE BtState* s, int tier) {
     else if (tier == BT_LOOT_TIER_LEGENDARY) kind = BT_CONS_LEGENDARY_BOX;
     else return BT_CONS_NONE;   /* empty pool: null, no draw */
     (void)bt_rng_bounded(&s->rng, 1u);   /* Array.pick_random over the 1-element pool */
+    if (kind == BT_CONS_FRUIT && s->scalar_effect[BT_ISTR_POISONED_FRUIT] > 0.0f &&
+        bt_chance(s, s->scalar_effect[BT_ISTR_POISONED_FRUIT] * 0.01f))
+        kind = BT_CONS_POISONED_FRUIT;
     return kind;
 }
 
@@ -736,7 +740,7 @@ BT_HD static int bt_loot_con_ordered_slot(BT_DEVICE BtState* s, int k);
  * attraction exactly like a walk-over pickup. */
 BT_HD static void bt_loot_consumable_take(BT_DEVICE BtState* s, int i) {
     int kind = (int)s->conkind[i];
-    (void)bt_rng_bounded(&s->rng, kind >= BT_CONS_MECA_FRUIT ? bt_evo_pickup_sounds(kind)
+    (void)bt_rng_bounded(&s->rng, kind >= BT_CONS_MECA_FRUIT && kind != BT_CONS_POISONED_FRUIT ? bt_evo_pickup_sounds(kind)
                                   : (kind == BT_CONS_FRUIT ? 3u : 1u));
     /* fruit heals 3; item boxes heal 3 and queue an item for wave end.  The
      * full-HP gate is player.gd:909/933 on_consumable_picked_up
@@ -798,7 +802,12 @@ BT_HD static void bt_loot_consumable_take(BT_DEVICE BtState* s, int i) {
         }
         s->dt_remain[found] = (float)d2;
     }
-    if (kind < BT_CONS_MECA_FRUIT) (void)bt_scalar_consumable_heal(s, heal);
+    if (kind == BT_CONS_POISONED_FRUIT) {
+        float reward = 0.0f;
+        bt_player_damage(s, 3.0f + s->scalar_effect[BT_ISTR_CONSUMABLE_HEAL], 0, -1, &reward);
+    } else if (kind < BT_CONS_MECA_FRUIT) {
+        (void)bt_scalar_consumable_heal(s, heal);
+    }
     /* main.gd:693-696 on_consumable_picked_up: explode_on_consumable at
      * the consumable's own position (spicy_sauce). */
     (void)bt_item_expl_on_consumable(s, s->conx[i], s->cony[i]);
@@ -952,7 +961,21 @@ BT_HD static void bt_loot_wave_end_query(BT_DEVICE BtState* s, int player_live) 
                 k++;
                 continue;
             }
-            s->bonus_gold += (int)s->matval[m];                     /* add_bonus_gold */
+            int value = (int)s->matval[m];
+            int old_total = s->bonus_gold_total;
+            s->bonus_gold_total += value;
+            if (s->bonus_gold_convert_row != BT_ITEM_EFF_NONE &&
+                BT_ITEM_EFF_ROWS[s->bonus_gold_convert_row].key == BT_ISTR_CONVERT_BONUS_GOLD) {
+                BT_CONST_PTR(BtItemEff) effect = &BT_ITEM_EFF_ROWS[s->bonus_gold_convert_row];
+                int previous = old_total / effect->value;
+                int to_convert = s->bonus_gold_total - previous * effect->value;
+                while (to_convert >= effect->value) {
+                    to_convert -= effect->value;
+                    bt_character_apply_bonus_gold_conversion(s);
+                }
+            } else {
+                s->bonus_gold += value;
+            }
             (void)bt_rng_bounded(&s->rng, BT_LOOT_GOLD_BAG_SOUNDS);
             if (s->bonus_gold < 0) s->bonus_gold = 0;
             s->matalive[m] = 0;

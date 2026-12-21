@@ -439,6 +439,8 @@ BT_HD static void bt_character_generation_apply(BT_DEVICE BtState* s);
 BT_HD static void bt_character_query_links(BT_DEVICE BtState* s);
 BT_HD static void bt_character_starting_apply(BT_DEVICE BtState* s);
 BT_HD static void bt_recompute_links(BT_DEVICE BtState* s);
+BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dodgeable,
+                                    int attacker_slot, BT_THREAD float* reward);
 BT_HD static int bt_character_explode_on_hit(unsigned short character);
 BT_HD static float bt_character_explode_chance(unsigned short character);
 BT_HD static unsigned short bt_character_ban_group_mask(unsigned short character);
@@ -3475,6 +3477,11 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->n_pend_struct = 0;
     s->n_pend_pet = 0;
     s->structure_attack_speed = 0.0f;
+    s->bonus_gold_total = 0;
+    s->bonus_gold_convert_row = BT_ITEM_EFF_NONE;
+    s->gold_step_value = 0;
+    s->gold_step_interval = 0;
+    s->gold_step_count = 0;
     s->n_scdr = 0;
     for (int i = 0; i < BT_NITEM_STRS; i++) s->scalar_effect[i] = 0.0f;
     s->scalar_effect[BT_ISTR_CAN_ATTACK_WHILE_MOVING] = 1.0f;
@@ -5796,6 +5803,10 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
         break;
     }
     case BT_ITEMEFF_EFFECT_WITH_SUB_EFFECTS: {
+        if (E->key == BT_ISTR_CONVERT_BONUS_GOLD) {
+            s->bonus_gold_convert_row = row;
+            break;
+        }
         if (E->key == (unsigned short)BT_ISTR_MODIFY_EVERY_X_PROJECTILE) {
             /* pure count of the PROJECTILES sub rows (no stat mutation here:
              * apply/unapply of the subs happen around the variant init) */
@@ -6135,6 +6146,17 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
         break;
     case BT_ITEMEFF_DOUBLE_VALUE:
     case BT_ITEMEFF_DOUBLE_KEY_VALUE: {
+        if (E->opcode == BT_ITEMEFF_DOUBLE_VALUE && E->key == BT_ISTR_GOLD &&
+            E->custom_key == BT_ISTR_GAIN_STAT_FOR_EVERY_STEP_AFTER_EQUIP) {
+            s->gold_step_value += nv;
+            s->gold_step_interval = nv2;
+            break;
+        }
+        if (E->opcode == BT_ITEMEFF_DOUBLE_VALUE && E->key == BT_ISTR_PERCENT_MATERIALS &&
+            E->custom_key == BT_ISTR_TEMP_STATS_WHILE_NOT_MOVING) {
+            bt_scalar_bucket_register(s, row, nv, 0);
+            break;
+        }
         if (s->bk_count[row] == 0 && s->n_bk_active < BT_NITEM_EFF_ROWS)
             s->bk_active[s->n_bk_active++] = row;
         s->bk_count[row]++;
@@ -8652,6 +8674,16 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         s->px = player.pos.x; s->py = player.pos.y;
     });
 
+    BT_SERIAL({
+        if (!s->end_wave_active && s->not_moving_bonuses_applied) {
+            s->gold_stat_timer -= 1.0f;
+            if (s->gold_stat_timer <= 0.0f) {
+                s->gold_stat_timer = 60.0f;
+                bt_temporal_gold_stat_tick(s);
+            }
+        }
+    });
+
     /* player.gd:491-492, 714-715: the regeneration timer starts on damage
      * and stops at full health; it does not run throughout full-health combat.
      * player.gd:588-591 set_hp_regen_timer_value: the `torture` effect
@@ -9776,6 +9808,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
     int visual_steps = bt_player_visual_step(s,
         BT_MOVE_X[action] != 0.0f || BT_MOVE_Y[action] != 0.0f,
         bt_maxf(0.0f, 1.0f + s->p_speed_pct * 0.01f));
+    bt_character_step_gold(s, visual_steps);
     bt_player_visual_emit_steps(s, visual_steps);
     });
     /* weapon.gd:181-185 -- the Player's _physics_process runs before the

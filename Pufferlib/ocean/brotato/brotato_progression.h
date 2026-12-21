@@ -1136,6 +1136,8 @@ BT_HD static void bt_progress_end_wave(BT_DEVICE BtState* s) {
     /* TempStats.reset() also clears the movement flags and the stats_next_wave
      * temp scalars (TemporalStatEvents); must pair with the wipe above. */
     bt_temporal_reset(s);
+    s->gold_step_count = 0;
+    s->gold_stat_timer = 0.0f;
     bt_recompute_links(s);
     /* _wave_cleared_label.start(): text "WAVE_COMPLETED" (14 characters), one
      * character revealed every 0.1 s with one sound draw each

@@ -221,6 +221,32 @@ BT_HD static void bt_character_apply(BT_DEVICE BtState* s) {
 #endif
 }
 
+BT_HD static void bt_character_apply_bonus_gold_conversion(BT_DEVICE BtState* s) {
+    if (s->bonus_gold_convert_row == BT_ITEM_EFF_NONE) return;
+    BT_CONST_PTR(BtItemEff) effect = &BT_ITEM_EFF_ROWS[s->bonus_gold_convert_row];
+    if (effect->key != BT_ISTR_CONVERT_BONUS_GOLD) return;
+    for (int i = 0; i < (int)effect->sub_count; i++) {
+        int index = (int)effect->sub_first + i;
+        if (index < 0 || index >= BT_NITEM_EFF_INDEX) continue;
+        int row = (int)BT_ITEM_EFF_INDEX[index];
+        BT_CONST_PTR(BtItemEff) sub = &BT_ITEM_EFF_ROWS[row];
+        if (sub->key == BT_ISTR_STRUCTURE_ATTACK_SPEED) {
+            s->structure_attack_speed += (float)sub->value;
+        } else if (sub->key == BT_ISTR_STRUCTURE_RANGE) {
+            s->scalar_effect[BT_ISTR_STRUCTURE_RANGE] += (float)sub->value;
+        }
+    }
+}
+
+BT_HD static void bt_character_step_gold(BT_DEVICE BtState* s, int steps) {
+    if (steps <= 0 || s->gold_step_value == 0 || s->gold_step_interval <= 0) return;
+    s->gold_step_count += steps;
+    while (s->gold_step_count >= s->gold_step_interval) {
+        s->gold_step_count -= s->gold_step_interval;
+        s->materials += (float)s->gold_step_value;
+    }
+}
+
 BT_HD static void bt_character_generation_apply(BT_DEVICE BtState* s) {
     bt_generation_set_map_size(s, (int)s->scalar_effect[BT_ISTR_MAP_SIZE]);
     bt_generation_set_trees_start_wave(s, (int)s->scalar_effect[BT_ISTR_TREES_START_WAVE]);
