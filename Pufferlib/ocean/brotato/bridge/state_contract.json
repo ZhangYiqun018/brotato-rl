@@ -2,12 +2,12 @@
  "contract": "brotato-rl-full-state",
  "contract_version": 7,
  "full_contract_compatible": true,
- "document": "Trace contract for the Brotato RL bridge. Observation schema v7 (final frozen): 489 v6 features plus the 165-float completeness block (H1..H13 + P1: 13 primary stats, 4 stat caps, 1 hit protection, 8 level-up tier/unclamped values, 42 enemy extended states, 10 global boss/elite slots, 6 projectile velocities, 4 floor materials, 5 consumable kind + nearest crate, 5 wave flags + next-wave forecast, 16 nearest enemy birth warnings, 6 nearest enemy kind IDs, 16 nearest terrain hazards, 6 weapon can-combine flags, 8 enemy sector densities, 3 nearest tree + count, 2 pending level-ups/crates, 1 crate recycling value, 9 combat secondary stats), 654 floats total; 56 actions. Older checkpoints and traces are incompatible.",
+ "document": "Trace contract for the Brotato RL bridge. Observation schema v7 (final frozen): 489 v6 features plus the 248-float completeness block (H1..H13 + P1 + DLC2 Meca P12/SH11/W13/U07), 737 floats total; 56 actions (all 56 action legality conditions observed). Older checkpoints and traces are incompatible.",
  "artifacts": {
   "full": {
    "path": "<BROTATO_RL_TRACE>, default user://rl_trace.jsonl; smoke default $BROTATO_RUN_DIR/rl_out/rl_trace.<tag>.jsonl",
    "first_line": "a data record (no header line)",
-   "obs": "654 floats, core schema v7, obs_complete = 1, obs_version = 7",
+   "obs": "737 floats, core schema v7, obs_complete = 1, obs_version = 7",
    "consumed_by": "tests/brotato_trace_compare.py and ocean/brotato/bridge/parse_trace.py"
   },
   "partial": {
@@ -25,7 +25,7 @@
   "required": {
    "tick": "int, strictly increasing; the physics step the record describes",
    "action": "int; the action injected for that step, -1 when no action was ever injected",
-   "obs": "array of 654 finite numbers (partial mode: 6)",
+   "obs": "array of 737 finite numbers (partial mode: 6)",
    "hp": "number; RunData.get_player_current_health(0)",
    "wave": "int; RunData.current_wave",
    "enemies": "int; RunData.current_living_enemies",
@@ -83,7 +83,11 @@
     "639-641": "v7 P1 T01: nearest live tree dx/2048, dy/1536 and live tree count/20",
     "642-643": "v7 P1 U05: pending level-ups / 5 and pending crates / 5",
     "644": "v7 P1 U06: open crate recycling value / 100 (0 when no crate open)",
-    "645-653": "v7 P1 S10: 9 combat core secondary stats: pickup_range/200, explosion_damage/100, explosion_size/100, bounce/5, piercing/5, piercing_damage/100, damage_against_bosses/100, consumable_heal/20, knockback/20"
+    "645-653": "v7 P1 S10: 9 combat core secondary stats: pickup_range/200, explosion_damage/100, explosion_size/100, bounce/5, piercing/5, piercing_damage/100, damage_against_bosses/100, consumable_heal/20, knockback/20",
+    "654-655": "v7 DLC2 P12: player.meca_parts/10, player.pending_mutations/5",
+    "656-683": "v7 DLC2 SH11: 4 shop offers x 7 (zero outside shop/non-meca): is_meca, dismantle_price/100, can_dismantle, mopt0_stat+1/20, mopt0_val/20, mopt1_stat+1/20, mopt1_val/20",
+    "684-731": "v7 DLC2 W13: 6 weapon slots x 8: is_meca, meca_rank/8, meca_power/20, can_mechanize, mopt0_stat+1/20, mopt0_val/20, mopt1_stat+1/20, mopt1_val/20",
+    "732-736": "v7 DLC2 U07: crate.can_take_opt1 (BT_ACT_CRATE_TAKE_OPT1 legality) + 4 crate meca EffectOption preview fields (0 in sim while BtState has no crate_meca roll)"
    },
    "enemy_stats": "enemy.current_stats.health / max_stats.health / current_stats.damage; elite via the enemy's is_elite property",
    "projectile_damage": "Projectile.get_damage()",
@@ -191,8 +195,8 @@
   "launcher": "bash ocean/brotato/bridge/run_game.sh (canonical, parent-owned; the former brotato_run/smoke.sh was moved into the repo). Unique runs: BROTATO_RUN_DIR + BROTATO_TAG + BROTATO_ISO_HOME."
  },
  "observation": {
-  "size": 654,
-  "source": "bt_core_observe v7 final: 489 v6 features + 165 v7 completeness features (H1..H13 + W12/E10/T01/U05/U06/S10)",
+  "size": 737,
+  "source": "bt_core_observe v7 final: 489 v6 features + 248 v7 completeness features (H1..H13 + W12/E10/T01/U05/U06/S10 + P12/SH11/W13/U07)",
   "partial_size": 6,
   "note": "ranges under record.observer_fields.obs are documentation; this field is the authoritative width",
   "scale": {

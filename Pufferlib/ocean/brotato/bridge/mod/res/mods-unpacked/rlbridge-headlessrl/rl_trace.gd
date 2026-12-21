@@ -20,7 +20,7 @@ extends Reference
 const PARTIAL_CONTRACT_NAME := "partial_v0"
 const FULL_CONTRACT_NAME := "full_v7"
 const PARTIAL_OBS_LENGTH := 6
-const FULL_OBS_LENGTH := 654
+const FULL_OBS_LENGTH := 737
 const HEADER_RECORD := "bridge_header"
 
 const SAMPLE_COLUMNS := [

@@ -100,15 +100,15 @@ int main(void) {
               "no crate offer -> all crate slots and id_hi are zero");
     }
 
-    check(BT_OBS_SIZE == 654,
-          "observation width is 654 (489 v6 + 165 v7 completeness block)");
-    check(BT_OBS_TARGET == 493 && BT_OBS_T_STATS == 4 && BT_OBS_T_LOCKS == 4 &&
+    check(BT_OBS_SIZE == 737,
+          "observation width is 737 (489 v6 + 248 v7 completeness block)");
+    check(BT_OBS_TARGET == 576 && BT_OBS_T_STATS == 4 && BT_OBS_T_LOCKS == 4 &&
           BT_OBS_T_CRATE == 4 && BT_OBS_T_LVLRR == 1 && BT_OBS_T_ITEMS == BT_NITEMS &&
           BT_OBS_T_BAN == 1 && BT_OBS_T_LVLOFF == 4 && BT_OBS_T_ID_HI == 11 &&
-          BT_OBS_T_STEAL == 5 && BT_OBS_T_V7 == 165,
-          "the appended v7 target block is 4 + 4 + 4 + 1 + 294 + 1 + 4 + 11 + 5 + 165");
+          BT_OBS_T_STEAL == 5 && BT_OBS_T_V7 == 248,
+          "the appended v7 target block is 4 + 4 + 4 + 1 + 294 + 1 + 4 + 11 + 5 + 248");
     check(BT_ACTIONS == 56, "action space is 56 (21 v3 + lock 21..24, ban 25..28, crate 29/30, DLC 2 meca 31..51, steal 52..55)");
-    check(BT_OBS_SIZE_PINNED == 654 && BT_OBS_SIZE == BT_OBS_SIZE_PINNED,
+    check(BT_OBS_SIZE_PINNED == 737 && BT_OBS_SIZE == BT_OBS_SIZE_PINNED,
           "the literal pin gen_obs_tables.py emits equals the composed BT_OBS_SIZE");
     check(BT_OBS_WEAPONS == 48 && BT_OBS_SHOP_EXT == 12 && BT_OBS_PROFILE == 2 &&
           BT_OBS_SHOP_ACTION == 20,
@@ -583,8 +583,8 @@ int main(void) {
     check_near(o[170], (float)((257 & 127) + 1), 1e-6f, "crate weapon id 257 lo");
     check_near(o[483], (float)(257 >> 7), 1e-6f, "crate weapon id 257 hi");
 
-    printf("[12] v7 completeness block H1..H13 + P1 (indices 489..653)\n");
-    check(BT_OBS_SIZE == 654 && BT_OBS_T_V7 == 165, "v7 total width is 654 (BT_OBS_T_V7 == 165)");
+    printf("[12] v7 completeness block H1..H13 + P1 + DLC2 Meca (indices 489..736)\n");
+    check(BT_OBS_SIZE == 737 && BT_OBS_T_V7 == 248, "v7 total width is 737 (BT_OBS_T_V7 == 248)");
     check_near(BT_PUDDLE_RADIUS[0] * BT_PUDDLE_SMALL[0], 40.0f, 1e-6f, "acid small radius matches literal");
     check_near(BT_PUDDLE_RADIUS[0] * BT_PUDDLE_NORMAL[0], 80.0f, 1e-6f, "acid normal radius matches literal");
     check_near(BT_PUDDLE_RADIUS[1] * BT_PUDDLE_SMALL[1], 45.0f, 1e-6f, "petrol small radius matches literal");
@@ -801,6 +801,52 @@ int main(void) {
     check_near(o[651], 25.0f / 100.0f, 1e-6f, "v7 P1 S10 damage_against_bosses/100");
     check_near(o[652], 8.0f / 20.0f, 1e-6f, "v7 P1 S10 consumable_heal/20");
     check_near(o[653], 12.0f / 20.0f, 1e-6f, "v7 P1 S10 knockback/20");
+
+    /* DLC2 Meca block (654..736): P12, SH11, W13, U07 */
+    bt_core_init(&S, 9003u, 0, 1, (unsigned short)BT_CHARACTER_KNIGHT, (unsigned short)BT_WEAPON_NONE);
+    S.evo_active = 1;
+    S.phase = 1;
+    S.materials = 500.0f;
+    S.meca_parts = 4;
+    S.pending_mutations = 2;
+    S.shop_available = 0x0Fu;
+    S.shop_kind[1] = BT_SHOP_WEAPON; S.shop_id[1] = (unsigned short)up_wpn;
+    S.shop_meca[1] = 1; S.shop_price_wave[1] = 5;
+    S.shop_mopt_stat[1][0] = 0; S.shop_mopt_val[1][0] = 3;
+    S.shop_mopt_stat[1][1] = 5; S.shop_mopt_val[1][1] = 8;
+    float want_dprice = bt_meca_dismantle_units(&S, 1);
+    S.wpn_count = 2;
+    S.wpn_id[0] = (unsigned short)up_wpn; S.wpn_tier[0] = BT_WEAPONS[up_wpn].tier;
+    S.wpn_meca[0] = 1; S.wpn_meca_rank[0] = 2; S.wpn_meca_power[0] = 5;
+    S.wpn_mopt_ok[0] = 1;
+    S.wpn_mopt_stat[0][0] = 2; S.wpn_mopt_val[0][0] = 4;
+    S.wpn_mopt_stat[0][1] = 15; S.wpn_mopt_val[0][1] = 10;
+    S.wpn_id[1] = (unsigned short)up_wpn; S.wpn_tier[1] = BT_WEAPONS[up_wpn].tier;
+    S.wpn_cursed[1] = 1; S.wpn_mopt_ok[1] = 0;
+    for (int i = 0; i < BT_OBS_SIZE; i++) o[i] = SENT;
+    bt_core_observe(&S, o);
+    check_near(o[654], 4.0f / 10.0f, 1e-6f, "v7 P12 meca_parts/10");
+    check_near(o[655], 2.0f / 5.0f, 1e-6f, "v7 P12 pending_mutations/5");
+    check(!any_nonzero(o, 656, 663), "v7 SH11 non-meca shop0 all zero");
+    check(o[663] == 1.0f && o[665] == 1.0f, "v7 SH11 shop1 is_meca and can_dismantle");
+    check_near(o[664], want_dprice / 100.0f, 1e-6f, "v7 SH11 shop1 dismantle_price/100");
+    check_near(o[666], 1.0f / 20.0f, 1e-6f, "v7 SH11 shop1 mopt0_stat (0+1)/20");
+    check_near(o[667], 3.0f / 20.0f, 1e-6f, "v7 SH11 shop1 mopt0_val/20");
+    check_near(o[668], 6.0f / 20.0f, 1e-6f, "v7 SH11 shop1 mopt1_stat (5+1)/20");
+    check_near(o[669], 8.0f / 20.0f, 1e-6f, "v7 SH11 shop1 mopt1_val/20");
+    check(o[684] == 1.0f && o[687] == 1.0f, "v7 W13 weapon0 is_meca and can_mechanize");
+    check_near(o[685], 2.0f / 8.0f, 1e-6f, "v7 W13 weapon0 meca_rank/8");
+    check_near(o[686], 5.0f / 20.0f, 1e-6f, "v7 W13 weapon0 meca_power/20");
+    check_near(o[688], 3.0f / 20.0f, 1e-6f, "v7 W13 weapon0 mopt0_stat/20");
+    check_near(o[689], 4.0f / 20.0f, 1e-6f, "v7 W13 weapon0 mopt0_val/20");
+    check_near(o[690], 16.0f / 20.0f, 1e-6f, "v7 W13 weapon0 mopt1_stat/20");
+    check_near(o[691], 10.0f / 20.0f, 1e-6f, "v7 W13 weapon0 mopt1_val/20");
+    check(o[695] == 0.0f, "v7 W13 cursed weapon1 cannot mechanize");
+    check(!any_nonzero(o, 732, 737), "v7 U07 crate_meca all zero outside phase 2");
+    S.phase = 2; S.crate_kind = BT_SHOP_WEAPON; S.crate_id = (unsigned short)up_wpn;
+    bt_core_observe(&S, o);
+    check(o[732] == 1.0f, "v7 U07 crate.can_take_opt1 == 1 for available weapon crate in phase 2");
+    check(!any_nonzero(o, 656, 684), "v7 SH11 shop meca fields zero outside shop phase");
 
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

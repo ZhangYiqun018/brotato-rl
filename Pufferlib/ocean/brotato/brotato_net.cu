@@ -14,7 +14,7 @@
 #define BT_ENC_ITEM_ROWS   (BT_NITEMS + 1)
 #define BT_ENC_ENEMY_ROWS  (BT_NKINDS + 1)
 
-/* Layout constants pinned against brotato_state.h v7 final (BT_OBS_SIZE == 654). */
+/* Layout constants pinned against brotato_state.h v7 final (BT_OBS_SIZE == 737). */
 #define BT_ENC_WPN_BASE    79
 #define BT_ENC_WPN_STRIDE  8
 #define BT_ENC_SHOP_BASE   127
@@ -33,12 +33,12 @@
 
 #define BT_ENC_NCAT_SLOTS  18  /* 1 char + 6 weapons + 4 shop offers + 1 crate + 6 enemies */
 #define BT_ENC_NRAW_ID_COLS 29 /* 12 lo/char + 11 hi buckets + 6 enemy kinds excluded from dense copy */
-#define BT_ENC_CONT_D      (BT_OBS_SIZE - BT_ENC_NRAW_ID_COLS) /* 625 */
+#define BT_ENC_CONT_D      (BT_OBS_SIZE - BT_ENC_NRAW_ID_COLS) /* 708 */
 #define BT_ENC_EMB_TOTAL   (BT_ENC_NCAT_SLOTS * BT_ENC_EMB_D)  /* 288 */
-#define BT_ENC_PACKED_RAW  (BT_ENC_CONT_D + BT_ENC_EMB_TOTAL)  /* 913 */
-#define BT_ENC_PACKED_D    (((BT_ENC_PACKED_RAW + 7) / 8) * 8) /* 920 */
+#define BT_ENC_PACKED_RAW  (BT_ENC_CONT_D + BT_ENC_EMB_TOTAL)  /* 996 */
+#define BT_ENC_PACKED_D    (((BT_ENC_PACKED_RAW + 7) / 8) * 8) /* 1000 */
 
-static_assert(BT_OBS_SIZE == 654, "brotato_net.cu expects v7 final BT_OBS_SIZE == 654");
+static_assert(BT_OBS_SIZE == 737, "brotato_net.cu expects v7 final BT_OBS_SIZE == 737");
 static_assert(BT_ENC_HI_BASE == 473, "brotato_net.cu expects BT_OBS_T_ID_HI at offset 473");
 static_assert(BT_ENC_ENKIND_BASE == 603, "brotato_net.cu expects BT_OBS_T_V7_ENKIND at offset 603");
 static_assert((BT_ENC_CHAR_ROWS * BT_ENC_EMB_D) % 8 == 0, "char_emb must be 8-aligned");

@@ -776,7 +776,7 @@ struct Log {
 #define BT_OBS_T_LVLOFF 4
 #define BT_OBS_T_ID_HI 11
 #define BT_OBS_T_STEAL 5           /* remaining steals + 4 per-slot caught chance */
-/* v7 observation completeness block (docs/brotato_obs_audit.md H1..H13 + P1, +165):
+/* v7 observation completeness block (docs/brotato_obs_audit.md H1..H13 + P1 + DLC2 Meca, +248):
  * 13 missing primary stats, 4 stat caps, 1 hit protection, 8 level-up tier/val,
  * 42 enemy extended states (6x7), 10 global boss/elite slots (2x5), 6 enemy
  * projectile velocities (3x2), 4 floor materials, 5 consumable kind + nearest
@@ -785,7 +785,9 @@ struct Log {
  * 16 nearest terrain hazards: holes/acid/petrol puddles (4x4), 6 weapon
  * can-combine flags (W12), 8 enemy 360-deg sector densities (E10), 3 nearest
  * tree + count (T01), 2 pending level-ups/crates (U05), 1 crate recycling value
- * (U06), 9 combat core secondary stats (S10). */
+ * (U06), 9 combat core secondary stats (S10), 2 DLC2 meca resources (P12),
+ * 28 shop meca offers/dismantle/options (SH11, 4x7), 48 weapon meca state &
+ * previews (W13, 6x8), 5 crate meca state & options (U07). */
 #define BT_OBS_T_V7_STATS      13
 #define BT_OBS_T_V7_CAPS        4
 #define BT_OBS_T_V7_HITPROT     1
@@ -805,14 +807,19 @@ struct Log {
 #define BT_OBS_T_V7_PENDING     2
 #define BT_OBS_T_V7_CRATEREC    1
 #define BT_OBS_T_V7_SECSTATS    9
-#define BT_OBS_T_V7 165
+#define BT_OBS_T_V7_MECA_RES    2
+#define BT_OBS_T_V7_SHOP_MECA  28
+#define BT_OBS_T_V7_WPN_MECA   48
+#define BT_OBS_T_V7_CRATE_MECA  5
+#define BT_OBS_T_V7 248
 #if BT_OBS_T_V7 != (BT_OBS_T_V7_STATS + BT_OBS_T_V7_CAPS + BT_OBS_T_V7_HITPROT + \
                     BT_OBS_T_V7_LVLEXT + BT_OBS_T_V7_ENEXT + BT_OBS_T_V7_BOSS + \
                     BT_OBS_T_V7_PROJVEL + BT_OBS_T_V7_MAT + BT_OBS_T_V7_CONSEXT + \
                     BT_OBS_T_V7_WAVEEXT + BT_OBS_T_V7_BIRTH + BT_OBS_T_V7_ENKIND + \
                     BT_OBS_T_V7_HAZARD + BT_OBS_T_V7_WPNCANCOMB + BT_OBS_T_V7_ENSECTOR + \
                     BT_OBS_T_V7_TREES + BT_OBS_T_V7_PENDING + BT_OBS_T_V7_CRATEREC + \
-                    BT_OBS_T_V7_SECSTATS)
+                    BT_OBS_T_V7_SECSTATS + BT_OBS_T_V7_MECA_RES + BT_OBS_T_V7_SHOP_MECA + \
+                    BT_OBS_T_V7_WPN_MECA + BT_OBS_T_V7_CRATE_MECA)
 #error "BT_OBS_T_V7 literal pin disagrees with sum of BT_OBS_T_V7_* blocks"
 #endif
 #define BT_OBS_TARGET (BT_OBS_T_STATS + BT_OBS_T_LOCKS + BT_OBS_T_CRATE + \
@@ -828,7 +835,7 @@ struct Log {
  * BT_OBS_SIZE_PINNED, rl_obs.gd asserts its own OBS_SIZE against it, and
  * tests/test_brotato_weapon_observe.cpp asserts BT_OBS_SIZE == this pin, so the
  * bridge can never drift from the sim.  Bump both together. */
-#define BT_OBS_SIZE_PINNED 654
+#define BT_OBS_SIZE_PINNED 737
 
 /* run_data.gd:19 BAN_MAX_TOKEN: the ban-button budget, and the divisor of the
  * BT_OBS_T_BAN observation field (ban_tokens / BT_BAN_MAX_TOKEN). */

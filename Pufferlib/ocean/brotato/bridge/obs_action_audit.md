@@ -531,9 +531,9 @@ Exported artifact mask (`export_policy.py`): clause `1_shop` tests `obs[484] != 
 
 
 
-# v7 Observation completeness extension (F4 final frozen, obs 489 -> 654, actions 56)
+# v7 Observation completeness extension (F4 final frozen, obs 489 -> 737, actions 56)
 
-Appended at indices `489..653` (+165 floats, `BT_OBS_T_V7 = 165`, `BT_OBS_SIZE_PINNED = 654`) without moving `0..488` or changing `sizeof(BtState)`:
+Appended at indices `489..736` (+248 floats, `BT_OBS_T_V7 = 248`, `BT_OBS_SIZE_PINNED = 737`) without moving `0..488` or changing `sizeof(BtState)`:
 
 | Slots | Block | Fields | Sim (`bt_core_observe` / `brotato_gpu_observe.cuh`) | Bridge (`rl_obs.gd`) |
 |---|---|---|---|---|
@@ -556,3 +556,7 @@ Appended at indices `489..653` (+165 floats, `BT_OBS_T_V7 = 165`, `BT_OBS_SIZE_P
 | 642..643 | U05 (2) | Pending level-ups `/5`, pending crates `/5` | `s->pending_upgrades/5`, `s->pending_items/5` | `pending_counts_v7` |
 | 644 | U06 (1) | Open crate recycling value `/100` | `bt_obs_v7_crate_recycle_value(s)/100` | `_live_crate_offer` (`ItemService.get_item_box_recycling_value`) |
 | 645..653 | S10 (9) | Combat core secondary stats (`pickup_range/200`, `explosion_damage/100`, `explosion_size/100`, `bounce/5`, `piercing/5`, `piercing_damage/100`, `damage_against_bosses/100`, `consumable_heal/20`, `knockback/20`) | `bt_obs_v7_secstat` (`scalar_effect * gain / div`) | `Utils.get_stat(Keys.*_hash, 0) / div` |
+| 654..655 | P12 (2) | DLC2 resources (`meca_parts/10`, `pending_mutations/5`) | `s->meca_parts/10`, `s->pending_mutations/5` | `RunData.get_player_meca_parts(0)/10`, `players_data[0].pending_mutations/5` |
+| 656..683 | SH11 (28) | 4 shop offers x 7 (`is_meca`, `dismantle_price/100`, `can_dismantle`, `mopt0/1` `(stat+1)/20, val/20`) | `bt_obs_v7_shop_meca` | `shop_meca_features_v7` |
+| 684..731 | W13 (48) | 6 weapon slots x 8 (`is_meca`, `meca_rank/8`, `meca_power/20`, `can_mechanize`, `mopt0/1` `(stat+1)/20, val/20`) | `bt_obs_v7_wpn_meca` | `weapon_meca_features_v7` |
+| 732..736 | U07 (5) | Crate weapon option-1 legality (`can_take_opt1`) + 4 crate meca option preview fields | `bt_obs_v7_crate_meca` | `_live_crate_offer` |

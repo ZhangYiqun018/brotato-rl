@@ -729,9 +729,17 @@ BT_HD static void btgo_observe_target(BT_DEVICE BtState* s, BT_DEVICE float* o,
         o[BT_OBS_V7_PENDING_BASE + 0] = (s->pending_upgrades > 0 ? (float)s->pending_upgrades : 0.0f) / 5.0f;
         o[BT_OBS_V7_PENDING_BASE + 1] = (s->pending_items > 0 ? (float)s->pending_items : 0.0f) / 5.0f;
         o[BT_OBS_V7_CRATEREC_BASE] = (float)bt_obs_v7_crate_recycle_value(s) / 100.0f;
+        o[BT_OBS_V7_MECARES_BASE + 0] = (float)s->meca_parts / 10.0f;
+        o[BT_OBS_V7_MECARES_BASE + 1] = (float)s->pending_mutations / 5.0f;
     }
     for (int k = mem; k < BT_OBS_T_V7_SECSTATS; k += bp)
         o[BT_OBS_V7_SECSTATS_BASE + k] = bt_obs_v7_secstat(s, k);
+    for (int k = mem; k < BT_OBS_T_V7_SHOP_MECA; k += bp)
+        o[BT_OBS_V7_SHOPMECA_BASE + k] = bt_obs_v7_shop_meca(s, k / 7, k % 7);
+    for (int k = mem; k < BT_OBS_T_V7_WPN_MECA; k += bp)
+        o[BT_OBS_V7_WPNMECA_BASE + k] = bt_obs_v7_wpn_meca(s, k / 8, k % 8);
+    for (int k = mem; k < BT_OBS_T_V7_CRATE_MECA; k += bp)
+        o[BT_OBS_V7_CRATEMECA_BASE + k] = bt_obs_v7_crate_meca(s, k);
 }
 
 // ---------------------------------------------------------------------------

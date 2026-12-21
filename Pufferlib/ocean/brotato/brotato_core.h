@@ -2810,9 +2810,15 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id);
 BT_HD static float bt_shop_steal_caught_chance(BT_DEVICE BtState* s, int slot);
 BT_HD static int bt_weapon_can_combine(BT_DEVICE BtState* s, int slot);
 BT_HD static int bt_obs_v7_crate_recycle_value(BT_DEVICE BtState* s);
+BT_HD static int bt_weapon_valid(unsigned short id);
+BT_HD static int bt_weapon_slot_available(BT_DEVICE BtState* s, unsigned short id);
+BT_HD static int bt_meca_offer_live(BT_DEVICE BtState* s, int slot);
+BT_HD static float bt_meca_dismantle_units(BT_DEVICE BtState* s, int slot);
+BT_HD static int bt_meca_can_dismantle(BT_DEVICE BtState* s, int slot);
+BT_HD static int bt_meca_can_mechanize_option(BT_DEVICE BtState* s, int slot);
 
 /* Shared v7 observation encoders (CPU bt_core_observe + GPU btgo_observe_warp).
- * Sources: docs/brotato_obs_audit.md H1..H13 + P1 (W12/E10/T01/U05/U06/S10). */
+ * Sources: docs/brotato_obs_audit.md H1..H13 + P1 + DLC2 Meca (P12/SH11/W13/U07). */
 #define BT_OBS_V7_BASE          (BT_OBS_SIZE - BT_OBS_T_V7)
 #define BT_OBS_V7_STATS_BASE    (BT_OBS_V7_BASE)
 #define BT_OBS_V7_CAPS_BASE     (BT_OBS_V7_STATS_BASE + BT_OBS_T_V7_STATS)
@@ -2834,6 +2840,10 @@ BT_HD static int bt_obs_v7_crate_recycle_value(BT_DEVICE BtState* s);
 #define BT_OBS_V7_PENDING_BASE  (BT_OBS_V7_TREES_BASE + BT_OBS_T_V7_TREES)
 #define BT_OBS_V7_CRATEREC_BASE (BT_OBS_V7_PENDING_BASE + BT_OBS_T_V7_PENDING)
 #define BT_OBS_V7_SECSTATS_BASE (BT_OBS_V7_CRATEREC_BASE + BT_OBS_T_V7_CRATEREC)
+#define BT_OBS_V7_MECARES_BASE  (BT_OBS_V7_SECSTATS_BASE + BT_OBS_T_V7_SECSTATS)
+#define BT_OBS_V7_SHOPMECA_BASE (BT_OBS_V7_MECARES_BASE + BT_OBS_T_V7_MECA_RES)
+#define BT_OBS_V7_WPNMECA_BASE  (BT_OBS_V7_SHOPMECA_BASE + BT_OBS_T_V7_SHOP_MECA)
+#define BT_OBS_V7_CRATEMECA_BASE (BT_OBS_V7_WPNMECA_BASE + BT_OBS_T_V7_WPN_MECA)
 
 BT_HD static inline float bt_obs_v7_stat(BT_DEVICE BtState* s, int k) {
     switch (k) {
@@ -2985,6 +2995,43 @@ BT_HD static inline float bt_obs_v7_secstat(BT_DEVICE BtState* s, int k) {
     case 7: return s->scalar_effect[BT_ISTR_CONSUMABLE_HEAL] / 20.0f;
     default: return s->scalar_effect[BT_ISTR_KNOCKBACK] / 20.0f;
     }
+}
+
+/* SH11: shop slot i DLC2 mechanized offer fields (7 floats; zero outside shop or non-meca). */
+BT_HD static inline float bt_obs_v7_shop_meca(BT_DEVICE BtState* s, int slot, int f) {
+    if (s->phase != 1 || !bt_meca_offer_live(s, slot)) return 0.0f;
+    switch (f) {
+    case 0: return 1.0f;
+    case 1: return bt_meca_dismantle_units(s, slot) / 100.0f;
+    case 2: return bt_meca_can_dismantle(s, slot) ? 1.0f : 0.0f;
+    case 3: return (float)((unsigned int)s->shop_mopt_stat[slot][0] + 1u) / 20.0f;
+    case 4: return (float)s->shop_mopt_val[slot][0] / 20.0f;
+    case 5: return (float)((unsigned int)s->shop_mopt_stat[slot][1] + 1u) / 20.0f;
+    default: return (float)s->shop_mopt_val[slot][1] / 20.0f;
+    }
+}
+
+/* W13: owned weapon slot i DLC2 mechanization state & shop preview (8 floats). */
+BT_HD static inline float bt_obs_v7_wpn_meca(BT_DEVICE BtState* s, int slot, int f) {
+    if (slot < 0 || slot >= (int)s->wpn_count || s->wpn_id[slot] == BT_WEAPON_NONE) return 0.0f;
+    if (f == 0) return s->wpn_meca[slot] ? 1.0f : 0.0f;
+    if (f == 1) return (float)s->wpn_meca_rank[slot] / 8.0f;
+    if (f == 2) return (float)s->wpn_meca_power[slot] / 20.0f;
+    if (f == 3) return bt_meca_can_mechanize_option(s, slot) ? 1.0f : 0.0f;
+    if (s->phase != 1 || !s->wpn_mopt_ok[slot]) return 0.0f;
+    if (f == 4) return (float)((unsigned int)s->wpn_mopt_stat[slot][0] + 1u) / 20.0f;
+    if (f == 5) return (float)s->wpn_mopt_val[slot][0] / 20.0f;
+    if (f == 6) return (float)((unsigned int)s->wpn_mopt_stat[slot][1] + 1u) / 20.0f;
+    return (float)s->wpn_mopt_val[slot][1] / 20.0f;
+}
+
+/* U07: crate weapon option-1 legality (bt_action_legal BT_ACT_CRATE_TAKE_OPT1).
+ * Preview cols [1..4] stay 0 in sim while BtState has no crate_meca roll. */
+BT_HD static inline float bt_obs_v7_crate_meca(BT_DEVICE BtState* s, int k) {
+    if (k != 0) return 0.0f;
+    return (s->phase == 2 && s->crate_kind == BT_SHOP_WEAPON &&
+            bt_weapon_valid(s->crate_id) && bt_weapon_slot_available(s, s->crate_id))
+        ? 1.0f : 0.0f;
 }
 
 BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
@@ -3377,6 +3424,17 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
     /* P1 S10: 9 combat core secondary stats. */
     for (int k = 0; k < BT_OBS_T_V7_SECSTATS; k++)
         o[BT_OBS_V7_SECSTATS_BASE + k] = bt_obs_v7_secstat(s, k);
+    /* DLC2 Meca block: P12 (2), SH11 (4x7), W13 (6x8), U07 (5). */
+    o[BT_OBS_V7_MECARES_BASE + 0] = (float)s->meca_parts / 10.0f;
+    o[BT_OBS_V7_MECARES_BASE + 1] = (float)s->pending_mutations / 5.0f;
+    for (int i = 0; i < 4; i++)
+        for (int f = 0; f < 7; f++)
+            o[BT_OBS_V7_SHOPMECA_BASE + 7 * i + f] = bt_obs_v7_shop_meca(s, i, f);
+    for (int i = 0; i < BT_SLOTS; i++)
+        for (int f = 0; f < 8; f++)
+            o[BT_OBS_V7_WPNMECA_BASE + 8 * i + f] = bt_obs_v7_wpn_meca(s, i, f);
+    for (int k = 0; k < BT_OBS_T_V7_CRATE_MECA; k++)
+        o[BT_OBS_V7_CRATEMECA_BASE + k] = bt_obs_v7_crate_meca(s, k);
 }
 
 /* Per-phase action mask for Agent.action_mask (one byte per id, 1 = legal).

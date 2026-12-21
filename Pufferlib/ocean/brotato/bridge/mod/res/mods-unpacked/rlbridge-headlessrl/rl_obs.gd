@@ -52,12 +52,12 @@ extends Reference
 #     SoA index order, so exact ties between equidistant enemies may pick a
 #     different one.
 
-const OBS_SIZE := 654
+const OBS_SIZE := 737
 const OBS_ID_LO_MASK := 127
 const OBS_ID_HI_SHIFT := 7
 const OBS_TARGET_ID_HI := 11
 const OBS_TARGET_STEAL := 5
-const OBS_TARGET_V7 := 165
+const OBS_TARGET_V7 := 248
 const ACTION_COUNT := 56
 const FAST_OBS_SIZE := 192
 const FAST_V44_OBS_SIZE := 448
@@ -1062,6 +1062,90 @@ func pending_counts_v7(phase: int, scene: Node, crate_open: bool) -> Array:
 	return [float(up_n) / 5.0, float(cr_n) / 5.0]
 
 
+func _extract_effect_options_v7(data) -> Array:
+	if data == null or not _bool_field(data, "is_meca"):
+		return [0.0, 0.0, 0.0, 0.0]
+	var opts := []
+	var effects = data.get("effects")
+	if typeof(effects) == TYPE_ARRAY:
+		for eff in effects:
+			if eff != null and (eff is EffectOption):
+				opts.push_back(eff)
+				if opts.size() >= 2:
+					break
+	var out := [0.0, 0.0, 0.0, 0.0]
+	for k in range(min(2, opts.size())):
+		var key := str(opts[k].get("key"))
+		var sid := upgrade_stat_id(key)
+		if sid >= 0 and sid != BT_STAT_NONE:
+			out[2 * k] = float(sid + 1) / 20.0
+		out[2 * k + 1] = _numeric(opts[k].get("value"), 0.0, "meca_opt.value") / 20.0
+	return out
+
+
+func shop_meca_features_v7(phase: int, offers: Array, shop_container) -> Array:
+	var out := []
+	if phase != 1:
+		for _z in range(28):
+			out.push_back(0.0)
+		return out
+	var currency := _numeric(RunData.get_player_currency(0), 0.0, "shop_meca.currency")
+	var purchase_ready := false
+	if shop_container != null and is_instance_valid(shop_container):
+		var delay = shop_container.get("_is_delay_active")
+		if typeof(delay) == TYPE_BOOL:
+			purchase_ready = not delay
+	for i in range(SHOP_OFFERS):
+		if i < offers.size() and offers[i] != null:
+			var offer = offers[i]
+			var data = offer.item_data
+			if data is WeaponData and _bool_field(data, "is_meca"):
+				var dprice := _numeric(offer.get_dismantle_price() if offer.has_method("get_dismantle_price") else 0.0, 0.0, "shop_meca.dismantle_price")
+				var can_dis := 1.0 if (purchase_ready and currency >= dprice) else 0.0
+				var opts := _extract_effect_options_v7(data)
+				out.push_back(1.0)
+				out.push_back(dprice / 100.0)
+				out.push_back(can_dis)
+				for ov in opts:
+					out.push_back(float(ov))
+				continue
+		for _k in range(7):
+			out.push_back(0.0)
+	return out
+
+
+func weapon_meca_features_v7(phase: int, scene: Node) -> Array:
+	var out := []
+	var owned = RunData.get_player_weapons(0)
+	var evo_on := bool(ProgressData.is_evolution_active())
+	var parts := int(_numeric(RunData.get_player_meca_parts(0), 0.0, "meca_parts"))
+	var popup_cache = null
+	if phase == 1 and scene != null and is_instance_valid(scene) and scene.has_method("_get_item_popup"):
+		var pop = scene.call("_get_item_popup", 0)
+		if pop != null and is_instance_valid(pop):
+			popup_cache = pop.get("_upgrade_preview_cache")
+	for slot in range(WEAPON_SLOTS):
+		if typeof(owned) == TYPE_ARRAY and slot < owned.size() and owned[slot] != null:
+			var w = owned[slot]
+			var is_m := 1.0 if _bool_field(w, "is_meca") else 0.0
+			var rank := int(_numeric(w.get("meca_rank"), 0.0, "wpn.meca_rank"))
+			var power := int(_numeric(w.get("meca_power"), 0.0, "wpn.meca_power"))
+			var can_mech := 1.0 if (phase == 1 and evo_on and bool(ItemService.can_weapon_be_mechanized(w)) and parts >= rank + 1) else 0.0
+			var opts := [0.0, 0.0, 0.0, 0.0]
+			if phase == 1 and typeof(popup_cache) == TYPE_DICTIONARY and popup_cache.has(w.get_instance_id()):
+				opts = _extract_effect_options_v7(popup_cache[w.get_instance_id()])
+			out.push_back(is_m)
+			out.push_back(float(rank) / 8.0)
+			out.push_back(float(power) / 20.0)
+			out.push_back(can_mech)
+			for ov in opts:
+				out.push_back(float(ov))
+		else:
+			for _k in range(8):
+				out.push_back(0.0)
+	return out
+
+
 func wave_forecast_v7(phase: int, scene: Node) -> Array:
 	var is_horde := 1.0 if (phase != 1 and scene != null and _bool_field(scene, "_is_horde_wave")) else 0.0
 	var is_fog := 1.0 if (phase != 1 and scene != null and _bool_field(scene, "_is_fog_wave")) else 0.0
@@ -2050,6 +2134,20 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 	obs[b] = _numeric(Utils.get_stat(Keys.damage_against_bosses_hash, 0), 0.0, "damage_against_bosses") / 100.0; b += 1
 	obs[b] = _numeric(Utils.get_stat(Keys.consumable_heal_hash, 0), 0.0, "consumable_heal") / 20.0; b += 1
 	obs[b] = _numeric(Utils.get_stat(Keys.knockback_hash, 0), 0.0, "knockback") / 20.0; b += 1
+	# DLC2 Meca block: P12 (2), SH11 (4x7), W13 (6x8), U07 (5)
+	var meca_parts_val := _numeric(RunData.get_player_meca_parts(0), 0.0, "meca_parts")
+	var pend_mut_val := 0.0
+	if RunData.players_data.size() > 0 and RunData.players_data[0] != null:
+		pend_mut_val = _numeric(RunData.players_data[0].get("pending_mutations"), 0.0, "pending_mutations")
+	obs[b] = meca_parts_val / 10.0; b += 1
+	obs[b] = pend_mut_val / 5.0; b += 1
+	for v in shop_meca_features_v7(phase, live_offers, shop_container):
+		obs[b] = float(v); b += 1
+	for v in weapon_meca_features_v7(phase, scene):
+		obs[b] = float(v); b += 1
+	obs[b] = float(crate["can_take_opt1"]); b += 1
+	for v in crate["meca_opts"]:
+		obs[b] = float(v); b += 1
 
 	if fast_ext:
 		var fast_res: Dictionary = _append_fast_ext(obs, b, scene, player, phase, px, py, max_hp, materials,
@@ -2183,7 +2281,7 @@ func _crate_offer_open(scene: Node) -> bool:
 
 
 func _live_crate_offer(scene: Node) -> Dictionary:
-	var out := {"kind": 0.0, "id": 0.0, "id_hi": 0.0, "cursed": 0.0, "ready": 0.0, "reroll_price": 0.0, "recycling_value": 0.0}
+	var out := {"kind": 0.0, "id": 0.0, "id_hi": 0.0, "cursed": 0.0, "ready": 0.0, "reroll_price": 0.0, "recycling_value": 0.0, "can_take_opt1": 0.0, "meca_opts": [0.0, 0.0, 0.0, 0.0]}
 	if scene == null:
 		return out
 	var ui = scene.get("_upgrades_ui")
@@ -2205,6 +2303,8 @@ func _live_crate_offer(scene: Node) -> Dictionary:
 			out["cursed"] = 1.0 if _bool_field(item_data, "is_cursed") else 0.0
 			out["ready"] = 1.0
 			out["recycling_value"] = float(ItemService.get_recycling_value(RunData.current_wave, int(item_data.value), 0, true)) / 100.0
+			out["can_take_opt1"] = 1.0 if bool(RunData.can_take_weapon(item_data, 0)) else 0.0
+			out["meca_opts"] = _extract_effect_options_v7(item_data)
 			return out
 		var index := item_index_by_id(str(item_data.my_id))
 		if index < 0:

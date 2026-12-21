@@ -348,7 +348,12 @@ def build_action_mask(actions: int, bounds: dict, phase_index: int,
                       lvl_reroll_price_field: int,
                       steals_field: int | None = None,
                       steal_chance_field: int | None = None,
-                      weapon_can_combine_field: int | None = None) -> dict:
+                      weapon_can_combine_field: int | None = None,
+                      shop_meca_field: int | None = None,
+                      shop_meca_stride: int = 7,
+                      wpn_meca_field: int | None = None,
+                      wpn_meca_stride: int = 8,
+                      crate_can_take_opt1_field: int | None = None) -> dict:
     """Per-phase legality + the state-dependent rules, straight from the core's
     single legality function (``bt_action_legal``, brotato_core.h; the mask
     function just delegates to it).
@@ -489,20 +494,47 @@ def build_action_mask(actions: int, bounds: dict, phase_index: int,
             "`has_upgrade_path` flag plus the run's max tier in the schema."),
     }
     if all(name in bounds for name in _MECA_ACTS):
-        # The DLC 2 ids need the meca offers, the meca parts and the mechanize
-        # previews, which the observation does not report yet: the artifact
-        # keeps them masked (the phase field is never -1).
         first = bounds["BT_ACT_BUY_OPT1_0"]
+        dis0 = bounds["BT_ACT_DISMANTLE0"]
+        mech0 = bounds["BT_ACT_MECHANIZE0"]
         take1 = bounds["BT_ACT_CRATE_TAKE_OPT1"]
-        mask["conditionals"].append(
-            {"clause": "1_shop", "id_base": first, "count": take1 - first + 1,
-             "tests": [{"op": "equals", "value": -1, "field_base": phase_index,
-                        "field_stride": 0}]})
-        mask["unobservable_conditions"] += (
-            " The DLC 2 ids %d..%d (buy with EffectOption 1, dismantle, "
-            "mechanize, crate option 1) stay masked in this artifact until the "
-            "observation reports meca offers, meca parts and the mechanize "
-            "previews." % (first, take1))
+        if (shop_meca_field is not None and wpn_meca_field is not None
+                and crate_can_take_opt1_field is not None):
+            # Buy offer with EffectOption 1 (31..34): buyable AND is_meca.
+            mask["conditionals"].append(
+                {"clause": "1_shop", "id_base": first, "count": 4,
+                 "tests": [{"op": "nonzero", "field_base": buyable_field,
+                            "field_stride": buyable_stride},
+                           {"op": "nonzero", "field_base": shop_meca_field,
+                            "field_stride": shop_meca_stride}]})
+            # Dismantle meca offer (35..38): shop<i>.can_dismantle.
+            mask["conditionals"].append(
+                {"clause": "1_shop", "id_base": dis0, "count": 4,
+                 "tests": [{"op": "nonzero", "field_base": shop_meca_field + 2,
+                            "field_stride": shop_meca_stride}]})
+            # Mechanize owned weapon slot k option 0/1 (39..50): weapon<k>.can_mechanize.
+            n_wpn = (take1 - mech0) // 2
+            for k in range(n_wpn):
+                mask["conditionals"].append(
+                    {"clause": "1_shop", "id_base": mech0 + 2 * k, "count": 2,
+                     "tests": [{"op": "nonzero",
+                                "field_base": wpn_meca_field + k * wpn_meca_stride + 3,
+                                "field_stride": 0}]})
+            # Crate weapon take with EffectOption 1 (51): crate.can_take_opt1.
+            mask["conditionals"].append(
+                {"clause": "2_crate", "id_base": take1, "count": 1,
+                 "tests": [{"op": "nonzero", "field_base": crate_can_take_opt1_field,
+                            "field_stride": 0}]})
+        else:
+            mask["conditionals"].append(
+                {"clause": "1_shop", "id_base": first, "count": take1 - first + 1,
+                 "tests": [{"op": "equals", "value": -1, "field_base": phase_index,
+                            "field_stride": 0}]})
+            mask["unobservable_conditions"] += (
+                " The DLC 2 ids %d..%d (buy with EffectOption 1, dismantle, "
+                "mechanize, crate option 1) stay masked in this artifact until the "
+                "observation reports meca offers, meca parts and the mechanize "
+                "previews." % (first, take1))
     if _STEAL_ACT in bounds and steals_field is not None and steal_chance_field is not None:
         steal0 = bounds[_STEAL_ACT]
         mask["conditionals"].append(
@@ -1064,7 +1096,7 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
     t_steal = int(defined["BT_OBS_T_STEAL"])
     t_v7 = int(defined["BT_OBS_T_V7"])
     if (t_stats != 4 or t_lvlrr != 1 or t_crate != 4 or t_ban != 1
-            or t_lvloff != 4 or t_id_hi != 11 or t_steal != 5 or t_v7 != 165):
+            or t_lvloff != 4 or t_id_hi != 11 or t_steal != 5 or t_v7 != 248):
         raise ExportError(
             "the v7 target block changed shape (stats=%d, crate=%d, "
             "level-up reroll=%d, ban=%d, level-up offers=%d, id_hi=%d, steal=%d, v7=%d); "
@@ -1172,6 +1204,34 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
         "sec.consumable_heal/20",
         "sec.knockback/20",
     ]
+    # v7 DLC2 Meca block (P12, SH11, W13, U07, +83 floats)
+    fields += ["player.meca_parts/10", "player.pending_mutations/5"]
+    for i in range(4):
+        fields += [
+            "shop%d.is_meca" % i,
+            "shop%d.dismantle_price/100" % i,
+            "shop%d.can_dismantle" % i,
+            "shop%d.mopt0_stat/20" % i,
+            "shop%d.mopt0_val/20" % i,
+            "shop%d.mopt1_stat/20" % i,
+            "shop%d.mopt1_val/20" % i,
+        ]
+    for i in range(slots):
+        fields += [
+            "weapon%d.is_meca" % i,
+            "weapon%d.meca_rank/8" % i,
+            "weapon%d.meca_power/20" % i,
+            "weapon%d.can_mechanize" % i,
+            "weapon%d.mopt0_stat/20" % i,
+            "weapon%d.mopt0_val/20" % i,
+            "weapon%d.mopt1_stat/20" % i,
+            "weapon%d.mopt1_val/20" % i,
+        ]
+    fields += [
+        "crate.can_take_opt1",
+        "crate.mopt0_stat/20", "crate.mopt0_val/20",
+        "crate.mopt1_stat/20", "crate.mopt1_val/20",
+    ]
 
     if is_fast and "BT_OBS_FAST_EXT" in defined:
         for i in range(4):
@@ -1238,6 +1298,11 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
     steals_field = fields.index("shop.item_steals")
     steal_chance_field = fields.index("shop0.steal_caught_chance")
     weapon_can_combine_field = fields.index("weapon0.can_combine")
+    shop_meca_field = fields.index("shop0.is_meca")
+    shop_meca_stride = fields.index("shop1.is_meca") - shop_meca_field
+    wpn_meca_field = fields.index("weapon0.is_meca")
+    wpn_meca_stride = fields.index("weapon1.is_meca") - wpn_meca_field
+    crate_can_take_opt1_field = fields.index("crate.can_take_opt1")
     build_action_mask(int(defined["BT_ACTIONS"]), action_bounds, phase_index,
                       crate_index, kind_field, kind_stride,
                       fields.index("shop0.buyable"),
@@ -1251,7 +1316,8 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
                               if f.startswith("weapon0.id"))),
                       ban_field, level_up_present_field, gold_field,
                       lvl_reroll_price_field, steals_field, steal_chance_field,
-                      weapon_can_combine_field)
+                      weapon_can_combine_field, shop_meca_field, shop_meca_stride,
+                      wpn_meca_field, wpn_meca_stride, crate_can_take_opt1_field)
 
     constants = {
         "arena_w": aw, "arena_h": ah, "max_enemies": max_enemies,
@@ -1290,6 +1356,11 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
         "shop_item_steals_field": steals_field,
         "shop_steal_chance_field": steal_chance_field,
         "weapon_can_combine_field": weapon_can_combine_field,
+        "shop_meca_field": shop_meca_field,
+        "shop_meca_stride": shop_meca_stride,
+        "wpn_meca_field": wpn_meca_field,
+        "wpn_meca_stride": wpn_meca_stride,
+        "crate_can_take_opt1_field": crate_can_take_opt1_field,
         "action_bounds": action_bounds,
         "is_fast_core": is_fast,
         "default_combat_frame_skip": 4 if is_fast else 1,
@@ -1623,7 +1694,12 @@ def build_artifact(checkpoint_path, tensors, obs_size, hidden, layers, actions,
                 core.constants["lvl_reroll_price_field"],
                 core.constants.get("shop_item_steals_field"),
                 core.constants.get("shop_steal_chance_field"),
-                core.constants.get("weapon_can_combine_field"))),
+                core.constants.get("weapon_can_combine_field"),
+                core.constants.get("shop_meca_field"),
+                core.constants.get("shop_meca_stride", 7),
+                core.constants.get("wpn_meca_field"),
+                core.constants.get("wpn_meca_stride", 8),
+                core.constants.get("crate_can_take_opt1_field"))),
         "tensors": encoded,
         "source_checkpoint": {
             "path": os.path.basename(checkpoint_path),

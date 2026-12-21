@@ -168,6 +168,10 @@ static void randomize(BtState* s, int allow_ties) {
     s->base_inflation = 0.1f;
     s->pending_upgrades = rndi(6);
     s->pending_items = rndi(6);
+    s->evo_active = (unsigned char)rndi(2);
+    s->meca_parts = rndi(12);
+    s->pending_mutations = rndi(5);
+    s->scalar_effect[BT_ISTR_DISMANTLE_PRICE] = rndf(-50.0f, 50.0f);
     s->character = (unsigned short)rndi(BT_NCHARACTERS);
     s->weapon_slot_limit = (unsigned char)(1 + rndi(6));
     s->wpn_count = (unsigned char)rndi(BT_SLOTS + 1);
@@ -178,6 +182,14 @@ static void randomize(BtState* s, int allow_ties) {
         s->wpn_cursed[i] = (unsigned char)rndi(2);
         s->wpn_cd[i] = rndf(0.0f, 400.0f);
         s->wpn_wmod[i] = rndf(0.0f, 1.0f);
+        s->wpn_meca[i] = (unsigned char)rndi(2);
+        s->wpn_meca_rank[i] = (unsigned char)rndi(9);
+        s->wpn_meca_power[i] = rndi(25);
+        s->wpn_mopt_ok[i] = (unsigned char)rndi(2);
+        s->wpn_mopt_stat[i][0] = (unsigned char)rndi(BT_NSTATS);
+        s->wpn_mopt_stat[i][1] = (unsigned char)rndi(BT_NSTATS);
+        s->wpn_mopt_val[i][0] = 1 + rndi(20);
+        s->wpn_mopt_val[i][1] = 1 + rndi(20);
     }
     for (int i = 0; i < 4; i++) {
         unsigned char kind = (unsigned char)rndi(3);
@@ -186,6 +198,12 @@ static void randomize(BtState* s, int allow_ties) {
                       : kind == BT_SHOP_WEAPON ? (unsigned short)rndi(BT_NWEAPONS)
                       : 0;
         s->shop_cursed[i] = (unsigned char)rndi(2);
+        s->shop_meca[i] = (unsigned char)(kind == BT_SHOP_WEAPON ? rndi(2) : 0);
+        s->shop_price_wave[i] = (unsigned short)(1 + rndi(25));
+        s->shop_mopt_stat[i][0] = (unsigned char)rndi(BT_NSTATS);
+        s->shop_mopt_stat[i][1] = (unsigned char)rndi(BT_NSTATS);
+        s->shop_mopt_val[i][0] = 1 + rndi(20);
+        s->shop_mopt_val[i][1] = 1 + rndi(20);
         /* row+1 encoding: 0 = absent, 1..BT_NUPGRADES = a row, plus the
          * weapon-slot sentinel occasionally. */
         s->lvl_offers[i] = (rnd() & 15u) == 0
@@ -356,7 +374,7 @@ static BtState g_live;
 static float g_live_obs[BT_OBS_SIZE];
 
 int main(void) {
-    check(BT_OBS_SIZE == 654, "BT_OBS_SIZE is 654");
+    check(BT_OBS_SIZE == 737, "BT_OBS_SIZE is 737");
 
     /* A. randomized synthetic states */
     int okA = 1;

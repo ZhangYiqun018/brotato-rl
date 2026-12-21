@@ -8,7 +8,7 @@
   - **已在 v6 观测中（完整覆盖）**：40 项
   - **v6 缺失或存在信息截断（共 47 项）**：
     - **高影响（High）**：13 项（观测 v7 已全部实现 H1–H13）
-    - **中影响（Medium）**：19 项（其中 P1 6 项 `W12` / `E10` / `T01` / `U05` / `U06` / `S10` 已在深度训练开始前合入 v7 终版，共新增 **165 维**，最终冻结维度 `489 -> 654`；其余 13 项见第 4 节）
+    - **中影响（Medium）**：19 项（其中 P1 6 项 `W12`/`E10`/`T01`/`U05`/`U06`/`S10` 与 DLC2 机械化动作所需 4 项 `P12`/`SH11`/`W13`/`U07` 均已合入 v7 终版，共新增 **248 维**，最终冻结维度 `489 -> 737`；其余 9 项见第 4 节）
     - **低影响（Low）**：15 项
 
 ---
@@ -161,11 +161,11 @@
 
 ---
 
-## 三、观测 v7 最终冻结布局（H1–H13 + P1 6 项，索引 `489..653`，+165 维）
+## 三、观测 v7 最终冻结布局（H1–H13 + P1 6 项 + DLC2 机械化 4 项，索引 `489..736`，+248 维）
 
-本节给出观测 v7 最终冻结版本的完整落地规格：**全部 13 项高影响缺失项（H1–H13，+136 维）与 6 项 P1 中影响项（W12/E10/T01/U05/U06/S10，+29 维）**均已追加在 v6 向量末尾（索引 `489..653`，共新增 **165 维**，最终总维度 `489 -> 654`），保持 `0..488` 原索引零改动、`BtState` 大小零增长（`+0` 字节），并通过 `W12` 补齐 `export_policy.py` 中最后一个非 DLC2 动作合法性条件（`bt_weapon_can_combine`）。此后观测布局冻结。
+本节给出观测 v7 最终冻结版本的完整落地规格：**全部 13 项高影响缺失项（H1–H13，+136 维）、6 项 P1 中影响项（W12/E10/T01/U05/U06/S10，+29 维）以及 4 项 DLC2 机械化与拆解动作所需项（P12/SH11/W13/U07，+83 维）**均已追加在 v6 向量末尾（索引 `489..736`，共新增 **248 维**，最终总维度 `489 -> 737`），保持 `0..488` 原索引零改动、`BtState` 大小零增长（`+0` 字节），并在 `export_policy.py` 中闭合全部 56 个动作的合法性掩码（`unobservable_conditions == ""`）。
 
-### 3.1 观测 v7 落地方案（索引 `489..653`，+165 维）
+### 3.1 观测 v7 落地方案（索引 `489..736`，+248 维）
 
 | 项 | 索引范围 | 维数 | 字段与归一化方式 | CPU / GPU / 桥接逐位一致性 |
 |---|---|---|---|---|
@@ -188,6 +188,16 @@
 | **U05** 待处理升级与宝箱数（P1） | `642..643` | 2 | `[642] pending_upgrades / 5.0`；`[643] pending_items / 5.0` | **三端逐位一致**：CPU/GPU 读 `s->pending_upgrades` / `s->pending_items`；桥接读 `scene._upgrades_to_process[0].size()`（升级界面且未开宝箱时 `+1` 补偿 `pop_front`）与 `scene._consumables_to_process[0].size()` |
 | **U06** 宝箱回收价值（P1） | `644` | 1 | 当前打开宝箱的回收换钱价值 `recycling_value / 100.0`（未开宝箱为 `0.0`） | **三端逐位一致**：CPU/GPU 调 `bt_obs_v7_crate_recycle_value(s)`；桥接调 `ItemService.get_item_box_recycling_value` / `get_recycling_value` |
 | **S10** 战斗核心二级属性组（P1） | `645..653` | 9 | `pickup_range/200`, `explosion_damage/100`, `explosion_size/100`, `bounce/5`, `piercing/5`, `piercing_damage/100`, `damage_against_bosses/100`, `consumable_heal/20`, `knockback/20` | **三端逐位一致**：CPU/GPU 读 `scalar_effect * gain / div`；桥接读 `Utils.get_stat(Keys.*_hash, 0) / div`（与 `SecondaryStatContainer` 一致） |
+| **P12** 机械零件与待处理突变（DLC2） | `654..655` | 2 | `[654] meca_parts / 10.0`, `[655] pending_mutations / 5.0` | **三端逐位一致**：CPU/GPU 读 `s->meca_parts` / `s->pending_mutations`；桥接读 `RunData.get_player_meca_parts(0)` / `RunData.players_data[0].pending_mutations` |
+| **SH11** 商店机械化与拆解报价（DLC2） | `656..683` | 28 | 4 槽 × 7（非商店或非机械化武器全 0）：`is_meca (0/1)`, `dismantle_price / 100.0`, `can_dismantle (0/1)`, `mopt0_stat+1 / 20.0`, `mopt0_val / 20.0`, `mopt1_stat+1 / 20.0`, `mopt1_val / 20.0` | **三端逐位一致**：CPU/GPU 调 `bt_obs_v7_shop_meca`；桥接读 `ShopItem.get_dismantle_price()` 与 `item_data.effects` 中两个 `EffectOption`。同步驱动 `export_policy.py` 中 `31..34`（BUY_OPT1）与 `35..38`（DISMANTLE）动作掩码 |
+| **W13** 武器机械化状态与预览（DLC2） | `684..731` | 48 | 6 槽 × 8：`is_meca (0/1)`, `meca_rank / 8.0`, `meca_power / 20.0`, `can_mechanize (0/1)`, `mopt0_stat+1 / 20.0`, `mopt0_val / 20.0`, `mopt1_stat+1 / 20.0`, `mopt1_val / 20.0`（后 4 项仅商店且预览就绪时非 0） | **CPU/GPU 逐位一致**（`bt_obs_v7_wpn_meca`）；**桥接无 RNG 副作用读取**（前 4 项读 `WeaponData` 与 `ItemService.can_weapon_be_mechanized` 逐位一致，后 4 项读 `_item_popup._upgrade_preview_cache` 避免观测消耗游戏 RNG）。同步驱动 `export_policy.py` 中 `39..50`（MECHANIZE）动作掩码 |
+| **U07** 宝箱机械化武器选项（DLC2） | `732..736` | 5 | `[732] crate.can_take_opt1 (0/1)`（对应 `BT_ACT_CRATE_TAKE_OPT1` 合法性）；`[733..736]` 宝箱机械化双选项 `(stat+1)/20, val/20`（Sim 尚无 `crate_meca` 滚动故恒 0，桥接读 `item_data.is_meca` 的 `EffectOption`） | **三端在合法性位与非机械化宝箱上逐位一致**；同步驱动 `export_policy.py` 中 `51`（CRATE_TAKE_OPT1）动作掩码 |
+
+### 3.2 DLC2 拆解与机械化动作合法性核查结论
+
+1. **Sim 现状**：`s->evo_active` 在 `brotato_core.h:3421` 与 `brotato.h:850` 中默认开启（`1`），`bt_action_legal`（`brotato_core.h:10267-10339`）已完整开放 `BT_ACT_BUY_OPT1_0..3`（31..34）、`BT_ACT_DISMANTLE0..3`（35..38）、`BT_ACT_MECHANIZE0..11`（39..50）与 `BT_ACT_CRATE_TAKE_OPT1`（51），条件与 DLC2 `primal_dread` 源码（`shop_items_container.gd:57-89`、`item_popup.gd:349-358`、`base_shop.gd:612-630,901-935`）一致。
+2. **原有盲区**：训练时 `31..51` 已可被策略选中，但观测缺乏 `P12`/`SH11`/`W13`/`U07` 导致策略盲选 EffectOption 0/1 与拆解/机械化，且 `export_policy.py` 因缺观测将 `31..51` 硬屏蔽（`phase == -1`），造成训练与导出掩码不一致。
+3. **本版闭环**：补齐 `P12`/`SH11`/`W13`/`U07` 并将 `export_policy.py` 的 `31..51` 掩码条件切换为真实观测位，全部 56 动作的合法性条件均已可观测（`unobservable_conditions == ""`）。注：真机桥接的动作分发器 `rl_progress.gd` 目前尚待补齐 `31..51` 的 UI 注入分支（属动作桥接而非观测布局，不影响冻结的 737 维观测契约）。
 
 ---
 
@@ -211,10 +221,10 @@
 | **P2** | 8 | P10 | 待领奖金池（`bonus_gold` 钱袋） | +1 | 视经济策略表现加入 | 辅助评估中期刷双倍金币价值与下波预算，优先级低于即时动作合法性与战斗生存 |
 | **P2** | 9 | PR03 | 弹幕槽位扩展（>3 发）/ 检测半径扩大 / 激光与旋转弹形态 | +12~24 | 视 Boss 弹幕回放加入 | H7 已补齐近身 3 发速度向量，若后期评估显示多弹齐射波存在明显漏检再扩容 |
 | **P2** | 10 | P11 | 玩家酸液 DOT / 汽油减速实时状态 | +2 | 可延后 | H13 已观测酸液/汽油潭坐标与半径，踩中状态可结合玩家位置近似推断 |
-| **P2** | 11 | P12 | 机械零件数（`meca_parts`）与待处理突变 | +2 | 随 DLC2 动作解禁加入 | 仅在开放 DLC2 机械化/拆解动作后参与决策，动作解禁时须同步升为必选 |
-| **P2** | 12 | SH11 | 商店机械化报价、拆解价格与双 `EffectOption` 预览（DLC2） | +16~24 | 随 DLC2 动作解禁加入 | 与 `BT_ACT_BUY_OPT1_0` / `BT_ACT_DISMANTLE0` 动作绑定 |
-| **P2** | 13 | W13 | 武器机械化状态（`is_meca`, `meca_rank`, `meca_power`, 双选项预览） | +24~36 | 随 DLC2 动作解禁加入 | 与 `BT_ACT_MECHANIZE0..11` 动作绑定 |
-| **P2** | 14 | U07 | 宝箱机械化武器双选项预览（DLC2） | +4 | 随 DLC2 动作解禁加入 | 与 `BT_ACT_CRATE_TAKE_OPT1` 动作绑定 |
+| **P2** | 11 | P12 | 机械零件数（`meca_parts`）与待处理突变 | +2 | **已合入 v7 终版** | Sim 默认 `evo_active=1` 已启用机械化动作，实为高影响动作必备状态 |
+| **P2** | 12 | SH11 | 商店机械化报价、拆解价格与双 `EffectOption` 预览（DLC2） | +28 | **已合入 v7 终版** | 驱动 `BT_ACT_BUY_OPT1_0..3` 与 `BT_ACT_DISMANTLE0..3` 掩码与双选项决策 |
+| **P2** | 13 | W13 | 武器机械化状态（`is_meca`, `meca_rank`, `meca_power`, 双选项预览） | +48 | **已合入 v7 终版** | 驱动 `BT_ACT_MECHANIZE0..11` 掩码与双选项决策 |
+| **P2** | 14 | U07 | 宝箱机械化武器双选项预览（DLC2） | +5 | **已合入 v7 终版** | 驱动 `BT_ACT_CRATE_TAKE_OPT1` 掩码（Sim 暂未滚动 `crate_meca`，4 预览位预留） |
 | **P3** | 15 | W09 | 武器实际冷却周期时长（有效 `cooldown` ticks） | +6 | 不建议 | 可由 `wpn_emb` + `stat_attack_speed`（H1）+ 冷却比例推导 |
 | **P3** | 16 | W10 | 武器伤害缩放类型与静态二级属性（投射物数、穿透、最小射程等） | +24~36 | 不建议 | 静态属性已隐含于 `wpn_emb`，动态缩放输入已由 H1 全部补齐 |
 | **P3** | 17 | W11 | 武器套装羁绊计数（Weapon Sets） | +16~24 | 不建议 | 可由 6 槽 `wpn_emb` 组合直接学得 |
@@ -225,14 +235,14 @@
 
 ## 五、对编码器、导出与下游训练（E 线）的影响
 
-- **观测维度变化**：`BT_OBS_SIZE_PINNED` 最终冻结为 **`654`**（v6 `489` + v7 `165`：159 维连续/二值特征 + 6 维离散敌人类型 ID 列）。
+- **观测维度变化**：`BT_OBS_SIZE_PINNED` 最终冻结为 **`737`**（v6 `489` + v7 `248`：242 维连续/二值特征 + 6 维离散敌人类型 ID 列）。
 - **自定义编码器（`brotato_net.cu`）**：
   - 4 张嵌入表：`char_emb` (75×16)、`wpn_emb` (321×16)、`item_emb` (295×16)、`enemy_emb` (129×16，第 0 行恒 0，均 8 对齐)
   - `BT_ENC_NCAT_SLOTS`：`18`（1 角色 + 6 武器 + 4 商店 + 1 宝箱 + 6 敌人）
   - `BT_ENC_NRAW_ID_COLS`：`29`（跳过 `79+8k`、`128+3i`、`139`、`170`、`473..483`、`603..608`）
-  - `BT_ENC_CONT_D`：`654 - 29 = 625`
+  - `BT_ENC_CONT_D`：`737 - 29 = 708`
   - `BT_ENC_EMB_TOTAL`：`18 × 16 = 288`
-  - `BT_ENC_PACKED_RAW`：`625 + 288 = 913`
-  - `BT_ENC_PACKED_D`：`920`（保持 8 对齐）
-  - `proj_w` 形状：`[hidden, 920]`。
-- **对 E 线 checkpoint 的影响**：**不兼容旧 v6（489 维）与 v7 中间版（587 / 625 维）checkpoint**。E 线基于此最终冻结版 v7（`654` 维）启动深度训练，此后不再变动观测布局（除非出现缺失动作合法性条件等硬阻塞问题）。
+  - `BT_ENC_PACKED_RAW`：`708 + 288 = 996`
+  - `BT_ENC_PACKED_D`：`1000`（保持 8 对齐）
+  - `proj_w` 形状：`[hidden, 1000]`。
+- **对 E 线 checkpoint 的影响**：**不兼容旧 v6（489 维）与 v7 中间版（587 / 625 / 654 维）checkpoint**。E 线基于此最终冻结版 v7（`737` 维，全部 56 动作合法性条件闭合）启动深度训练。
