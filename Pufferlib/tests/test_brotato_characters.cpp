@@ -235,6 +235,24 @@ int main(void) {
                    "non-perm-only link includes temp armor (15 -> 30)");
     }
 
+    printf("[2b] Saver: materials-scaled damage link\n");
+    {
+        /* saver_effect_2.tres:7, 9, 14-16: stat_percent_damage gains
+         * int(materials / 25) from the starting 30 gold. */
+        init(BT_CHARACTER_SAVER);
+        check_near(A.materials, 30.0f, 0.0f, "Saver starts with 30 gold");
+        check_near(bt_core_stat_read(&A, 5), 1.0f, 0.0f,
+                   "Saver damage link is int(30 / 25)");
+        A.materials = 24.0f;
+        bt_recompute_links(&A);
+        check_near(bt_core_stat_read(&A, 5), 0.0f, 0.0f,
+                   "Saver damage link stays zero below 25 gold");
+        A.materials = 25.0f;
+        bt_recompute_links(&A);
+        check_near(bt_core_stat_read(&A, 5), 1.0f, 0.0f,
+                   "Saver damage link reaches one at 25 gold");
+    }
+
     printf("[3] Demon: hp_shop currency and end-of-wave conversion\n");
     {
         init(BT_CHARACTER_DEMON);
@@ -360,7 +378,7 @@ int main(void) {
 
     printf("[7] config-token resolution and defaults\n");
     {
-        check(BT_NCHARACTERS == 3, "three selectable profiles");
+        check(BT_NCHARACTERS == 74, "all 74 selectable profiles");
         check(BT_CHARACTER_BULL == 0 && BT_CHARACTER_KNIGHT == 1 && BT_CHARACTER_DEMON == 2,
               "canonical ids Bull 0 / Knight 1 / Demon 2");
         check(bt_character_id_from_name("bull") == BT_CHARACTER_BULL, "token bull");
@@ -368,8 +386,8 @@ int main(void) {
         check(bt_character_id_from_name("knight") == BT_CHARACTER_KNIGHT, "token knight");
         check(bt_character_id_from_name("character_demon") == BT_CHARACTER_DEMON, "my_id demon");
         check(bt_character_id_from_name(0) == BT_CHARACTER_BULL, "NULL resolves to Bull");
-        check(bt_character_id_from_name("ogre") == BT_CHARACTER_BULL,
-              "an unsupported character falls back to the default Bull");
+        check(bt_character_id_from_name("not_a_character") == BT_CHARACTER_BULL,
+              "an unknown character falls back to the default Bull");
         /* A wrong/out-of-range id must behave as Bull, never read past the table. */
         check(bt_character_weapon_slots((unsigned short)99) == 0,
               "out-of-range character clamps to Bull");
@@ -569,6 +587,51 @@ int main(void) {
         A.materials = 130.0f;
         bt_progress_end_wave(&A);
         check_near(A.materials, 130.0f, 0.0f, "Bull keeps all gold");
+    }
+
+    printf("[14] Survivor weapon crate and option actions\n");
+    {
+        /* survivor_effect_crate_give_weapon.tres:7-11 sets value=1 and
+         * storage_method=2. item_service.gd:349-364 first runs the item-box
+         * selector and then replaces its result with the weapon selector.
+         * upgrades_ui.gd:366-369 selects the weapon pool for this effect. */
+        bt_core_init(&A, 901u, 0, 1, BT_CHARACTER_SURVIVOR, BT_START_WEAPON_NONE);
+        check(A.scalar_effect[BT_ISTR_EFFECT_CRATE_GIVE_WEAPON] == 1.0f,
+              "Survivor enables weapon crates from source value 1");
+        A.phase = 2;
+        A.pending_items = 1;
+        A.pending_item_kind[0] = BT_CONS_ITEM_BOX;
+        bt_progress_next_crate_offer(&A);
+        check(A.crate_kind == BT_SHOP_WEAPON, "crate offer is a weapon");
+        check(bt_action_legal(&A, BT_ACT_CRATE_TAKE), "weapon crate take action 29 is legal");
+        check(bt_action_legal(&A, BT_ACT_CRATE_TAKE_OPT1), "weapon crate option action 51 is legal");
+        unsigned short crate_weapon = A.crate_id;
+        check(bt_weapon_valid(crate_weapon), "weapon crate id is in the weapon pool");
+        bt_progress_choose_upgrade(&A, BT_ACT_CRATE_TAKE_OPT1);
+        check(A.wpn_count == 1 && A.wpn_id[0] == crate_weapon,
+              "weapon crate option 1 adds the selected weapon");
+        check(A.crate_kind == BT_SHOP_NONE, "crate offer clears after take");
+    }
+
+    printf("[15] character starting items and weapons\n");
+    {
+        /* mage_data.tres lists mage_effect_3 / mage_effect_3b as starting_item
+         * effects. The test drives bt_core_init and checks the owned-item state
+         * after the real reset path applies those effects. */
+        init(BT_CHARACTER_MAGE);
+        int snake = item_by_name("snake");
+        int sausage = item_by_name("scared_sausage");
+        check(snake >= 0 && A.item_owned[snake] == 1, "Mage starts with Snake");
+        check(sausage >= 0 && A.item_owned[sausage] == 1,
+              "Mage starts with Scared Sausage");
+
+        /* cyborg_effect_0b.tres has custom_key=starting_weapon and key
+         * weapon_minigun_3. The real starting-loadout path must add it to the
+         * weapon inventory. */
+        init(BT_CHARACTER_CYBORG);
+        unsigned short minigun = bt_weapon_id_from_name("weapon_minigun_3");
+        check(minigun != BT_WEAPON_NONE && A.wpn_count == 1 && A.wpn_id[0] == minigun,
+              "Cyborg starts with Minigun 3");
     }
 
     demon_episode();

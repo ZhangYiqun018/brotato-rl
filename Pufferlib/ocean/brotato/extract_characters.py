@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract the selectable Brotato character profiles (Bull, Knight, Demon) into
+"""Extract the selectable Brotato character profiles into
 the portable header ``brotato_characters.h``.
 
 Ground truth is the recovered single-pack v1.2 Godot 3.x project
@@ -49,6 +49,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import extract_physics as physics  # noqa: E402
 import extract_items as items  # noqa: E402
+import extract_weapons as weapons  # noqa: E402
 import extract_item_sets as item_sets  # noqa: E402
 import extract_upgrades as upgrades  # noqa: E402
 import extract_gameplay as gameplay  # noqa: E402
@@ -109,6 +110,49 @@ CLASS_STAT_GAINS = "StatGainsModificationEffect"
 CLASS_STAT_LINK = "GainStatForEveryStatEffect"
 CLASS_CONVERT_STAT = "ConvertStatEffect"
 CLASS_ITEM_EXPLODING = "ItemExplodingEffect"
+DISPATCHER_CLASSES = {
+    "Effect", "NullEffect", "GainStatForEveryStatEffect",
+    "ChanceStatDamageEffect", "DoubleValueEffect", "DoubleKeyValueEffect",
+    "EffectWithSubEffects", "PercentDamageEffect",
+    "GainStatForKilledEnemiesWhileBurning", "ItemExplodingEffect",
+    "ClassBonusEffect", "WeaponTypeBonusEffect",
+}
+DEPENDENCY_KEYS = {"dig_sites", "poacher_zone_materials", "trees_start_wave", "map_size"}
+
+# Character effects are allowed into the generated profile only when a core
+# consumer and a behavior test are named here.  A dispatcher opcode by itself
+# does not prove that the resulting scalar is read by gameplay.
+IMPLEMENTED_EFFECT_KEYS = {
+    **{key: ("bt_character_apply", "test_brotato_characters") for key in CHAR_STAT_ID},
+    "effect_increase_stat_gains": ("bt_character_apply", "test_brotato_characters"),
+    "effect_reduce_stat_gains": ("bt_character_apply", "test_brotato_characters"),
+    "EFFECT_REDUCE_STAT_GAINS": ("bt_character_apply", "test_brotato_characters"),
+    "EFFECT_WEAPON_CLASS_BONUS": ("bt_character_apply", "test_brotato_characters"),
+    "effect_weapon_class_bonus": ("bt_character_apply", "test_brotato_characters"),
+    "weapon_slot": ("bt_character_weapon_slots", "test_brotato_characters"),
+    "no_melee_weapons": ("bt_character_no_melee", "test_brotato_characters"),
+    "no_ranged_weapons": ("bt_character_no_ranged", "test_brotato_characters"),
+    "min_weapon_tier": ("bt_character_min_weapon_tier", "test_brotato_characters"),
+    "max_weapon_tier": ("bt_character_max_weapon_tier", "test_brotato_characters"),
+    "hp_shop": ("bt_character_hp_shop", "test_brotato_characters"),
+    "next_level_xp_needed": ("bt_character_next_level_xp_pct", "test_brotato_characters"),
+    "explode_on_hit": ("bt_character_explode_on_hit", "test_brotato_characters"),
+    "effect_crate_give_weapon": ("bt_progress_next_crate_offer", "test_brotato_characters"),
+    "effect_no_weapon_in_shop": ("bt_progress_roll_shop", "test_brotato_characters"),
+}
+IMPLEMENTED_CUSTOM_KEYS = {
+    "starting_item": ("bt_character_starting_apply", "test_brotato_characters"),
+    "starting_weapon": ("bt_character_starting_apply", "test_brotato_characters"),
+    "convert_stats_end_of_wave": ("bt_character_convert_end_of_wave", "test_brotato_characters"),
+}
+ORACLE_UNSUPPORTED_CHARACTERS = {
+    "character_chunky", "character_lucky", "character_farmer", "character_speedy",
+    "character_hunter", "character_artificer", "character_streamer", "character_cyborg",
+    "character_glutton", "character_cryptid", "character_golem", "character_king",
+    "character_renegade", "character_one_arm", "character_technomage", "character_sailor",
+    "character_curious", "character_captain", "character_creature", "character_diver",
+    "character_variant",
+}
 
 # Effect.StorageMethod (items/global/effect.gd)
 STORAGE_SUM = 0
@@ -261,31 +305,57 @@ def read_character(resolver, class_by_path, res_path):
         "ban_meca_stats": _ban_meca_stats(res_path, props),
         "want_tags": _STR_RE.findall(props.get("wanted_tags", "") or ""),
         "starting_weapons": read_starting_weapons(resolver, pf, props),
+        "effect_paths": [],
+        "start_items": [],
+        "start_effect_weapons": [],
+        # Training only uses complete characters.  A character whose opening
+        # state differs from the fixed-version Godot oracle cannot be complete.
+        "complete": 0 if my_id in ORACLE_UNSUPPORTED_CHARACTERS else 1,
+        "oracle_supported": 0 if my_id in ORACLE_UNSUPPORTED_CHARACTERS else 1,
     }
+
+    def gap(kind, detail, path):
+        out["complete"] = 0
+        physics.record_gap(kind, detail, path)
 
     for eid in _ANY_REF_RE.findall(props.get("effects", "") or ""):
         epath = pf.ext_path(eid)
+        out["effect_paths"].append(epath)
         epf = resolver.parse(epath)
         eprops = epf.root_props
         cls = _script_class(resolver, epf, class_by_path)
         key = get_str(eprops, "key", "")
+        custom_key = get_str(eprops, "custom_key", "")
         storage = get_int(eprops, "storage_method", STORAGE_SUM)
         value = get_int(eprops, "value", 0)
-
+        if custom_key in IMPLEMENTED_CUSTOM_KEYS:
+            pass
         if cls == CLASS_STAT_GAINS:
+            if key not in IMPLEMENTED_EFFECT_KEYS:
+                gap("character_effect", "unregistered key=%s" % key, epath)
             for stat_key in _STR_RE.findall(eprops.get("stats_modified", "") or ""):
-                out["stats"].append((_char_stat_id(epath, stat_key), 1, float(value)))
+                if stat_key not in CHAR_STAT_ID:
+                    gap("character_effect", "%s key=%s" % (cls, stat_key), epath)
+                    continue
+                out["stats"].append((CHAR_STAT_ID[stat_key], 1, float(value)))
         elif cls == CLASS_STAT_LINK:
-            if out["link"] is not None:
-                raise ExtractError("%s: two stat links in one character" % res_path)
-            out["link"] = {
-                "target": _char_stat_id(epath, key),
-                "source": _char_stat_id(epath, get_str(eprops, "stat_scaled", "")),
-                "value": value,
-                "nb": get_int(eprops, "nb_stat_scaled", 0),
-                "perm_only": 1 if get_bool(eprops, "perm_stats_only", True) else 0,
-            }
+            target = get_str(eprops, "key", "")
+            source = get_str(eprops, "stat_scaled", "")
+            if target not in CHAR_STAT_ID or source not in CHAR_STAT_ID and source != "materials":
+                gap("character_effect", "%s key=%s source=%s" %
+                    (cls, target, source), epath)
+            elif out["link"] is None:
+                out["link"] = {
+                    "target": _char_stat_id(epath, target),
+                    "source": _char_stat_id(epath, source, allow_materials=True),
+                    "value": value,
+                    "nb": get_int(eprops, "nb_stat_scaled", 0),
+                    "perm_only": 1 if get_bool(eprops, "perm_stats_only", True) else 0,
+                }
         elif cls == CLASS_CONVERT_STAT:
+            if custom_key not in IMPLEMENTED_CUSTOM_KEYS or not (
+                    custom_key == "convert_stats_end_of_wave" and key == "materials"):
+                gap("character_effect", "unregistered key=%s" % key, epath)
             if out["convert"] is not None:
                 raise ExtractError("%s: two stat conversions in one character" % res_path)
             out["convert"] = {
@@ -297,6 +367,8 @@ def read_character(resolver, class_by_path, res_path):
                 "custom_key": get_str(eprops, "custom_key", ""),
             }
         elif cls == CLASS_ITEM_EXPLODING:
+            if key != "explode_on_hit":
+                gap("character_effect", "unregistered key=%s" % key, epath)
             if out["explode"] is not None:
                 raise ExtractError("%s: two explode-on-hit effects" % res_path)
             ex = read_explode_effect(resolver, epf, eprops)
@@ -326,9 +398,18 @@ def read_character(resolver, class_by_path, res_path):
                 # key is NOT interned into BT_ISTR_* because no item or weapon
                 # uses it, so it gets its own BtCharacterDef field.
                 out["next_level_xp_pct"] += value
+            elif custom_key in IMPLEMENTED_CUSTOM_KEYS:
+                pass
+            elif key in IMPLEMENTED_EFFECT_KEYS:
+                pass
+            elif cls not in DISPATCHER_CLASSES:
+                gap("character_effect", "%s key=%s" % (cls, key), epath)
             else:
-                raise ExtractError("%s: unhandled %s effect key %r (storage %d)"
-                                   % (epath, cls, key, storage))
+                gap("character_effect", "unregistered key=%s" % key, epath)
+            if key in DEPENDENCY_KEYS:
+                gap("character_effect_dependency", key, epath)
+            if my_id == "character_beast_master":
+                gap("character_effect_dependency", "beast_master", epath)
     return out
 
 
@@ -352,6 +433,7 @@ def build(args):
     # same index space as brotato_items.h.  build() only reads the game root.
     item_args = argparse.Namespace(game_root=args.game_root)
     item_data = items.build(item_args)
+    weapon_data = weapons.build_weapons(item_data, args)
     if not all(k in item_data for k in ("id_to_index", "group_names", "builder")):
         raise ExtractError("extract_items.build() no longer exposes the canonical "
                            "item index / group / interner tables this module needs")
@@ -361,8 +443,19 @@ def build(args):
 
     scanned = scan_characters(resolver, args.game_root)
 
+    canonical = list(CANONICAL_CHARACTERS)
+    known = {entry[0] for entry in canonical}
+    for canon_id in sorted(scanned):
+        if canon_id in known:
+            continue
+        canonical.append((canon_id, canon_id[len("character_"):],
+                          scanned[canon_id][len("res://"):]))
+    if len(canonical) != len(scanned):
+        raise ExtractError("character pool has %d entries, generated %d profiles" %
+                           (len(scanned), len(canonical)))
+
     characters = []
-    for canon_id, token, rel in CANONICAL_CHARACTERS:
+    for canon_id, token, rel in canonical:
         if canon_id not in scanned:
             raise ExtractError("canonical character %s (%s) not found in the tree"
                                % (canon_id, rel))
@@ -374,6 +467,30 @@ def build(args):
         if char["id"] != canon_id:
             raise ExtractError("%s: my_id %r != canonical %r" % (rel, char["id"], canon_id))
         char["token"] = token
+        char["effect_rows"] = []
+        for path in char["effect_paths"]:
+            row = item_data["character_rows"][path]
+            effect = item_data["builder"].rows[row]
+            props = resolver.parse(path).root_props
+            key = get_str(props, "key", "")
+            custom_key = get_str(props, "custom_key", "")
+            if custom_key == "starting_item":
+                if key not in id_to_index:
+                    raise ExtractError("%s: starting item %s is not in the item pool" % (rel, key))
+                char["start_items"].append(id_to_index[key])
+            elif custom_key == "starting_weapon":
+                weapon_ids = {row["my_id"]: row["index"] for row in weapon_data["weapons"]}
+                if key not in weapon_ids:
+                    raise ExtractError("%s: starting weapon %s is not in the weapon pool" % (rel, key))
+                char["start_effect_weapons"].append(weapon_ids[key])
+            if effect["opcode"] == CLASS_STAT_GAINS:
+                continue
+            if effect["opcode"] == CLASS_STAT_LINK and char["link"] is not None:
+                continue
+            if effect["opcode"] == "Effect" and key in CHAR_STAT_ID and \
+                    get_int(props, "storage_method", 0) == STORAGE_SUM:
+                continue
+            char["effect_rows"].append(row)
 
         # Banned items -> BT_ITEMS indices (same space as BT_BULL_BANNED_ITEMS).
         banned = []
@@ -448,22 +565,31 @@ def emit_characters(data, out_path, game_root):
     want_spans = []
     starts = []
     start_spans = []
+    effect_rows = []
+    effect_spans = []
+    start_items = []
+    start_item_spans = []
+    start_effect_weapons = []
+    start_effect_weapon_spans = []
     for char in characters:
         b0 = len(bans); bans.extend(char["ban_indices"]); ban_spans.append((b0, len(char["ban_indices"])))
         w0 = len(wants); wants.extend(char["want_ids"]); want_spans.append((w0, len(char["want_ids"])))
         s0 = len(starts); starts.extend(char["starting_weapons"]); start_spans.append((s0, len(char["starting_weapons"])))
+        e0 = len(effect_rows); effect_rows.extend(char["effect_rows"]); effect_spans.append((e0, len(char["effect_rows"])))
+        i0 = len(start_items); start_items.extend(char["start_items"]); start_item_spans.append((i0, len(char["start_items"])))
+        w0 = len(start_effect_weapons); start_effect_weapons.extend(char["start_effect_weapons"]); start_effect_weapon_spans.append((w0, len(char["start_effect_weapons"])))
 
     lines = []
     lines.append("/* Generated by ocean/brotato/extract_characters.py -- DO NOT EDIT.")
     lines.append(" *")
-    lines.append(" * Selectable character profiles (Bull, Knight, Demon) resolved from the")
+    lines.append(" * Selectable character profiles resolved from the")
     lines.append(" * recovered Godot 3.x sources.  Regenerate with:")
     lines.append(" *")
     lines.append(" *   python3 ocean/brotato/extract_characters.py \\")
     lines.append(" *       --game-root %s \\" % game_root)
     lines.append(" *       --characters-out %s" % out_path)
     lines.append(" *")
-    lines.append(" * Canonical ids are stable: Bull 0 (default, zero-slot), Knight 1, Demon 2.")
+    lines.append(" * Canonical ids are stable: Bull 0, Knight 1, Demon 2, then source id order.")
     lines.append(" * Item bans are BT_ITEMS indices and wanted tags are interned BT_ISTR_*")
     lines.append(" * ids, both taken from the same table extract_items.py emits, so they can")
     lines.append(" * never drift from brotato_items.h / brotato_item_effects.h.")
@@ -480,6 +606,10 @@ def emit_characters(data, out_path, game_root):
     lines.append("#define BT_CHARACTER_BULL 0")
     lines.append("#define BT_CHARACTER_KNIGHT 1")
     lines.append("#define BT_CHARACTER_DEMON 2")
+    for index, char in enumerate(characters):
+        if index < 3:
+            continue
+        lines.append("#define BT_CHARACTER_%s %d" % (char["token"].upper(), index))
     lines.append("#define BT_NCHARACTERS %d" % len(characters))
     lines.append("#define BT_CHARACTER_NONE 0x%04Xu" % BT_ITEM_NONE)
     lines.append("#define BT_CHARACTER_SLOT_DEFAULT 6   /* player_run_data.gd:434 */")
@@ -535,6 +665,14 @@ def emit_characters(data, out_path, game_root):
     lines.append("    float explode_dmg_scale;          /* scaling per stat_*_damage entry */")
     lines.append("    unsigned char ban_consumables;    /* BT_CONS_BAN_* of banned_consumables */")
     lines.append("    unsigned int ban_meca_stats;      /* 1 << core stat id of banned_meca_stats */")
+    lines.append("    unsigned short effect_first;       /* first character BtItemEff row */")
+    lines.append("    unsigned short effect_count;")
+    lines.append("    unsigned short start_item_first;")
+    lines.append("    unsigned short start_item_count;")
+    lines.append("    unsigned short start_effect_weapon_first;")
+    lines.append("    unsigned short start_effect_weapon_count;")
+    lines.append("    unsigned char complete;        /* 1 = no extracted gap */")
+    lines.append("    unsigned char oracle_supported; /* 1 = run-start oracle matches */")
     lines.append("} BtCharacterDef;")
     lines.append("/* RunData.is_consumable_banned (run_data.gd:401-416) for the DLC 2 consumables. */")
     for cid, bit in _BAN_CONSUMABLE_BITS.items():
@@ -575,6 +713,15 @@ def emit_characters(data, out_path, game_root):
                  % (max(1, len(starts)),
                     ", ".join(str(w[1]) for w in starts) if starts else "0"))
     lines.append("")
+    lines.append("BT_TABLE unsigned short BT_CHARACTER_EFFECT_ROWS[%d] = { %s };" %
+                 (max(1, len(effect_rows)),
+                  ", ".join(str(i) for i in effect_rows) if effect_rows else "0"))
+    lines.append("")
+    lines.append("BT_TABLE unsigned short BT_CHARACTER_START_ITEMS[%d] = { %s };" %
+                 (max(1, len(start_items)), ", ".join(str(i) for i in start_items) if start_items else "0"))
+    lines.append("BT_TABLE unsigned short BT_CHARACTER_START_EFFECT_WEAPONS[%d] = { %s };" %
+                 (max(1, len(start_effect_weapons)), ", ".join(str(i) for i in start_effect_weapons) if start_effect_weapons else "0"))
+    lines.append("")
     lines.append("BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {")
     for index, char in enumerate(characters):
         link = char["link"] or {}
@@ -584,6 +731,9 @@ def emit_characters(data, out_path, game_root):
         b0, bc = ban_spans[index]
         w0, wc = want_spans[index]
         t0, tc = start_spans[index]
+        e0, ec = effect_spans[index]
+        i0, ic = start_item_spans[index]
+        q0, qc = start_effect_weapon_spans[index]
         lines.append("    { BT_HOST_ONLY(\"%s\", \"%s\",)" % (char["id"], char["token"]))
         lines.append("      %d, %d, %d, %d, %d, %d, %d, %d,"
                      % (char["weapon_slots"], char["no_melee_weapons"],
@@ -603,14 +753,17 @@ def emit_characters(data, out_path, game_root):
                         conv.get("value", 0), conv.get("to_value", 0),
                         char["next_level_xp_pct"],
                         ex.get("damage", 0), ex.get("max_range", 0)))
-        lines.append("      %s, %s, %s, %s, %s, %du, 0x%xu },  /* %s */"
+        lines.append("      %s, %s, %s, %s, %s, %du, 0x%xu, %d, %d, %d, %d, %d, %d, %d, %d },  /* %s */"
                      % (cfloat(ex.get("chance", 0.0) if ex else 0.0),
                         cfloat(ex.get("scale", 0.0) if ex else 0.0),
                         cfloat(ex.get("crit_chance", 0.0) if ex else 0.0),
                         cfloat(ex.get("crit_damage", 0.0) if ex else 0.0),
                         cfloat(ex["scaling"][0][1] if ex and all(
                             r == ex["scaling"][0][1] for _k, r in ex["scaling"]) else 0.0),
-                        char["ban_consumables"], char["ban_meca_stats"], char["source"]))
+                        char["ban_consumables"], char["ban_meca_stats"], e0, ec, i0, ic, q0, qc,
+                        char["complete"],
+                        char["oracle_supported"],
+                        char["source"]))
     lines.append("};")
     lines.append("")
     lines.append("/* Config token (or source my_id) -> canonical character index.  Host-only")

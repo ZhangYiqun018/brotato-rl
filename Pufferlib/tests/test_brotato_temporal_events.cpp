@@ -67,6 +67,7 @@ enum { ST_ARMOR = 2, ST_DODGE = 4, ST_PCT_DMG = 5, ST_ATK_SPD = 15 };
 static int find_row(unsigned short bucket, int id, int* value_out, int* opcode_out) {
     for (int r = 0; r < BT_NITEM_EFF_ROWS; r++) {
         BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[r];
+        if (E->item >= BT_NITEMS) continue;
         if (E->custom_key != bucket) continue;
         if (E->storage != 1) continue;                 /* KEY_VALUE */
         if (bt_core_id_from_istr(E->key) != id) continue;
@@ -82,6 +83,7 @@ static int find_row(unsigned short bucket, int id, int* value_out, int* opcode_o
 static int find_row_by_key(unsigned short bucket, unsigned short key, int* value_out) {
     for (int r = 0; r < BT_NITEM_EFF_ROWS; r++) {
         BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[r];
+        if (E->item >= BT_NITEMS) continue;
         if (E->custom_key != bucket) continue;
         if (E->storage != 1) continue;                 /* KEY_VALUE */
         if (E->key != key) continue;

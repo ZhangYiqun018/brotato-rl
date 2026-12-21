@@ -33,7 +33,7 @@
 #if defined(BT_NNEUTRALS) && BT_NNEUTRALS != 3
 #error "brotato_audio_data.h: BT_NNEUTRALS changed; regenerate with extract_audio.py"
 #endif
-#if defined(BT_NITEM_WSTATS) && BT_NITEM_WSTATS != 48
+#if defined(BT_NITEM_WSTATS) && BT_NITEM_WSTATS != 52
 #error "brotato_audio_data.h: BT_NITEM_WSTATS changed; regenerate with extract_audio.py"
 #endif
 #if defined(BT_NITEM_SCENES) && BT_NITEM_SCENES != 63
@@ -1113,7 +1113,7 @@ BT_TABLE unsigned short BT_AUDIO_NEUTRAL_BURN_COUNT[BT_NAUDIO_NEUTRAL] = {
 /* Canonical BT_ITEM_WSTATS row -> its WeaponStats.shooting_sounds clips
  * (player.gd:560 exploding effect / weapon_service.gd:350 special spawn).
  * count == 0 => the source guard skips both the pick and the play. */
-#define BT_NAUDIO_WSTATS_SHOOT 48
+#define BT_NAUDIO_WSTATS_SHOOT 52
 BT_TABLE unsigned short BT_AUDIO_WSTATS_SHOOT_FIRST[BT_NAUDIO_WSTATS_SHOOT] = {
     0,
     0,
@@ -1139,6 +1139,10 @@ BT_TABLE unsigned short BT_AUDIO_WSTATS_SHOOT_FIRST[BT_NAUDIO_WSTATS_SHOOT] = {
     69,
     0,
     60,
+    0,
+    0,
+    0,
+    0,
     0,
     0,
     0,
@@ -1189,6 +1193,10 @@ BT_TABLE unsigned short BT_AUDIO_WSTATS_SHOOT_COUNT[BT_NAUDIO_WSTATS_SHOOT] = {
     5,
     0,
     9,
+    0,
+    0,
+    0,
+    0,
     0,
     0,
     0,

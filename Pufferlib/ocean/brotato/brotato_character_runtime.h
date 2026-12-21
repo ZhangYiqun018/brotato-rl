@@ -57,6 +57,16 @@
 BT_HD static float bt_core_stat_read(BT_DEVICE BtState* s, int id);
 BT_HD static void bt_core_stat_add(BT_DEVICE BtState* s, int id, float v);
 BT_HD static void bt_core_stat_sync(BT_DEVICE BtState* s);
+BT_HD static void bt_apply_item(BT_DEVICE BtState* s, unsigned short it);
+BT_HD static void bt_wstats_class_bonus_add(BT_DEVICE BtState* s, unsigned short set_id,
+                                            unsigned short key, int value);
+BT_HD static void bt_wstats_type_bonus_add(BT_DEVICE BtState* s, int weapon_type,
+                                           unsigned short key, int value);
+BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it,
+                                      unsigned short row, int nv, int nv2, int nv3,
+                                      int cursed, float mod,
+                                      BT_THREAD BtShopItemCopy* copyp, int consumed,
+                                      BT_THREAD int* curse_effect_present, int row_only);
 
 /* brotato_core.h defines the portable bt_floorf/bt_roundf (libm on host,
  * precise:: on Metal) before its include of this header; keep the header
@@ -106,6 +116,28 @@ BT_HD static void bt_character_apply(BT_DEVICE BtState* s) {
         if (row->kind == 0) s->stat_raw[row->stat] += row->value;
         else s->stat_gain[row->stat] += row->value * 0.01f;
     }
+    for (int i = 0; i < (int)d->effect_count; i++) {
+        unsigned short row = BT_CHARACTER_EFFECT_ROWS[d->effect_first + i];
+        BT_CONST_PTR(BtItemEff) effect = &BT_ITEM_EFF_ROWS[row];
+        if (effect->custom_key == BT_ISTR_STARTING_ITEM ||
+            effect->custom_key == BT_ISTR_STARTING_WEAPON)
+            continue;
+        if (effect->opcode == BT_ITEMEFF_ITEM_EXPLODING)
+            continue;
+        if (effect->opcode == BT_ITEMEFF_CLASS_BONUS) {
+            bt_wstats_class_bonus_add(s, effect->aux_key, effect->aux2_key, effect->value);
+            continue;
+        }
+        if (effect->opcode == BT_ITEMEFF_WEAPON_TYPE_BONUS) {
+            bt_wstats_type_bonus_add(s, effect->value2, effect->aux2_key, effect->value);
+            continue;
+        }
+        BtShopItemCopy copy = {0, 0, 0, 0};
+        int curse_effect_present = 0;
+        bt_apply_effect_row(s, BT_ITEM_NONE, row, effect->value, effect->value2,
+                            effect->value3, 0, 0.0f, &copy, -1,
+                            &curse_effect_present, 0);
+    }
     s->weapon_slot_limit = d->weapon_slots;
     /* If the item interner exposes the character scalar keys, mirror the
      * profile into the same scalar_effect[] bucket item effects use, so a
@@ -145,12 +177,22 @@ BT_HD static void bt_character_apply(BT_DEVICE BtState* s) {
 BT_HD static void bt_character_query_links(BT_DEVICE BtState* s) {
     unsigned short c = bt_character_index(s->character);
     BT_CONST_PTR(BtCharacterDef) d = &BT_CHARACTERS[c];
-    int t = (int)d->link_target;
-    int src = (int)d->link_source;
-    if (t >= BT_NSTATS || src >= BT_NSTATS || d->link_nb == 0) return;
-    float srcraw = s->stat_raw[src] + (d->link_perm_only ? 0.0f : s->temp_stat[src]);
-    float srcv = srcraw * s->stat_gain[src];
-    s->link_stat[t] += bt_stat_link_gain((float)d->link_value, srcv, (float)d->link_nb);
+    if (d->link_target >= BT_NSTATS || d->link_nb <= 0 || d->link_value == 0)
+        return;
+    if (d->link_source == BT_STAT_NONE) {
+        /* linked_stats.gd:37-42 + run_data.gd:1856-1857: materials is the
+         * integer gold source used by Saver's character link. */
+        s->link_stat[d->link_target] += bt_stat_link_gain(
+            (float)d->link_value, (float)(int)s->materials, (float)d->link_nb);
+        return;
+    }
+    if (d->link_source >= BT_NSTATS)
+        return;
+    float src = s->stat_raw[d->link_source];
+    if (!d->link_perm_only) src += s->temp_stat[d->link_source];
+    src *= s->stat_gain[d->link_source];
+    s->link_stat[d->link_target] += bt_stat_link_gain(
+        (float)d->link_value, src, (float)d->link_nb);
 }
 
 /* run_data.gd:1259 get_free_weapon_slots / :1271 has_weapon_slot_available. */
@@ -339,6 +381,17 @@ BT_HD static void bt_weapon_starting_enqueue(BT_DEVICE BtState* s,
 BT_HD static int bt_weapon_starting_apply(BT_DEVICE BtState* s);
 
 BT_HD static void bt_character_starting_apply(BT_DEVICE BtState* s) {
+    unsigned short c = bt_character_index(s->character);
+    BT_CONST_PTR(BtCharacterDef) d = &BT_CHARACTERS[c];
+    for (int i = 0; i < (int)d->start_item_count; i++) {
+        unsigned short item = BT_CHARACTER_START_ITEMS[d->start_item_first + i];
+        if (item < BT_NITEMS) bt_apply_item(s, item);
+    }
+    for (int i = 0; i < (int)d->start_effect_weapon_count; i++) {
+        unsigned short weapon = BT_CHARACTER_START_EFFECT_WEAPONS[
+            d->start_effect_weapon_first + i];
+        if (weapon < BT_NWEAPONS) bt_weapon_starting_enqueue(s, weapon, 0);
+    }
     if (s->starting_weapon != BT_CHARACTER_NO_WEAPON)
         bt_weapon_starting_enqueue(s, s->starting_weapon, 0);
     (void)bt_weapon_starting_apply(s);

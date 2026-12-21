@@ -181,7 +181,7 @@
    "waves": 20,
    "weapon_slots": 6,
    "weapons": 253,
-   "characters": 3,
+   "characters": 74,
    "shop_records": 4,
    "profile_fields": 2,
    "source": "brotato_obs_tables.json core_revision.obs_constants, parsed from the core headers by gen_obs_tables.py; compiled defaults in rl_obs.gd mirror them. weapons/characters are the canonical table counts (BT_NWEAPONS / BT_NCHARACTERS) and are the id normalizers' denominators.",

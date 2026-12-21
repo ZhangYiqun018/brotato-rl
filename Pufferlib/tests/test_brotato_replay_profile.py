@@ -123,4 +123,4 @@ def test_driver_initialization_is_observable_bull_vs_knight():
 @needs_cxx
 def test_driver_rejects_out_of_range_profile_ids():
     with pytest.raises(subprocess.CalledProcessError):
-        _run_driver(1, 0, 7, 0xFFFF)
+        _run_driver(1, 0, 74, 0xFFFF)

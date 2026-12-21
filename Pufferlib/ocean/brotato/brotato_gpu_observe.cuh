@@ -423,7 +423,10 @@ BT_HD static void btgo_observe_target(BT_DEVICE BtState* s, BT_DEVICE float* o,
             int c = sc - BT_OBS_T_LOCKS;
             if (c == 0)      v = (float)s->crate_kind;
             else if (c == 1) v = s->crate_kind == BT_SHOP_ITEM
-                                 ? (float)(s->crate_id + 1) / (float)(BT_NITEMS + 1) : 0.0f;
+                                 ? (float)(s->crate_id + 1) / (float)(BT_NITEMS + 1)
+                                 : (s->crate_kind == BT_SHOP_WEAPON
+                                    ? (float)(s->crate_id + 1) / (float)(BT_NWEAPONS + 1)
+                                    : 0.0f);
             else if (c == 2) v = s->crate_kind != BT_SHOP_NONE ? (float)s->crate_cursed : 0.0f;
             else             v = s->crate_kind != BT_SHOP_NONE ? 1.0f : 0.0f;
         } else {

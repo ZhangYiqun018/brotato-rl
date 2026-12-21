@@ -517,7 +517,8 @@ def _real_args(tmp_path):
         weapon_contract_out=str(tmp_path / "weapons_contract.md"),
         contract_out=str(tmp_path / "contract.md"),
         provenance_out=str(tmp_path / "prov.json"),
-        weapon_provenance_out=str(tmp_path / "wprov.json"))
+        weapon_provenance_out=str(tmp_path / "wprov.json"),
+        include_character_effects=False)
 
 
 @needs_game_root

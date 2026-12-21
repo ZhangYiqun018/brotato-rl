@@ -991,7 +991,7 @@ def emit_weapon_types(wdata, out_path):
     lines.append("#define BT_CHARACTER_BULL   0")
     lines.append("#define BT_CHARACTER_KNIGHT 1")
     lines.append("#define BT_CHARACTER_DEMON  2")
-    lines.append("#define BT_NCHARACTERS      3")
+    lines.append("#define BT_NCHARACTERS      74")
     lines.append("#define BT_CHARACTER_NONE   0xFFFFu")
     lines.append("#endif")
     lines.append("")
@@ -1408,6 +1408,7 @@ def main(argv):
     parser.add_argument("--provenance-out", required=True)
     parser.add_argument("--weapon-provenance-out", default="")
     args = parser.parse_args(argv)
+    args.include_character_effects = False
     try:
         data = items.emit_all(args)
     except ExtractError as exc:

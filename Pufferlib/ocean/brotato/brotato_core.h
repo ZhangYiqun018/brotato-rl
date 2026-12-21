@@ -3009,7 +3009,9 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
     for (int li = 0; li < BT_OBS_T_LOCKS; li++) o[tb++] = s->shop_locked[li] ? 1.0f : 0.0f;
     o[tb++] = (float)s->crate_kind;
     o[tb++] = s->crate_kind == BT_SHOP_ITEM
-        ? (float)(s->crate_id + 1) / (float)(BT_NITEMS + 1) : 0.0f;
+        ? (float)(s->crate_id + 1) / (float)(BT_NITEMS + 1)
+        : (s->crate_kind == BT_SHOP_WEAPON
+           ? (float)(s->crate_id + 1) / (float)(BT_NWEAPONS + 1) : 0.0f);
     o[tb++] = s->crate_kind != BT_SHOP_NONE ? (float)s->crate_cursed : 0.0f;
     o[tb++] = s->crate_kind != BT_SHOP_NONE ? 1.0f : 0.0f;
     o[tb++] = (float)s->lvl_reroll_price;
@@ -5272,6 +5274,42 @@ BT_HD static void bt_add_projectile_emitter(BT_DEVICE BtState* s, unsigned short
  * plus TempStats.get_stat when the row's perm_stats_only is false -- both gained
  * by get_stat_gain and neither including the link layer itself. link_stat holds
  * the raw LinkedStats contribution; bt_core_stat_sync gains+caps it. */
+BT_HD static float bt_link_special_source(BT_DEVICE BtState* s, unsigned short key,
+                                          BT_THREAD int* supported) {
+    *supported = 1;
+    if (key == BT_ISTR_PERCENT_PLAYER_MISSING_HEALTH) {
+        if (s->max_hp <= 0.0f) return 0.0f;
+        float missing = 1.0f - s->hp / s->max_hp;
+        return missing > 0.0f ? missing * 100.0f : 0.0f;
+    }
+    if (key == BT_ISTR_FREE_WEAPON_SLOTS)
+        return (float)((int)bt_character_weapon_slots(s->character) - (int)s->wpn_count > 0
+                       ? (int)bt_character_weapon_slots(s->character) - (int)s->wpn_count : 0);
+    if (key == BT_ISTR_ITEM_BAIT) return (float)s->item_owned[BT_ITEM_IDX_BAIT];
+    if (key == BT_ISTR_DUPLICATE_ITEM) {
+        int n = 0;
+        for (int i = 0; i < BT_NITEMS; i++) if (s->item_owned[i] > 1) n += s->item_owned[i] - 1;
+        return (float)n;
+    }
+    if (key == BT_ISTR_COMMON_ITEM || key == BT_ISTR_LEGENDARY_ITEM || key == BT_ISTR_DIFFERENT_ITEM) {
+        int tier = key == BT_ISTR_COMMON_ITEM ? 0 : key == BT_ISTR_LEGENDARY_ITEM ? 3 : -1;
+        int n = 0;
+        for (int i = 0; i < BT_NITEMS; i++)
+            if (s->item_owned[i] && (tier < 0 || BT_ITEMS[i].tier == tier)) n++;
+        return (float)n;
+    }
+    if (key == BT_ISTR_STRUCTURE || key == BT_ISTR_PET) {
+        int n = 0;
+        for (int i = 0; i < s->n_summon_fx; i++)
+            if (s->summon_fx[i].copies > 0 &&
+                ((key == BT_ISTR_PET && s->summon_fx[i].is_pet) ||
+                 (key == BT_ISTR_STRUCTURE && !s->summon_fx[i].is_pet))) n += s->summon_fx[i].copies;
+        return (float)n;
+    }
+    *supported = 0;
+    return 0.0f;
+}
+
 BT_HD static void bt_recompute_links(BT_DEVICE BtState* s) {
     for (int id = 0; id < BT_NSTATS; id++) s->link_stat[id] = 0.0f;
     for (int r = 0; r < BT_NITEM_EFF_ROWS; r++) {
@@ -5305,7 +5343,15 @@ BT_HD static void bt_recompute_links(BT_DEVICE BtState* s) {
                 }
                 continue;
             }
-            if (E->aux_key != BT_ISTR_BURNING_ENEMY) continue;
+            if (E->aux_key != BT_ISTR_BURNING_ENEMY) {
+                int supported = 0;
+                float special = bt_link_special_source(s, E->aux_key, &supported);
+                if (!supported) continue;
+                s->link_stat[t] += bt_stat_link_gain((float)E->value, special,
+                                                     (float)E->nb_stat_scaled)
+                                   * (float)s->lk_count[r];
+                continue;
+            }
             if (s->nvar[r] == 0) {
                 s->link_stat[t] += bt_wfx_burning_enemy_link_bonus(s, (unsigned short)r)
                                    * (float)s->lk_count[r];
@@ -9688,8 +9734,12 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
     if (s->phase == 0) return id < BT_ACT_MOVE_COUNT;
     if (s->phase == 2) {
         /* crate: one consumable is shown, take / recycle only */
-        if (s->crate_kind != BT_SHOP_NONE)
+        if (s->crate_kind != BT_SHOP_NONE) {
+            if (s->crate_kind == BT_SHOP_WEAPON &&
+                (id == BT_ACT_CRATE_TAKE || id == BT_ACT_CRATE_TAKE_OPT1))
+                return bt_weapon_valid(s->crate_id) && bt_weapon_slot_available(s, s->crate_id);
             return id == BT_ACT_CRATE_TAKE || id == BT_ACT_CRATE_RECYCLE;
+        }
         /* level-up: only a present offer; reroll needs >1 offer and gold
          * (upgrades_ui_player_container.gd:75 hides the button for one offer). */
         if (id >= 0 && id < 4) return bt_lvl_offer_present(s, id);

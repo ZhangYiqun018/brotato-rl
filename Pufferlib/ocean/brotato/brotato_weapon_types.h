@@ -41,7 +41,7 @@
 #define BT_CHARACTER_BULL   0
 #define BT_CHARACTER_KNIGHT 1
 #define BT_CHARACTER_DEMON  2
-#define BT_NCHARACTERS      3
+#define BT_NCHARACTERS      74
 #define BT_CHARACTER_NONE   0xFFFFu
 #endif
 

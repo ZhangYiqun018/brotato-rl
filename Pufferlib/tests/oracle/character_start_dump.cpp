@@ -28,7 +28,8 @@ int main(void) {
     char ch_name[128], wp_name[128];
     while (scanf("%127s %127s", ch_name, wp_name) == 2) {
         unsigned short ch = bt_character_id_from_name(ch_name);
-        if (strcmp(BT_CHARACTERS[ch].id, ch_name) != 0) {
+        if (strcmp(BT_CHARACTERS[ch].id, ch_name) != 0 ||
+            !BT_CHARACTERS[ch].oracle_supported) {
             printf("{\"character\":");
             json_str(ch_name);
             printf(",\"supported\":0}\n");

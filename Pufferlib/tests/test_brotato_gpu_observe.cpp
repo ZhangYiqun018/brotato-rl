@@ -161,7 +161,8 @@ static void randomize(BtState* s, int allow_ties) {
     s->ban_mode = (unsigned char)rndi(2);
     s->ban_tokens = (unsigned char)rndi(BT_BAN_MAX_TOKEN + 1);
     s->crate_kind = (unsigned char)rndi(3);
-    s->crate_id = s->crate_kind == BT_SHOP_ITEM ? (unsigned short)rndi(BT_NITEMS) : 0;
+        s->crate_id = s->crate_kind == BT_SHOP_ITEM ? (unsigned short)rndi(BT_NITEMS)
+                    : (s->crate_kind == BT_SHOP_WEAPON ? (unsigned short)rndi(BT_NWEAPONS) : 0);
     s->crate_cursed = (unsigned char)rndi(2);
     s->lvl_reroll_price = rndi(200);
     s->shop_available = (unsigned char)(rnd() & 15u);
