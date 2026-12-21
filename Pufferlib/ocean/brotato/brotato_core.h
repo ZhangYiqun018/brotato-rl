@@ -472,6 +472,10 @@ BT_HD static void bt_puddle_reset(BT_DEVICE BtState* s);
 BT_HD static void bt_puddle_projectile(BT_DEVICE BtState* s, int i);
 BT_HD static void bt_puddle_enemy_spawn(BT_DEVICE BtState* s, int slot, int small);
 BT_HD static void bt_puddle_step(BT_DEVICE BtState* s, BT_THREAD float* r);
+BT_HD static void bt_item_fire_puddle_reset(BT_DEVICE BtState* s);
+BT_HD static void bt_item_fire_puddle_step(BT_DEVICE BtState* s);
+BT_HD static void bt_item_fire_puddle_spawn(BT_DEVICE BtState* s, float x, float y,
+                                            unsigned short burning_row);
 /* stats with no core stat id: scalar_effect buckets under their emitted keys
  * (defined with the summon/burning block, used earlier by bt_explode) */
 BT_HD static float bt_structure_percent_damage(BT_DEVICE BtState* s);
@@ -3163,6 +3167,7 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
     if (w > s->endless_max_wave) s->endless_max_wave = w;
     s->evo_mut_dropped = 0; s->evo_meca_dropped = 0;   /* run_data.gd:627-628 */
     bt_puddle_reset(s);   /* a fresh main.tscn: no puddle, a fresh Player */
+    bt_item_fire_puddle_reset(s);
     /* player.gd:110 Player._ready: the per-wave hit_protection charges are
      * re-armed from the owned effect value (tardigrade; a run can own more
      * than one copy, max_nb -1). */
@@ -3884,6 +3889,9 @@ BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot
      * is synchronized back to its Node. Keep the corpse's integrated ex/ey,
      * but originate loot, death explosions and children at that Node pose. */
     float x = s->ehx[j], y = s->ehy[j];
+    if (s->character_fire_puddle_chance > 0 &&
+        bt_chance_pct(s, (int)s->character_fire_puddle_chance))
+        bt_item_fire_puddle_spawn(s, x, y, s->character_fire_puddle_burning);
     /* enemy.gd:25 `_idle_playback_speed = rand_range(1, 3)` is drawn ONCE per
      * NODE (the member initializer), so it lives in the slot's pool ledger row,
      * not in a per-life field.  Sample it here -- the only consumer is the
@@ -8698,6 +8706,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
 
     /* player.gd:805-807 the puddle pairs, the acid DOT and the petrol malus */
     BT_SERIAL({ bt_puddle_step(s, &r); });
+    BT_SERIAL({ bt_item_fire_puddle_step(s); });
 
     /* Player-node interval effects run after the player's movement callback. */
     BT_SERIAL({

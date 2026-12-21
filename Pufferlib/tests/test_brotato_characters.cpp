@@ -187,6 +187,76 @@ static void demon_episode(void) {
     }
 }
 
+static void burning_character_effects(void) {
+    printf("[18] burning character effects\n");
+
+    /* unit.gd:563-575: Chef adds +200 only for non-elemental hits on a burning target. */
+    init(BT_CHARACTER_CHEF);
+    check_near(A.character_burning_target_bonus, 200.0f, 0.0f,
+               "Chef registers the burning-target non-elemental bonus");
+    A.e_used = 1; A.ealive[0] = 1; A.eneutral[0] = 0;
+    A.ekind[0] = 0; A.ehp[0] = A.emax[0] = 1000.0f; A.eburn[0] = 30.0f;
+    int killed = 0;
+    BtEnemyHitContext ctx = {};
+    ctx.rows = 0; ctx.count = 0; ctx.is_elemental = 0;
+    float before = A.ehp[0];
+    bt_enemy_take_hit(&A, 0, 10.0f, 0, 1.0f, 0.0f, 0.0f, 0.0f,
+                      0.0f, 0.0f, 0, 1, &killed, &ctx, 1);
+    check_near(before - A.ehp[0], 30.0f, 0.0f,
+               "Chef applies round(10*(1+200/100)) to a burning target");
+    A.ehp[0] = 1000.0f; A.eburn[0] = 30.0f;
+    ctx.is_elemental = 1;
+    bt_enemy_take_hit(&A, 0, 10.0f, 0, 1.0f, 0.0f, 0.0f, 0.0f,
+                      0.0f, 0.0f, 0, 1, &killed, &ctx, 1);
+    check_near(1000.0f - A.ehp[0], 10.0f, 0.0f,
+               "Chef bonus excludes elemental scaling hits");
+
+    /* run_data.gd:2063-2065 and :2078-2088: tier I burns without refund and
+     * adds +1 Primitive damage. */
+    init_weapon(BT_CHARACTER_CAVEMAN, bt_weapon_id_from_name("weapon_hatchet_1"));
+    int ncb = A.n_wcb;
+    float materials_before = A.materials;
+    A.phase = 1;
+    bt_wshop_recycle(&A, 0);
+    check(A.character_burn_primitive_bonus == 1,
+          "Caveman registers burn_weapon_give_primitive_bonus");
+    check(A.n_wcb == ncb + 1 && A.wcb_set[A.n_wcb - 1] == BT_ISTR_SET_PRIMITIVE &&
+          A.wcb_key[A.n_wcb - 1] == BT_ISTR_DAMAGE && A.wcb_val[A.n_wcb - 1] == 1,
+          "recycling tier I adds +1 damage to the Primitive class");
+    check_near(A.materials, materials_before, 0.0f,
+               "burning a tier I weapon gives no recycling materials");
+
+    init_weapon(BT_CHARACTER_CAVEMAN, bt_weapon_id_from_name("weapon_hatchet_3"));
+    ncb = A.n_wcb;
+    materials_before = A.materials;
+    A.phase = 1;
+    bt_wshop_recycle(&A, 0);
+    check(A.n_wcb == ncb + 1 && A.wcb_set[A.n_wcb - 1] == BT_ISTR_SET_PRIMITIVE &&
+          A.wcb_key[A.n_wcb - 1] == BT_ISTR_DAMAGE && A.wcb_val[A.n_wcb - 1] == 4,
+          "recycling tier III adds +4 damage to the Primitive class");
+    check_near(A.materials, materials_before, 0.0f,
+               "burning a tier III weapon gives no recycling materials");
+
+    /* main.gd:603-616 and :801-816: burning death rolls 50%, creates a fire
+     * puddle, and the fire puddle applies its BurningData on area entry. */
+    init(BT_CHARACTER_ARSONIST);
+    A.e_used = 2;
+    A.ealive[0] = 1; A.eneutral[0] = 0; A.ekind[0] = 0;
+    A.ehp[0] = A.emax[0] = 1.0f; A.eburn[0] = 20.0f;
+    A.ehx[0] = A.ex[0] = 500.0f; A.ehy[0] = A.ey[0] = 500.0f;
+    unsigned char fire_chance = A.character_fire_puddle_chance;
+    A.character_fire_puddle_chance = 100;
+    bt_mark_enemy_dead(&A, 0, 1, 0);
+    check(fire_chance == 50 && A.fire_pud_count == 1,
+          "burning death creates one fire puddle at the death position");
+    bt_enemy_set_alive(&A, 1, 1);
+    A.ealive[1] = 1; A.eneutral[1] = 0; A.ekind[1] = 0;
+    A.ehp[1] = A.emax[1] = 100.0f; A.ex[1] = 500.0f; A.ey[1] = 500.0f;
+    bt_item_fire_puddle_step(&A);
+    check(A.eburn[1] > 0.0f && A.eburndmg[1] >= 4.0f,
+          "fire puddle burns an enemy inside its area");
+}
+
 int main(void) {
     printf("[1] default Bull: zero slots, source base stats, regen gain\n");
     {
@@ -922,6 +992,7 @@ int main(void) {
     }
 
     demon_episode();
+    burning_character_effects();
 
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
