@@ -127,6 +127,9 @@ typedef struct BtCharacterDef {
     unsigned char convert_from;       /* core stat id, 255 = materials/gold */
     unsigned char convert_to;         /* core stat id added (stat_max_hp) */
     unsigned char convert_pct;        /* percent of the source converted */
+    unsigned char half_convert_from;  /* cyborg half-wave source stat */
+    unsigned char half_convert_to;    /* cyborg half-wave target stat */
+    unsigned char half_convert_pct;
     unsigned char stat_first;         /* first BT_CHARACTER_STATS row */
     unsigned char stat_count;
     unsigned short ban_group_mask;    /* BT_ITEM_GROUP_* bitmask */
@@ -140,6 +143,8 @@ typedef struct BtCharacterDef {
     short link_nb;
     short convert_value;              /* source chunk size (13) */
     short convert_to_value;           /* added per chunk (1) */
+    short half_convert_value;         /* cyborg source chunk size (1) */
+    short half_convert_to_value;      /* cyborg target chunk size (2) */
     short next_level_xp_pct;          /* run_data.gd:767 next_level_xp_needed SUM (baby +130, mutant -66, technomage +75) */
     short explode_damage;             /* bull_explosion_stats.damage */
     short explode_range;              /* bull_explosion_stats.max_range */
@@ -357,448 +362,448 @@ BT_TABLE unsigned short BT_CHARACTER_START_EFFECT_WEAPONS[2] = { 11, 251 };
 BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
     { BT_HOST_ONLY("character_bull", "bull",)
       0, 0, 0, 0, 99, 0, 1, 0,
-      255, 255, 0, 255, 255, 0, 0, 4,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 0, 4,
       0x0010u, 0, 8, 0, 3, 0, 0,
-      0, 0, 0, 0, 0, 30, 150,
+      0, 0, 0, 0, 0, 0, 0, 30, 150,
       1.0f, 1.0f, 0.03f, 1.5f, 3.0f, 1u, 0x20000u, 0, 2, 0, 0, 0, 0, 0, 0, 1, 1 },  /* res://items/characters/bull/bull_data.tres */
     { BT_HOST_ONLY("character_knight", "knight",)
       6, 0, 1, 1, 99, 0, 0, 0,
-      6, 2, 0, 255, 255, 0, 4, 3,
+      6, 2, 0, 255, 255, 0, 255, 255, 0, 4, 3,
       0x0005u, 8, 1, 3, 1, 0, 21,
-      2, 1, 0, 0, 0, 0, 0,
+      2, 1, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x80u, 2, 3, 0, 0, 0, 0, 0, 0, 1, 1 },  /* res://items/characters/knight/knight_data.tres */
     { BT_HOST_ONLY("character_demon", "demon",)
       6, 0, 0, 0, 99, 1, 0, 0,
-      255, 255, 0, 255, 0, 50, 7, 0,
+      255, 255, 0, 255, 0, 50, 255, 255, 0, 7, 0,
       0x0000u, 9, 0, 4, 0, 21, 20,
-      0, 0, 13, 1, 0, 0, 0,
+      0, 0, 13, 1, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 5, 2, 0, 0, 0, 0, 0, 0, 1, 1 },  /* res://items/characters/demon/demon_data.tres */
     { BT_HOST_ONLY("character_apprentice", "apprentice",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 7, 0,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 7, 0,
       0x0000u, 9, 0, 4, 1, 41, 29,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 7, 5, 0, 0, 0, 0, 0, 0, 1, 1 },  /* res://items/characters/apprentice/apprentice_data.tres */
     { BT_HOST_ONLY("character_archaeologist", "archaeologist",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 7, 0,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 7, 0,
       0x0000u, 9, 0, 5, 0, 70, 21,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 12, 5, 0, 0, 0, 0, 0, 0, 0, 1 },  /* res://items/characters/archaeologist/archaeologist_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 12, 5, 0, 0, 0, 0, 0, 0, 1, 1 },  /* res://items/characters/archaeologist/archaeologist_data.tres */
     { BT_HOST_ONLY("character_arms_dealer", "arms_dealer",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 7, 5,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 7, 5,
       0x0000u, 9, 0, 5, 0, 91, 1,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 17, 5, 0, 1, 0, 1, 0, 0, 0, 1 },  /* res://items/characters/arms_dealer/arms_dealer_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 17, 5, 0, 1, 0, 1, 0, 0, 1, 1 },  /* res://items/characters/arms_dealer/arms_dealer_data.tres */
     { BT_HOST_ONLY("character_arsonist", "arsonist",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 12, 4,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 12, 4,
       0x000Eu, 9, 1, 5, 2, 92, 8,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x100c0u, 22, 2, 1, 0, 1, 0, 0, 0, 1, 1 },  /* res://items/characters/arsonist/arsonist_data.tres */
     { BT_HOST_ONLY("character_artificer", "artificer",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 16, 2,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 16, 2,
       0x0000u, 10, 0, 7, 1, 100, 5,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 24, 3, 1, 0, 1, 0, 0, 0, 1, 1 },  /* res://items/characters/artificer/artificer_data.tres */
     { BT_HOST_ONLY("character_baby", "baby",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 18, 1,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 18, 1,
       0x0000u, 10, 1, 8, 1, 105, 33,
-      0, 0, 0, 0, 130, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 27, 5, 1, 0, 1, 0, 0, 0, 0, 1 },  /* res://items/characters/baby/baby_data.tres */
+      0, 0, 0, 0, 0, 0, 130, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 27, 5, 1, 0, 1, 0, 0, 0, 1, 1 },  /* res://items/characters/baby/baby_data.tres */
     { BT_HOST_ONLY("character_beast_master", "beast_master",)
       0, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 19, 1,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 19, 1,
       0x0000u, 11, 2, 9, 1, 138, 0,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1u, 0x0u, 32, 6, 1, 2, 1, 2, 0, 0, 0, 1 },  /* res://items/characters/beast_master/beast_master_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1u, 0x0u, 32, 6, 1, 2, 1, 2, 0, 0, 1, 1 },  /* res://items/characters/beast_master/beast_master_data.tres */
     { BT_HOST_ONLY("character_brawler", "brawler",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 20, 3,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 20, 3,
       0x0004u, 13, 0, 10, 1, 138, 3,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 38, 2, 3, 0, 3, 0, 0, 0, 0, 1 },  /* res://items/characters/brawler/brawler_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 38, 2, 3, 0, 3, 0, 0, 0, 1, 1 },  /* res://items/characters/brawler/brawler_data.tres */
     { BT_HOST_ONLY("character_buccaneer", "buccaneer",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 23, 1,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 23, 1,
       0x0000u, 13, 0, 11, 1, 141, 23,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 40, 3, 3, 0, 3, 0, 0, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/buccaneer/buccaneer_data.tres */
     { BT_HOST_ONLY("character_builder", "builder",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 24, 6,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 24, 6,
       0x0000u, 13, 1, 12, 1, 164, 21,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 43, 6, 3, 1, 3, 1, 0, 0, 0, 1 },  /* res://dlcs/dlc_1/characters/builder/builder_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 43, 6, 3, 1, 3, 1, 0, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/builder/builder_data.tres */
     { BT_HOST_ONLY("character_captain", "captain",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 30, 0,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 30, 0,
       0x0000u, 14, 0, 13, 1, 185, 28,
-      0, 0, 0, 0, 200, 0, 0,
+      0, 0, 0, 0, 0, 0, 200, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 49, 5, 4, 0, 4, 0, 0, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/captain/captain_data.tres */
     { BT_HOST_ONLY("character_caveman", "caveman",)
       6, 0, 1, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 30, 0,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 30, 0,
       0x0000u, 14, 0, 14, 0, 213, 8,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x80u, 54, 4, 4, 0, 4, 0, 0, 0, 1, 1 },  /* res://items/characters/caveman/caveman_data.tres */
     { BT_HOST_ONLY("character_chef", "chef",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 30, 2,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 30, 2,
       0x0400u, 14, 0, 14, 0, 221, 19,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 58, 4, 4, 1, 4, 1, 0, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/chef/chef_data.tres */
     { BT_HOST_ONLY("character_chunky", "chunky",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      5, 0, 1, 255, 255, 0, 32, 5,
+      5, 0, 1, 255, 255, 0, 255, 255, 0, 32, 5,
       0x0130u, 14, 1, 14, 3, 240, 27,
-      1, 3, 0, 0, 0, 0, 0,
+      1, 3, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20008u, 62, 2, 5, 0, 5, 0, 0, 0, 1, 1 },  /* res://items/characters/chunky/chunky_data.tres */
     { BT_HOST_ONLY("character_crazy", "crazy",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 37, 4,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 37, 4,
       0x0000u, 15, 0, 17, 2, 267, 8,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 64, 2, 5, 0, 5, 0, 0, 0, 0, 1 },  /* res://items/characters/crazy/crazy_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 64, 2, 5, 0, 5, 0, 0, 0, 1, 1 },  /* res://items/characters/crazy/crazy_data.tres */
     { BT_HOST_ONLY("character_creature", "creature",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 41, 0,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 41, 0,
       0x0000u, 15, 0, 19, 2, 275, 26,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 66, 5, 5, 1, 5, 1, 0, 0, 0, 1 },  /* res://dlcs/dlc_1/characters/creature/creature_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 66, 5, 5, 1, 5, 1, 0, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/creature/creature_data.tres */
     { BT_HOST_ONLY("character_cryptid", "cryptid",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 41, 2,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 41, 2,
       0x0010u, 15, 0, 21, 2, 301, 28,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20000u, 71, 6, 6, 0, 6, 0, 0, 0, 0, 1 },  /* res://items/characters/cryptid/cryptid_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20000u, 71, 6, 6, 0, 6, 0, 0, 0, 1, 1 },  /* res://items/characters/cryptid/cryptid_data.tres */
     { BT_HOST_ONLY("character_curious", "curious",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 43, 0,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 43, 0,
       0x0000u, 15, 0, 23, 1, 329, 28,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 77, 6, 6, 1, 6, 1, 0, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/curious/curious_data.tres */
     { BT_HOST_ONLY("character_cyborg", "cyborg",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 7, 16, 100, 43, 4,
+      255, 255, 0, 255, 255, 0, 7, 16, 100, 43, 4,
       0x0402u, 15, 2, 24, 2, 357, 14,
-      0, 0, 1, 2, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x140u, 83, 2, 7, 0, 7, 0, 0, 1, 0, 1 },  /* res://items/characters/cyborg/cyborg_data.tres */
+      0, 0, 0, 0, 1, 2, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x140u, 83, 2, 7, 0, 7, 0, 0, 1, 1, 1 },  /* res://items/characters/cyborg/cyborg_data.tres */
     { BT_HOST_ONLY("character_diver", "diver",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      1, 6, 0, 255, 255, 0, 47, 2,
+      1, 6, 0, 255, 255, 0, 255, 255, 0, 47, 2,
       0x0004u, 17, 0, 26, 2, 371, 9,
-      1, 2, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x80u, 85, 6, 7, 0, 7, 0, 1, 1, 0, 1 },  /* res://dlcs/dlc_1/characters/diver/diver_data.tres */
+      1, 2, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x80u, 85, 6, 7, 0, 7, 0, 1, 1, 1, 1 },  /* res://dlcs/dlc_1/characters/diver/diver_data.tres */
     { BT_HOST_ONLY("character_doctor", "doctor",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 49, 5,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 49, 5,
       0x0000u, 17, 0, 28, 1, 380, 3,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 91, 1, 7, 0, 7, 0, 2, 0, 1, 1 },  /* res://items/characters/doctor/doctor_data.tres */
     { BT_HOST_ONLY("character_droid", "droid",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 54, 0,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 54, 0,
       0x0000u, 17, 46, 29, 0, 383, 10,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20003u, 92, 6, 7, 0, 7, 0, 2, 0, 0, 1 },  /* res://items/characters/droid/droid_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20003u, 92, 6, 7, 0, 7, 0, 2, 0, 1, 1 },  /* res://items/characters/droid/droid_data.tres */
     { BT_HOST_ONLY("character_druid", "druid",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 54, 5,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 54, 5,
       0x0070u, 63, 1, 29, 2, 393, 27,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20002u, 98, 3, 7, 0, 7, 0, 2, 0, 0, 1 },  /* res://dlcs/dlc_1/characters/druid/druid_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20002u, 98, 3, 7, 0, 7, 0, 2, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/druid/druid_data.tres */
     { BT_HOST_ONLY("character_dwarf", "dwarf",)
       6, 0, 1, 0, 99, 0, 0, 0,
-      6, 16, 1, 255, 255, 0, 59, 3,
+      6, 16, 1, 255, 255, 0, 255, 255, 0, 59, 3,
       0x0000u, 64, 0, 31, 2, 420, 10,
-      1, 2, 0, 0, 0, 0, 0,
+      1, 2, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x80u, 101, 3, 7, 0, 7, 0, 2, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/dwarf/dwarf_data.tres */
     { BT_HOST_ONLY("character_engineer", "engineer",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 62, 6,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 62, 6,
       0x0000u, 64, 0, 33, 2, 430, 8,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 104, 3, 7, 0, 7, 0, 2, 0, 0, 1 },  /* res://items/characters/engineer/engineer_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 104, 3, 7, 0, 7, 0, 2, 0, 1, 1 },  /* res://items/characters/engineer/engineer_data.tres */
     { BT_HOST_ONLY("character_entrepreneur", "entrepreneur",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 68, 5,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 68, 5,
       0x0000u, 64, 0, 35, 2, 438, 30,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 107, 4, 7, 0, 7, 0, 2, 0, 1, 1 },  /* res://items/characters/entrepreneur/entrepreneur_data.tres */
     { BT_HOST_ONLY("character_explorer", "explorer",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 73, 2,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 73, 2,
       0x0000u, 64, 0, 37, 3, 468, 29,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 111, 8, 7, 1, 7, 1, 2, 0, 1, 1 },  /* res://items/characters/explorer/explorer_data.tres */
     { BT_HOST_ONLY("character_farmer", "farmer",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 75, 1,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 75, 1,
       0x0000u, 64, 0, 40, 2, 497, 21,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 119, 4, 8, 1, 8, 1, 2, 0, 1, 1 },  /* res://items/characters/farmer/farmer_data.tres */
     { BT_HOST_ONLY("character_fisherman", "fisherman",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 76, 2,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 76, 2,
       0x0000u, 64, 0, 42, 0, 518, 29,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 123, 5, 9, 0, 9, 0, 2, 0, 0, 1 },  /* res://items/characters/fisherman/fisherman_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 123, 5, 9, 0, 9, 0, 2, 0, 1, 1 },  /* res://items/characters/fisherman/fisherman_data.tres */
     { BT_HOST_ONLY("character_gangster", "gangster",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 78, 0,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 78, 0,
       0x0000u, 64, 0, 42, 0, 547, 17,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 128, 6, 9, 0, 9, 0, 2, 0, 0, 1 },  /* res://dlcs/dlc_1/characters/gangster/gangster_data.tres */
     { BT_HOST_ONLY("character_generalist", "generalist",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      6, 7, 0, 255, 255, 0, 78, 0,
+      6, 7, 0, 255, 255, 0, 255, 255, 0, 78, 0,
       0x0000u, 64, 1, 42, 2, 564, 26,
-      2, 1, 0, 0, 0, 0, 0,
+      2, 1, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 134, 4, 9, 0, 9, 0, 2, 0, 1, 1 },  /* res://items/characters/generalist/generalist_data.tres */
     { BT_HOST_ONLY("character_ghost", "ghost",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 78, 2,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 78, 2,
       0x0800u, 65, 2, 44, 1, 590, 4,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x4u, 138, 2, 9, 0, 9, 0, 2, 0, 1, 1 },  /* res://items/characters/ghost/ghost_data.tres */
     { BT_HOST_ONLY("character_gladiator", "gladiator",)
       6, 0, 1, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 80, 3,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 80, 3,
       0x0004u, 67, 1, 45, 1, 594, 20,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x80u, 140, 2, 9, 0, 9, 0, 2, 0, 1, 1 },  /* res://items/characters/gladiator/gladiator_data.tres */
     { BT_HOST_ONLY("character_glutton", "glutton",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 83, 1,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 83, 1,
       0x0000u, 68, 0, 46, 3, 614, 17,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 142, 4, 9, 0, 9, 0, 2, 0, 1, 1 },  /* res://items/characters/glutton/glutton_data.tres */
     { BT_HOST_ONLY("character_golem", "golem",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 84, 3,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 84, 3,
       0x00F0u, 68, 9, 49, 2, 631, 24,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20002u, 146, 3, 9, 0, 9, 0, 2, 0, 1, 1 },  /* res://items/characters/golem/golem_data.tres */
     { BT_HOST_ONLY("character_hiker", "hiker",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 87, 1,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 87, 1,
       0x0000u, 77, 0, 51, 1, 655, 22,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 149, 3, 9, 0, 9, 0, 2, 0, 0, 1 },  /* res://dlcs/dlc_1/characters/hiker/hiker_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 149, 3, 9, 0, 9, 0, 2, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/hiker/hiker_data.tres */
     { BT_HOST_ONLY("character_hunter", "hunter",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      5, 18, 0, 255, 255, 0, 88, 4,
+      5, 18, 0, 255, 255, 0, 255, 255, 0, 88, 4,
       0x0001u, 77, 0, 52, 2, 677, 19,
-      1, 10, 0, 0, 0, 0, 0,
+      1, 10, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x1000u, 152, 1, 9, 0, 9, 0, 2, 0, 1, 1 },  /* res://items/characters/hunter/hunter_data.tres */
     { BT_HOST_ONLY("character_jack", "jack",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 92, 0,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 92, 0,
       0x0000u, 77, 0, 54, 0, 696, 31,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 153, 5, 9, 0, 9, 0, 2, 0, 1, 1 },  /* res://items/characters/jack/jack_data.tres */
     { BT_HOST_ONLY("character_king", "king",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 92, 1,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 92, 1,
       0x0000u, 77, 0, 54, 0, 727, 41,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 158, 6, 9, 0, 9, 0, 2, 0, 1, 1 },  /* res://items/characters/king/king_data.tres */
     { BT_HOST_ONLY("character_lich", "lich",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 93, 6,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 93, 6,
       0x0000u, 77, 0, 54, 3, 768, 28,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 164, 2, 9, 0, 9, 0, 2, 0, 1, 1 },  /* res://items/characters/lich/lich_data.tres */
     { BT_HOST_ONLY("character_loud", "loud",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 99, 1,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 99, 1,
       0x0000u, 77, 0, 57, 1, 796, 37,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 166, 2, 9, 0, 9, 0, 2, 0, 1, 1 },  /* res://items/characters/loud/loud_data.tres */
     { BT_HOST_ONLY("character_lucky", "lucky",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 100, 3,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 100, 3,
       0x0000u, 77, 0, 58, 3, 833, 24,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 168, 2, 9, 0, 9, 0, 2, 0, 1, 1 },  /* res://items/characters/lucky/lucky_data.tres */
     { BT_HOST_ONLY("character_mad_scientist", "mad_scientist",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 103, 0,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 103, 0,
       0x0000u, 77, 0, 61, 0, 857, 18,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 170, 4, 9, 0, 9, 0, 2, 0, 0, 1 },  /* res://items/characters/mad_scientist/mad_scientist_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 170, 4, 9, 0, 9, 0, 2, 0, 1, 1 },  /* res://items/characters/mad_scientist/mad_scientist_data.tres */
     { BT_HOST_ONLY("character_mage", "mage",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 103, 4,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 103, 4,
       0x000Eu, 77, 0, 61, 1, 875, 12,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0xc0u, 174, 2, 9, 2, 9, 2, 2, 0, 1, 1 },  /* res://items/characters/mage/mage_data.tres */
     { BT_HOST_ONLY("character_masochist", "masochist",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 107, 4,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 107, 4,
       0x0000u, 77, 0, 62, 4, 887, 22,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 176, 1, 11, 0, 11, 0, 2, 0, 1, 1 },  /* res://items/characters/masochist/masochist_data.tres */
     { BT_HOST_ONLY("character_multitasker", "multitasker",)
       12, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 111, 1,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 111, 1,
       0x0000u, 77, 0, 66, 0, 909, 43,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 177, 2, 11, 0, 11, 0, 2, 0, 1, 1 },  /* res://items/characters/multitasker/multitasker_data.tres */
     { BT_HOST_ONLY("character_mutant", "mutant",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 112, 0,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 112, 0,
       0x0000u, 77, 0, 66, 1, 952, 25,
-      0, 0, 0, 0, -66, 0, 0,
+      0, 0, 0, 0, 0, 0, -66, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 179, 2, 11, 0, 11, 0, 2, 0, 1, 1 },  /* res://items/characters/mutant/mutant_data.tres */
     { BT_HOST_ONLY("character_ogre", "ogre",)
       6, 0, 1, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 112, 3,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 112, 3,
       0x0000u, 77, 1, 67, 3, 977, 10,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x80u, 181, 2, 11, 0, 11, 0, 2, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/ogre/ogre_data.tres */
     { BT_HOST_ONLY("character_old", "old",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 115, 2,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 115, 2,
       0x0000u, 78, 0, 70, 2, 987, 24,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 183, 3, 11, 0, 11, 0, 2, 0, 1, 1 },  /* res://items/characters/old/old_data.tres */
     { BT_HOST_ONLY("character_one_arm", "one_arm",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 117, 5,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 117, 5,
       0x0000u, 78, 1, 72, 1, 1011, 30,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 186, 3, 11, 0, 11, 0, 2, 0, 0, 1 },  /* res://items/characters/one_arm/one_arm_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 186, 3, 11, 0, 11, 0, 2, 0, 1, 1 },  /* res://items/characters/one_arm/one_arm_data.tres */
     { BT_HOST_ONLY("character_pacifist", "pacifist",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 122, 2,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 122, 2,
       0x0200u, 79, 0, 73, 3, 1041, 3,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 189, 2, 11, 1, 11, 1, 2, 0, 1, 1 },  /* res://items/characters/pacifist/pacifist_data.tres */
     { BT_HOST_ONLY("character_poacher", "poacher",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 124, 0,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 124, 0,
       0x0000u, 79, 0, 76, 0, 1044, 25,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 191, 2, 12, 0, 12, 0, 2, 0, 1, 1 },  /* res://items/characters/poacher/poacher_data.tres */
     { BT_HOST_ONLY("character_ranger", "ranger",)
       6, 1, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 124, 3,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 124, 3,
       0x0002u, 79, 0, 76, 2, 1069, 13,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x40u, 193, 2, 12, 0, 12, 0, 2, 0, 0, 1 },  /* res://items/characters/ranger/ranger_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x40u, 193, 2, 12, 0, 12, 0, 2, 0, 1, 1 },  /* res://items/characters/ranger/ranger_data.tres */
     { BT_HOST_ONLY("character_renegade", "renegade",)
       6, 1, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 127, 2,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 127, 2,
       0x0000u, 79, 0, 78, 0, 1082, 22,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x40u, 195, 6, 12, 0, 12, 0, 2, 0, 1, 1 },  /* res://items/characters/renegade/renegade_data.tres */
     { BT_HOST_ONLY("character_romantic", "romantic",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      5, 13, 0, 255, 255, 0, 129, 0,
+      5, 13, 0, 255, 255, 0, 255, 255, 0, 129, 0,
       0x0000u, 79, 0, 78, 0, 1104, 27,
-      -3, 5, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 201, 5, 12, 0, 12, 0, 2, 0, 0, 1 },  /* res://dlcs/dlc_1/characters/romantic/romantic_data.tres */
+      -3, 5, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 201, 5, 12, 0, 12, 0, 2, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/romantic/romantic_data.tres */
     { BT_HOST_ONLY("character_sailor", "sailor",)
       6, 0, 0, 1, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 129, 3,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 129, 3,
       0x1001u, 79, 2, 78, 1, 1131, 3,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x1000u, 206, 3, 12, 0, 12, 0, 2, 0, 0, 1 },  /* res://dlcs/dlc_1/characters/sailor/sailor_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x1000u, 206, 3, 12, 0, 12, 0, 2, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/sailor/sailor_data.tres */
     { BT_HOST_ONLY("character_saver", "saver",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      5, 255, 0, 255, 255, 0, 132, 1,
+      5, 255, 0, 255, 255, 0, 255, 255, 0, 132, 1,
       0x0000u, 81, 0, 79, 0, 1134, 26,
-      1, 25, 0, 0, 0, 0, 0,
+      1, 25, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 209, 3, 12, 1, 12, 1, 2, 0, 1, 1 },  /* res://items/characters/saver/saver_data.tres */
     { BT_HOST_ONLY("character_sick", "sick",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 133, 3,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 133, 3,
       0x0040u, 81, 2, 79, 1, 1160, 22,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x2u, 212, 1, 13, 0, 13, 0, 2, 0, 1, 1 },  /* res://items/characters/sick/sick_data.tres */
     { BT_HOST_ONLY("character_soldier", "soldier",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 136, 3,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 136, 3,
       0x0000u, 83, 0, 80, 1, 1182, 23,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 213, 3, 13, 0, 13, 0, 2, 0, 1, 1 },  /* res://items/characters/soldier/soldier_data.tres */
     { BT_HOST_ONLY("character_speedy", "speedy",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      6, 3, 0, 255, 255, 0, 139, 2,
+      6, 3, 0, 255, 255, 0, 255, 255, 0, 139, 2,
       0x0000u, 83, 0, 81, 1, 1205, 21,
-      1, 2, 0, 0, 0, 0, 0,
+      1, 2, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 216, 2, 13, 0, 13, 0, 2, 0, 1, 1 },  /* res://items/characters/speedy/speedy_data.tres */
     { BT_HOST_ONLY("character_streamer", "streamer",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      5, 255, 0, 255, 255, 0, 141, 0,
+      5, 255, 0, 255, 255, 0, 255, 255, 0, 141, 0,
       0x0000u, 83, 0, 82, 1, 1226, 35,
-      -1, 15, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 218, 7, 13, 0, 13, 0, 2, 0, 0, 1 },  /* res://items/characters/streamer/streamer_data.tres */
+      -1, 15, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 218, 7, 13, 0, 13, 0, 2, 0, 1, 1 },  /* res://items/characters/streamer/streamer_data.tres */
     { BT_HOST_ONLY("character_survivor", "survivor",)
       8, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 141, 0,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 141, 0,
       0x0000u, 83, 1, 83, 0, 1261, 25,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 225, 8, 13, 0, 13, 0, 2, 0, 0, 1 },  /* res://items/characters/survivor/survivor_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 225, 8, 13, 0, 13, 0, 2, 0, 1, 1 },  /* res://items/characters/survivor/survivor_data.tres */
     { BT_HOST_ONLY("character_technomage", "technomage",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 141, 2,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 141, 2,
       0x000Eu, 84, 0, 83, 3, 1286, 12,
-      0, 0, 0, 0, 75, 0, 0,
+      0, 0, 0, 0, 0, 0, 75, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0xc0u, 233, 4, 13, 2, 13, 2, 2, 0, 1, 1 },  /* res://items/characters/technomage/technomage_data.tres */
     { BT_HOST_ONLY("character_time_shifter", "time_shifter",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 143, 4,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 143, 4,
       0x0000u, 84, 0, 86, 1, 1298, 25,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x10u, 237, 3, 15, 0, 15, 0, 2, 0, 0, 1 },  /* res://items/characters/time_shifter/time_shifter_data.tres */
     { BT_HOST_ONLY("character_vagabond", "vagabond",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 147, 4,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 147, 4,
       0x0000u, 84, 0, 87, 0, 1323, 30,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 240, 2, 15, 0, 15, 0, 2, 0, 1, 1 },  /* res://items/characters/vagabond/vagabond_data.tres */
     { BT_HOST_ONLY("character_vampire", "vampire",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 151, 3,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 151, 3,
       0x00C0u, 84, 0, 87, 1, 1353, 31,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x2u, 242, 4, 15, 0, 15, 0, 2, 0, 1, 1 },  /* res://items/characters/vampire/vampire_data.tres */
     { BT_HOST_ONLY("character_variant", "variant",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 154, 0,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 154, 0,
       0x0000u, 84, 0, 88, 0, 1384, 20,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 246, 4, 15, 0, 15, 0, 2, 0, 0, 1 },  /* res://items/characters/variant/variant_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 246, 4, 15, 0, 15, 0, 2, 0, 1, 1 },  /* res://items/characters/variant/variant_data.tres */
     { BT_HOST_ONLY("character_veteran", "veteran",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 154, 2,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 154, 2,
       0x0070u, 84, 0, 88, 0, 1404, 7,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20002u, 250, 4, 15, 0, 15, 0, 2, 0, 1, 1 },  /* res://items/characters/veteran/veteran_data.tres */
     { BT_HOST_ONLY("character_well_rounded", "well_rounded",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 156, 3,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 156, 3,
       0x0000u, 84, 0, 88, 0, 1411, 27,
-      0, 0, 0, 0, 0, 0, 0,
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 254, 0, 15, 0, 15, 0, 2, 0, 1, 1 },  /* res://items/characters/well_rounded/well_rounded_data.tres */
     { BT_HOST_ONLY("character_wildling", "wildling",)
       6, 0, 0, 0, 1, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 159, 0,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 159, 0,
       0x0000u, 84, 0, 88, 0, 1438, 14,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 254, 3, 15, 0, 15, 0, 2, 0, 0, 1 },  /* res://items/characters/wildling/wildling_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 254, 3, 15, 0, 15, 0, 2, 0, 1, 1 },  /* res://items/characters/wildling/wildling_data.tres */
     { BT_HOST_ONLY("character_wounded", "wounded",)
       6, 0, 0, 0, 99, 0, 0, 0,
-      255, 255, 0, 255, 255, 0, 159, 2,
+      255, 255, 0, 255, 255, 0, 255, 255, 0, 159, 2,
       0x0000u, 84, 52, 88, 0, 1452, 32,
-      0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20007u, 257, 3, 15, 1, 15, 1, 2, 0, 0, 1 },  /* res://items/characters/wounded/wounded_data.tres */
+      0, 0, 0, 0, 0, 0, 0, 0, 0,
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20007u, 257, 3, 15, 1, 15, 1, 2, 0, 1, 1 },  /* res://items/characters/wounded/wounded_data.tres */
 };
 
 /* Config token (or source my_id) -> canonical character index.  Host-only
