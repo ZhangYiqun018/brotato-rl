@@ -751,8 +751,18 @@ int main(void) {
                    "Droid removes all remaining materials on lethal overflow");
         check_near(A.hp, droid_hp, 0.0f,
                    "Droid lethal materials damage still leaves health unchanged");
-        check(A.done == 1, "Droid materials depletion follows player death flow");
-        check_near(A.iframe, bt_iframe_frames(bt_iframes(&A, 2.0f, A.p_max_hp)), 0.0f,
+        A.time_left = 1000.0;
+        A.tick_in_wave = 1;
+        float dead_materials = A.materials, dead_hp = A.hp, dead_iframe = A.iframe;
+        float death_obs[BT_OBS_SIZE] = {0.0f};
+        float death_reward = 0.0f, death_terminal = 0.0f;
+        bt_core_step(&A, 0, death_obs, &death_reward, &death_terminal);
+        check(death_terminal == 1.0f, "Droid materials depletion follows player death flow");
+        check_near(dead_materials, 0.0f, 0.0f,
+                   "Droid lethal state reaches zero materials before reset");
+        check_near(dead_hp, droid_hp, 0.0f,
+                   "Droid lethal state leaves health unchanged before reset");
+        check_near(dead_iframe, bt_iframe_frames(bt_iframes(&A, 2.0f, A.p_max_hp)), 0.0f,
                    "Droid iframe duration uses truncated dmg_taken=2");
         init(BT_CHARACTER_ARCHAEOLOGIST);
         A.crates_collected = 2;

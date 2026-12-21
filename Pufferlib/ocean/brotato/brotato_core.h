@@ -7186,20 +7186,12 @@ BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dod
         if (dmg_taken < 0.0f) dmg_taken = 0.0f;
         s->materials -= dmg_taken;
         if (s->materials < 0.0f) s->materials = 0.0f;
-        bt_combat_audio_player_hurt(s, 0);
-        s->dmg_taken += dmg_taken;
-        if (dodgeable) s->iframe = bt_iframe_frames(bt_iframes(s, dmg_taken, s->p_max_hp));
-        if (dodgeable) s->p_hurtbox_frames = bt_timer_frames(bt_iframes(s, dmg_taken, s->p_max_hp));
-        if (s->materials <= 0.0f) {
-            bt_combat_audio_run_lost(s);
-            bt_combat_audio_end_wave(s);
-            s->done = 1;
-        }
-        return dmg_taken;
+        taken = dmg_taken;
+    } else {
+        if (taken < 1.0f) taken = 1.0f;
+        taken = bt_minf(taken, s->hp);
+        s->hp -= taken;
     }
-    if (taken < 1.0f) taken = 1.0f;
-    taken = bt_minf(taken, s->hp);
-    s->hp -= taken;
     bt_combat_audio_player_hurt(s, 0);
     /* TempStatsPerIntervalEffect.reset_on_hit: clear accumulated temp stacks */
     for (int t = 0; t < s->n_tsi; t++) {
@@ -9696,7 +9688,9 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
     });
 
     BT_SERIAL( if (s->hp < 0.0f) s->hp = 0.0f; );
-    if (s->hp <= 0.0f) {
+    if (s->hp <= 0.0f ||
+            (s->scalar_effect[BT_ISTR_MATERIALS_AS_HEALTH] > 0.0f &&
+             s->materials <= 0.0f && s->dmg_taken > 0.0f)) {
         BT_SERIAL({
             bt_combat_audio_run_lost(s);
             bt_combat_audio_end_wave(s);
