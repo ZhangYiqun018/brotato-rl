@@ -151,6 +151,7 @@ FLAG_DOCS = (
 PET_AI_CLASSES = {
     "PetEffect": {},
     "MosquitorEffect": {},
+    "HungryHungryDinosaurEffect": {"target": "TargetBehavior/Range", "pickup": "FruitEatArea"},
     "LootwormEffect": {"attract": "ItemAttractArea", "pickup": "ItemPickUpArea",
                        "tree": "TreeArea2D"},
     "DocMothEffect": {"boost": "BoostZone"},
@@ -167,6 +168,7 @@ PET_AI_ZONES = ("boost", "attract", "pickup", "tree", "heal", "target", "player"
 # leaves current_target null, so a follow-target pet has no target to chase).
 PET_TARGET_KINDS = {
     "target_behavior": "BT_PET_TARGET_NONE",
+    "hungry_hungry_dinosaur_target_behavior": "BT_PET_TARGET_ENEMY",
     "closest_enemy_target_behavior": "BT_PET_TARGET_ENEMY",
     "closest_non_burning_enemy_target_behavior": "BT_PET_TARGET_ENEMY",
     "closest_non_debuffed_enemy_target_behavior": "BT_PET_TARGET_ENEMY",
@@ -681,6 +683,12 @@ class Builder(object):
             if row is not None:
                 if opcode == "MosquitorEffect":
                     row["default_wstats"] = eff["stats"]
+                    scene_file = self.R.parse(scene)
+                    refs = _ANY_REF_RE.findall(physics.flatten_scene(self.R, scene, {})["."]["projectile_effects"])
+                    effect = self.R.parse(scene_file.ext_path(refs[0])).root_props
+                    eff["value2"] = get_int(effect, "value", 0)
+                    for field in ("duration_secs", "max_stacks", "max_procs"):
+                        eff[field] = get_int(effect, field, 0)
                 self.pets.append(row)
 
     # -- custom args -------------------------------------------------------
@@ -770,6 +778,12 @@ class Builder(object):
             "health_boost": get_float(props, "health_boost", 0.0),
             "revive_duration": get_float(props, "revive_duration", 0.0),
         }
+        if cls == "DartTrapEffect":
+            row["value2"] = get_int(props, "nb_darts", 6)
+        if cls == "HungryHungryDinosaurEffect":
+            row["value2"] = get_int(props, "bonus_damage_per_fruit", 1)
+        if cls == "DelayedExplodingEffect":
+            row["interval"] = get_float(props, "fuse_duration", 0.75)
         if cls == "FirePuddleOnHitEffect":
             sx, sy = physics.parse_vec2(props.get("puddle_scale"), "puddle_scale", default=(1.4, 1.4))
             if sx != sy:
@@ -1161,7 +1175,7 @@ ITEEM_FIELDS = [
     ("ca_first", "unsigned short", "first index into BT_ITEM_CUSTOMARGS"),
     ("ca_count", "unsigned short", "number of custom args"),
     ("value", "int", "Effect.value"),
-    ("value2", "int", "DoubleValueEffect/DoubleKeyValueEffect.value2 or SlowAreaOnHitEffect.radius"),
+    ("value2", "int", "DoubleValueEffect/DoubleKeyValueEffect.value2 or slow radius, dart count, pet damage bonus or debuff"),
     ("value3", "int", "GainStatForKilledEnemiesWhileBurning.value3"),
     ("nb_stat_scaled", "int", "GainStatForEveryStatEffect.nb_stat_scaled"),
     ("spawn_cooldown", "int", "StructureEffect.spawn_cooldown (ticks; -1 = stats.cooldown)"),
@@ -1174,7 +1188,7 @@ ITEEM_FIELDS = [
     ("pct_chance", "int", "PercentDamageEffect.chance (percent, 100 = no roll)"),
     ("hp_threshold", "int", "ItemExplodingWhenBelowHPEffect.hp_threshold"),
     ("sound_db_mod", "int", "ExplodingEffect.sound_db_mod"),
-    ("interval", "float", "effect interval, slow duration or puddle lifetime (seconds)"),
+    ("interval", "float", "effect interval, slow duration, grenade fuse or puddle lifetime (seconds)"),
     ("boost_zone_scale", "float", "DocMothEffect.boost_zone_scale or FirePuddleOnHitEffect.puddle_scale"),
     ("double_chance", "float", "LootwormEffect.double_chance"),
     ("explode_chance", "float", "ExplodingEffect.chance (0..1)"),

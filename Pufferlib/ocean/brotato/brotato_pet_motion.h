@@ -726,6 +726,8 @@ BT_HD static void bt_pet_world_init(BT_DEVICE BtState* s) {
 
 /* --- the per-frame step --------------------------------------------------- */
 
+#include "brotato_primal_pets.h"
+
 BT_HD static void bt_step_pet_motion(BT_DEVICE BtState* s) {
     for (int p = 0; p < s->pet_n; p++)
         if (s->pet_invulnerable_cd[p] > 0.0f)
@@ -848,7 +850,7 @@ BT_HD static void bt_step_pet_motion(BT_DEVICE BtState* s) {
         if (op == BT_ITEMEFF_LOOTWORM) bt_pet_lootworm(s, p, A);
         /* _can_move == false: CatlingGun mad mode (mode STATIC) and a dead
          * Scapegoat (die() clears _can_move, _rising() restores it). */
-        if (s->pet_mad[p] || s->pet_dead[p]) continue;
+        if ((s->pet_mad[p] && A->move != BT_PET_MOVE_ORBIT) || s->pet_dead[p]) continue;
 
         /* --- movement behaviour (unit.gd get_movement/get_move_input) ------ */
         float tx = px, ty = py;
@@ -924,7 +926,8 @@ BT_HD static void bt_step_pet_motion(BT_DEVICE BtState* s) {
                 have = 1;
             } else if (A->target == BT_PET_TARGET_ENEMY) {
                 int tgt = bt_pet_pick_enemy(s, A, op, px, py, claim);
-                if (tgt >= 0) { tx = s->ex[tgt]; ty = s->ey[tgt]; have = 1; }
+                if (op == BT_ITEMEFF_HUNGRY_HUNGRY_DINOSAUR && bt_dinosaur_feed(s, p, A, tgt, &tx, &ty)) have = 1;
+                else if (tgt >= 0) { tx = s->ex[tgt]; ty = s->ey[tgt]; have = 1; }
                 else if (A->target_player_if_none) {
                     tx = s->px; ty = s->py;
                     target_is_player = 1;
@@ -946,6 +949,7 @@ BT_HD static void bt_step_pet_motion(BT_DEVICE BtState* s) {
 
         float len = bt_sqrtf(dx * dx + dy * dy);
         if (len <= 1e-6f) continue;
+        if (op == BT_ITEMEFF_MOSQUITOR) spd *= bt_minf(1.0f, len / 80.0f);
         float step = spd * BT_DT;
         /* unit.gd _integrate_forces: when the target is within one step the
          * body snaps onto it with linear_velocity ZERO

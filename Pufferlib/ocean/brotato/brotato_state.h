@@ -213,6 +213,7 @@ typedef struct {
     float         health_boost;     /* ScapegoatEffect.health_boost             */
     unsigned int  wuid;     /* owning weapon copy's uid, BT_WEAPON_UID_NONE for an item */
     int           meca;     /* the owning weapon's meca_power (dlc_2_data.gd:253-273)   */
+    unsigned int fruits_eaten;
 } BtSummonFx;
 
 /* One owned VARIANT of a canonical effect row. The source applies one effect
@@ -796,6 +797,16 @@ BT_HOT_TYPE(unsigned char, BtHotEkind, BT_MAX, BT_HOT_EKIND);
 BT_HOT_TYPE(unsigned char, BtHotEdying, BT_MAX, BT_HOT_EDYING);
 
 
+typedef struct {
+    unsigned int source;
+    float damage;
+    unsigned short ticks, next;
+} BtBurnSource;
+
+#define BT_BURN_SOURCES (BT_MAX * BT_SLOTS)
+#if BT_BURN_SOURCES > 65535 || BT_MAX_PET > 255
+#error "Burn record or summon source index exceeds its storage"
+#endif
 typedef struct BtState {
     /* numeric episode log; read by the harness, never touched by bt_core_reset */
     struct Log log;
@@ -1454,6 +1465,7 @@ typedef struct BtState {
      * samples pets at THIS pair, one integration behind pet_x/pet_y. */
     float pet_hx[BT_MAX_PET], pet_hy[BT_MAX_PET];
     unsigned char pet_lm_pressed[BT_MAX_PET];
+    unsigned int dart_inside[BT_MAX_PET][(BT_MAX + 31) / 32];
     float pet_dmg[BT_MAX_PET], pet_range[BT_MAX_PET];
     float pet_cd[BT_MAX_PET], pet_timer[BT_MAX_PET];
     float pet_pspeed[BT_MAX_PET], pet_spread[BT_MAX_PET];
@@ -1642,6 +1654,7 @@ typedef struct BtState {
     /* Owned multiplicity per item index (ItemData pool bookkeeping: max_nb
      * limits, recycling, ...). Exact, so a purchase is never lost. */
     unsigned short item_owned[BT_NITEMS];
+    unsigned short item_mutant_owned[BT_NITEMS];
     unsigned short item_cursed_owned[BT_NITEMS];   /* the cursed copies among them */
     /* --- source stat layering (run_data.gd:1305-1313 get_stat/get_stat_gain,
      * temp_stats.gd:37-42, linked_stats.gd:12-78) -------------------------------
@@ -1704,8 +1717,13 @@ typedef struct BtState {
     /* burning on hit (BT_ITEM_BURNING): per-enemy remaining FRAMES (BurningData
      * duration * the unit.tscn BurningTimer period) + the damage of one tick */
     float eburn[BT_MAX], eburndmg[BT_MAX];
+    BtBurnSource burn_sources[BT_BURN_SOURCES];
+    unsigned short burn_head[BT_MAX], burn_free, burn_used;
+    unsigned short crate_dig[BT_MAX];
+    unsigned char pr_summon[BT_MAX_PROJ];
     float burn_chance, burn_dmg, burn_dur;   /* player's burn chance/damage/ticks */
     unsigned char fire_pud_alive[40];
+    unsigned int fire_pud_source[40], fire_pud_inside[40][(BT_MAX + 31) / 32];
     float fire_pud_x[40], fire_pud_y[40], fire_pud_t[40];
     float fire_pud_dmg[40], fire_pud_dur[40];
     float fire_pud_scale_x[40], fire_pud_scale_y[40];
@@ -1789,7 +1807,8 @@ typedef struct BtState {
     int free_rerolls_remaining;
     int initial_free_rerolls;
     unsigned char has_bonus_free_reroll;
-    BtShopItemCopy shop_copies[4][BT_MAX_PENDING];
+    BtShopItemCopy shop_copies[3][BT_MAX_PENDING];
+    unsigned char scanner_curse[BT_MAX_PENDING], scanner_knockback[BT_MAX_PENDING];
     unsigned short shop_copy_head[4], shop_copy_count[4];
     int pending_items;      /* item boxes deferred to wave end      */
     unsigned char pending_item_kind[BT_MAX_PENDING]; /* FIFO; legendary boxes retain tier */

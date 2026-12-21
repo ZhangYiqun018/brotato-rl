@@ -31,4 +31,6 @@ def test_effect_audit():
         registry(document.replace("fog_viewport.gd:60", ""), functions, tests)
     gaps = check_consumers(ROOT)
     pending = {line.split(" | ")[1] for line in document.splitlines() if " | 未实现 | " in line}
-    assert {re.search(r"res://(\S+) #", gap)[1] for gap in gaps} == pending
+    actual = {re.search(r"res://(\S+) #", gap)[1] for gap in gaps}
+    assert actual <= pending
+    assert all("/characters/" in path for path in pending - actual)

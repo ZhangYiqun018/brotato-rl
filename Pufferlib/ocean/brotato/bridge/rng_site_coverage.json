@@ -288,15 +288,26 @@
       "evidence": "init() draws int(rand_range(0, puddle_sprites.size() - 1)) and rand_range(0, 360) on the global stream for every puddle taken from the pool, including a pooled node; the puddle's CPUParticles2D emission belongs to the particles_rng model"
     },
     {
+      "id": "shovel-and-grenade",
+      "mechanism": "shovel crate roll and sticky grenade explosion",
+      "status": "MODELLED",
+      "sites": ["main.gd:720,757-760", "projectiles/grenade_mine/grenade_mine_projectile.gd:216"],
+      "core": "brotato_core.h bt_mark_enemy_dead( brotato_sticky_grenade.h bt_grenade_explode(",
+      "evidence": "main.gd:757-760 checks the dig chance before ordinary consumable selection except for guaranteed drops. grenade_mine_projectile.gd:216 rolls the explosion once when the fuse expires. Both use the global chance stream.",
+      "tests": ["tests/test_brotato_effect_consumers_v2.cpp::shovel", "tests/test_brotato_effect_consumers_v2.cpp::grenade"]
+    },
+    {
       "id": "item-mutation",
       "mechanism": "the mutated copy pick, the remove-or-copy coin, the removed row and the copied effect",
       "status": "MODELLED",
       "sites": [
-        "singletons/run_data.gd:473",
+        "singletons/run_data.gd:343,473",
+        "singletons/item_service.gd:501,597,666-673",
         "dlcs/dlc_2/dlc_2_data.gd:630,637,665"
       ],
-      "core": "brotato_mutation.h bt_mut_random_item( bt_mut_mutate_item(",
-      "evidence": "mutate_random_item picks among the uncursed mutable copies with one Array.pick_random; mutant_item draws randf() < 0.5 only when a negative row is removable AND a copy candidate exists, then one pick_random among the removable rows or among every owned copy's copyable effect; try_mutate_item_on_equip's chance roll is a get_chance_success (no draw at 0); the better-tier roll (run_data.gd:343) is not modelled"
+      "core": "brotato_mutation.h bt_mut_random_item( bt_mut_mutate_copy( bt_mut_replacement( brotato_loot.h bt_loot_pick_item(",
+      "evidence": "mutate_random_item picks among the uncursed mutable copies with one Array.pick_random; mutant_item draws randf() < 0.5 only when a negative row is removable AND a copy candidate exists, then one pick_random among the removable rows or among every owned copy's copyable effect; try_mutate_item_on_equip's chance roll is a get_chance_success (no draw at 0); run_data.gd:337-374 rolls better tier only for eligible copies, copies the original row into the tumor and uses the fixed-tier tag pool then the ordinary fallback on the global stream",
+      "tests": ["tests/test_brotato_effect_consumers_v2.cpp::wildfire"]
     },
     {
       "id": "background-generation",

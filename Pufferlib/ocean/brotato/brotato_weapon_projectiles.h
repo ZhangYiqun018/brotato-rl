@@ -251,6 +251,7 @@ BT_HD static void bt_wproj_finish(BT_DEVICE BtState* s, int i) {
 BT_HD static void bt_wproj_fire_puddle(BT_DEVICE BtState* s, int i) {
     BT_DEVICE BtWProj* p = &s->wproj.p[i];
     for (int k = 0; k < p->fx_count; k++) {
+        if ((int)p->fx_first + k >= BT_NWEAPON_EFF_INDEX) break;
         int row = BT_WEAPON_EFF_INDEX[p->fx_first + k];
         BT_CONST_PTR(BtItemEff) e = &BT_ITEM_EFF_ROWS[row];
         if (e->opcode != BT_ITEMEFF_FIRE_PUDDLE_ON_HIT || e->burning >= BT_NITEM_BURNING) continue;
@@ -258,12 +259,18 @@ BT_HD static void bt_wproj_fire_puddle(BT_DEVICE BtState* s, int i) {
         bt_ws_clear(&st);
         bt_ws_burning(s, &st, 1, e->burning, 0.0f, BT_ITEM_SCALING, BT_NITEM_SCALING);
         bt_spawn_fire_puddle(s, p->x, p->y, e->burning, e->boost_zone_scale, e->boost_zone_scale,
-                             e->interval, st.burn_dmg, (float)st.burn_dur);
+                             e->interval, st.burn_dmg, (float)st.burn_dur, p->owner_uid);
         return;
     }
 }
 
+BT_HD static void bt_grenade_start_fuse(BT_DEVICE BtState* s, BT_DEVICE BtWProj* p, int target);
+
 BT_HD static void bt_wproj_stop(BT_DEVICE BtState* s, int i) {
+    if (s->wproj.p[i].alive && (s->wproj.p[i].flags & BT_WPROJ_F_GRENADE)) {
+        if (!(s->wproj.p[i].flags & BT_WPROJ_F_FUSING)) bt_grenade_start_fuse(s, &s->wproj.p[i], -1);
+        return;
+    }
     if (!s->wproj.p[i].alive || (s->wproj.p[i].flags & BT_WPROJ_F_STOPPING)) return;
     bt_wproj_fire_puddle(s, i);
     bt_wproj_finish(s, i);
@@ -431,6 +438,17 @@ BT_HD static int bt_wproj_spawn_impl(BT_DEVICE BtState* s, BtWProjArgs a,
     /* This frame's step already tests the fresh hitbox at the SPAWN position
      * (see the header comment), so pair it here with the full scan: the enqueue
      * is what the camera-side `area_entered` would have reported. */
+    p->wall_bounces = 0;
+    p->grenade_target = -1;
+    p->grenade_uid = 0u;
+    for (int k = 0; k < p->fx_count; k++) {
+        if ((int)p->fx_first + k >= BT_NWEAPON_EFF_INDEX) break;
+        int row = BT_WEAPON_EFF_INDEX[p->fx_first + k];
+        if (BT_ITEM_EFF_ROWS[row].opcode != BT_ITEMEFF_DELAYED_EXPLODING) continue;
+        p->flags = BT_WPROJ_F_GRENADE;
+        p->delay = bt_roundf(BT_ITEM_EFF_ROWS[row].interval * 60.0f);
+        return i;
+    }
     bt_wproj_detect(s, i, 0);
     return i;
 }
@@ -903,7 +921,7 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
          * can_burn_enemies is seeded > 0 for every player
          * (player_run_data.gd:501), so the source gate never blocks it; the
          * primitive is then called with burn = 0 so it cannot roll twice. */
-        (void)bt_wfx_weapon_burn_apply(s, j,
+        (void)bt_wfx_weapon_burn_from(s, j, p->owner_uid,
                 bt_wfx_scalar_keyed(s, BT_ISTR_CAN_BURN_ENEMIES),
                 p->burn_chance, p->burn_dmg, p->burn_dur);
         /* unit.gd:280 `Utils.get_chance_success(crit_chance)` ==
@@ -1242,6 +1260,8 @@ BT_HD static int bt_wproj_flush_hits(BT_DEVICE BtState* s, BT_THREAD float* rewa
     return killed_total;
 }
 
+#include "brotato_sticky_grenade.h"
+
 BT_HD static int bt_wproj_step_hint(BT_DEVICE BtState* s, BT_THREAD float* reward,
                                     const int* first_hit) {
     /* Area handlers are deferred until after the node movement/AI walk.
@@ -1271,6 +1291,10 @@ BT_HD static int bt_wproj_step_hint(BT_DEVICE BtState* s, BT_THREAD float* rewar
         if (!p->armed) {
             p->armed = 1;
             if (p->flags & BT_WPROJ_F_SLOW) bt_wproj_slow(s, i);
+            continue;
+        }
+        if ((p->flags & BT_WPROJ_F_GRENADE) && !(p->flags & BT_WPROJ_F_STOPPING)) {
+            bt_grenade_step(s, i);
             continue;
         }
         if (p->flags & BT_WPROJ_F_BOOMERANG) {

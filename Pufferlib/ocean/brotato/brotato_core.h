@@ -509,6 +509,7 @@ BT_HD static int bt_row_get(BT_DEVICE BtState* s, int row, BT_CONST_PTR(BtItemEf
 
 BT_HD static float bt_loot_item_chance(BT_DEVICE BtState* s, BT_CONST_PTR(BtUnitKind) K,
                                       int items_spawned_this_wave, int wave);
+BT_HD static int bt_loot_consumable_for_tier(BT_DEVICE BtState* s, int tier);
 BT_HD static int bt_loot_roll_consumable(BT_DEVICE BtState* s, BT_CONST_PTR(BtUnitKind) K,
                                         float item_chance, int is_boss, int wave);
 BT_HD static int bt_loot_counts_toward_wave(int kind);
@@ -1056,6 +1057,9 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     s->ewind[slot] = 0;
     /* a unit spawns with a fresh `_burning` (unit.gd:56,618-646): a recycled
      * slot must not inherit the previous occupant's burning */
+    s->crate_dig[slot] = 0;
+    if (s->fire_pud_count)
+        for (int q = 0; q < 40; q++) s->fire_pud_inside[q][slot >> 5] &= ~(1u << (slot & 31));
     s->eburn[slot] = 0.0f;
     s->eburndmg[slot] = 0.0f;
     /* the curse is per-life too (enemy_respawned re-rolls it): a recycled slot
@@ -3183,6 +3187,8 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
     s->enemy_slow_frames = 0;
     s->low_hp_slow_triggered = 0;
     s->last_damage_second = 0;
+    s->burn_used = s->burn_free = 0;
+    for (int i = 0; i < BT_MAX; i++) s->burn_head[i] = 0;
     if (w > s->endless_max_wave) s->endless_max_wave = w;
     s->evo_mut_dropped = 0; s->evo_meca_dropped = 0;   /* run_data.gd:627-628 */
     bt_puddle_reset(s);   /* a fresh main.tscn: no puddle, a fresh Player */
@@ -3512,7 +3518,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     bt_player_stats_reset(s);   /* fresh player: LiveStats == stat layer, full HP */
     s->hp = s->max_hp;
     s->regen_timer = bt_regen_period(s->regen);
-    for (int i = 0; i < BT_NITEMS; i++) { s->item_owned[i] = 0; s->item_cursed_owned[i] = 0; }
+    for (int i = 0; i < BT_NITEMS; i++) { s->item_owned[i] = 0; s->item_cursed_owned[i] = 0; s->item_mutant_owned[i] = 0; }
     s->meca_parts = 0; s->pending_mutations = 0;
     s->tumor_mutations = 0;
     for (int i = 0; i < BT_NITEM_EFF_ROWS; i++) s->row_mut_removed[i] = 0;
@@ -3815,7 +3821,7 @@ BT_HD static float bt_burn_period_frames(BT_DEVICE BtState* s) {
  * the remaining FRAMES of the burning (duration ticks * the BurningTimer
  * period) and each timeout deals the damage once and decrements the duration by
  * one (unit.gd:661-707). `dur_ticks` is BurningData.duration. */
-BT_HD static void bt_apply_enemy_burn(BT_DEVICE BtState* s, int j, float dmg, float dur_ticks) {
+BT_HD static void bt_apply_shared_burn(BT_DEVICE BtState* s, int j, float dmg, float dur_ticks) {
     float frames = dur_ticks * bt_burn_period_frames(s);
     if (s->eburn[j] > 0.0f) {
         if (dmg > s->eburndmg[j]) s->eburndmg[j] = dmg;
@@ -3826,6 +3832,8 @@ BT_HD static void bt_apply_enemy_burn(BT_DEVICE BtState* s, int j, float dmg, fl
         s->eburndmg[j] = dmg;
     }
 }
+
+#include "brotato_burn_sources.h"
 
 /* main.gd:484-491: when the PLAYER kills a Boss -- an elite counts, its scene
  * instances boss.tscn and lives in the same `bosses` list -- on the final wave
@@ -4001,6 +4009,7 @@ BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot
         s->edvy[j] = s->e_cmdvy[j];
     }
     s->epend_die[j] = 0;
+    bt_burn_sources_clear(s, j);
     s->ecount--;
     s->kills++;
     if (!allow_loot) {
@@ -4032,7 +4041,10 @@ BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot
     if (K->can_drop_consumables) {
         float item_chance = bt_loot_item_chance(s, K, s->items_spawned_this_wave, s->wave);
         int boss = !s->eneutral[j] && bt_kind_class(kind) == 2;
-        int consumable = bt_loot_roll_consumable(s, K, item_chance, boss, s->wave);
+        int dug = !s->eneutral[j] && !K->always_drop_consumables && s->crate_dig[j] &&
+                  bt_chance(s, (float)s->crate_dig[j] / 10000.0f);
+        int consumable = dug ? bt_loot_consumable_for_tier(s, 1 /* Tier.UNCOMMON */)
+                             : bt_loot_roll_consumable(s, K, item_chance, boss, s->wave);
         if (consumable >= 0) {
             if (bt_loot_counts_toward_wave(consumable)) s->items_spawned_this_wave++;
             int slot = -1;
@@ -4446,6 +4458,8 @@ BT_HD static void bt_core_stat_reset_temp(BT_DEVICE BtState* s) {
  * Keys.structures_hash (PetEffect and every subclass). */
 BT_HD static int bt_eff_is_pet_class(int opcode) {
     switch (opcode) {
+    case BT_ITEMEFF_HUNGRY_HUNGRY_DINOSAUR:
+    case BT_ITEMEFF_MOSQUITOR:
     case BT_ITEMEFF_PET:
     case BT_ITEMEFF_LOOTWORM:
     case BT_ITEMEFF_DOC_MOTH:
@@ -4473,7 +4487,7 @@ BT_HD static void bt_register_summon_row(BT_DEVICE BtState* s, unsigned short ro
         BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[row];
         int op = (int)E->opcode;
         int is_pet;
-        if (op == BT_ITEMEFF_STRUCTURE || op == BT_ITEMEFF_TURRET || op == BT_ITEMEFF_BUILDER_TURRET)
+        if (op == BT_ITEMEFF_DART_TRAP || op == BT_ITEMEFF_STRUCTURE || op == BT_ITEMEFF_TURRET || op == BT_ITEMEFF_BUILDER_TURRET)
             is_pet = 0;
         else if (bt_eff_is_pet_class(op))
             is_pet = 1;
@@ -4495,6 +4509,7 @@ BT_HD static void bt_register_summon_row(BT_DEVICE BtState* s, unsigned short ro
         s->summon_fx[fi].double_chance = E->double_chance;
         s->summon_fx[fi].revive_duration = E->revive_duration;
         s->summon_fx[fi].health_boost = E->health_boost;
+        s->summon_fx[fi].fruits_eaten = 0;
         s->summon_fx[fi].wuid = BT_WEAPON_UID_NONE;
         s->summon_fx[fi].meca = 0;
         if (!is_pet) {
@@ -4537,7 +4552,8 @@ BT_HD static void bt_register_summon_row(BT_DEVICE BtState* s, unsigned short ro
                  * modifier; doc_moth/lootworm/scapegoat were handled above and
                  * deliberately get none (their curse only touched the fields). */
                 if (op == BT_ITEMEFF_BONK_DOG || op == BT_ITEMEFF_CATLING_GUN ||
-                    op == BT_ITEMEFF_RATZILLA || op == BT_ITEMEFF_BLAZEMANDER)
+                    op == BT_ITEMEFF_RATZILLA || op == BT_ITEMEFF_BLAZEMANDER ||
+                    op == BT_ITEMEFF_MOSQUITOR || op == BT_ITEMEFF_HUNGRY_HUNGRY_DINOSAUR)
                     s->summon_fx[fi].mod = cursed ? mod : 0.0f;
             }
         }
@@ -4766,7 +4782,7 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
     /* structures_hash effect classes (StructureEffect/TurretEffect/
      * BuilderTurretEffect): the dlc_1_data.gd:71-97 StructureEffect curse branch
      * applies to these and only these. */
-    int struct_hash = (!pet_class && (op == BT_ITEMEFF_STRUCTURE ||
+    int struct_hash = (!pet_class && (op == BT_ITEMEFF_DART_TRAP || op == BT_ITEMEFF_STRUCTURE ||
                                       op == BT_ITEMEFF_TURRET ||
                                       op == BT_ITEMEFF_BUILDER_TURRET));
     /* is_structure for the source's init choice: every structures_hash effect
@@ -4799,6 +4815,8 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
     s->pet_alive[p] = 1;
     s->pet_isstruct[p] = (unsigned char)(is_struct ? 1 : 0);
     s->pet_lm_pressed[p] = 0;   /* landmine trigger: a fresh mine has met no body */
+    if (op == BT_ITEMEFF_DART_TRAP)
+        for (int w = 0; w < (BT_MAX + 31) / 32; w++) s->dart_inside[p][w] = 0;
     s->pet_perm[p] = 0;
     s->pet_opcode[p] = (unsigned char)op;
     s->pet_row[p] = row;
@@ -4952,6 +4970,8 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
      * is its spawn value anyway -- set explicitly so the phase never depends on an
      * unrelated row field. */
     if (op == BT_ITEMEFF_TURRET && E->is_spawning) s->pet_lm_timer[p] = 0.0f;
+    if (op == BT_ITEMEFF_MOSQUITOR)
+        s->pet_timer[p] = bt_rand_range(s, (float)(cd_ticks / 4), (float)cd_ticks) / 60.0f;
     /* entity_spawner.gd:546-549: structures/pets are spawned at a random point
      * around the player (spawn_around_player) or the map centre (spawn_in_center),
      * else a random edge point; the position was resolved by the caller. */
@@ -6053,7 +6073,10 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
     case BT_ITEMEFF_BURNING:
         bt_set_burn_from_item(s, row, cursed ? mod : 0.0f);
         break;
+    case BT_ITEMEFF_HUNGRY_HUNGRY_DINOSAUR:
+    case BT_ITEMEFF_MOSQUITOR:
     case BT_ITEMEFF_PET:
+    case BT_ITEMEFF_DART_TRAP:
     case BT_ITEMEFF_STRUCTURE:
     case BT_ITEMEFF_TURRET:
     case BT_ITEMEFF_BUILDER_TURRET:
@@ -6258,6 +6281,8 @@ BT_HD static void bt_apply_item(BT_DEVICE BtState* s, unsigned short it) {
                 nv = E->value;
             } else if (E->key == BT_ISTR_FOSSIL_COUNT) {
                 nv = E->text_key == BT_ISTR_EFFECT_MUTATION_COUNTS_AS_FOSSIL ? 2 : E->value;
+            } else if (E->key == BT_ISTR_BURNING_STACKS) {
+                bt_core_stat_add(s, 8, em >= 0.5f ? 3.0f : 2.0f);
             } else if (E->key == BT_ISTR_DAMAGE_TAKEN_ON_MATERIALS) {
                 bt_core_stat_add(s, 2, em >= 0.5f ? 3.0f : 2.0f);
             } else if (E->key == BT_ISTR_HP_START_NEXT_WAVE) {
@@ -6350,7 +6375,11 @@ BT_HD static void bt_apply_item(BT_DEVICE BtState* s, unsigned short it) {
         if (count == BT_MAX_PENDING) s->curse_overflow = 1;
         else {
             int slot = (s->shop_copy_head[consumed] + count) % BT_MAX_PENDING;
-            s->shop_copies[consumed][slot] = copy;
+            if (consumed == 3) {
+                if ((unsigned int)copy.curse > 255 || (unsigned int)copy.modifier > 255) s->curse_overflow = 1;
+                s->scanner_curse[slot] = (unsigned char)copy.curse;
+                s->scanner_knockback[slot] = (unsigned char)copy.modifier;
+            } else s->shop_copies[consumed][slot] = copy;
             s->shop_copy_count[consumed]++;
         }
     }
@@ -6365,10 +6394,16 @@ BT_HD static void bt_item_remove(BT_DEVICE BtState* s, unsigned short it) {
         s->curse_overflow = 1;
         return;
     }
-    BtShopItemCopy copy = s->shop_copies[type][s->shop_copy_head[type]];
+    int head = s->shop_copy_head[type];
+    BtShopItemCopy copy = {0, 0, 0, 0};
+    if (type == 3) {
+        copy.curse = s->scanner_curse[head];
+        copy.modifier = s->scanner_knockback[head];
+    } else copy = s->shop_copies[type][head];
     s->shop_copy_head[type] = (s->shop_copy_head[type] + 1) % BT_MAX_PENDING;
     s->shop_copy_count[type]--;
     s->item_owned[it]--;
+    if (s->item_mutant_owned[it] > s->item_owned[it]) s->item_mutant_owned[it] = s->item_owned[it];
     if (s->item_cursed_owned[it] > s->item_owned[it]) s->item_cursed_owned[it] = s->item_owned[it];
     s->scalar_effect[BT_ISTR_ITEMS_PRICE] -= (float)copy.price;
     s->scalar_effect[BT_ISTR_HP_START_NEXT_WAVE] -= (float)copy.hp_start;
@@ -6572,6 +6607,7 @@ BT_HD static int bt_spawn_projectile(BT_DEVICE BtState* s, float x, float y, flo
         return -1;
     }
     s->prfriendly[pj] = (unsigned char)(friendly ? 1 : 0);
+    s->pr_summon[pj] = 0;
     s->pr_pet[pj] = 0;      /* only the pet fire block sets this (fly reaction) */
     s->prburn_chance[pj] = 0.0f;
     s->prburn_dmg[pj] = 0.0f;
@@ -7671,6 +7707,7 @@ BT_HD static int bt_foot_script(BT_DEVICE BtState* s, int i, int kind) {
 
 #include "brotato_weapon_effects.h"
 #include "brotato_weapon_projectiles.h"
+#include "brotato_effect_projectiles.h"
 #include "brotato_weapon_melee.h"
 #include "brotato_weapon_ranged.h"
 #include "brotato_weapon_observe.h"
@@ -7808,6 +7845,7 @@ BT_HD static void bt_burn_tick_cand(BT_DEVICE BtState* s, BT_CONST_PTR(unsigned 
         if (fires && tick_words) fires = (int)((tick_words[i >> 5] >> (i & 31u)) & 1u);
         if (!fires) continue;
         bt_burn_tick_one(s, i, r);
+        if (s->burn_head[i]) bt_burn_sources_refresh(s, i, 1);
     }
 }
 
@@ -8004,6 +8042,17 @@ BT_HD static void bt_eproj_phase(BT_DEVICE BtState* s, BT_THREAD float* r,
                 /* unit.gd:552-578: a hitbox carrying an ExplodingEffect (the
                  * rocket turret's shot, turret.gd:115) spawns the explosion
                  * AT THE TARGET and deals no direct damage. */
+                int summon = (int)s->pr_summon[i] - 1;
+                if (summon >= 0 && s->pet_opcode[summon] == BT_ITEMEFF_MOSQUITOR && !s->eneutral[j]) {
+                    BT_CONST_PTR(BtItemEff) effect = &BT_ITEM_EFF_ROWS[s->pet_row[summon]];
+                    bt_enemy_hit_add_one(&s->ehitfx, j, effect->scene, effect->value2,
+                                         effect->duration_secs * 60, effect->max_stacks, effect->max_procs);
+                }
+                if (summon >= 0 && s->pet_opcode[summon] == BT_ITEMEFF_TURRET) {
+                    BT_CONST_PTR(BtItemEff) turret = &BT_ITEM_EFF_ROWS[s->pet_row[summon]];
+                    for (int k = 0; bt_eff_sub(turret, k); k++)
+                        bt_enemy_hit_apply_row(s, j, BT_ITEM_EFF_INDEX[turret->sub_first + k], 0.0f, 0u);
+                }
                 if (bt_item_expl_projectile_hit(s, i, j)) { s->pralive[i] = 0; break; }
                 /* unit.gd:285-300 + get_damage_value + boss.gd:52-58: the shared
                  * enemy-hit primitive applies G1 on the PRE-crit value, the
@@ -8033,8 +8082,14 @@ BT_HD static void bt_eproj_phase(BT_DEVICE BtState* s, BT_THREAD float* r,
                     BtVec2 dkb = bt_death_knockback(dir, 0.0f);
                     s->edkbx[j] = dkb.x; s->edkby[j] = dkb.y;
                 }
+                float burn_chance = s->prburn_chance[i];
+                if (summon >= 0 && s->scalar_effect[BT_ISTR_BURNING_STACKS] > 0.0f) {
+                    if (bt_chance(s, burn_chance))
+                        bt_apply_burn_from(s, j, 0x80000000u + (unsigned int)summon, s->prburn_dmg[i], s->prburn_dur[i]);
+                    burn_chance = 0.0f;
+                }
                 (void)bt_item_expl_hit_enemy(s, j, s->prdmg[i], is_crit, s->prcrit_dmg[i],
-                                             s->prburn_chance[i], s->prburn_dmg[i],
+                                             burn_chance, s->prburn_dmg[i],
                                              s->prburn_dur[i], 0.0f, 0.0f, 0, 1, &k, 0);
                 if (k) *r += R_KILL;
                 s->pralive[i] = 0;
@@ -9496,7 +9551,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
     for (int p = 0; p < s->pet_n; p++) {
         if (!s->pet_alive[p] || s->pet_weapon_ready[p]) continue;
         int ai = bt_pet_ai_index_row((int)s->pet_opcode[p], (int)s->pet_row[p]);
-        if (ai < 0 || (BT_PET_AI[ai].subclass != 2 && BT_PET_AI[ai].subclass != 3)) continue;
+        if (ai < 0 || BT_PET_AI[ai].subclass != 2) continue;
         int best = -1, best_tier = -1;
         float best_dps = -1.0f;
         BtPlayerWeaponStats best_stats;
@@ -9524,8 +9579,6 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         s->pet_dmg[p] = (float)(best_stats.damage > 0 ? best_stats.damage : 1);
         s->pet_cd[p] = (float)(best_stats.cooldown > 0 ? best_stats.cooldown : 2) / 60.0f;
         s->pet_timer[p] = s->pet_cd[p];
-        if (BT_PET_AI[ai].subclass == 3)
-            s->pet_timer[p] = bt_rand_range(s, s->pet_cd[p] * 15.0f, s->pet_cd[p] * 60.0f);
         s->pet_range[p] = (float)(best_stats.max_range > 0 ? best_stats.max_range : 25);
         s->pet_pspeed[p] = (float)(best_stats.projectile_speed > 0 ? best_stats.projectile_speed : 500);
         s->pet_nproj[p] = (unsigned char)(best_stats.nb_projectiles > 0 ? best_stats.nb_projectiles : 1);
@@ -9543,6 +9596,8 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * BotOMine's dropped bombs) extends Structure, which has no attack: only
          * Turret.shoot fires projectiles.  The mine is armed and triggered by its
          * own Area2D instead (bt_item_expl_landmine_tick below). */
+        if (s->pet_opcode[p] == BT_ITEMEFF_DART_TRAP) { bt_dart_trap_step(s, p); continue; }
+        if (s->pet_opcode[p] == BT_ITEMEFF_HUNGRY_HUNGRY_DINOSAUR) { bt_dinosaur_attack(s, p, &r); continue; }
         if (s->pet_opcode[p] == BT_ITEMEFF_STRUCTURE) continue;
         /* Garden: an is_spawning TurretEffect shoots no projectile; it emits a
          * fruit on its own cooldown with no target requirement (garden.gd:5-11).
@@ -9585,7 +9640,12 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             if (!s->ealive[i] || s->eneutral[i]) continue;
             float dx = s->ex[i] - ox, dy = s->ey[i] - oy;
             float d2 = dx * dx + dy * dy;
-            if (d2 < bd) { bd = d2; tgt = i; }
+            if (s->pet_opcode[p] == BT_ITEMEFF_MOSQUITOR) {
+                if (s->e_charmed[i] || d2 > s->pet_range[p] * s->pet_range[p]) continue;
+                int old = tgt >= 0 && bt_mosquitor_debuffed(s, tgt, s->pet_row[p]);
+                int debuffed = bt_mosquitor_debuffed(s, i, s->pet_row[p]);
+                if (tgt < 0 || old > debuffed || (old == debuffed && d2 < bd)) { bd = d2; tgt = i; }
+            } else if (d2 < bd) { bd = d2; tgt = i; }
         }
         if (tgt < 0) continue;
         /* weapon_service.gd:237-249 applied the percent-damage bonus once, at
@@ -9606,6 +9666,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             BT_CONST_PTR(BtItemWeaponStats) W =
                 &BT_ITEM_WSTATS[BT_ITEM_EFF_ROWS[s->pet_row[p]].stats];
             next_rot += bt_rand_range(s, -1.0f + W->accuracy, 1.0f - W->accuracy);
+            if (!is_turret_shoot) s->pet_timer[p] = s->pet_cd[p];
             if (is_turret_shoot) (void)bt_rng_bounded(&s->rng, 1u);   /* shooting_sounds pick (1 draw) */
         } else {
             s->pet_timer[p] = s->pet_cd[p];
@@ -9639,7 +9700,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                  * from.shoot_projectiles`: pet.gd:6's export is true only for
                  * catling_gun.tscn / bot_o_mine.tscn, i.e. exactly these two
                  * effect classes (a Turret is a Structure and never triggers). */
-                if (s->pet_opcode[p] == BT_ITEMEFF_CATLING_GUN ||
+                if (s->pet_opcode[p] == BT_ITEMEFF_MOSQUITOR || s->pet_opcode[p] == BT_ITEMEFF_CATLING_GUN ||
                     s->pet_opcode[p] == BT_ITEMEFF_BOT_O_MINE)
                     s->pr_pet[pj] = 1;
                 s->prburn_chance[pj] = s->pet_burn_chance[p];
@@ -9651,6 +9712,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                  * :115 `_spawn_projectile_args.effects = effects`): the impact
                  * spawns it AT THE TARGET instead of the direct hit
                  * (unit.gd:552-578).  Empty for every other shooter. */
+                s->pr_summon[pj] = (unsigned char)(p + 1);
                 s->pr_expl[pj] = bt_item_expl_shot_effect(s, p);
             }
         }

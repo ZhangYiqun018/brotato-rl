@@ -912,6 +912,7 @@ BT_HD static void bt_ws_resolve_core(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemWe
             base_burn_row = (E->burning != BT_ITEM_EFF_NONE) ? (int)E->burning : -1;
             base_burn_mod = em;
             break;
+        case BT_ITEMEFF_DELAYED_EXPLODING:
         case BT_ITEMEFF_EXPLODING:
             o->is_exploding = 1;
             break;

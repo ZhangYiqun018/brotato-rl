@@ -6,9 +6,11 @@
 
 | 类别 | 已有 | 本次实现 | 无运行时读取 | 未实现 |
 | --- | ---: | ---: | ---: | ---: |
-| 道具 | 0 | 17 | 11 | 5 |
-| 武器 | 11 | 18 | 0 | 18 |
+| 道具 | 0 | 22 | 11 | 0 |
+| 武器 | 11 | 36 | 0 | 0 |
 | 角色 | 32 | 0 | 2 | 19 |
+
+第一批实现 35 行，第二批实现 23 行。角色列记录 87daeda 的状态，后续合并由门禁重新扫描。扫描仪资源 lifeform_scanner.tres:27 的 max_nb 为 -1。仿真沿用 BT_MAX_PENDING 的容量并按取得顺序保存诅咒和击退值，每份 2 字节，队列满时置 curse_overflow。
 
 检查器在仿真函数体内查找非通用效果类或非空键，排除注释、字符串、预处理指令和表格。直接引用只标识候选消费者。间接读取须登记函数和测试文件，未实现行保留缺口。测试文件位于 Pufferlib/tests。
 
@@ -37,16 +39,16 @@
 | 629 | items/all/04_primal_dread/fossil_skull/fossil_skull_effect_3.tres | Effect | FOSSIL_COUNT | linked_stats.gd:67 化石部件的 stat_scaled 指向 fossil_count | 本次实现 | bt_recompute_links | test_brotato_effect_consumers.cpp |
 | 633 | items/all/04_primal_dread/fossil_spin/fossil_spine_effect_3.tres | Effect | FOSSIL_COUNT | linked_stats.gd:67 化石部件的 stat_scaled 指向 fossil_count | 本次实现 | bt_recompute_links | test_brotato_effect_consumers.cpp |
 | 637 | items/all/04_primal_dread/fossil_jaw/fossil_jaw_effect_3.tres | Effect | FOSSIL_COUNT | linked_stats.gd:67 化石部件的 stat_scaled 指向 fossil_count | 本次实现 | bt_recompute_links | test_brotato_effect_consumers.cpp |
-| 645 | items/all/04_primal_dread/dart_trap/dart_trap_effect_0.tres | DartTrapEffect | NONE | structure_effect.gd:31 / dart_trap.gd:72 | 未实现 | — | — |
+| 645 | items/all/04_primal_dread/dart_trap/dart_trap_effect_0.tres | DartTrapEffect | NONE | structure_effect.gd:31 / dart_trap.gd:20-52、72 | 本次实现 | bt_dart_trap_step | test_brotato_effect_consumers_v2.cpp |
 | 649 | items/all/04_primal_dread/raptor_eye/raptor_eye_effect_0.tres | Effect | BONUS_CRIT_DAMAGE | weapon_service.gd:270 | 本次实现 | bt_ws_resolve_core | test_brotato_effect_consumers.cpp |
-| 651 | items/all/04_primal_dread/pyromaniac/pyromaniac_effect_0.tres | Effect | BURNING_STACKS | unit.gd:787 | 未实现 | — | — |
+| 651 | items/all/04_primal_dread/pyromaniac/pyromaniac_effect_0.tres | Effect | BURNING_STACKS | unit.gd:786-797、824-842、894-900 | 本次实现 | bt_apply_burn_from | test_brotato_effect_consumers_v2.cpp |
 | 655 | items/all/04_primal_dread/infected_skin/infected_skin_effect_2.tres | SpinesOnHitEffect | SPINES_ON_HIT | player.gd:918 | 本次实现 | bt_release_spines | test_brotato_effect_consumers.cpp |
-| 659 | items/all/04_primal_dread/mosquitor/mosquitor_effect_0.tres | MosquitorEffect | NONE | percent_damage_taken_enemy_effect_behavior.gd:46 | 未实现 | — | — |
-| 668 | items/all/04_primal_dread/hungry_hungry_dinosaur/hungry_hungry_dinosaur_effect_0.tres | HungryHungryDinosaurEffect | NONE | hungry_hungry_dinosaur.gd:146 | 未实现 | — | — |
+| 659 | items/all/04_primal_dread/mosquitor/mosquitor_effect_0.tres | MosquitorEffect | NONE | mosquitor.gd:35、64-97 / percent_damage_taken_enemy_effect_behavior.gd:46 | 本次实现 | bt_eproj_phase | test_brotato_effect_consumers_v2.cpp |
+| 668 | items/all/04_primal_dread/hungry_hungry_dinosaur/hungry_hungry_dinosaur_effect_0.tres | HungryHungryDinosaurEffect | NONE | hungry_hungry_dinosaur.gd:36-50、109-119、217-230、282-288 | 本次实现 | bt_dinosaur_attack | test_brotato_effect_consumers_v2.cpp |
 | 669 | items/all/04_primal_dread/fossil_tooth/fossil_tooth_effect_0.tres | Effect | FOSSIL_COUNT | linked_stats.gd:67 化石部件的 stat_scaled 指向 fossil_count | 本次实现 | bt_recompute_links | test_brotato_effect_consumers.cpp |
 | 673 | items/all/04_primal_dread/pocket_watch/pocket_watch_effect_0.tres | SlowTimeWhenBelowHpEffect | SLOW_TIME_WHEN_BELOW_HP | player.gd:597 | 本次实现 | bt_trigger_low_hp_slow | test_brotato_effect_consumers.cpp |
 | 686 | items/all/04_primal_dread/failsafe_core/failsafe_core_effect_0.tres | Effect | DAMAGE_TAKEN_ON_MATERIALS | player.gd:494、631 | 本次实现 | bt_player_damage | test_brotato_effect_consumers.cpp |
-| 697 | items/all/04_primal_dread/wildfire_mutation/wildfire_mutation_effect_0.tres | Effect | MUTATE_INTO_BETTER_TIER_CHANCE | run_data.gd:341 | 未实现 | — | — |
+| 697 | items/all/04_primal_dread/wildfire_mutation/wildfire_mutation_effect_0.tres | Effect | MUTATE_INTO_BETTER_TIER_CHANCE | run_data.gd:337-374、504-530 / dlc_2_data.gd:651-672 | 本次实现 | bt_mut_mutate_copy | test_brotato_effect_consumers_v2.cpp |
 | 707 | items/characters/brawler/brawler_effect_2.tres | Effect | EXTRA_STARTING_WEAPON_CHOICES | weapon_selection.gd:185 | 已有 | bt_character_start_required_count | test_brotato_characters.cpp |
 | 713 | items/characters/crazy/crazy_effect_3.tres | Effect | EXTRA_STARTING_WEAPON_CHOICES | weapon_selection.gd:185 | 已有 | bt_character_start_required_count | test_brotato_characters.cpp |
 | 718 | items/characters/ranger/ranger_effect_3.tres | Effect | EXTRA_STARTING_WEAPON_CHOICES | weapon_selection.gd:185 | 已有 | bt_character_start_required_count | test_brotato_characters.cpp |
@@ -115,10 +117,10 @@
 | 1407 | dlcs/dlc_1/weapons/ranged/harpoon_gun/harpoon_gun_effect.tres | SlowInZoneEffect | EFFECT_SLOW_IN_ZONE | slow_in_zone_effect.gd:2 标记继承 NullEffect，减速来自投射物 SlowHitbox | 已有 | bt_wproj_slow | test_brotato_weapon_ranged.cpp |
 | 1408 | dlcs/dlc_1/weapons/ranged/harpoon_gun/harpoon_gun_effect.tres | SlowInZoneEffect | EFFECT_SLOW_IN_ZONE | slow_in_zone_effect.gd:2 标记继承 NullEffect，减速来自投射物 SlowHitbox | 已有 | bt_wproj_slow | test_brotato_weapon_ranged.cpp |
 | 1409 | dlcs/dlc_1/weapons/ranged/harpoon_gun/harpoon_gun_effect.tres | SlowInZoneEffect | EFFECT_SLOW_IN_ZONE | slow_in_zone_effect.gd:2 标记继承 NullEffect，减速来自投射物 SlowHitbox | 已有 | bt_wproj_slow | test_brotato_weapon_ranged.cpp |
-| 1417 | weapons/ranged/sticky_grenade/1/sticky_grenade_effect_0.tres | DelayedExplodingEffect | EFFECT_EXPLODE | grenade_mine_projectile.gd:200、214 | 未实现 | — | — |
-| 1418 | weapons/ranged/sticky_grenade/2/sticky_grenade_2_effect_0.tres | DelayedExplodingEffect | EFFECT_EXPLODE | grenade_mine_projectile.gd:200、214 | 未实现 | — | — |
-| 1419 | weapons/ranged/sticky_grenade/3/sticky_grenade_3_effect_0.tres | DelayedExplodingEffect | EFFECT_EXPLODE | grenade_mine_projectile.gd:200、214 | 未实现 | — | — |
-| 1420 | weapons/ranged/sticky_grenade/4/sticky_grenade_4_effect_0.tres | DelayedExplodingEffect | EFFECT_EXPLODE | grenade_mine_projectile.gd:200、214 | 未实现 | — | — |
+| 1417 | weapons/ranged/sticky_grenade/1/sticky_grenade_effect_0.tres | DelayedExplodingEffect | EFFECT_EXPLODE | grenade_mine_projectile.gd:22-104、126-204、214-238 | 本次实现 | bt_grenade_step | test_brotato_effect_consumers_v2.cpp |
+| 1418 | weapons/ranged/sticky_grenade/2/sticky_grenade_2_effect_0.tres | DelayedExplodingEffect | EFFECT_EXPLODE | grenade_mine_projectile.gd:22-104、126-204、214-238 | 本次实现 | bt_grenade_step | test_brotato_effect_consumers_v2.cpp |
+| 1419 | weapons/ranged/sticky_grenade/3/sticky_grenade_3_effect_0.tres | DelayedExplodingEffect | EFFECT_EXPLODE | grenade_mine_projectile.gd:22-104、126-204、214-238 | 本次实现 | bt_grenade_step | test_brotato_effect_consumers_v2.cpp |
+| 1420 | weapons/ranged/sticky_grenade/4/sticky_grenade_4_effect_0.tres | DelayedExplodingEffect | EFFECT_EXPLODE | grenade_mine_projectile.gd:22-104、126-204、214-238 | 本次实现 | bt_grenade_step | test_brotato_effect_consumers_v2.cpp |
 | 1421 | weapons/ranged/molotov/1/molotov_effect_0.tres | FirePuddleOnHitEffect | FIRE_PUDDLE_ON_HIT | molotov_projectile.gd:28 | 本次实现 | bt_wproj_fire_puddle | test_brotato_effect_consumers.cpp |
 | 1423 | weapons/ranged/molotov/2/molotov_2_effect_0.tres | FirePuddleOnHitEffect | FIRE_PUDDLE_ON_HIT | molotov_projectile.gd:28 | 本次实现 | bt_wproj_fire_puddle | test_brotato_effect_consumers.cpp |
 | 1425 | weapons/ranged/molotov/3/molotov_3_effect_0.tres | FirePuddleOnHitEffect | FIRE_PUDDLE_ON_HIT | molotov_projectile.gd:28 | 本次实现 | bt_wproj_fire_puddle | test_brotato_effect_consumers.cpp |
@@ -133,17 +135,17 @@
 | 1440 | weapons/melee/whip/2/whip_2_effect_slow.tres | WeaponTimedSlowOnHitEffect | TIMED_SLOW_ON_HIT | enemy.gd:381 | 本次实现 | bt_weapon_slow_on_hit | test_brotato_effect_consumers.cpp |
 | 1441 | weapons/melee/whip/3/whip_3_effect_slow.tres | WeaponTimedSlowOnHitEffect | TIMED_SLOW_ON_HIT | enemy.gd:381 | 本次实现 | bt_weapon_slow_on_hit | test_brotato_effect_consumers.cpp |
 | 1442 | weapons/melee/whip/4/whip_4_effect_slow.tres | WeaponTimedSlowOnHitEffect | TIMED_SLOW_ON_HIT | enemy.gd:381 | 本次实现 | bt_weapon_slow_on_hit | test_brotato_effect_consumers.cpp |
-| 1443 | weapons/melee/crowbar/1/crowbar_effect_0.tres | SpawnStructureEveryKilledEnemiesEffect | SPAWN_STRUCTURE_EVERY_KILLED_ENEMIES | weapon.gd:240 | 未实现 | — | — |
-| 1446 | weapons/melee/crowbar/2/crowbar_2_effect_0.tres | SpawnStructureEveryKilledEnemiesEffect | SPAWN_STRUCTURE_EVERY_KILLED_ENEMIES | weapon.gd:240 | 未实现 | — | — |
-| 1449 | weapons/melee/crowbar/3/crowbar_3_effect_0.tres | SpawnStructureEveryKilledEnemiesEffect | SPAWN_STRUCTURE_EVERY_KILLED_ENEMIES | weapon.gd:240 | 未实现 | — | — |
-| 1452 | weapons/melee/crowbar/4/crowbar_4_effect_0.tres | SpawnStructureEveryKilledEnemiesEffect | SPAWN_STRUCTURE_EVERY_KILLED_ENEMIES | weapon.gd:240 | 未实现 | — | — |
-| 1455 | weapons/melee/awl/1/awl_effect_0.tres | DartTrapEffect | NONE | structure_effect.gd:31 / dart_trap.gd:72 | 未实现 | — | — |
-| 1456 | weapons/melee/awl/2/awl_2_effect_0.tres | DartTrapEffect | NONE | structure_effect.gd:31 / dart_trap.gd:72 | 未实现 | — | — |
-| 1457 | weapons/melee/awl/3/awl_3_effect_0.tres | DartTrapEffect | NONE | structure_effect.gd:31 / dart_trap.gd:72 | 未实现 | — | — |
-| 1458 | weapons/melee/awl/4/awl_4_effect_0.tres | DartTrapEffect | NONE | structure_effect.gd:31 / dart_trap.gd:72 | 未实现 | — | — |
-| 1459 | weapons/melee/light_saber/3/light_saber_3_effect_0.tres | DeflectProjectilesEffect | NONE | light_saber.gd:16 | 未实现 | — | — |
-| 1460 | weapons/melee/light_saber/4/light_saber_4_effect_0.tres | DeflectProjectilesEffect | NONE | light_saber.gd:16 | 未实现 | — | — |
-| 1485 | weapons/melee/shovel/1/shovel_1_effect_dig.tres | CrateDigChanceEffect | NONE | shovel.gd:12 | 未实现 | — | — |
-| 1486 | weapons/melee/shovel/2/shovel_2_effect_dig.tres | CrateDigChanceEffect | NONE | shovel.gd:12 | 未实现 | — | — |
-| 1487 | weapons/melee/shovel/3/shovel_3_effect_dig.tres | CrateDigChanceEffect | NONE | shovel.gd:12 | 未实现 | — | — |
-| 1488 | weapons/melee/shovel/4/shovel_4_effect_dig.tres | CrateDigChanceEffect | NONE | shovel.gd:12 | 未实现 | — | — |
+| 1443 | weapons/melee/crowbar/1/crowbar_effect_0.tres | SpawnStructureEveryKilledEnemiesEffect | SPAWN_STRUCTURE_EVERY_KILLED_ENEMIES | weapon.gd:234-243 | 本次实现 | bt_melee_hit_enemy | test_brotato_effect_consumers_v2.cpp |
+| 1446 | weapons/melee/crowbar/2/crowbar_2_effect_0.tres | SpawnStructureEveryKilledEnemiesEffect | SPAWN_STRUCTURE_EVERY_KILLED_ENEMIES | weapon.gd:234-243 | 本次实现 | bt_melee_hit_enemy | test_brotato_effect_consumers_v2.cpp |
+| 1449 | weapons/melee/crowbar/3/crowbar_3_effect_0.tres | SpawnStructureEveryKilledEnemiesEffect | SPAWN_STRUCTURE_EVERY_KILLED_ENEMIES | weapon.gd:234-243 | 本次实现 | bt_melee_hit_enemy | test_brotato_effect_consumers_v2.cpp |
+| 1452 | weapons/melee/crowbar/4/crowbar_4_effect_0.tres | SpawnStructureEveryKilledEnemiesEffect | SPAWN_STRUCTURE_EVERY_KILLED_ENEMIES | weapon.gd:234-243 | 本次实现 | bt_melee_hit_enemy | test_brotato_effect_consumers_v2.cpp |
+| 1455 | weapons/melee/awl/1/awl_effect_0.tres | DartTrapEffect | NONE | structure_effect.gd:31 / dart_trap.gd:20-52、72 | 本次实现 | bt_dart_trap_step | test_brotato_effect_consumers_v2.cpp |
+| 1456 | weapons/melee/awl/2/awl_2_effect_0.tres | DartTrapEffect | NONE | structure_effect.gd:31 / dart_trap.gd:20-52、72 | 本次实现 | bt_dart_trap_step | test_brotato_effect_consumers_v2.cpp |
+| 1457 | weapons/melee/awl/3/awl_3_effect_0.tres | DartTrapEffect | NONE | structure_effect.gd:31 / dart_trap.gd:20-52、72 | 本次实现 | bt_dart_trap_step | test_brotato_effect_consumers_v2.cpp |
+| 1458 | weapons/melee/awl/4/awl_4_effect_0.tres | DartTrapEffect | NONE | structure_effect.gd:31 / dart_trap.gd:20-52、72 | 本次实现 | bt_dart_trap_step | test_brotato_effect_consumers_v2.cpp |
+| 1459 | weapons/melee/light_saber/3/light_saber_3_effect_0.tres | DeflectProjectilesEffect | NONE | light_saber.gd:16、44-54、95-136 | 本次实现 | bt_saber_deflect | test_brotato_effect_consumers_v2.cpp |
+| 1460 | weapons/melee/light_saber/4/light_saber_4_effect_0.tres | DeflectProjectilesEffect | NONE | light_saber.gd:16、44-54、95-136 | 本次实现 | bt_saber_deflect | test_brotato_effect_consumers_v2.cpp |
+| 1485 | weapons/melee/shovel/1/shovel_1_effect_dig.tres | CrateDigChanceEffect | NONE | shovel.gd:5-14 / crate_dig_chance_effect.gd:10-11 / main.gd:719-760 | 本次实现 | bt_melee_hit_enemy | test_brotato_effect_consumers_v2.cpp |
+| 1486 | weapons/melee/shovel/2/shovel_2_effect_dig.tres | CrateDigChanceEffect | NONE | shovel.gd:5-14 / crate_dig_chance_effect.gd:10-11 / main.gd:719-760 | 本次实现 | bt_melee_hit_enemy | test_brotato_effect_consumers_v2.cpp |
+| 1487 | weapons/melee/shovel/3/shovel_3_effect_dig.tres | CrateDigChanceEffect | NONE | shovel.gd:5-14 / crate_dig_chance_effect.gd:10-11 / main.gd:719-760 | 本次实现 | bt_melee_hit_enemy | test_brotato_effect_consumers_v2.cpp |
+| 1488 | weapons/melee/shovel/4/shovel_4_effect_dig.tres | CrateDigChanceEffect | NONE | shovel.gd:5-14 / crate_dig_chance_effect.gd:10-11 / main.gd:719-760 | 本次实现 | bt_melee_hit_enemy | test_brotato_effect_consumers_v2.cpp |
