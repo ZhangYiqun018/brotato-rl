@@ -269,6 +269,8 @@ def check_state(report):
 
 
 def check_cuda(game_root, every_test, report):
+    # Colab trains the mid build; the gate measures and checks the same binary.
+    os.environ.setdefault("PTXAS_FAST_COMPILE", "mid")
     log = os.path.join(OUT, "cuda.log")
     rc = run(["flock", "-w", "7200", NVCC_LOCK,
               "bash", "-lc", ". $HOME/.profile; . /etc/profile.d/cuda.sh; ./build.sh brotato puffer_brotato --cu"], log)
@@ -376,12 +378,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cuda", action="store_true")
     ap.add_argument("--cuda-all", action="store_true")
+    ap.add_argument("--ptxas-full", action="store_true")
     ap.add_argument("--engine", action="store_true")
     ap.add_argument("--skip-tests", action="store_true")
     ap.add_argument("--base", default="origin/feat/v1.2-core")
     ap.add_argument("--approve-loosened", action="store_true")
     ap.add_argument("--update-baseline", action="store_true")
     args = ap.parse_args()
+    if args.ptxas_full:
+        os.environ["PTXAS_FAST_COMPILE"] = "0"
     game_root = os.environ.get("BROTATO_GAME_ROOT")
     if not game_root or not os.path.isdir(game_root):
         sys.stderr.write("accept: BROTATO_GAME_ROOT must name the recovered v1.2 project\n")

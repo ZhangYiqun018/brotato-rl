@@ -280,6 +280,10 @@ run_cu() {
             *)  tokens="$tokens $1"; shift ;;
         esac
     done
+    # Same switch as build.sh: mid needs ~6 GB of ptxas instead of ~40 GB at ~1.5% SPS.
+    if [ -n "${PTXAS_FAST_COMPILE:-}" ] && [ "${PTXAS_FAST_COMPILE}" != "0" ]; then
+        tokens="$tokens -Xptxas=--Ofast-compile=${PTXAS_FAST_COMPILE},--allow-expensive-optimizations=false"
+    fi
 
     # Host-pressure guard: nvcc/ptxas are the memory hogs in this tree, so only
     # one CUDA *build* may run at a time on the host, across every worktree; any
