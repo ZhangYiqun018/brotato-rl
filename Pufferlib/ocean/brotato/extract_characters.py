@@ -154,6 +154,7 @@ IMPLEMENTED_EFFECT_KEYS = {
     "gold_drops": ("bt_loot_gold_value", "test_brotato_characters"),
     "harvesting_growth": ("bt_progress_harvest_timer", "test_brotato_characters"),
     "items_price": ("bt_shop_price", "test_brotato_characters"),
+    "xp_gain": ("bt_progress_xp_gain", "test_brotato_characters"),
     "level_upgrades_modifications": ("bt_progress_roll_upgrade", "test_brotato_characters"),
     "map_size": ("bt_generation_set_map_size", "test_brotato_generation"),
     "max_melee_weapons": ("bt_weapon_stats", "test_brotato_characters"),
@@ -338,6 +339,7 @@ def read_character(resolver, class_by_path, res_path):
         "starting_weapons": read_starting_weapons(resolver, pf, props),
         "effect_paths": [],
         "start_items": [],
+        "start_items_cursed": [],
         "start_effect_weapons": [],
         # Training only uses complete characters.  A character whose opening
         # state differs from the fixed-version Godot oracle cannot be complete.
@@ -368,6 +370,8 @@ def read_character(resolver, class_by_path, res_path):
                 if stat_key not in CHAR_STAT_ID:
                     gap("character_effect", "%s key=%s" % (cls, stat_key), epath)
                     continue
+                if stat_key == "stat_accuracy":
+                    continue
                 out["stats"].append((CHAR_STAT_ID[stat_key], 1, float(value)))
         elif cls == CLASS_STAT_LINK:
             target = get_str(eprops, "key", "")
@@ -375,14 +379,15 @@ def read_character(resolver, class_by_path, res_path):
             if target not in CHAR_STAT_ID or source not in CHAR_STAT_ID and source != "materials":
                 gap("character_effect", "%s key=%s source=%s" %
                     (cls, target, source), epath)
-            elif out["link"] is None:
-                out["link"] = {
-                    "target": _char_stat_id(epath, target),
-                    "source": _char_stat_id(epath, source, allow_materials=True),
-                    "value": value,
-                    "nb": get_int(eprops, "nb_stat_scaled", 0),
-                    "perm_only": 1 if get_bool(eprops, "perm_stats_only", True) else 0,
-                }
+            else:
+                if out["link"] is None:
+                    out["link"] = {
+                        "target": _char_stat_id(epath, target),
+                        "source": _char_stat_id(epath, source, allow_materials=True),
+                        "value": value,
+                        "nb": get_int(eprops, "nb_stat_scaled", 0),
+                        "perm_only": 1 if get_bool(eprops, "perm_stats_only", True) else 0,
+                    }
         elif cls == CLASS_CONVERT_STAT:
             if custom_key not in IMPLEMENTED_CUSTOM_KEYS or not (
                     custom_key == "convert_stats_end_of_wave" and key == "materials"):
@@ -407,7 +412,7 @@ def read_character(resolver, class_by_path, res_path):
         else:
             # Plain Effect rows: permanent stat adds (SUM), the weapon-slot
             # REPLACE, and the boolean restriction keys.
-            if key in CHAR_STAT_ID and storage == STORAGE_SUM:
+            if cls in ("Effect", "NullEffect") and key in CHAR_STAT_ID and storage == STORAGE_SUM:
                 out["stats"].append((CHAR_STAT_ID[key], 0, float(value)))
             elif key == "weapon_slot" and storage == STORAGE_REPLACE:
                 out["weapon_slots"] = value
@@ -505,18 +510,18 @@ def build(args):
             props = resolver.parse(path).root_props
             key = get_str(props, "key", "")
             custom_key = get_str(props, "custom_key", "")
-            if custom_key == "starting_item":
+            if custom_key in ("starting_item", "cursed_starting_item"):
                 if key not in id_to_index:
                     raise ExtractError("%s: starting item %s is not in the item pool" % (rel, key))
-                char["start_items"].append(id_to_index[key])
+                count = max(1, effect["value"])
+                char["start_items"].extend([id_to_index[key]] * count)
+                char["start_items_cursed"].extend([custom_key == "cursed_starting_item"] * count)
             elif custom_key == "starting_weapon":
                 weapon_ids = {row["my_id"]: row["index"] for row in weapon_data["weapons"]}
                 if key not in weapon_ids:
                     raise ExtractError("%s: starting weapon %s is not in the weapon pool" % (rel, key))
                 char["start_effect_weapons"].append(weapon_ids[key])
             if effect["opcode"] == CLASS_STAT_GAINS:
-                continue
-            if effect["opcode"] == CLASS_STAT_LINK and char["link"] is not None:
                 continue
             if effect["opcode"] == "Effect" and key in CHAR_STAT_ID and \
                     get_int(props, "storage_method", 0) == STORAGE_SUM:
@@ -600,6 +605,7 @@ def emit_characters(data, out_path, game_root):
     effect_spans = []
     start_items = []
     start_item_spans = []
+    start_items_cursed = []
     start_effect_weapons = []
     start_effect_weapon_spans = []
     for char in characters:
@@ -608,6 +614,7 @@ def emit_characters(data, out_path, game_root):
         s0 = len(starts); starts.extend(char["starting_weapons"]); start_spans.append((s0, len(char["starting_weapons"])))
         e0 = len(effect_rows); effect_rows.extend(char["effect_rows"]); effect_spans.append((e0, len(char["effect_rows"])))
         i0 = len(start_items); start_items.extend(char["start_items"]); start_item_spans.append((i0, len(char["start_items"])))
+        start_items_cursed.extend(char["start_items_cursed"])
         w0 = len(start_effect_weapons); start_effect_weapons.extend(char["start_effect_weapons"]); start_effect_weapon_spans.append((w0, len(char["start_effect_weapons"])))
 
     lines = []
@@ -700,6 +707,8 @@ def emit_characters(data, out_path, game_root):
     lines.append("    unsigned short effect_count;")
     lines.append("    unsigned short start_item_first;")
     lines.append("    unsigned short start_item_count;")
+    lines.append("    unsigned short start_item_cursed_first;")
+    lines.append("    unsigned short start_item_cursed_count;")
     lines.append("    unsigned short start_effect_weapon_first;")
     lines.append("    unsigned short start_effect_weapon_count;")
     lines.append("    unsigned char complete;        /* 1 = no extracted gap */")
@@ -750,6 +759,8 @@ def emit_characters(data, out_path, game_root):
     lines.append("")
     lines.append("BT_TABLE unsigned short BT_CHARACTER_START_ITEMS[%d] = { %s };" %
                  (max(1, len(start_items)), ", ".join(str(i) for i in start_items) if start_items else "0"))
+    lines.append("BT_TABLE unsigned char BT_CHARACTER_START_ITEM_CURSED[%d] = { %s };" %
+                 (max(1, len(start_items_cursed)), ", ".join("1" if i else "0" for i in start_items_cursed) if start_items_cursed else "0"))
     lines.append("BT_TABLE unsigned short BT_CHARACTER_START_EFFECT_WEAPONS[%d] = { %s };" %
                  (max(1, len(start_effect_weapons)), ", ".join(str(i) for i in start_effect_weapons) if start_effect_weapons else "0"))
     lines.append("")
@@ -784,14 +795,14 @@ def emit_characters(data, out_path, game_root):
                         conv.get("value", 0), conv.get("to_value", 0),
                         char["next_level_xp_pct"],
                         ex.get("damage", 0), ex.get("max_range", 0)))
-        lines.append("      %s, %s, %s, %s, %s, %du, 0x%xu, %d, %d, %d, %d, %d, %d, %d, %d },  /* %s */"
+        lines.append("      %s, %s, %s, %s, %s, %du, 0x%xu, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d },  /* %s */"
                      % (cfloat(ex.get("chance", 0.0) if ex else 0.0),
                         cfloat(ex.get("scale", 0.0) if ex else 0.0),
                         cfloat(ex.get("crit_chance", 0.0) if ex else 0.0),
                         cfloat(ex.get("crit_damage", 0.0) if ex else 0.0),
                         cfloat(ex["scaling"][0][1] if ex and all(
                             r == ex["scaling"][0][1] for _k, r in ex["scaling"]) else 0.0),
-                        char["ban_consumables"], char["ban_meca_stats"], e0, ec, i0, ic, q0, qc,
+                        char["ban_consumables"], char["ban_meca_stats"], e0, ec, i0, ic, i0, ic, q0, qc,
                         char["complete"],
                         char["oracle_supported"],
                         char["source"]))

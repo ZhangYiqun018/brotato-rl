@@ -438,6 +438,7 @@ BT_HD static void bt_character_apply(BT_DEVICE BtState* s);
 BT_HD static void bt_character_generation_apply(BT_DEVICE BtState* s);
 BT_HD static void bt_character_query_links(BT_DEVICE BtState* s);
 BT_HD static void bt_character_starting_apply(BT_DEVICE BtState* s);
+BT_HD static void bt_recompute_links(BT_DEVICE BtState* s);
 BT_HD static int bt_character_explode_on_hit(unsigned short character);
 BT_HD static float bt_character_explode_chance(unsigned short character);
 BT_HD static unsigned short bt_character_ban_group_mask(unsigned short character);
@@ -3408,6 +3409,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
      * are bull_explosion_stats.tres, the Bull's only damage source (the weapon
      * base crit is added on top of the player stat at the explosion). */
     s->materials = BT_START_MATERIALS;   /* DebugService.starting_gold = 30 */
+    s->character_xp_gain_link = 0.0f;
     s->pet_n = 0;
     s->burn_chance = 0.0f; s->burn_dmg = 0.0f; s->burn_dur = 0.0f;
     for (int i = 0; i < BT_NITEM_EFF_ROWS; i++) s->lk_count[i] = 0;
@@ -3467,8 +3469,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->player_facing = 1;
     bt_character_apply(s);
     bt_character_generation_apply(s);
-    bt_character_query_links(s);
-    bt_core_stat_sync(s);
+    bt_recompute_links(s);
     bt_player_stats_reset(s);   /* fresh player: LiveStats == stat layer, full HP */
     s->hp = s->max_hp;
     s->regen_timer = bt_regen_period(s->regen);
@@ -4243,6 +4244,8 @@ BT_HD static float bt_core_stat_capped(BT_DEVICE BtState* s, int id) {
     case 0: case 3: case 4: case 9: {
         return bt_cap_apply(v, bt_stat_cap(id, s->stat_cap[id]));
     }
+    case BT_STAT_CURSE:
+        return 0.0f;
     default: return v;
     }
 }
@@ -5285,8 +5288,10 @@ BT_HD static float bt_link_special_source(BT_DEVICE BtState* s, unsigned short k
         return missing > 0.0f ? missing * 100.0f : 0.0f;
     }
     if (key == BT_ISTR_FREE_WEAPON_SLOTS)
-        return (float)((int)bt_character_weapon_slots(s->character) - (int)s->wpn_count > 0
-                       ? (int)bt_character_weapon_slots(s->character) - (int)s->wpn_count : 0);
+        return (float)((int)bt_character_weapon_slots(s->character) -
+                       (int)s->wpn_count - (int)s->wpn_start_count > 0
+                       ? (int)bt_character_weapon_slots(s->character) -
+                         (int)s->wpn_count - (int)s->wpn_start_count - 1 : 0);
     if (key == BT_ISTR_ITEM_BAIT) return (float)s->item_owned[BT_ITEM_IDX_BAIT];
     if (key == BT_ISTR_DUPLICATE_ITEM) {
         int n = 0;
@@ -5306,6 +5311,7 @@ BT_HD static float bt_link_special_source(BT_DEVICE BtState* s, unsigned short k
             if (s->summon_fx[i].copies > 0 &&
                 ((key == BT_ISTR_PET && s->summon_fx[i].is_pet) ||
                  (key == BT_ISTR_STRUCTURE && !s->summon_fx[i].is_pet))) n += s->summon_fx[i].copies;
+        if (key == BT_ISTR_STRUCTURE && n > 0) n++;
         return (float)n;
     }
     *supported = 0;
@@ -5313,13 +5319,15 @@ BT_HD static float bt_link_special_source(BT_DEVICE BtState* s, unsigned short k
 }
 
 BT_HD static void bt_recompute_links(BT_DEVICE BtState* s) {
+    s->scalar_effect[BT_ISTR_XP_GAIN] -= s->character_xp_gain_link;
+    s->character_xp_gain_link = 0.0f;
     for (int id = 0; id < BT_NSTATS; id++) s->link_stat[id] = 0.0f;
     for (int r = 0; r < BT_NITEM_EFF_ROWS; r++) {
         if (s->lk_count[r] == 0) continue;
         BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[r];
         int t = bt_core_id_from_istr(E->key);
         int src = bt_core_id_from_istr(E->aux_key);
-        if (t == 255 || E->nb_stat_scaled == 0) continue;
+        if (E->nb_stat_scaled == 0) continue;
         if (src == 255) {
             /* linked_stats.gd:37-42: a GainStatForEveryStatEffect whose scaled
              * stat is the live burning-enemy COUNT instead of a stat
@@ -5349,6 +5357,14 @@ BT_HD static void bt_recompute_links(BT_DEVICE BtState* s) {
                 int supported = 0;
                 float special = bt_link_special_source(s, E->aux_key, &supported);
                 if (!supported) continue;
+                if (t == 255 && E->key == BT_ISTR_XP_GAIN) {
+                    float gain = bt_stat_link_gain((float)E->value, special,
+                                                   (float)E->nb_stat_scaled);
+                    s->scalar_effect[BT_ISTR_XP_GAIN] += gain;
+                    s->character_xp_gain_link += gain;
+                    continue;
+                }
+                if (t == 255) continue;
                 s->link_stat[t] += bt_stat_link_gain((float)E->value, special,
                                                      (float)E->nb_stat_scaled)
                                    * (float)s->lk_count[r];
@@ -5369,6 +5385,7 @@ BT_HD static void bt_recompute_links(BT_DEVICE BtState* s) {
             }
             continue;
         }
+        if (t == 255) continue;
         float srcraw = s->stat_raw[src] + (E->perm_stats_only ? 0.0f : s->temp_stat[src]);
         float srcv = srcraw * s->stat_gain[src];
         if (s->nvar[r] == 0) {
@@ -5752,7 +5769,18 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
         if (E->storage == 1 && (E->custom_key == BT_ISTR_STATS_NEXT_WAVE ||
                 E->custom_key == BT_ISTR_TEMP_STATS_ON_HIT ||
                 E->custom_key == BT_ISTR_TEMP_STATS_WHILE_NOT_MOVING ||
-                E->custom_key == BT_ISTR_TEMP_STATS_WHILE_BEING_IN_PUDDLE)) {
+                E->custom_key == BT_ISTR_TEMP_STATS_WHILE_BEING_IN_PUDDLE ||
+                E->custom_key == BT_ISTR_TEMP_STATS_ON_DODGE ||
+                E->custom_key == BT_ISTR_TEMP_STATS_WHILE_MOVING ||
+                E->custom_key == BT_ISTR_CONSUMABLE_STATS_WHILE_MAX ||
+                E->custom_key == BT_ISTR_STATS_BELOW_HALF_HEALTH)) {
+            if (E->custom_key == BT_ISTR_CONSUMABLE_STATS_WHILE_MAX ||
+                    E->custom_key == BT_ISTR_STATS_BELOW_HALF_HEALTH) {
+                if (s->bk_count[row] == 0) s->bk_active[s->n_bk_active++] = row;
+                s->bk_count[row]++;
+                bt_row_variant_add(s, row, nv, nv2);
+                break;
+            }
             int modifier = E->custom_key == BT_ISTR_STATS_NEXT_WAVE ? 0 :
                 (cursed ? (int)bt_roundf(mod * 100.0f) : 0);
             bt_temporal_bucket_register(s, row, nv, modifier);
@@ -5874,7 +5902,8 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
          * bt_recompute_links resolves the supported ones and gains nothing for
          * the rest, exactly like linked_stats.gd's `else: continue`.  Bailing
          * here would silently drop Padding's materials link. */
-        if (t == 255 || E->nb_stat_scaled == 0) break;
+        if (t == 255 && E->key != BT_ISTR_XP_GAIN) break;
+        if (E->nb_stat_scaled == 0) break;
         /* register the copy's variant; the link recomputes from final stats */
         bt_row_variant_add(s, row, nv, nv2);
         s->lk_count[row]++;

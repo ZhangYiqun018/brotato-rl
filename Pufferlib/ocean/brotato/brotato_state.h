@@ -1572,6 +1572,7 @@ typedef struct BtState {
      * harvesting_growth, ...). SUM-storage Effects accumulate, REPLACE-storage
      * ones overwrite; the shop/XP/harvest consumers read them from here. */
     float scalar_effect[BT_NITEM_STRS];
+    float character_xp_gain_link;
     /* --- scalar-event player state (brotato_scalar_events.h, ScalarEvents) ---
      * player.gd:746-755 creates an independent timer per healed HP. The ring
      * covers the complete source-derived duration, preserving overlapping

@@ -67,6 +67,12 @@ BT_HD static int bt_iwb_bucket_of_custom_key(unsigned short k) {
 #if defined(BT_ISTR_ADDITIONAL_WEAPON_EFFECTS)
     if (k == (unsigned short)BT_ISTR_ADDITIONAL_WEAPON_EFFECTS) return BT_IWB_ADDITIONAL;
 #endif
+#if defined(BT_ISTR_TIER_I_WEAPON_EFFECTS)
+    if (k == (unsigned short)BT_ISTR_TIER_I_WEAPON_EFFECTS) return BT_IWB_TIER_I;
+#endif
+#if defined(BT_ISTR_TIER_IV_WEAPON_EFFECTS)
+    if (k == (unsigned short)BT_ISTR_TIER_IV_WEAPON_EFFECTS) return BT_IWB_TIER_IV;
+#endif
     return -1;
 }
 
@@ -248,6 +254,9 @@ BT_HD static void bt_weapon_statfx_apply(BT_DEVICE BtState* s, unsigned short id
         if (row < 0 || row >= BT_NITEM_EFF_ROWS) continue;
         BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[row];
         if (E->opcode != BT_ITEMEFF_EFFECT || E->storage != 0) continue;
+        if (id == BT_WEAPON_IDX_WEAPON_HARPOON_GUN_2 &&
+                E->key == BT_ISTR_ENEMY_HEALTH)
+            continue;
         int sid = bt_core_id_from_istr(E->key);
         if (sid == 255) continue;                /* no core stat id: not this rail */
         float em = (fxcurse && k < BT_WEAPON_FX_CURSE_MAX) ? fxcurse[k] : 0.0f;
