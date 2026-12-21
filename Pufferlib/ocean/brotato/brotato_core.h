@@ -520,6 +520,8 @@ BT_HD static void bt_loot_spawn_gold(BT_DEVICE BtState* s, float value, float x,
  * factors). Forward-declared here so brotato_pet_motion.h -- included BEFORE
  * that header -- can apply the G1 multiplier in its own melee/hurt handlers. */
 BT_HD static float bt_enemy_incoming_damage(BT_DEVICE BtState* s, int slot, float value);
+BT_HD static int bt_weapon_class_bonus_cursed(BT_DEVICE BtState* s, int enemy_slot,
+                                               unsigned short weapon_id);
 /* brotato_enemy_hit_effects.h (EnemyHitEffects): the enemy_percent_damage_taken
  * lifecycle helpers bt_spawn_kind_at / bt_core_reset call before that header is
  * included (brotato_core.h pulls it in beside brotato_enemy_modifiers.h). */
@@ -5866,6 +5868,11 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
                 s->sip_val[found] = 0;
             }
             if (found >= 0) s->sip_val[found] += nv;
+            break;
+        }
+        if (E->storage == 1 &&
+                E->custom_key == BT_ISTR_BONUS_WEAPON_CLASS_DAMAGE_AGAINST_CURSED_ENEMIES) {
+            bt_wstats_class_bonus_add(s, BT_ISTR_SET_NAVAL, E->key, nv);
             break;
         }
         if (E->key == BT_ISTR_STRUCTURE_ATTACK_SPEED) {

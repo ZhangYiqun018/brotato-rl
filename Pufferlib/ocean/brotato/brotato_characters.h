@@ -713,7 +713,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 255, 255, 0, 129, 3,
       0x1001u, 79, 2, 78, 1, 1131, 3,
       0, 0, 0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x1000u, 206, 3, 12, 0, 12, 0, 2, 0, 0, 1 },  /* res://dlcs/dlc_1/characters/sailor/sailor_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x1000u, 206, 3, 12, 0, 12, 0, 2, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/sailor/sailor_data.tres */
     { BT_HOST_ONLY("character_saver", "saver",)
       6, 0, 0, 0, 99, 0, 0, 0,
       5, 255, 0, 255, 255, 0, 255, 255, 0, 132, 1,

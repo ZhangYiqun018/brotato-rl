@@ -150,6 +150,7 @@ IMPLEMENTED_EFFECT_KEYS = {
     "weapon_slot_upgrades": ("bt_progress_roll_upgrade", "test_brotato_progression"),
     "destroy_weapons": ("bt_wshop_shop_entry", "test_brotato_weapon_inventory"),
     "weapon_set_bonus": ("bt_weapon_set_refresh", "test_brotato_weapon_inventory"),
+    "weapon_class_naval": ("bt_weapon_class_bonus_cursed", "test_brotato_enemy_curse"),
     "weapon_harpoon_gun": ("bt_weapon_specific_price", "test_brotato_weapon_inventory"),
     "no_melee_weapons": ("bt_character_no_melee", "test_brotato_characters"),
     "no_ranged_weapons": ("bt_character_no_ranged", "test_brotato_characters"),
