@@ -36,6 +36,9 @@ var shop_actions_done := 0
 var shop_rerolls := 0
 var shop_skips := 0
 var shop_buys := 0
+var shop_buys_opt1 := 0
+var shop_dismantles := 0
+var shop_mechanizes := 0
 var shop_recycles := 0
 var shop_combines := 0
 var shop_locks := 0
@@ -44,6 +47,7 @@ var shop_steals := 0
 var level_ups_chosen := 0
 var level_up_rerolls := 0
 var crate_takes := 0
+var crate_takes_opt1 := 0
 var crate_recycles := 0
 var failures := 0
 var last_error := ""
@@ -90,10 +94,34 @@ func shop_offers(shop) -> Array:
 	return offers
 
 
-func _buy_shop_slot(shop, slot_idx: int) -> Dictionary:
+func _weapons_sig() -> String:
+	var weapons = RunData.get_player_weapons(0)
+	if typeof(weapons) != TYPE_ARRAY:
+		return ""
+	var parts := []
+	for w in weapons:
+		if w == null:
+			parts.push_back("null")
+			continue
+		var effs = w.get("effects")
+		var en: int = effs.size() if typeof(effs) == TYPE_ARRAY else 0
+		parts.push_back("%s:%s:%s:%s:%s:%d" % [
+			str(w.get("my_id")),
+			str(w.get("tier")),
+			str(w.get("is_meca")),
+			str(w.get("meca_rank")),
+			str(w.get("meca_power")),
+			en
+		])
+	return "|".join(parts)
+
+
+func _buy_shop_slot(shop, slot_idx: int, meca_option: int = 0) -> Dictionary:
 	var container = shop._get_shop_items_container(0)
 	if container == null:
 		return _fail("shop_container_missing")
+	if typeof(container.get("_is_delay_active")) == TYPE_BOOL and bool(container.get("_is_delay_active")):
+		return _fail("shop_buy_delay_active")
 	var slots = container.get("_shop_items")
 	if typeof(slots) != TYPE_ARRAY or slot_idx >= slots.size():
 		return _fail("shop_slot_%d_empty" % slot_idx)
@@ -105,12 +133,123 @@ func _buy_shop_slot(shop, slot_idx: int) -> Dictionary:
 	var data = slot.item_data
 	if not (data is ItemData or data is WeaponData):
 		return _fail("shop_slot_%d_unsupported_type" % slot_idx)
+	var is_meca: bool = (data is WeaponData) and bool(data.get("is_meca"))
+	if meca_option == 1 and not is_meca:
+		return _fail("shop_slot_%d_not_meca" % slot_idx)
+	if data is WeaponData:
+		if container.has_method("_can_weapon_be_bought") and not bool(container.call("_can_weapon_be_bought", slot)):
+			return _fail("shop_slot_%d_weapon_not_eligible" % slot_idx)
+	if is_meca:
+		if meca_option == 1:
+			if slot.has_method("_on_EffectButton1_pressed"):
+				slot._on_EffectButton1_pressed()
+			else:
+				slot.set("effect_choice_selected", 1)
+		else:
+			if slot.has_method("_on_EffectButton0_pressed"):
+				slot._on_EffectButton0_pressed()
+			else:
+				slot.set("effect_choice_selected", 0)
 	container.on_shop_item_buy_button_pressed(slot)
 	if slot.active:
 		return _fail("shop_slot_%d_purchase_not_applied" % slot_idx)
 	shop_buys += 1
+	if meca_option == 1:
+		shop_buys_opt1 += 1
 	shop_actions_done += 1
-	return {"ok": true, "kind": "buy_weapon" if data is WeaponData else "buy_item"}
+	return {
+		"ok": true,
+		"kind": "buy_weapon" if data is WeaponData else "buy_item",
+		"slot": slot_idx,
+		"meca_option": meca_option
+	}
+
+
+func _dismantle_shop_slot(shop, slot_idx: int) -> Dictionary:
+	var container = shop._get_shop_items_container(0)
+	if container == null:
+		return _fail("shop_container_missing")
+	if typeof(container.get("_is_delay_active")) == TYPE_BOOL and bool(container.get("_is_delay_active")):
+		return _fail("shop_buy_delay_active")
+	var slots = container.get("_shop_items")
+	if typeof(slots) != TYPE_ARRAY or slot_idx < 0 or slot_idx >= slots.size():
+		return _fail("shop_slot_%d_empty" % slot_idx)
+	var slot = slots[slot_idx]
+	if slot == null or not slot.active or slot.item_data == null:
+		return _fail("shop_slot_%d_empty" % slot_idx)
+	var data = slot.item_data
+	if not (data is WeaponData) or not bool(data.get("is_meca")):
+		return _fail("shop_slot_%d_not_meca" % slot_idx)
+	if not slot.has_method("get_dismantle_price"):
+		return _fail("shop_dismantle_price_missing")
+	var dprice: float = float(slot.get_dismantle_price())
+	if float(RunData.get_player_currency(0)) < dprice:
+		return _fail("shop_slot_%d_insufficient_currency" % slot_idx)
+	if not container.has_method("on_shop_item_dismantle_button_pressed"):
+		return _fail("shop_dismantle_handler_missing")
+	var parts_before: int = int(RunData.get_player_meca_parts(0))
+	container.on_shop_item_dismantle_button_pressed(slot)
+	if slot.active or int(RunData.get_player_meca_parts(0)) <= parts_before:
+		return _fail("shop_slot_%d_dismantle_not_applied" % slot_idx)
+	shop_dismantles += 1
+	shop_actions_done += 1
+	return {"ok": true, "kind": "dismantle", "slot": slot_idx}
+
+
+func _mechanize_weapon_slot(shop, slot_idx: int, option: int) -> Dictionary:
+	if not bool(ProgressData.is_evolution_active()):
+		return _fail("shop_evolution_inactive")
+	var weapons = RunData.get_player_weapons(0)
+	if typeof(weapons) != TYPE_ARRAY or slot_idx < 0 or slot_idx >= weapons.size() or weapons[slot_idx] == null:
+		return _fail("mechanize_slot_%d_empty" % slot_idx)
+	var weapon_data = weapons[slot_idx]
+	if not bool(ItemService.can_weapon_be_mechanized(weapon_data)):
+		return _fail("mechanize_slot_%d_ineligible" % slot_idx)
+	var cost: int = int(weapon_data.get("meca_rank")) + 1
+	var parts_before: int = int(RunData.get_player_meca_parts(0))
+	if parts_before < cost:
+		return _fail("mechanize_slot_%d_insufficient_parts" % slot_idx)
+	var item_popup = shop._get_item_popup(0) if shop.has_method("_get_item_popup") else null
+	if item_popup == null or not is_instance_valid(item_popup):
+		return _fail("shop_item_popup_missing")
+	var el = null
+	if shop.has_method("_get_gear_container") and shop.has_method("_get_weapon_element"):
+		var gear = shop._get_gear_container(0)
+		if gear != null and is_instance_valid(gear):
+			var wcont = gear.get("weapons_container")
+			if wcont != null and is_instance_valid(wcont):
+				var elems = wcont.get("_elements")
+				if elems != null and is_instance_valid(elems):
+					el = shop._get_weapon_element(elems, weapon_data)
+	if el != null and is_instance_valid(el) and item_popup.has_method("display_element") and item_popup.has_method("_on_UpgradeButton_pressed"):
+		item_popup.display_element(el)
+		item_popup._on_UpgradeButton_pressed()
+		if option == 1 and item_popup.has_method("_on_EffectButton1_pressed"):
+			item_popup._on_EffectButton1_pressed()
+		elif item_popup.has_method("_on_EffectButton0_pressed"):
+			item_popup._on_EffectButton0_pressed()
+		else:
+			return _fail("shop_item_popup_effect_handler_missing")
+	else:
+		item_popup.set("_item_data", weapon_data)
+		var preview = item_popup._get_upgrade_preview() if item_popup.has_method("_get_upgrade_preview") else null
+		if preview == null:
+			return _fail("mechanize_slot_%d_preview_missing" % slot_idx)
+		var upgraded = DLC2Data.change_effect_option_to_modular_effect(preview, option)
+		if not shop.has_method("_on_item_meca_upgrade_selected"):
+			return _fail("shop_mechanize_handler_missing")
+		shop._on_item_meca_upgrade_selected(weapon_data, upgraded, 0)
+	if int(RunData.get_player_meca_parts(0)) != parts_before - cost:
+		return _fail("mechanize_slot_%d_not_applied" % slot_idx)
+	shop_mechanizes += 1
+	shop_actions_done += 1
+	return {
+		"ok": true,
+		"kind": "mechanize",
+		"slot": slot_idx,
+		"option": option,
+		"weapon": str(weapon_data.get("my_id"))
+	}
 
 
 func _steal_shop_slot(shop, slot_idx: int) -> Dictionary:
@@ -132,6 +271,11 @@ func _steal_shop_slot(shop, slot_idx: int) -> Dictionary:
 	if data is WeaponData:
 		if container.has_method("_can_weapon_be_bought") and not bool(container.call("_can_weapon_be_bought", slot)):
 			return _fail("shop_slot_%d_weapon_not_eligible" % slot_idx)
+		if bool(data.get("is_meca")) and int(slot.get("effect_choice_selected")) < 0:
+			if slot.has_method("_on_EffectButton0_pressed"):
+				slot._on_EffectButton0_pressed()
+			else:
+				slot.set("effect_choice_selected", 0)
 	container.on_shop_item_steal_button_pressed(slot)
 	if slot.active:
 		return _fail("shop_slot_%d_steal_not_applied" % slot_idx)
@@ -250,6 +394,12 @@ func shop_action(shop, action: int) -> Dictionary:
 		return _shop_lock_toggle(shop, action - 21)
 	if action >= 25 and action <= 28:
 		return _shop_ban_offer(shop, action - 25)
+	if action >= 31 and action <= 34:
+		return _buy_shop_slot(shop, action - 31, 1)
+	if action >= 35 and action <= 38:
+		return _dismantle_shop_slot(shop, action - 35)
+	if action >= 39 and action <= 50:
+		return _mechanize_weapon_slot(shop, int((action - 39) / 2), (action - 39) % 2)
 	if action >= 52 and action <= 55:
 		return _steal_shop_slot(shop, action - 52)
 	return _fail("unsupported_shop_action_%d" % action)
@@ -265,6 +415,8 @@ func verify_shop(shop, kind: String, before: Dictionary, scene_name: String) -> 
 		"offers": str(shop_offers(shop)) if shop != null else "",
 		"scene": scene_name,
 		"weapon_count": RunData.get_player_weapons(0).size(),
+		"weapon_sig": _weapons_sig(),
+		"meca_parts": int(RunData.get_player_meca_parts(0)),
 		# The lock/ban rules below read these; they must be present on BOTH sides
 		# of the comparison (shop_snapshot() already carries them for `before`).
 		"ban_tokens": ban_tokens(),
@@ -330,6 +482,20 @@ func verify_shop(shop, kind: String, before: Dictionary, scene_name: String) -> 
 			else:
 				error = "weapon count did not drop by 1 for %s (%d -> %d)" % [
 					kind, before_count, int(now["weapon_count"])]
+		"dismantle":
+			var parts_before := int(before.get("meca_parts", -1))
+			if parts_before >= 0 and int(now["meca_parts"]) > parts_before:
+				applied = 1
+			else:
+				error = "meca_parts did not increase on dismantle (%s -> %s)" % [
+					str(before.get("meca_parts")), str(now["meca_parts"])]
+		"mechanize":
+			var mparts_before := int(before.get("meca_parts", -1))
+			if mparts_before >= 0 and int(now["meca_parts"]) < mparts_before and str(now["weapon_sig"]) != str(before.get("weapon_sig", "")):
+				applied = 1
+			else:
+				error = "mechanize did not spend meca_parts and upgrade weapon (%s -> %s)" % [
+					str(before.get("meca_parts")), str(now["meca_parts"])]
 		_:
 			error = "no verification rule for %s" % kind
 	return {"applied": applied, "error": error, "after": now}
@@ -402,6 +568,8 @@ func shop_snapshot(shop, scene_name: String) -> Dictionary:
 		"offers": str(shop_offers(shop)) if shop != null else "",
 		"scene": scene_name,
 		"weapon_count": RunData.get_player_weapons(0).size(),
+		"weapon_sig": _weapons_sig(),
+		"meca_parts": int(RunData.get_player_meca_parts(0)),
 		"ban_tokens": ban_tokens(),
 		"banned_count": RunData.players_data[0].banned_items.size(),
 		"locked_count": RunData.locked_shop_items[0].size(),
@@ -460,7 +628,7 @@ func level_up_action(ui, action: int) -> Dictionary:
 		return {"ok": true, "kind": "level_up", "offer": slot_idx}
 	if action == 4:
 		return _level_up_reroll(ui, container)
-	if action == 29 or action == 30:
+	if action == 29 or action == 30 or action == 51:
 		return _crate_action(container, action)
 	if action < 0 or action > 3:
 		return _fail("unsupported_level_up_action_%d" % action)
@@ -487,12 +655,15 @@ func _level_up_reroll(ui, container) -> Dictionary:
 	return {"ok": true, "kind": "level_up_reroll"}
 
 
-# Crate offers (29 take / 30 recycle): show_item() swaps the container from the
-# four upgrade choices to one crate item, so the action is only valid while that
-# item container is visible and _item_data/_consumable_data are set.
+# Crate offers (29 take / 30 recycle / 51 meca weapon take option 1): show_item()
+# swaps the container from the four upgrade choices to one crate item, so the
+# action is only valid while that item container is visible and _item_data /
+# _consumable_data are set.
 func _crate_action(container, action: int) -> Dictionary:
 	if container == null:
 		return _fail("level_up_container_missing")
+	if typeof(container.get("_button_pressed")) == TYPE_BOOL and bool(container.get("_button_pressed")):
+		return _fail("crate_button_delay_active")
 	var items_container = container.get("_items_container")
 	var data = container.get("_item_data")
 	var consumable = container.get("_consumable_data")
@@ -506,20 +677,44 @@ func _crate_action(container, action: int) -> Dictionary:
 	var owner_index = container.get("player_index")
 	if owner_index == null or int(owner_index) < 0:
 		return _fail("crate_player_index_unset")
-	if action == 29:
+	if action == 29 or action == 51:
 		if not container.has_method("_on_TakeButton_pressed"):
 			return _fail("crate_take_handler_missing")
-		var items_before = RunData.get_player_items(0).size()
+		var is_wpn: bool = data is WeaponData
+		var is_meca: bool = is_wpn and bool(data.get("is_meca"))
+		if action == 51 and not is_meca:
+			return _fail("crate_not_meca_weapon")
+		if is_wpn and not bool(RunData.can_take_weapon(data, 0)):
+			return _fail("crate_weapon_cannot_take")
+		if is_meca:
+			if action == 51:
+				if container.has_method("_on_MecaEffectButton1_pressed"):
+					container._on_MecaEffectButton1_pressed()
+				else:
+					container.set("_meca_effect_choice_selected", 1)
+			else:
+				if container.has_method("_on_MecaEffectButton0_pressed"):
+					container._on_MecaEffectButton0_pressed()
+				else:
+					container.set("_meca_effect_choice_selected", 0)
+		var items_before: int = int(RunData.get_player_items(0).size())
+		var weapons_before: String = _weapons_sig()
 		container._on_TakeButton_pressed()
-		if RunData.get_player_items(0).size() != items_before + 1:
+		if is_wpn:
+			if _weapons_sig() == weapons_before:
+				return _fail("crate_weapon_take_not_applied")
+		elif int(RunData.get_player_items(0).size()) != items_before + 1:
 			return _fail("crate_take_not_applied")
 		crate_takes += 1
-		return {"ok": true, "kind": "crate_take"}
+		if action == 51:
+			crate_takes_opt1 += 1
+		return {"ok": true, "kind": "crate_take_opt1" if action == 51 else "crate_take"}
 	if not container.has_method("_on_DiscardButton_pressed"):
 		return _fail("crate_recycle_handler_missing")
 	var gold_before = RunData.get_player_gold(0)
+	var parts_before: int = int(RunData.get_player_meca_parts(0))
 	container._on_DiscardButton_pressed()
-	if RunData.get_player_gold(0) <= gold_before:
+	if RunData.get_player_gold(0) <= gold_before and int(RunData.get_player_meca_parts(0)) <= parts_before:
 		return _fail("crate_recycle_not_applied")
 	crate_recycles += 1
 	return {"ok": true, "kind": "crate_recycle"}
@@ -538,6 +733,8 @@ func verify_level_up(ui, before: Dictionary, kind: String = "") -> Dictionary:
 		"pending": pending,
 		"gold": RunData.get_player_gold(0),
 		"item_count": RunData.get_player_items(0).size(),
+		"weapon_sig": _weapons_sig(),
+		"meca_parts": int(RunData.get_player_meca_parts(0)),
 		"offers": str(level_up_offers(ui))
 	}
 	var applied := 0
@@ -547,16 +744,16 @@ func verify_level_up(ui, before: Dictionary, kind: String = "") -> Dictionary:
 			applied = 1
 		else:
 			error = "reroll neither debited gold nor changed the offers"
-	elif kind == "crate_take":
-		if int(now["item_count"]) == int(before.get("item_count", now["item_count"])) + 1:
+	elif kind == "crate_take" or kind == "crate_take_opt1":
+		if int(now["item_count"]) == int(before.get("item_count", now["item_count"])) + 1 or str(now["weapon_sig"]) != str(before.get("weapon_sig", "")):
 			applied = 1
 		else:
-			error = "owned item count did not increase on crate take"
+			error = "owned item/weapon state did not change on %s" % kind
 	elif kind == "crate_recycle":
-		if now["gold"] > int(before.get("gold", now["gold"])) - 1 and now["gold"] != before.get("gold", now["gold"]):
+		if (now["gold"] > int(before.get("gold", now["gold"])) - 1 and now["gold"] != before.get("gold", now["gold"])) or int(now["meca_parts"]) > int(before.get("meca_parts", now["meca_parts"])):
 			applied = 1
 		else:
-			error = "gold did not increase on crate recycle"
+			error = "gold and meca_parts did not increase on crate recycle"
 	elif before.has("pending") and before["pending"] >= 0 and pending >= 0:
 		if pending < before["pending"]:
 			applied = 1
@@ -581,6 +778,8 @@ func level_up_snapshot(ui) -> Dictionary:
 		"pending": pending,
 		"gold": RunData.get_player_gold(0),
 		"item_count": RunData.get_player_items(0).size(),
+		"weapon_sig": _weapons_sig(),
+		"meca_parts": int(RunData.get_player_meca_parts(0)),
 		"offers": str(level_up_offers(ui))
 	}
 
@@ -703,6 +902,9 @@ func report() -> Dictionary:
 	return {
 		"shop_actions": shop_actions_done,
 		"shop_buys": shop_buys,
+		"shop_buys_opt1": shop_buys_opt1,
+		"shop_dismantles": shop_dismantles,
+		"shop_mechanizes": shop_mechanizes,
 		"shop_recycles": shop_recycles,
 		"shop_combines": shop_combines,
 		"shop_rerolls": shop_rerolls,
@@ -713,6 +915,7 @@ func report() -> Dictionary:
 		"level_ups_chosen": level_ups_chosen,
 		"level_up_rerolls": level_up_rerolls,
 		"crate_takes": crate_takes,
+		"crate_takes_opt1": crate_takes_opt1,
 		"crate_recycles": crate_recycles,
 		"failures": failures,
 		"last_error": last_error,

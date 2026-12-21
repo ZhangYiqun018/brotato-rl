@@ -843,9 +843,18 @@ int main(void) {
     check_near(o[691], 10.0f / 20.0f, 1e-6f, "v7 W13 weapon0 mopt1_val/20");
     check(o[695] == 0.0f, "v7 W13 cursed weapon1 cannot mechanize");
     check(!any_nonzero(o, 732, 737), "v7 U07 crate_meca all zero outside phase 2");
-    S.phase = 2; S.crate_kind = BT_SHOP_WEAPON; S.crate_id = (unsigned short)up_wpn;
+    S.phase = 2; S.crate_kind = BT_SHOP_WEAPON; S.crate_id = (unsigned short)up_wpn; S.crate_meca = 0;
     bt_core_observe(&S, o);
-    check(o[732] == 1.0f, "v7 U07 crate.can_take_opt1 == 1 for available weapon crate in phase 2");
+    check(!any_nonzero(o, 732, 737), "v7 U07 plain weapon crate has all U07 fields zero");
+    S.crate_meca = 1;
+    S.crate_mopt_stat[0] = 1; S.crate_mopt_val[0] = 4;
+    S.crate_mopt_stat[1] = 15; S.crate_mopt_val[1] = 7;
+    bt_core_observe(&S, o);
+    check(o[732] == 1.0f, "v7 U07 crate.can_take_opt1 == 1 for available meca weapon crate in phase 2");
+    check_near(o[733], 2.0f / 20.0f, 1e-6f, "v7 U07 crate mopt0_stat (1+1)/20");
+    check_near(o[734], 4.0f / 20.0f, 1e-6f, "v7 U07 crate mopt0_val 4/20");
+    check_near(o[735], 16.0f / 20.0f, 1e-6f, "v7 U07 crate mopt1_stat (15+1)/20");
+    check_near(o[736], 7.0f / 20.0f, 1e-6f, "v7 U07 crate mopt1_val 7/20");
     check(!any_nonzero(o, 656, 684), "v7 SH11 shop meca fields zero outside shop phase");
 
     printf("%d checks, %d failures\n", g_checks, g_failures);

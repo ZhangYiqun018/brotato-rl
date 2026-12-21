@@ -73,9 +73,21 @@ def test_gen_obs_tables_and_rl_obs_constants_match_sim(tmp_path):
     rl_progress_src = (MOD_DIR / "rl_progress.gd").read_text(encoding="utf-8")
     rl_inject_src = (MOD_DIR / "rl_inject.gd").read_text(encoding="utf-8")
     mod_main_src = (MOD_DIR / "mod_main.gd").read_text(encoding="utf-8")
+    assert "if action >= 31 and action <= 34:" in rl_progress_src
+    assert "_buy_shop_slot(shop, action - 31, 1)" in rl_progress_src
+    assert "_on_EffectButton1_pressed" in rl_progress_src
+    assert "if action >= 35 and action <= 38:" in rl_progress_src
+    assert "_dismantle_shop_slot(shop, action - 35)" in rl_progress_src
+    assert "on_shop_item_dismantle_button_pressed" in rl_progress_src
+    assert "if action >= 39 and action <= 50:" in rl_progress_src
+    assert "_mechanize_weapon_slot(shop, int((action - 39) / 2), (action - 39) % 2)" in rl_progress_src
+    assert "_on_UpgradeButton_pressed" in rl_progress_src
+    assert "if action == 29 or action == 30 or action == 51:" in rl_progress_src
+    assert "_on_MecaEffectButton1_pressed" in rl_progress_src
     assert "if action >= 52 and action <= 55:" in rl_progress_src
     assert "_steal_shop_slot(shop, action - 52)" in rl_progress_src
     assert "on_shop_item_steal_button_pressed" in rl_progress_src
+    assert '_bool_field(item_data, "is_meca") and bool(RunData.can_take_weapon(item_data, 0))' in rl_obs_src
     assert "const ACTION_COUNT := 56" in rl_inject_src
     assert "(proposed >= 52 and proposed <= 55)" in mod_main_src
 
@@ -161,12 +173,25 @@ int main(void) {
     S.wpn_mopt_stat[0][1] = 7; S.wpn_mopt_val[0][1] = 5;
 
     bt_core_observe(&S, O);
-    std::printf("[");
+    std::printf("{\"shop\":[");
     for (int i = 0; i < BT_OBS_SIZE; i++) {
         if (i) std::printf(",");
         std::printf("%.9g", (double)O[i]);
     }
-    std::printf("]\n");
+    S.phase = 2;
+    S.crate_kind = BT_SHOP_WEAPON;
+    S.crate_id = 10;
+    S.crate_cursed = 0;
+    S.crate_meca = 1;
+    S.crate_mopt_stat[0] = 2; S.crate_mopt_val[0] = 4;
+    S.crate_mopt_stat[1] = 15; S.crate_mopt_val[1] = 8;
+    bt_core_observe(&S, O);
+    std::printf("],\"crate\":[");
+    for (int i = 0; i < BT_OBS_SIZE; i++) {
+        if (i) std::printf(",");
+        std::printf("%.9g", (double)O[i]);
+    }
+    std::printf("]}\n");
     return 0;
 }
 ''',
@@ -181,8 +206,10 @@ int main(void) {
         check=True,
     )
     res = subprocess.run([str(probe_bin)], check=True, capture_output=True, text=True)
-    sim_obs = json.loads(res.stdout)
-    assert len(sim_obs) == 737
+    probe_out = json.loads(res.stdout)
+    sim_obs = probe_out["shop"]
+    crate_obs = probe_out["crate"]
+    assert len(sim_obs) == 737 and len(crate_obs) == 737
 
     # Reconstruct the bridge's rl_obs.gd v6 categorical/item fields directly from
     # brotato_obs_tables.json (the exact table rl_obs.gd loads at runtime).
@@ -289,6 +316,12 @@ int main(void) {
     assert math.isclose(sim_obs[686], 2.0 / 20.0, rel_tol=0.0, abs_tol=1e-7)
     assert math.isclose(sim_obs[688], 7.0 / 20.0, rel_tol=0.0, abs_tol=1e-7)
     assert sim_obs[732:737] == [0.0] * 5
+    # Phase 2 mechanized weapon crate U07 [732..736]
+    assert crate_obs[732] == 1.0
+    assert math.isclose(crate_obs[733], 3.0 / 20.0, rel_tol=0.0, abs_tol=1e-7)
+    assert math.isclose(crate_obs[734], 4.0 / 20.0, rel_tol=0.0, abs_tol=1e-7)
+    assert math.isclose(crate_obs[735], 16.0 / 20.0, rel_tol=0.0, abs_tol=1e-7)
+    assert math.isclose(crate_obs[736], 8.0 / 20.0, rel_tol=0.0, abs_tol=1e-7)
 
 
 def test_gdscript_syntax_check_if_godot_available():

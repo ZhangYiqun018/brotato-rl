@@ -45,6 +45,7 @@
  *     bt_rand_pos + bt_queue_boss it through the ordinary birth lifecycle and
  *     reset it to -1. Reset to -1 in bt_core_reset too. */
 BT_HD static void bt_item_remove(BT_DEVICE BtState* s, unsigned short it);
+BT_HD static float bt_progress_crate_take_opt(BT_DEVICE BtState* s, int option);
 BT_HD static float bt_progress_crate_take(BT_DEVICE BtState* s);
 BT_HD static float bt_progress_crate_recycle(BT_DEVICE BtState* s);
 BT_HD static int bt_loot_pick_box_item(BT_DEVICE BtState* s, int wave, int fixed_tier);
@@ -66,6 +67,11 @@ BT_HD static void bt_meca_dismantle(BT_DEVICE BtState* s, int slot);
 BT_HD static void bt_meca_mechanize(BT_DEVICE BtState* s, int slot, int option);
 BT_HD static void bt_meca_offer_copy(BT_DEVICE BtState* s, int slot, int option,
                                      BT_THREAD BtWeaponMeca* m);
+BT_HD static void bt_meca_clear_crate(BT_DEVICE BtState* s);
+BT_HD static void bt_meca_crate_modify(BT_DEVICE BtState* s);
+BT_HD static void bt_meca_crate_copy(BT_DEVICE BtState* s, int option,
+                                     BT_THREAD BtWeaponMeca* m);
+BT_HD static int bt_crate_can_take_weapon(BT_DEVICE BtState* s);
 BT_HD static float bt_temporal_scalar_effective(BT_DEVICE BtState* s, unsigned short key);
 
 /* run_data.gd:18 ENDLESS_HARVESTING_DECREASE: past the last wave the wave-end
@@ -492,6 +498,7 @@ BT_HD static void bt_progress_open_shop(BT_DEVICE BtState* s) {
      * lists are cleared on entry, so each fresh shop starts fully unlocked. */
     for (int i = 0; i < 4; i++) s->shop_locked[i] = 0;
     s->crate_kind = BT_SHOP_NONE; s->crate_id = 0; s->crate_cursed = 0;
+    bt_meca_clear_crate(s);
     s->crate_extra_count = 0;
     s->lvl_reroll_count = 0;
     s->lvl_reroll_price = 0;
@@ -519,9 +526,10 @@ BT_HD static float bt_progress_choose_upgrade(BT_DEVICE BtState* s, int action) 
     /* Crate offers (BT_ACT_CRATE_TAKE/RECYCLE) are held in phase 2 while
      * crate_kind != BT_SHOP_NONE (upgrades_ui.gd:88-115 shows one at a time). */
     if (s->crate_kind != BT_SHOP_NONE) {
-        if (action == BT_ACT_CRATE_TAKE ||
-            (s->crate_kind == BT_SHOP_WEAPON && action == BT_ACT_CRATE_TAKE_OPT1))
-            return bt_progress_crate_take(s);
+        if (action == BT_ACT_CRATE_TAKE) return bt_progress_crate_take_opt(s, 0);
+        if (s->crate_kind == BT_SHOP_WEAPON && s->crate_meca &&
+            action == BT_ACT_CRATE_TAKE_OPT1)
+            return bt_progress_crate_take_opt(s, 1);
         if (action == BT_ACT_CRATE_RECYCLE) return bt_progress_crate_recycle(s);
         return 0.0f;
     }
@@ -728,6 +736,7 @@ BT_HD static void bt_progress_crate_offer(BT_DEVICE BtState* s, int kind,
     s->crate_kind = (unsigned char)kind;
     s->crate_id = id;
     s->crate_cursed = (unsigned char)cursed;
+    bt_meca_clear_crate(s);
 }
 
 /* Advance to the next offer the level-up UI would show (upgrades_ui.gd:88-115):
@@ -748,11 +757,11 @@ BT_HD static void bt_progress_next_crate_offer(BT_DEVICE BtState* s) {
                 if (weapon == (int)BT_WEAPON_NONE) {
                     bt_progress_crate_offer(s, BT_SHOP_NONE, 0, 0); return;
                 }
-                bt_progress_crate_offer(s, BT_SHOP_WEAPON, (unsigned short)weapon,
-                                        bt_loot_item_cursed(s));
+                bt_progress_crate_offer(s, BT_SHOP_WEAPON, (unsigned short)weapon, 0);
+                bt_meca_crate_modify(s);
             } else {
-                bt_progress_crate_offer(s, BT_SHOP_ITEM, (unsigned short)it,
-                                        bt_loot_item_cursed(s));
+                bt_progress_crate_offer(s, BT_SHOP_ITEM, (unsigned short)it, 0);
+                bt_meca_crate_modify(s);
             }
             return;
         }
@@ -777,11 +786,11 @@ BT_HD static void bt_progress_next_crate_offer(BT_DEVICE BtState* s) {
         if (weapon == (int)BT_WEAPON_NONE) {
             bt_progress_crate_offer(s, BT_SHOP_NONE, 0, 0); return;
         }
-        bt_progress_crate_offer(s, BT_SHOP_WEAPON, (unsigned short)weapon,
-                                bt_loot_item_cursed(s));
+        bt_progress_crate_offer(s, BT_SHOP_WEAPON, (unsigned short)weapon, 0);
+        bt_meca_crate_modify(s);
     } else {
-        bt_progress_crate_offer(s, BT_SHOP_ITEM, (unsigned short)it,
-                                bt_loot_item_cursed(s));
+        bt_progress_crate_offer(s, BT_SHOP_ITEM, (unsigned short)it, 0);
+        bt_meca_crate_modify(s);
     }
 }
 
@@ -789,6 +798,7 @@ BT_HD static void bt_progress_next_crate_offer(BT_DEVICE BtState* s) {
  * (main.gd:1118-1131 runs the boxes before the upgrades). */
 BT_HD static void bt_progress_after_crates(BT_DEVICE BtState* s) {
     s->crate_kind = BT_SHOP_NONE;
+    bt_meca_clear_crate(s);
     if (s->pending_upgrades > 0) {
         s->phase = 2;
         bt_progress_roll_upgrade(s);
@@ -797,14 +807,23 @@ BT_HD static void bt_progress_after_crates(BT_DEVICE BtState* s) {
     }
 }
 
-/* upgrades_ui_player_container.gd:183-190 _on_TakeButton_pressed ->
- * main.gd:1141 add_item(item_data): the crate item is taken with its baked curse
- * phenotype, then the next offer is shown. */
-BT_HD static float bt_progress_crate_take(BT_DEVICE BtState* s) {
+/* upgrades_ui_player_container.gd:340-354 _on_TakeButton_pressed ->
+ * main.gd:1478-1500 on_item_box_take_button_pressed: takes the crate item or
+ * weapon (applying the chosen EffectOption when mechanized, and auto-combining
+ * when all weapon slots are full), then shows the next offer. */
+BT_HD static float bt_progress_crate_take_opt(BT_DEVICE BtState* s, int option) {
     if (s->crate_kind == BT_SHOP_WEAPON) {
-        if (!bt_weapon_valid(s->crate_id) || !bt_weapon_slot_available(s, s->crate_id))
-            return 0.0f;
-        (void)bt_weapon_add(s, s->crate_id, s->crate_cursed ? 1 : 0, 0.0f);
+        if (!bt_crate_can_take_weapon(s)) return 0.0f;
+        int had_slot = bt_weapon_slot_available(s, s->crate_id);
+        int r;
+        if (s->crate_meca) {
+            BtWeaponMeca m;
+            bt_meca_crate_copy(s, option ? 1 : 0, &m);
+            r = bt_weapon_buy_meca(s, s->crate_id, 0, 0.0f, &m);
+        } else {
+            r = bt_weapon_buy(s, s->crate_id, s->crate_cursed ? 1 : 0, 0.0f);
+        }
+        if (!had_slot && r >= 0) bt_wshop_sound_draw(s);
         bt_progress_next_crate_offer(s);
         if (s->crate_kind == BT_SHOP_NONE) bt_progress_after_crates(s);
         return 0.0f;
@@ -818,6 +837,10 @@ BT_HD static float bt_progress_crate_take(BT_DEVICE BtState* s) {
     bt_progress_next_crate_offer(s);
     if (s->crate_kind == BT_SHOP_NONE) bt_progress_after_crates(s);
     return 0.0f;
+}
+
+BT_HD static float bt_progress_crate_take(BT_DEVICE BtState* s) {
+    return bt_progress_crate_take_opt(s, 0);
 }
 
 /* Shared crate recycle gold calculation for bt_progress_crate_recycle and
@@ -835,14 +858,16 @@ BT_HD static int bt_obs_v7_crate_recycle_value(BT_DEVICE BtState* s) {
     return 0;
 }
 
-/* upgrades_ui_player_container.gd:192-199 _on_DiscardButton_pressed ->
- * main.gd:1145 on_item_box_discard_button_pressed: gold =
- * get_recycling_value(current_wave, item_data.value, player) with
- * is_weapon = false, and the item is NOT taken. */
+/* upgrades_ui_player_container.gd:357-363 _on_DiscardButton_pressed ->
+ * main.gd:1503-1512 on_item_box_discard_button_pressed: gold =
+ * get_item_box_recycling_value, plus refund_weapon_meca_parts for a meca weapon. */
 BT_HD static float bt_progress_crate_recycle(BT_DEVICE BtState* s) {
     if (s->crate_kind != BT_SHOP_ITEM && s->crate_kind != BT_SHOP_WEAPON) return 0.0f;
     int value = bt_obs_v7_crate_recycle_value(s);
     s->materials += (float)value;
+    if (s->crate_kind == BT_SHOP_WEAPON && s->crate_meca && s->evo_active) {
+        s->meca_parts += 1;
+    }
     bt_progress_next_crate_offer(s);
     if (s->crate_kind == BT_SHOP_NONE) bt_progress_after_crates(s);
     return 0.0f;

@@ -2816,6 +2816,7 @@ BT_HD static int bt_meca_offer_live(BT_DEVICE BtState* s, int slot);
 BT_HD static float bt_meca_dismantle_units(BT_DEVICE BtState* s, int slot);
 BT_HD static int bt_meca_can_dismantle(BT_DEVICE BtState* s, int slot);
 BT_HD static int bt_meca_can_mechanize_option(BT_DEVICE BtState* s, int slot);
+BT_HD static int bt_crate_can_take_weapon(BT_DEVICE BtState* s);
 
 /* Shared v7 observation encoders (CPU bt_core_observe + GPU btgo_observe_warp).
  * Sources: docs/brotato_obs_audit.md H1..H13 + P1 + DLC2 Meca (P12/SH11/W13/U07). */
@@ -3025,13 +3026,14 @@ BT_HD static inline float bt_obs_v7_wpn_meca(BT_DEVICE BtState* s, int slot, int
     return (float)s->wpn_mopt_val[slot][1] / 20.0f;
 }
 
-/* U07: crate weapon option-1 legality (bt_action_legal BT_ACT_CRATE_TAKE_OPT1).
- * Preview cols [1..4] stay 0 in sim while BtState has no crate_meca roll. */
+/* U07: crate weapon mechanization (can_take_opt1 + two EffectOption previews). */
 BT_HD static inline float bt_obs_v7_crate_meca(BT_DEVICE BtState* s, int k) {
-    if (k != 0) return 0.0f;
-    return (s->phase == 2 && s->crate_kind == BT_SHOP_WEAPON &&
-            bt_weapon_valid(s->crate_id) && bt_weapon_slot_available(s, s->crate_id))
-        ? 1.0f : 0.0f;
+    if (s->phase != 2 || s->crate_kind != BT_SHOP_WEAPON || !s->crate_meca) return 0.0f;
+    if (k == 0) return bt_crate_can_take_weapon(s) ? 1.0f : 0.0f;
+    if (k == 1) return (float)((unsigned int)s->crate_mopt_stat[0] + 1u) / 20.0f;
+    if (k == 2) return (float)s->crate_mopt_val[0] / 20.0f;
+    if (k == 3) return (float)((unsigned int)s->crate_mopt_stat[1] + 1u) / 20.0f;
+    return (float)s->crate_mopt_val[1] / 20.0f;
 }
 
 BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
@@ -3861,6 +3863,9 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     }
     for (int i = 0; i < 4; i++) s->shop_locked[i] = 0;
     s->crate_kind = BT_SHOP_NONE; s->crate_id = 0; s->crate_cursed = 0;
+    s->crate_meca = 0;
+    s->crate_mopt_stat[0] = s->crate_mopt_stat[1] = 0;
+    s->crate_mopt_val[0] = s->crate_mopt_val[1] = 0;
     s->crate_extra_count = 0;
     s->lvl_reroll_count = 0; s->lvl_reroll_price = 0;
     s->ban_count = 0;
@@ -10320,11 +10325,14 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
     if (id < 0 || id >= BT_ACTIONS) return 0;
     if (s->phase == 0) return id < BT_ACT_MOVE_COUNT;
     if (s->phase == 2) {
-        /* crate: one consumable is shown, take / recycle only */
+        /* crate: one consumable is shown, take (opt 0 / opt 1 if meca) / recycle */
         if (s->crate_kind != BT_SHOP_NONE) {
-            if (s->crate_kind == BT_SHOP_WEAPON &&
-                (id == BT_ACT_CRATE_TAKE || id == BT_ACT_CRATE_TAKE_OPT1))
-                return bt_weapon_valid(s->crate_id) && bt_weapon_slot_available(s, s->crate_id);
+            if (s->crate_kind == BT_SHOP_WEAPON) {
+                if (id == BT_ACT_CRATE_TAKE) return bt_crate_can_take_weapon(s);
+                if (id == BT_ACT_CRATE_TAKE_OPT1)
+                    return s->crate_meca && bt_crate_can_take_weapon(s);
+                return id == BT_ACT_CRATE_RECYCLE;
+            }
             return id == BT_ACT_CRATE_TAKE || id == BT_ACT_CRATE_RECYCLE;
         }
         /* level-up: only a present offer; reroll needs >1 offer and gold

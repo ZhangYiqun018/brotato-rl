@@ -512,10 +512,10 @@ bridge constants `rl_inject.gd:30` / `rl_trace.gd:22` (LinuxGame).
 | Action | Phase | Sim (`bt_action_legal` / `bt_progress_shop_action_core`) | Bridge (`rl_progress.gd` / `mod_main.gd`) |
 |---|---|---|---|
 | 0..30 | combat/shop/level-up/crate | unchanged v4/v5 semantics | unchanged |
-| 31..34 | shop (DLC 2) | buy meca offer `id-31` with `EffectOption 1` | masked in exported artifact until meca obs lands |
-| 35..38 | shop (DLC 2) | dismantle meca offer `id-35` | masked in exported artifact until meca obs lands |
-| 39..50 | shop (DLC 2) | mechanize owned slot `(id-39)/2` with option `(id-39)%2` | masked in exported artifact until meca obs lands |
-| 51 | crate (DLC 2) | take meca crate weapon with `EffectOption 1` | masked in exported artifact until meca obs lands |
+| 31..34 | shop (DLC 2) | buy meca offer `id-31` with `EffectOption 1` | `rl_progress.gd:_buy_shop_slot(shop, action - 31, 1)` -> `ShopItem._on_EffectButton1_pressed()` + `ShopItemsContainer.on_shop_item_buy_button_pressed(slot)` |
+| 35..38 | shop (DLC 2) | dismantle meca offer `id-35` | `rl_progress.gd:_dismantle_shop_slot(shop, action - 35)` -> `ShopItemsContainer.on_shop_item_dismantle_button_pressed(slot)` |
+| 39..50 | shop (DLC 2) | mechanize owned slot `(id-39)/2` with option `(id-39)%2` | `rl_progress.gd:_mechanize_weapon_slot(shop, (action-39)/2, (action-39)%2)` -> `ItemPopup.display_element` + `_on_UpgradeButton_pressed()` + `_on_EffectButton0/1_pressed()` |
+| 51 | crate (DLC 2) | take meca crate weapon with `EffectOption 1` (`bt_meca_crate_modify` + `bt_progress_crate_take(..., 1)`) | `rl_progress.gd:_crate_action(container, 51)` -> `container._on_MecaEffectButton1_pressed()` + `container._on_TakeButton_pressed()` |
 | 52..55 | shop (DLC 1 Gangster) | `BT_ACT_STEAL0 + i`: steal shop offer `i` (`base_shop.gd:697-730`, `shop_items_container.gd:101-118`). Legal iff `phase == 1`, `shop_timer <= 0`, `shop_item_steals > 0`, and slot `i` has a live item or buy-eligible weapon (`bt_wshop_slot_can_buy`); currency is not required. Non-Gangster characters have `item_steals == 0` so 52..55 are always masked. | `rl_progress.gd:_steal_shop_slot(shop, action - 52)` -> `ShopItemsContainer.on_shop_item_steal_button_pressed(slot)`; `mod_main.gd:_progression_action` allows `52..55` in shop; `rl_inject.gd` sets `ACTION_COUNT = 56` and treats `9..55` as HOLD in combat. |
 
 ## Observation tail (`BT_OBS_SIZE_PINNED = 489`, `BT_OBS_T_STEAL = 5`)
@@ -533,7 +533,7 @@ Exported artifact mask (`export_policy.py`): clause `1_shop` tests `obs[484] != 
 
 # v7 Observation completeness extension (F4 final frozen, obs 489 -> 737, actions 56)
 
-Appended at indices `489..736` (+248 floats, `BT_OBS_T_V7 = 248`, `BT_OBS_SIZE_PINNED = 737`) without moving `0..488` or changing `sizeof(BtState)`:
+Appended at indices `489..736` (+248 floats, `BT_OBS_T_V7 = 248`, `BT_OBS_SIZE_PINNED = 737`) without moving `0..488`:
 
 | Slots | Block | Fields | Sim (`bt_core_observe` / `brotato_gpu_observe.cuh`) | Bridge (`rl_obs.gd`) |
 |---|---|---|---|---|

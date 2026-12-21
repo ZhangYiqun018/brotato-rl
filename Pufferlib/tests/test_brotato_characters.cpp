@@ -885,14 +885,36 @@ int main(void) {
         A.pending_item_kind[0] = BT_CONS_ITEM_BOX;
         bt_progress_next_crate_offer(&A);
         check(A.crate_kind == BT_SHOP_WEAPON, "crate offer is a weapon");
+        check(!A.crate_meca, "zero evolution yields a plain weapon crate");
         check(bt_action_legal(&A, BT_ACT_CRATE_TAKE), "weapon crate take action 29 is legal");
-        check(bt_action_legal(&A, BT_ACT_CRATE_TAKE_OPT1), "weapon crate option action 51 is legal");
+        check(!bt_action_legal(&A, BT_ACT_CRATE_TAKE_OPT1), "plain weapon crate masks option action 51");
         unsigned short crate_weapon = A.crate_id;
         check(bt_weapon_valid(crate_weapon), "weapon crate id is in the weapon pool");
-        bt_progress_choose_upgrade(&A, BT_ACT_CRATE_TAKE_OPT1);
+        bt_progress_choose_upgrade(&A, BT_ACT_CRATE_TAKE);
         check(A.wpn_count == 1 && A.wpn_id[0] == crate_weapon,
-              "weapon crate option 1 adds the selected weapon");
+              "weapon crate take (29) adds the selected weapon");
         check(A.crate_kind == BT_SHOP_NONE, "crate offer clears after take");
+
+        /* With evolution > 0 a weapon crate can roll mechanized and expose option 1 (51). */
+        bt_core_init(&A, 902u, 0, 1, BT_CHARACTER_SURVIVOR, BT_START_WEAPON_NONE);
+        A.evo_active = 1;
+        A.stat_raw[BT_STAT_EVOLUTION] = 500.0f;
+        A.phase = 2;
+        for (int tries = 0; tries < 20 && !A.crate_meca; tries++) {
+            A.pending_items = 1;
+            A.pending_item_kind[0] = BT_CONS_ITEM_BOX;
+            bt_progress_next_crate_offer(&A);
+        }
+        check(A.crate_kind == BT_SHOP_WEAPON && A.crate_meca, "evolution rolls a mechanized weapon crate");
+        check(bt_action_legal(&A, BT_ACT_CRATE_TAKE_OPT1), "meca weapon crate option action 51 is legal");
+        unsigned short meca_weapon = A.crate_id;
+        unsigned char opt1_stat = A.crate_mopt_stat[1];
+        int opt1_val = A.crate_mopt_val[1];
+        bt_progress_choose_upgrade(&A, BT_ACT_CRATE_TAKE_OPT1);
+        check(A.wpn_count == 1 && A.wpn_id[0] == meca_weapon && A.wpn_meca[0] == 1 &&
+              A.wpn_mod_stat[0][0] == opt1_stat && A.wpn_mod_val[0][0] == opt1_val,
+              "weapon crate option 1 adds the mechanized weapon with option 1");
+        check(A.crate_kind == BT_SHOP_NONE, "meca crate offer clears after take");
     }
 
     printf("[15] character starting items and weapons\n");

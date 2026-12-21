@@ -273,6 +273,57 @@ BT_HD static void bt_meca_offer_copy(BT_DEVICE BtState* s, int slot, int option,
     bt_weapon_meca_add_mod(m, (int)s->shop_mopt_stat[slot][option], s->shop_mopt_val[slot][option]);
 }
 
+/* --- crate weapon mechanization (item_service.gd:349-364,689,842-867) ------ */
+BT_HD static void bt_meca_clear_crate(BT_DEVICE BtState* s) {
+    s->crate_meca = 0;
+    s->crate_mopt_stat[0] = s->crate_mopt_stat[1] = 0;
+    s->crate_mopt_val[0] = s->crate_mopt_val[1] = 0;
+}
+
+BT_HD static void bt_meca_crate_modify(BT_DEVICE BtState* s) {
+    s->crate_cursed = 0;
+    bt_meca_clear_crate(s);
+    if (s->crate_kind == BT_SHOP_NONE) return;
+    if (s->crate_kind != BT_SHOP_WEAPON) {
+        s->crate_cursed = (unsigned char)bt_loot_item_cursed(s);
+        return;
+    }
+    int meca_first = s->evo_active &&
+                     !(s->stat_raw[BT_STAT_EVOLUTION] < s->stat_raw[BT_STAT_CURSE]);
+    if (meca_first && bt_chance(s, bt_meca_offer_chance(s))) {
+        s->crate_meca = 1;
+        bt_meca_roll_options(s, s->crate_id, 1, s->crate_mopt_stat, s->crate_mopt_val);
+        return;
+    }
+    s->crate_cursed = (unsigned char)bt_loot_item_cursed(s);
+    if (!meca_first && !s->crate_cursed && s->evo_active &&
+        bt_chance(s, bt_meca_offer_chance(s))) {
+        s->crate_meca = 1;
+        bt_meca_roll_options(s, s->crate_id, 1, s->crate_mopt_stat, s->crate_mopt_val);
+    }
+}
+
+BT_HD static void bt_meca_crate_copy(BT_DEVICE BtState* s, int option,
+                                     BT_THREAD BtWeaponMeca* m) {
+    bt_weapon_meca_clear(m);
+    m->meca = 1;
+    m->rank = 1;
+    m->parts = 1;
+    m->power = 1;
+    bt_weapon_meca_add_mod(m, (int)s->crate_mopt_stat[option], s->crate_mopt_val[option]);
+}
+
+/* run_data.gd:2013-2020 can_take_weapon for the open weapon crate. */
+BT_HD static int bt_crate_can_take_weapon(BT_DEVICE BtState* s) {
+    if (s->crate_kind != BT_SHOP_WEAPON || !bt_weapon_valid(s->crate_id)) return 0;
+    if (bt_weapon_slot_available(s, s->crate_id)) return 1;
+    if (s->scalar_effect[BT_ISTR_LOCK_CURRENT_WEAPONS] > 0.0f) return 0;
+    if (bt_weapon_upgrades(s->crate_id) == BT_WEAPON_NONE ||
+        bt_weapon_tier(s->crate_id) >= bt_weapon_max_tier(s)) return 0;
+    int flavor = bt_weapon_flavor_of(s->crate_cursed ? 1 : 0, s->crate_meca ? 1 : 0);
+    return bt_weapon_combine_partner(s, s->crate_id, flavor, -1, -1) >= 0;
+}
+
 /* --- the owned copy's mechanize upgrade ------------------------------------ */
 /* item_popup.gd:349-358 can_meca_upgrade: a copy that can be mechanized
  * (item_service.gd:1373-1377, neither cursed nor mutant) and the

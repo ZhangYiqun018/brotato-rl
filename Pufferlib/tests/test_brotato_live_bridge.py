@@ -223,3 +223,117 @@ def test_durable_lock_flag_survives_the_go_transition(tmp_path):
     assert rows[first_after]["obs"][165] == 1.0, (
         "the arena row after the GO dropped the durable lock flag "
         "(the pre-fix observer only matched live offers and reported 0)")
+
+
+def test_live_shop_meca_dismantle_mechanize_and_buy_opt1(tmp_path):
+    """Exercise DLC 2 shop UI injection (31..34 buy opt1, 35..38 dismantle,
+    39..50 mechanize) against the live Godot engine and verify recorded trace
+    transitions in P12/SH11/W13."""
+    grant_items = ",".join(
+        ["item_jamming_backpack"] * 30 + ["item_fertilizer"] * 25
+    )
+    shop_seq = ",".join(
+        [
+            "35", "36", "37", "38",          # dismantle any meca offer -> meca_parts +1
+            "40", "39",                      # mechanize owned weapon slot 0 (opt1 or opt0)
+            "4", "31", "32", "33", "34",     # reroll and buy meca offer with option 1
+            "4", "35", "36", "37", "38",
+            "40", "31", "32", "33", "34",
+            "4", "31", "32", "33", "34",
+            "8",
+        ]
+    )
+    result, trace = run_game(
+        tmp_path, "shop_meca_31_50",
+        _timeout=180,
+        BROTATO_CHAR="character_knight",
+        BROTATO_RL_WEAPON="weapon_hatchet_2",
+        BROTATO_RL_GRANT_ITEMS=grant_items,
+        BROTATO_RL_WAVE_SECONDS="3",
+        BROTATO_RL_SCRIPT_SHOP_ACTIONS=shop_seq,
+        BROTATO_RL_SCRIPT_HOLD_TICKS="1",
+        BROTATO_RL_INVULNERABLE="1",
+        BROTATO_MAX_SECONDS="35",
+        BROTATO_WATCHDOG="150",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    rows = [json.loads(line) for line in trace.read_text().splitlines()]
+    summary = json.loads(Path(str(trace) + ".summary.json").read_text())
+    prog = summary["progression"]
+
+    dismantles = [
+        i for i, row in enumerate(rows)
+        if row.get("phase") == 1 and 35 <= row["action"] <= 38 and row.get("action_applied") == 1
+    ]
+    mechanizes = [
+        i for i, row in enumerate(rows)
+        if row.get("phase") == 1 and 39 <= row["action"] <= 50 and row.get("action_applied") == 1
+    ]
+    buys_opt1 = [
+        i for i, row in enumerate(rows)
+        if row.get("phase") == 1 and 31 <= row["action"] <= 34 and row.get("action_applied") == 1
+    ]
+    assert dismantles, f"no dismantle (35..38) applied; progression={prog}"
+    assert mechanizes, f"no mechanize (39..50) applied; progression={prog}"
+    assert buys_opt1, f"no meca buy opt1 (31..34) applied; progression={prog}"
+    assert prog["shop_dismantles"] >= 1
+    assert prog["shop_mechanizes"] >= 1
+    assert prog["shop_buys_opt1"] >= 1
+
+    # Dismantle must raise player.meca_parts/10 (obs[654]).
+    d_idx = dismantles[0]
+    assert d_idx > 0
+    assert rows[d_idx]["obs"][654] > rows[d_idx - 1]["obs"][654]
+
+    # Mechanize must lower player.meca_parts/10 and mark slot 0 mechanized (obs[684..686]).
+    m_idx = mechanizes[0]
+    assert m_idx > 0
+    assert rows[m_idx]["obs"][654] < rows[m_idx - 1]["obs"][654]
+    assert rows[m_idx]["obs"][684] == 1.0
+    assert rows[m_idx]["obs"][685] > rows[m_idx - 1]["obs"][685]
+    assert rows[m_idx]["obs"][686] > rows[m_idx - 1]["obs"][686]
+
+    # Buy opt1 must add a mechanized weapon into owned slots (W13 is_meca count grows).
+    b_idx = buys_opt1[0]
+    assert b_idx > 0
+    meca_before = sum(1 for k in range(6) if rows[b_idx - 1]["obs"][684 + 8 * k] == 1.0)
+    meca_after = sum(1 for k in range(6) if rows[b_idx]["obs"][684 + 8 * k] == 1.0)
+    assert meca_after >= meca_before + 1 or rows[b_idx]["obs"][79:127] != rows[b_idx - 1]["obs"][79:127]
+
+
+def test_live_crate_meca_weapon_take_opt1(tmp_path):
+    """Exercise DLC 2 crate weapon option-1 UI injection (action 51) with
+    Survivor (effect_crate_give_weapon) and verify U07 [732..736] + applied take."""
+    grant_items = ",".join(["item_jamming_backpack"] * 40)
+    result, trace = run_game(
+        tmp_path, "crate_meca_51",
+        _timeout=180,
+        BROTATO_CHAR="character_survivor",
+        BROTATO_RL_WEAPON="weapon_hatchet_2",
+        BROTATO_RL_GRANT_ITEMS=grant_items,
+        BROTATO_RL_ALWAYS_CRATES="1",
+        BROTATO_RL_WAVE_SECONDS="10",
+        BROTATO_RL_SCRIPT_LEVELUP_ACTIONS="51,51,51,29,0,1,2,3",
+        BROTATO_RL_SCRIPT_SHOP_ACTIONS="8",
+        BROTATO_RL_SCRIPT_HOLD_TICKS="1",
+        BROTATO_RL_INVULNERABLE="1",
+        BROTATO_MAX_SECONDS="35",
+        BROTATO_WATCHDOG="150",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    rows = [json.loads(line) for line in trace.read_text().splitlines()]
+    summary = json.loads(Path(str(trace) + ".summary.json").read_text())
+    prog = summary["progression"]
+
+    meca_crate_rows = [
+        i for i, row in enumerate(rows)
+        if row.get("phase") == 2 and row["obs"][169] == 2.0 and row["obs"][732] == 1.0
+    ]
+    opt1_takes = [
+        i for i, row in enumerate(rows)
+        if row.get("phase") == 2 and row["action"] == 51 and row.get("action_applied") == 1
+    ]
+    assert meca_crate_rows, f"no mechanized weapon crate observed in U07; progression={prog}"
+    assert any(any(rows[i]["obs"][733:737]) for i in meca_crate_rows)
+    assert opt1_takes, f"no crate take opt1 (51) applied; progression={prog}"
+    assert prog["crate_takes_opt1"] >= 1

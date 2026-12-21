@@ -99,7 +99,7 @@ def test_missing_metadata_defaults_to_bull():
 def test_unknown_recorded_profile_is_rejected_not_defaulted_to_bull():
     with pytest.raises(REPLAY.TraceError):
         REPLAY.resolve_profile(
-            _tables(), {"config": {"character_id": "character_ghost"}}, "", "")
+            _tables(), {"config": {"character_id": "character_nonexistent_profile"}}, "", "")
 
 
 @needs_tables

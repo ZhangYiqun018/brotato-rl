@@ -1867,6 +1867,12 @@ typedef struct BtState {
     unsigned char crate_kind;
     unsigned short crate_id;
     unsigned char crate_cursed;
+    /* DLC 2 mechanized weapon crate (item_service.gd:349-364,689 ->
+     * dlc_2_data.gd:438-503 meca_item): when a weapon crate rolls mechanized,
+     * crate_meca = 1 and its two EffectOption rows sit here. */
+    unsigned char crate_meca;
+    unsigned char crate_mopt_stat[2];
+    int crate_mopt_val[2];
     /* base_shop.gd:57,698-726: remaining steals in the current shop visit and
      * neutral elites queued for the next wave by getting caught stealing. */
     unsigned char shop_item_steals;

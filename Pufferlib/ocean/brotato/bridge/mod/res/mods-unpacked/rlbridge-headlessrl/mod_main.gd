@@ -1958,8 +1958,8 @@ func _write_meta() -> void:
 			"table": _inject_report.get("move_table", {}),
 			"semantics": {
 				"combat": "0 hold, 1 N, 2 NE, 3 E, 4 SE, 5 S, 6 SW, 7 W, 8 NW (core BT_MOVE_X/BT_MOVE_Y), applied by pressing/releasing the four analog_move_* actions the original movement behavior reads; 9-20 are nonmovement and HOLD, not a diagonal clamp",
-				"shop": "0-3 buy that slot (item or weapon), 4 reroll, 8 skip to the next wave, 9-14 recycle owned weapon slot (action-9) through base_shop._on_item_discard_button_pressed, 15-20 combine owned weapon slot (action-15) through base_shop._on_item_combine_button_pressed, 21-24 toggle lock, 25-28 ban offer, 52-55 steal offer (action-52) through ShopItemsContainer.on_shop_item_steal_button_pressed",
-				"level_up": "0-3 choose that offer"
+				"shop": "0-3 buy that slot (item or weapon, option 0 if meca), 4 reroll, 8 skip to the next wave, 9-14 recycle owned weapon slot (action-9) through base_shop._on_item_discard_button_pressed, 15-20 combine owned weapon slot (action-15) through base_shop._on_item_combine_button_pressed, 21-24 toggle lock, 25-28 ban offer, 31-34 buy meca offer option 1, 35-38 dismantle meca offer through ShopItemsContainer.on_shop_item_dismantle_button_pressed, 39-50 mechanize owned weapon slot (action-39)/2 with option (action-39)%2 through ItemPopup, 52-55 steal offer (action-52) through ShopItemsContainer.on_shop_item_steal_button_pressed",
+				"level_up": "0-3 choose offer, 4 reroll offers, 29 take crate (option 0 if meca), 30 recycle crate, 51 take meca crate weapon option 1"
 			},
 			"injection": _inject_report
 		},
