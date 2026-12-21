@@ -286,7 +286,7 @@ run_cu() {
     # other .cu test that finds the lock held skips instead of piling on.
     CUDA_LOCK=${BROTATO_CUDA_BUILD_LOCK:-/tmp/brotato-nvcc.lock}
     exec 8>"$CUDA_LOCK" 2>/dev/null || true
-    if ! flock -n 8 2>/dev/null; then
+    if ! flock -w "${BROTATO_CUDA_LOCK_WAIT:-0}" 8 2>/dev/null; then
         exec 8>&- 2>/dev/null || true
         emit "$name" SKIP - - - "another CUDA build is in progress (host oversubscribed; one nvcc at a time)"
         return

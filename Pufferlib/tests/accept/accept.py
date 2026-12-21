@@ -185,6 +185,8 @@ def run_suite(game_root, results, log, passing, extra_env, only=None):
     env["PATH"] = os.path.expanduser("~/.local/bin") + os.pathsep + env.get("PATH", "")
     env.setdefault("BROTATO_TEST_JOBS", str(os.cpu_count() or 4))
     env["BROTATO_CUDA_BUILD_LOCK"] = NVCC_LOCK
+    # A wait-then-try handoff loses the lock to another worktree in between.
+    env["BROTATO_CUDA_LOCK_WAIT"] = "7200"
     if only is None:
         run(["bash", "tests/run_brotato_tests.sh"], log, env)
     for i, name in enumerate(only or ()):
