@@ -666,6 +666,15 @@ BT_HD static void bt_temporal_reset(BT_DEVICE BtState* s);
  * and reachable in a lower-difficulty DLC run. */
 #define BT_RUN_DIFFICULTY 5
 
+/* zone_service.gd:126-159 only redirects the resource. Difficulty and events
+ * still follow RunData.current_wave. */
+BT_HD static int bt_wave_resource_index(BT_DEVICE BtState* s) {
+    if (s->wave > BT_WAVES) return bt_endless_base_wave_index(s->wave);
+    if (s->wave <= 0) return 0;
+    int mapped = s->time_shifter_wave_mapping[s->wave - 1];
+    return (mapped ? mapped : s->wave) - 1;
+}
+
 /* wave duration, seconds (BT_ZONE_WAVE_DUR[zone][wave-1]).
  * zone_service.gd:41-49: every wave past the zone's authored 20 is generated
  * with `wave.wave_duration = 60` (BT_ENDLESS_DURATION). */
@@ -2042,17 +2051,8 @@ BT_HD static void bt_build_endless_groups(BT_DEVICE BtState* s, int nb, int dura
  * and `_physics_process` visits that array in order, so the order decides which
  * group consumes its draws first when two groups fire on the same frame. */
 BT_HD static void bt_build_live_groups(BT_DEVICE BtState* s) {
-    int wi = s->wave - 1;
-    int endless = 0;
-    /* zone_service.gd:41-47: past the authored waves the wave is built from a
-     * BASE wave (indices 10..19, i.e. the zone's 11th..20th) and the base's
-     * max_enemies is scaled by zone_service.gd:48. */
-    if (wi >= BT_WAVES_MAX) {
-        wi = (s->wave - 1) % BT_WAVES_MAX;
-        if (wi < 10) wi += 10;
-        endless = 1;
-    }
-    if (wi < 0) wi = 0;
+    int wi = bt_wave_resource_index(s);
+    int endless = s->wave > BT_WAVES_MAX;
     int n = 0;
     BT_CONST_PTR(BtWave) w = &BT_ZONE_WAVES[s->zone][wi];
     /* entity_spawner.gd:152: max_enemies = int(wave.max_enemies + (players-1) *
@@ -2447,6 +2447,31 @@ BT_HD static int bt_nm_take(BT_DEVICE BtState* s, BT_THREAD int* list, BT_THREAD
     return w;
 }
 
+BT_HD static void bt_init_time_shifter_wave_mapping(BT_DEVICE BtState* s) {
+    int available[BT_WAVES], candidates[BT_WAVES], n = 0;
+    for (int w = 1; w <= BT_WAVES; w++) {
+        s->time_shifter_wave_mapping[w - 1] = (unsigned char)w;
+        if (w > 1 && w < BT_WAVES) available[n++] = w;
+    }
+    /* zone_service.gd:99-122 erases the first pick even without a partner. */
+    for (int swaps = 0; swaps < 4 && n >= 2;) {
+        int a = bt_nm_take(s, available, &n);
+        int count = 0;
+        for (int i = 0; i < n; i++)
+            if (available[i] >= a - 3 && available[i] <= a + 3)
+                candidates[count++] = available[i];
+        if (!count) continue;
+        int b = candidates[bt_rng_bounded(&s->rng, (unsigned int)count)];
+        int keep = 0;
+        for (int i = 0; i < n; i++)
+            if (available[i] != b) available[keep++] = available[i];
+        n = keep;
+        s->time_shifter_wave_mapping[a - 1] = (unsigned char)b;
+        s->time_shifter_wave_mapping[b - 1] = (unsigned char)a;
+        swaps++;
+    }
+}
+
 /* run_data.gd:1067-1123 init_events_nightmare(base_wave).  Runs right after the
  * elite schedule of the same base (run start: base 10; main.gd:1243-1245: the end
  * of every wave % 10 == 0), because the candidate waves exclude every
@@ -2544,21 +2569,16 @@ BT_HD static float bt_player_move_speed(BT_DEVICE BtState* s) {
     return bt_maxf(0.0f, BT_PLAYER_SPEED * (1.0f + s->p_speed_pct * 0.01f) / (1.0f + s->petrol_malus));
 }
 
-/* main.gd:246-311: the fog flag and the bullet-hell decision of a new wave.
- * fog_of_war_permanent (caveman) is a character effect the core does not model
- * yet, so only the scheduled fog applies. */
+/* main.gd:295-311 resolves permanent fog before starting any bullet hell. */
 BT_HD static void bt_nightmare_wave_start(BT_DEVICE BtState* s) {
     BT_CONST_PTR(BtDifficulty) D = &BT_DIFFICULTIES[s->difficulty];
     int could_bh = D->bullet_hell_event && s->constant_projectile != 0;
-    s->wave_fog = (unsigned char)(D->fog_of_war_event &&
-                                  bt_nm_has(s->nm_fog_mask, s->nm_origin, s->wave));
-    int wi = s->wave - 1;
-    if (wi >= BT_WAVES_MAX) {
-        /* zone_service.gd:41-47: an endless wave reuses base index 10..19 */
-        wi = wi % BT_WAVES_MAX;
-        if (wi < 10) wi += 10;
-    }
-    if (wi < 0) wi = 0;
+    int permanent = s->scalar_effect[BT_ISTR_FOG_OF_WAR_PERMANENT] > 0.0f;
+    s->wave_fog = (unsigned char)(permanent || (D->fog_of_war_event &&
+                                  bt_nm_has(s->nm_fog_mask, s->nm_origin, s->wave)));
+    if (permanent && !s->burned_weapon)
+        s->scalar_effect[BT_ISTR_FOG_VISIBILITY] -= bt_minf(15.0f + 1.5f * s->wave, 45.0f);
+    int wi = bt_wave_resource_index(s);
     if (s->constant_projectile != 2 && BT_ZONE_WAVES[s->zone][wi].spawn_holes) could_bh = 0;
     s->wave_bullet_hell = (unsigned char)(
         (s->constant_projectile == 2 || bt_nm_has(s->nm_bh_mask, s->nm_origin, s->wave)) &&
@@ -2701,9 +2721,7 @@ BT_HD static void bt_orbit_step(BT_DEVICE BtState* s) {
  * (gpe_spawner.gd:151-163, one pick_random) whose Holes register their circles. */
 BT_HD static void bt_wave_holes(BT_DEVICE BtState* s) {
     s->hole_n = 0;
-    int wi = s->wave - 1;
-    if (wi >= BT_WAVES_MAX) { wi = wi % BT_WAVES_MAX; if (wi < 10) wi += 10; }
-    if (wi < 0) wi = 0;
+    int wi = bt_wave_resource_index(s);
     if (BT_ZONE_WAVES[s->zone][wi].spawn_holes) {
         int set = s->generation.map_size == 33 ? 2 : (s->generation.map_size != 0 ? 1 : 0);
         int lay = (int)BT_HOLE_SET_FIRST[set] +
@@ -3181,7 +3199,12 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
         s->hit_prot = (unsigned char)hp_n;
     }
     s->items_spawned_this_wave = 0;
-    s->wave_duration = bt_wave_duration(s->zone, w);
+    /* main.gd:154,164 draws the background before the first wave mapping. */
+    (void)bt_rng_next(&s->rng);
+    if (s->scalar_effect[BT_ISTR_EFFECT_MIXING_UP_WAVE] > 0.0f &&
+        !s->time_shifter_wave_mapping[0])
+        bt_init_time_shifter_wave_mapping(s);
+    s->wave_duration = bt_wave_duration(s->zone, w > BT_WAVES ? w : bt_wave_resource_index(s) + 1);
     if (s->wave_ovr > 0.0f) s->wave_duration = s->wave_ovr;   /* instant_waves trace */
     if (s->wave_duration <= 0.0f) s->wave_duration = 90.0f;
     s->time_left = s->wave_duration;
@@ -3203,10 +3226,6 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
     for (int d = 0; d < s->n_dt; d++) {
         s->dt_val[d] = 0.0f; s->dt_remain[d] = 0.0f;
     }
-    /* Main._ready chooses the background gradient before creating the player
-     * (main.gd:139 -> ItemService.get_background_gradient_color -> pick_random).
-     * The visual-only choice still advances the shared global stream. */
-    (void)bt_rng_next(&s->rng);
     /* A fresh Main creates the player: Unit.init rolls speed jitter even
      * though player.tscn's speed_randomization is zero (unit.gd:77). */
     (void)bt_rand_range(s, 0.0f, 0.0f);
@@ -3631,6 +3650,8 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->oe_n = 0; s->oe_overflow = 0;
     s->oe_last_base = 0;   /* bases are >= 20, so 0 never matches a real base */
     s->nm_fog_mask = s->nm_bh_mask = 0u;
+    s->burned_weapon = 0;
+    for (int i = 0; i < BT_WAVES; i++) s->time_shifter_wave_mapping[i] = 0;
     s->nm_origin = 0; s->nm_last_base = 0;
     bt_schedule_nightmare(s, BT_ELITE_BASE_WAVE);   /* run_data.gd:955-956 */
     s->endless_max_wave = 0;
