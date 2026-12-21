@@ -100,15 +100,15 @@ int main(void) {
               "no crate offer -> all crate slots and id_hi are zero");
     }
 
-    check(BT_OBS_SIZE == 587,
-          "observation width is 587 (489 v6 + 98 v7 completeness block)");
-    check(BT_OBS_TARGET == 426 && BT_OBS_T_STATS == 4 && BT_OBS_T_LOCKS == 4 &&
+    check(BT_OBS_SIZE == 625,
+          "observation width is 625 (489 v6 + 136 v7 completeness block)");
+    check(BT_OBS_TARGET == 464 && BT_OBS_T_STATS == 4 && BT_OBS_T_LOCKS == 4 &&
           BT_OBS_T_CRATE == 4 && BT_OBS_T_LVLRR == 1 && BT_OBS_T_ITEMS == BT_NITEMS &&
           BT_OBS_T_BAN == 1 && BT_OBS_T_LVLOFF == 4 && BT_OBS_T_ID_HI == 11 &&
-          BT_OBS_T_STEAL == 5 && BT_OBS_T_V7 == 98,
-          "the appended v7 target block is 4 + 4 + 4 + 1 + 294 + 1 + 4 + 11 + 5 + 98");
+          BT_OBS_T_STEAL == 5 && BT_OBS_T_V7 == 136,
+          "the appended v7 target block is 4 + 4 + 4 + 1 + 294 + 1 + 4 + 11 + 5 + 136");
     check(BT_ACTIONS == 56, "action space is 56 (21 v3 + lock 21..24, ban 25..28, crate 29/30, DLC 2 meca 31..51, steal 52..55)");
-    check(BT_OBS_SIZE_PINNED == 587 && BT_OBS_SIZE == BT_OBS_SIZE_PINNED,
+    check(BT_OBS_SIZE_PINNED == 625 && BT_OBS_SIZE == BT_OBS_SIZE_PINNED,
           "the literal pin gen_obs_tables.py emits equals the composed BT_OBS_SIZE");
     check(BT_OBS_WEAPONS == 48 && BT_OBS_SHOP_EXT == 12 && BT_OBS_PROFILE == 2 &&
           BT_OBS_SHOP_ACTION == 20,
@@ -583,7 +583,12 @@ int main(void) {
     check_near(o[170], (float)((257 & 127) + 1), 1e-6f, "crate weapon id 257 lo");
     check_near(o[483], (float)(257 >> 7), 1e-6f, "crate weapon id 257 hi");
 
-    printf("[12] v7 completeness block H1..H10 (indices 489..586)\n");
+    printf("[12] v7 completeness block H1..H13 (indices 489..624)\n");
+    check(BT_OBS_SIZE == 625 && BT_OBS_T_V7 == 136, "v7 total width is 625 (BT_OBS_T_V7 == 136)");
+    check_near(BT_PUDDLE_RADIUS[0] * BT_PUDDLE_SMALL[0], 40.0f, 1e-6f, "acid small radius matches literal");
+    check_near(BT_PUDDLE_RADIUS[0] * BT_PUDDLE_NORMAL[0], 80.0f, 1e-6f, "acid normal radius matches literal");
+    check_near(BT_PUDDLE_RADIUS[1] * BT_PUDDLE_SMALL[1], 45.0f, 1e-6f, "petrol small radius matches literal");
+    check_near(BT_PUDDLE_RADIUS[1] * BT_PUDDLE_NORMAL[1], 90.0f, 1e-6f, "petrol normal radius matches literal");
     bt_core_init(&S, 9001u, 0, 1, (unsigned short)BT_CHARACTER_DEMON, (unsigned short)BT_WEAPON_NONE);
     S.phase = 0;
     S.px = 500.0f; S.py = 400.0f;
@@ -615,14 +620,14 @@ int main(void) {
     check(range4_row >= 0, "BT_UPGRADES contains tier-4 range row");
     S.lvl_offers[0] = (unsigned short)(range4_row + 1);
     S.lvl_offers[1] = (unsigned short)BT_UPGRADE_SLOT_OFFER;
-    /* H5 + H6: enemies (0: cursed burning slowed mutant normal; 1: elite; 2: boss farther away) */
+    /* H5 + H6 + H12: enemies (0: cursed burning slowed mutant normal; 1: elite; 2: boss farther away) */
     S.e_used = 3;
-    bt_enemy_set_alive(&S, 0, 1); S.eelite[0] = 0; S.ecurse[0] = 1; S.eburn[0] = 50.0f;
+    bt_enemy_set_alive(&S, 0, 1); S.ekind[0] = 34; S.eelite[0] = 0; S.ecurse[0] = 1; S.eburn[0] = 50.0f;
     S.eevo[0] = 2; S.edecay[0] = -20.0; S.e_cmdvx[0] = 150.0f; S.e_cmdvy[0] = -250.0f;
     S.ex[0] = 520.0f; S.ey[0] = 400.0f; S.ehp[0] = 40.0f; S.emax[0] = 100.0f; S.edmg[0] = 10.0f;
-    bt_enemy_set_alive(&S, 1, 1); S.eelite[1] = 1; S.eevo[1] = 1;
+    bt_enemy_set_alive(&S, 1, 1); S.ekind[1] = 101; S.eelite[1] = 1; S.eevo[1] = 1;
     S.ex[1] = 600.0f; S.ey[1] = 400.0f; S.ehp[1] = 300.0f; S.emax[1] = 600.0f; S.edmg[1] = 20.0f;
-    bt_enemy_set_alive(&S, 2, 1); S.eelite[2] = 2;
+    bt_enemy_set_alive(&S, 2, 1); S.ekind[2] = 127; S.eelite[2] = 2;
     S.ex[2] = 900.0f; S.ey[2] = 500.0f; S.ehp[2] = 1200.0f; S.emax[2] = 2000.0f; S.edmg[2] = 30.0f;
     /* H7: enemy projectile velocity */
     S.pr_used = 1; S.pralive[0] = 1; S.prfriendly[0] = 0; S.prsrc[0] = 0;
@@ -638,6 +643,25 @@ int main(void) {
     S.conalive[1] = 1; S.conkind[1] = 2; S.conx[1] = 800.0f; S.cony[1] = 700.0f;
     /* H10: wave flags & next-wave forecast */
     S.wave = 19; S.is_horde_wave = 1; S.wave_fog = 1; S.pending_extra_elite = 1;
+    /* H11: births (include neutral/charmed/structure/inactive distractors) */
+    S.n_births = 6;
+    S.births[0].active = 1; S.births[0].bclass = 0; S.births[0].neutral = 1; S.births[0].charmed_by = -1;
+    S.births[0].x = 501.0f; S.births[0].y = 400.0f; S.births[0].timer = 30.0f;
+    S.births[1].active = 1; S.births[1].bclass = 0; S.births[1].neutral = 0; S.births[1].charmed_by = 0;
+    S.births[1].x = 502.0f; S.births[1].y = 400.0f; S.births[1].timer = 30.0f;
+    S.births[2].active = 1; S.births[2].bclass = 1; S.births[2].neutral = 0; S.births[2].charmed_by = -1;
+    S.births[2].x = 503.0f; S.births[2].y = 400.0f; S.births[2].timer = 30.0f;
+    S.births[3].active = 0; S.births[3].bclass = 0; S.births[3].neutral = 0; S.births[3].charmed_by = -1;
+    S.births[3].x = 504.0f; S.births[3].y = 400.0f; S.births[3].timer = 30.0f;
+    S.births[4].active = 1; S.births[4].bclass = 0; S.births[4].neutral = 0; S.births[4].charmed_by = -1;
+    S.births[4].x = 700.0f; S.births[4].y = 400.0f; S.births[4].timer = 45.0f;
+    S.births[5].active = 1; S.births[5].bclass = 0; S.births[5].neutral = 0; S.births[5].charmed_by = -1;
+    S.births[5].x = 560.0f; S.births[5].y = 430.0f; S.births[5].timer = -2.0f;
+    /* H13: holes & puddles (despawning petrol at d=5 must be ignored) */
+    S.hole_n = 1; S.hole_x[0] = 620.0f; S.hole_y[0] = 400.0f;
+    S.pud_state[0][0] = 1; S.pud_small[0][0] = 1; S.pud_x[0][0] = 530.0f; S.pud_y[0][0] = 400.0f;
+    S.pud_state[1][0] = 2; S.pud_small[1][0] = 0; S.pud_x[1][0] = 505.0f; S.pud_y[1][0] = 400.0f;
+    S.pud_state[1][1] = 1; S.pud_small[1][1] = 0; S.pud_x[1][1] = 580.0f; S.pud_y[1][1] = 440.0f;
     for (int i = 0; i < BT_OBS_SIZE; i++) o[i] = SENT;
     bt_core_observe(&S, o);
     check_near(o[489], 0.25f, 1e-6f, "v7 H1 speed/100");
@@ -683,6 +707,31 @@ int main(void) {
     /* H10: wave flags & forecast */
     check(o[582] == 1.0f && o[583] == 1.0f && o[584] == 1.0f && o[586] == 1.0f,
           "v7 H10 horde, fog, next_elite (extra), next_boss (wave 20)");
+    /* H11: births (slot 0 = birth[5] at dx=60 dy=30 rem=0; slot 1 = birth[4] at dx=200 rem=0.75; slots 2..3 empty) */
+    check(o[587] == 1.0f, "v7 H11 birth0 present (nearest non-neutral/uncharmed enemy birth)");
+    check_near(o[588], 60.0f / BT_ARENA_W, 1e-6f, "v7 H11 birth0 dx");
+    check_near(o[589], 30.0f / BT_ARENA_H, 1e-6f, "v7 H11 birth0 dy");
+    check_near(o[590], 0.0f, 1e-6f, "v7 H11 birth0 negative timer clamped to 0");
+    check(o[591] == 1.0f, "v7 H11 birth1 present");
+    check_near(o[592], 200.0f / BT_ARENA_W, 1e-6f, "v7 H11 birth1 dx");
+    check_near(o[594], 45.0f / 60.0f, 1e-6f, "v7 H11 birth1 rem_s");
+    check(!any_nonzero(o, 595, 603), "v7 H11 absent birth slots 2..3 are zero");
+    /* H12: nearest 6 enemy kind IDs + 1 (slots 0..2 match e0/e1/e2, slots 3..5 zero) */
+    check(o[603] == 35.0f && o[604] == 102.0f && o[605] == 128.0f,
+          "v7 H12 enemy kind_id_plus1 matches nearest enemy order");
+    check(!any_nonzero(o, 606, 609), "v7 H12 absent enemy kind slots 3..5 are zero");
+    /* H13: hazards (slot 0 = acid small d=30; slot 1 = petrol normal d=89.4; slot 2 = hole d=120; slot 3 = empty) */
+    check(o[609] == 2.0f, "v7 H13 hazard0 is nearest active acid puddle (type 2)");
+    check_near(o[610], 30.0f / BT_ARENA_W, 1e-6f, "v7 H13 hazard0 dx");
+    check_near(o[612], 40.0f / 200.0f, 1e-6f, "v7 H13 hazard0 small acid radius/200");
+    check(o[613] == 3.0f, "v7 H13 hazard1 is active petrol puddle (type 3, despawning skipped)");
+    check_near(o[614], 80.0f / BT_ARENA_W, 1e-6f, "v7 H13 hazard1 dx");
+    check_near(o[615], 40.0f / BT_ARENA_H, 1e-6f, "v7 H13 hazard1 dy");
+    check_near(o[616], 90.0f / 200.0f, 1e-6f, "v7 H13 hazard1 normal petrol radius/200");
+    check(o[617] == 1.0f, "v7 H13 hazard2 is hole (type 1)");
+    check_near(o[618], 120.0f / BT_ARENA_W, 1e-6f, "v7 H13 hazard2 dx");
+    check_near(o[620], 70.0f / 200.0f, 1e-6f, "v7 H13 hazard2 hole radius/200");
+    check(!any_nonzero(o, 621, 625), "v7 H13 absent hazard slot 3 is zero");
     S.phase = 1;
     bt_core_observe(&S, o);
     check_near(o[506], 0.50f, 1e-6f, "v7 H3 shop phase reads hit_protection effect/10");

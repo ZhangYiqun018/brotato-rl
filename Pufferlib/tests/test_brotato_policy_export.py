@@ -362,7 +362,7 @@ def test_observation_schema_is_derived_from_core_headers(tmp_path):
     assert block["stats"] == 4 and block["crate"] == 4
     assert block["level_up_reroll"] == 1
     assert block["ban_tokens"] == 1 and block["level_up_offers"] == 4
-    assert block["id_hi"] == 11 and block["steal"] == 5 and block["v7"] == 98
+    assert block["id_hi"] == 11 and block["steal"] == 5 and block["v7"] == 136
     assert schema["fields"][target + 0] == "target.harvesting/100"
     assert schema["fields"][target + 1] == "target.luck/100"
     assert schema["fields"][target + 2] == "target.endless_factor_squashed"
@@ -409,7 +409,19 @@ def test_observation_schema_is_derived_from_core_headers(tmp_path):
         "wave.is_horde", "wave.is_fog",
         "next_wave.is_elite", "next_wave.is_horde", "next_wave.is_boss",
     ]
-    assert len(schema["fields"]) == obs == 587
+    assert schema["fields"][587:591] == [
+        "birth0.present", "birth0.dx/2048", "birth0.dy/1536", "birth0.rem_s",
+    ]
+    assert schema["fields"][603:609] == [
+        "enemy%d.kind_id_plus1" % i for i in range(6)
+    ]
+    assert schema["fields"][609:613] == [
+        "hazard0.type", "hazard0.dx/2048", "hazard0.dy/1536", "hazard0.radius/200",
+    ]
+    assert schema["fields"][621:625] == [
+        "hazard3.type", "hazard3.dx/2048", "hazard3.dy/1536", "hazard3.radius/200",
+    ]
+    assert len(schema["fields"]) == obs == 625
 
 
 def _fmt(value):
@@ -482,7 +494,7 @@ def test_action_map_and_mask_are_derived_from_the_core_contract(tmp_path):
 def test_action_count_and_mask_match_the_live_core(tmp_path):
     # The exported action space must be the live core's BT_ACTIONS (the v5
     # contract: 203 obs / 52 actions with the DLC 2 ids).
-    assert OBS == 587
+    assert OBS == 625
     assert ACTIONS == 56
     bounds = CORE.constants["action_bounds"]
     assert bounds == {
@@ -629,7 +641,7 @@ def test_export_accepts_the_trainer_format_for_the_trained_arch(tmp_path):
 
     artifact = export.export(str(checkpoint), str(tmp_path / "policy.json"),
                              None, hidden, layers, ACTIONS)
-    assert artifact["layout"]["obs_size"] == OBS == 587
+    assert artifact["layout"]["obs_size"] == OBS == 625
     assert artifact["layout"]["actions"] == ACTIONS == 56
     assert artifact["observation_schema"]["matches_layout"] is True
     by_name = {t["name"]: t for t in artifact["tensors"]}
@@ -941,7 +953,7 @@ def test_pinned_obs_size_disagreement_is_refused(tmp_path):
     """brotato_state.h carries a literal BT_OBS_SIZE_PINNED for consumers that
     cannot evaluate the composed expression; a stale pin must refuse the export
     rather than label an artifact with a width the engine does not use."""
-    assert CORE.constants["obs_size_pinned"] == CORE.obs_size == 587
+    assert CORE.constants["obs_size_pinned"] == CORE.obs_size == 625
 
     core_dir = tmp_path / "core"
     core_dir.mkdir()
@@ -949,8 +961,8 @@ def test_pinned_obs_size_disagreement_is_refused(tmp_path):
         (core_dir / header).write_bytes(
             (export.DEFAULT_CORE_DIR / header).read_bytes())
     state = core_dir / "brotato_state.h"
-    state.write_text(state.read_text().replace("BT_OBS_SIZE_PINNED 587",
-                                               "BT_OBS_SIZE_PINNED 588"))
+    state.write_text(state.read_text().replace("BT_OBS_SIZE_PINNED 625",
+                                               "BT_OBS_SIZE_PINNED 626"))
     with pytest.raises(export.ExportError, match="BT_OBS_SIZE_PINNED"):
         export.read_core_schema(str(core_dir))
 

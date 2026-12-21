@@ -2810,7 +2810,7 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id);
 BT_HD static float bt_shop_steal_caught_chance(BT_DEVICE BtState* s, int slot);
 
 /* Shared v7 observation encoders (CPU bt_core_observe + GPU btgo_observe_warp).
- * Sources: docs/brotato_obs_audit.md H1..H10. */
+ * Sources: docs/brotato_obs_audit.md H1..H13. */
 #define BT_OBS_V7_BASE        (BT_OBS_SIZE - BT_OBS_T_V7)
 #define BT_OBS_V7_STATS_BASE  (BT_OBS_V7_BASE)
 #define BT_OBS_V7_CAPS_BASE   (BT_OBS_V7_STATS_BASE + BT_OBS_T_V7_STATS)
@@ -2822,6 +2822,10 @@ BT_HD static float bt_shop_steal_caught_chance(BT_DEVICE BtState* s, int slot);
 #define BT_OBS_V7_MAT_BASE    (BT_OBS_V7_PVEL_BASE + BT_OBS_T_V7_PROJVEL)
 #define BT_OBS_V7_CONS_BASE   (BT_OBS_V7_MAT_BASE + BT_OBS_T_V7_MAT)
 #define BT_OBS_V7_WAVE_BASE   (BT_OBS_V7_CONS_BASE + BT_OBS_T_V7_CONSEXT)
+#define BT_OBS_V7_BIRTH_BASE  (BT_OBS_V7_WAVE_BASE + BT_OBS_T_V7_WAVEEXT)
+#define BT_OBS_V7_ENKIND_BASE (BT_OBS_V7_BIRTH_BASE + BT_OBS_T_V7_BIRTH)
+#define BT_OBS_V7_HAZARD_BASE (BT_OBS_V7_ENKIND_BASE + BT_OBS_T_V7_ENKIND)
+#define BT_OBS_V7_HAZARD_TOTAL (BT_MAX_HOLES + 2 * BT_PUDDLE_SLOTS)
 
 BT_HD static inline float bt_obs_v7_stat(BT_DEVICE BtState* s, int k) {
     switch (k) {
@@ -2908,6 +2912,46 @@ BT_HD static inline float bt_obs_v7_wave_ext(BT_DEVICE BtState* s, int k) {
     if (k == 3) return (in_range && bt_wave_has_elite_event(s, next_w, 1)) ? 1.0f : 0.0f;
     return (next_w == BT_WAVES || (s->endless && next_w > BT_WAVES && (next_w % 10) == 0))
         ? 1.0f : 0.0f;
+}
+
+/* H11 filter: active enemy/boss red-cross birth warnings (exclude trees,
+ * charmed summons, structures and pets). */
+BT_HD static inline int bt_obs_v7_birth_is_enemy(BT_DEVICE const BtBirth* b) {
+    return b->active != 0u && b->bclass == 0u && b->neutral == 0u && b->charmed_by < 0;
+}
+
+/* H12: canonical BT_KINDS index + 1 (1..128, exact in bf16; 0 = empty). */
+BT_HD static inline float bt_obs_v7_enemy_kind(BT_DEVICE BtState* s, int e) {
+    unsigned char k = s->ekind[e];
+    return k < (unsigned char)BT_NKINDS ? (float)((unsigned int)k + 1u) : 0.0f;
+}
+
+/* H13 unified terrain hazard pool [0..BT_OBS_V7_HAZARD_TOTAL):
+ *   [0, BT_MAX_HOLES)                         -> Hole (type 1, r = BT_HOLE_RADIUS = 70)
+ *   [BT_MAX_HOLES, +BT_PUDDLE_SLOTS)          -> AcidPuddle (type 2, r = 40 small / 80 normal)
+ *   [BT_MAX_HOLES+BT_PUDDLE_SLOTS, +SLOTS)    -> PetrolPuddle (type 3, r = 45 small / 90 normal)
+ * Radii match BT_PUDDLE_RADIUS[t] * BT_PUDDLE_SMALL/NORMAL[t] (verified in tests). */
+BT_HD static inline int bt_obs_v7_hazard_at(BT_DEVICE BtState* s, int idx,
+        float* htype, float* hx, float* hy, float* hr) {
+    if (idx < BT_MAX_HOLES) {
+        if (idx >= (int)s->hole_n) return 0;
+        *htype = 1.0f;
+        *hx = s->hole_x[idx];
+        *hy = s->hole_y[idx];
+        *hr = BT_HOLE_RADIUS;
+        return 1;
+    }
+    int p = idx - BT_MAX_HOLES;
+    int t = p < BT_PUDDLE_SLOTS ? 0 : 1;
+    int k = t == 0 ? p : (p - BT_PUDDLE_SLOTS);
+    if (k < 0 || k >= BT_PUDDLE_SLOTS || s->pud_state[t][k] != 1u) return 0;
+    *htype = t == 0 ? 2.0f : 3.0f;
+    *hx = s->pud_x[t][k];
+    *hy = s->pud_y[t][k];
+    *hr = t == 0
+        ? (s->pud_small[0][k] ? 40.0f : 80.0f)
+        : (s->pud_small[1][k] ? 45.0f : 90.0f);
+    return 1;
 }
 
 BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
@@ -3017,6 +3061,7 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
         o[b++] = (float)(s->eelite[e] == 1 ? 1 : 0);
         int eb = BT_OBS_V7_ENEXT_BASE + 7 * sl;
         for (int f = 0; f < 7; f++) o[eb + f] = bt_obs_v7_enemy_ext(s, e, f);
+        o[BT_OBS_V7_ENKIND_BASE + sl] = bt_obs_v7_enemy_kind(s, e);
     }
     b += (BT_SLOTS - out) * 5;
     o[b++] = (float)s->wave / (float)BT_WAVES;
@@ -3211,6 +3256,60 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
     }
     for (int k = 0; k < BT_OBS_T_V7_WAVEEXT; k++)
         o[BT_OBS_V7_WAVE_BASE + k] = bt_obs_v7_wave_ext(s, k);
+    {
+        /* H11: nearest 4 enemy birth red-cross warnings by (dist_sq asc, idx asc). */
+        int nb = s->n_births;
+        if (nb < 0) nb = 0;
+        if (nb > BT_MAX_BIRTHS) nb = BT_MAX_BIRTHS;
+        int chosen[4] = { -1, -1, -1, -1 };
+        for (int slot = 0; slot < 4; slot++) {
+            int best = -1;
+            float bd = 0.0f;
+            for (int i = 0; i < nb; i++) {
+                if (i == chosen[0] || i == chosen[1] || i == chosen[2] || i == chosen[3]) continue;
+                if (!bt_obs_v7_birth_is_enemy(&s->births[i])) continue;
+                float dx = s->births[i].x - s->px, dy = s->births[i].y - s->py;
+                float d = dx * dx + dy * dy;
+                if (best < 0 || d < bd) { best = i; bd = d; }
+            }
+            if (best < 0) break;
+            chosen[slot] = best;
+            int bb = BT_OBS_V7_BIRTH_BASE + 4 * slot;
+            float rem = s->births[best].timer;
+            if (rem < 0.0f) rem = 0.0f;
+            o[bb + 0] = 1.0f;
+            o[bb + 1] = (s->births[best].x - s->px) / BT_ARENA_W;
+            o[bb + 2] = (s->births[best].y - s->py) / BT_ARENA_H;
+            o[bb + 3] = rem / 60.0f;
+        }
+    }
+    {
+        /* H13: nearest 4 terrain hazards (Hole / AcidPuddle / PetrolPuddle). */
+        int chosen[4] = { -1, -1, -1, -1 };
+        for (int slot = 0; slot < 4; slot++) {
+            int best = -1;
+            float bd = 0.0f;
+            float btype = 0.0f, bx = 0.0f, by = 0.0f, br = 0.0f;
+            for (int idx = 0; idx < BT_OBS_V7_HAZARD_TOTAL; idx++) {
+                if (idx == chosen[0] || idx == chosen[1] || idx == chosen[2] || idx == chosen[3]) continue;
+                float ht, hx, hy, hr;
+                if (!bt_obs_v7_hazard_at(s, idx, &ht, &hx, &hy, &hr)) continue;
+                float dx = hx - s->px, dy = hy - s->py;
+                float d = dx * dx + dy * dy;
+                if (best < 0 || d < bd) {
+                    best = idx; bd = d;
+                    btype = ht; bx = hx; by = hy; br = hr;
+                }
+            }
+            if (best < 0) break;
+            chosen[slot] = best;
+            int hb = BT_OBS_V7_HAZARD_BASE + 4 * slot;
+            o[hb + 0] = btype;
+            o[hb + 1] = (bx - s->px) / BT_ARENA_W;
+            o[hb + 2] = (by - s->py) / BT_ARENA_H;
+            o[hb + 3] = br / 200.0f;
+        }
+    }
 }
 
 /* Per-phase action mask for Agent.action_mask (one byte per id, 1 = legal).

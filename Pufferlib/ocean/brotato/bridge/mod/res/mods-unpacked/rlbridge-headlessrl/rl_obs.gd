@@ -52,12 +52,12 @@ extends Reference
 #     SoA index order, so exact ties between equidistant enemies may pick a
 #     different one.
 
-const OBS_SIZE := 587
+const OBS_SIZE := 625
 const OBS_ID_LO_MASK := 127
 const OBS_ID_HI_SHIFT := 7
 const OBS_TARGET_ID_HI := 11
 const OBS_TARGET_STEAL := 5
-const OBS_TARGET_V7 := 98
+const OBS_TARGET_V7 := 136
 const ACTION_COUNT := 56
 const FAST_OBS_SIZE := 192
 const FAST_V44_OBS_SIZE := 448
@@ -209,10 +209,14 @@ var unpooled := {}
 # live node/offer/character maps to the same index the core used.
 var weapons: Array = []
 var characters: Array = []
+var enemies_table: Array = []
+var enemy_by_scene := {}
+var enemy_by_id := {}
 var item_id_hashes: Array = []
 var n_items := 0
 var n_weapons := 0
 var n_characters := 0
+var n_enemies := 0
 
 # Last live weapon block (WEAPON_SLOTS * WEAPON_FIELDS floats) captured while the
 # arena Player existed.  (Removed: caching the arena block across the shop hid
@@ -302,9 +306,22 @@ func _index_contract() -> String:
 			return "observation tables stat_ids[%s] = %d outside the emitted contract" % [str(stat_key), sid]
 	weapons = tables["weapons"]
 	characters = tables["characters"]
+	enemies_table = tables.get("enemies", [])
+	enemy_by_scene = {}
+	enemy_by_id = {}
 	n_items = tables["items"].size()
 	n_weapons = weapons.size()
 	n_characters = characters.size()
+	n_enemies = enemies_table.size()
+	for i in range(n_enemies):
+		var erow = enemies_table[i]
+		if typeof(erow) == TYPE_DICTIONARY:
+			var esc := str(erow.get("scene", ""))
+			if not esc.empty():
+				enemy_by_scene[esc] = i
+			var eid := str(erow.get("id", ""))
+			if not eid.empty() and not enemy_by_id.has(eid):
+				enemy_by_id[eid] = i
 	item_id_hashes = []
 	var item_prefix := str(tables.get("item_prefix", "item_"))
 	for i in range(n_items):
@@ -575,10 +592,23 @@ func _enemy_ext_row(enemy) -> Array:
 	return [is_boss, is_cursed, is_burning, evo, is_slowed, vx, vy]
 
 
+func _enemy_kind_code(enemy) -> float:
+	if enemy == null or not is_instance_valid(enemy):
+		return 0.0
+	var fn := str(enemy.filename)
+	if not fn.empty() and enemy_by_scene.has(fn):
+		return float(int(enemy_by_scene[fn]) + 1)
+	var eid := str(enemy.get("enemy_id"))
+	if not eid.empty() and enemy_by_id.has(eid):
+		return float(int(enemy_by_id[eid]) + 1)
+	return 0.0
+
+
 func enemy_features_with_ext(enemies: Array, px: float, py: float) -> Dictionary:
 	var distances := []
 	var feats := []
 	var exts := []
+	var kinds := []
 	for i in range(min(enemies.size(), max_enemies)):
 		var enemy = enemies[i]
 		if not is_instance_valid(enemy):
@@ -605,11 +635,13 @@ func enemy_features_with_ext(enemies: Array, px: float, py: float) -> Dictionary
 		feats.push_back([(position.x - px) / arena_w, (position.y - py) / arena_h,
 			ratio, damage * 0.1, elite])
 		exts.push_back(_enemy_ext_row(enemy))
+		kinds.push_back(_enemy_kind_code(enemy))
 
 	var count := distances.size()
 	var used := min(count, SLOTS)
 	var features := []
 	var ext_features := []
+	var kind_features := []
 	for slot in range(used):
 		var best := slot
 		for j in range(slot + 1, count):
@@ -625,13 +657,19 @@ func enemy_features_with_ext(enemies: Array, px: float, py: float) -> Dictionary
 			var te = exts[slot]
 			exts[slot] = exts[best]
 			exts[best] = te
+			var tk = kinds[slot]
+			kinds[slot] = kinds[best]
+			kinds[best] = tk
 		for value in feats[slot]:
 			features.push_back(value)
 		for value in exts[slot]:
 			ext_features.push_back(value)
+		kind_features.push_back(float(kinds[slot]))
 	for _pad in range((SLOTS - used) * 7):
 		ext_features.push_back(0.0)
-	return {"base": features, "ext": ext_features, "used": used}
+	for _padk in range(SLOTS - used):
+		kind_features.push_back(0.0)
+	return {"base": features, "ext": ext_features, "kinds": kind_features, "used": used}
 
 
 func enemy_features(enemies: Array, px: float, py: float) -> Array:
@@ -819,6 +857,127 @@ func material_features_v7(scene: Node, px: float, py: float) -> Array:
 		dx_out = (bpos.x - px) / arena_w
 		dy_out = (bpos.y - py) / arena_h
 	return [dx_out, dy_out, float(cnt) / 50.0, float(val_sum) / 100.0]
+
+
+func birth_features_v7(phase: int, scene: Node, px: float, py: float) -> Array:
+	var out := []
+	if phase == 1 or scene == null or not is_instance_valid(scene):
+		for _z in range(16):
+			out.push_back(0.0)
+		return out
+	var container = scene.get("_births_container")
+	if container == null or not is_instance_valid(container):
+		for _z2 in range(16):
+			out.push_back(0.0)
+		return out
+	var cands := []
+	for child in container.get_children():
+		if child == null or not is_instance_valid(child) or not child.visible:
+			continue
+		var btype := int(child.get("type"))
+		if btype != EntityType.ENEMY and btype != EntityType.BOSS:
+			continue
+		var req = child.get("request")
+		if req != null and int(req.get("charmed_by")) >= 0:
+			continue
+		var pos: Vector2 = child.global_position
+		if not (_finite(pos.x) and _finite(pos.y)):
+			continue
+		var dx := pos.x - px
+		var dy := pos.y - py
+		var rem := _numeric(child.get("_current_time_before_spawn"), 0.0, "birth.rem")
+		if rem < 0.0:
+			rem = 0.0
+		cands.push_back([dx * dx + dy * dy, dx / arena_w, dy / arena_h, rem / 60.0])
+	var chosen := []
+	for _slot in range(4):
+		var best := -1
+		var best_d := 0.0
+		for j in range(cands.size()):
+			if chosen.has(j):
+				continue
+			var d := float(cands[j][0])
+			if best < 0 or d < best_d:
+				best = j
+				best_d = d
+		if best >= 0:
+			chosen.push_back(best)
+			var c = cands[best]
+			out.push_back(1.0)
+			out.push_back(float(c[1]))
+			out.push_back(float(c[2]))
+			out.push_back(float(c[3]))
+		else:
+			for _k in range(4):
+				out.push_back(0.0)
+	return out
+
+
+func hazard_features_v7(phase: int, scene: Node, px: float, py: float) -> Array:
+	var out := []
+	if phase == 1 or scene == null or not is_instance_valid(scene):
+		for _z in range(16):
+			out.push_back(0.0)
+		return out
+	var cands := []
+	var circles = ZoneService.forbidden_circles
+	if typeof(circles) == TYPE_ARRAY:
+		for entry in circles:
+			if typeof(entry) == TYPE_DICTIONARY and entry.has("center"):
+				var cpos = entry["center"]
+				if typeof(cpos) == TYPE_VECTOR2 and _finite(cpos.x) and _finite(cpos.y):
+					var dx := float(cpos.x) - px
+					var dy := float(cpos.y) - py
+					cands.push_back([dx * dx + dy * dy, 1.0, dx / arena_w, dy / arena_h, 70.0 / 200.0])
+	var gpe = scene.get("_gpe_container")
+	if gpe != null and is_instance_valid(gpe):
+		for child in gpe.get_children():
+			if child == null or not is_instance_valid(child):
+				continue
+			var htype := 0.0
+			var base_r := 0.0
+			if child is AcidPuddle:
+				if not child.is_active():
+					continue
+				htype = 2.0
+				base_r = 40.0
+			elif child is PetrolPuddle:
+				if not child.is_active():
+					continue
+				htype = 3.0
+				base_r = 30.0
+			else:
+				continue
+			var pos: Vector2 = child.global_position
+			if not (_finite(pos.x) and _finite(pos.y)):
+				continue
+			var tscale = child.get("_target_scale")
+			var sx := float(tscale.x) if typeof(tscale) == TYPE_VECTOR2 else 1.0
+			var dx := pos.x - px
+			var dy := pos.y - py
+			cands.push_back([dx * dx + dy * dy, htype, dx / arena_w, dy / arena_h, (base_r * sx) / 200.0])
+	var chosen := []
+	for _slot in range(4):
+		var best := -1
+		var best_d := 0.0
+		for j in range(cands.size()):
+			if chosen.has(j):
+				continue
+			var d := float(cands[j][0])
+			if best < 0 or d < best_d:
+				best = j
+				best_d = d
+		if best >= 0:
+			chosen.push_back(best)
+			var c = cands[best]
+			out.push_back(float(c[1]))
+			out.push_back(float(c[2]))
+			out.push_back(float(c[3]))
+			out.push_back(float(c[4]))
+		else:
+			for _k in range(4):
+				out.push_back(0.0)
+	return out
 
 
 func wave_forecast_v7(phase: int, scene: Node) -> Array:
@@ -1533,6 +1692,7 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 	var enemy_res := enemy_features_with_ext(enemies, px, py)
 	var enemy_features: Array = enemy_res["base"]
 	var enemy_ext_v7: Array = enemy_res["ext"]
+	var enemy_kinds_v7: Array = enemy_res["kinds"]
 	for value in enemy_features:
 		obs[b] = value
 		b += 1
@@ -1774,6 +1934,15 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 		obs[b] = float(v); b += 1
 	# H10: current wave flags + next-wave forecast (5)
 	for v in wave_forecast_v7(phase, scene):
+		obs[b] = float(v); b += 1
+	# H11: nearest 4 enemy birth red-cross warnings (4 x 4)
+	for v in birth_features_v7(phase, scene, px, py):
+		obs[b] = float(v); b += 1
+	# H12: nearest 6 enemy kind IDs + 1 (6)
+	for v in enemy_kinds_v7:
+		obs[b] = float(v); b += 1
+	# H13: nearest 4 terrain hazards: holes / acid / petrol puddles (4 x 4)
+	for v in hazard_features_v7(phase, scene, px, py):
 		obs[b] = float(v); b += 1
 
 	if fast_ext:

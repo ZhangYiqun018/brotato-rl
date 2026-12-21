@@ -36,25 +36,27 @@ def test_gen_obs_tables_and_rl_obs_constants_match_sim(tmp_path):
     payload = json.loads(out_json.read_text(encoding="utf-8"))
 
     consts = payload["core_revision"]["obs_constants"]
-    assert int(consts["BT_OBS_SIZE_PINNED"]) == 587
+    assert int(consts["BT_OBS_SIZE_PINNED"]) == 625
     assert int(consts["BT_ACTIONS"]) == 56
     assert int(consts["BT_NITEMS"]) == payload["counts"]["items"] == 294
     assert int(consts["BT_NWEAPONS"]) == payload["counts"]["weapons"] == 320
     assert int(consts["BT_NCHARACTERS"]) == payload["counts"]["characters"] == 74
+    assert int(consts["BT_NKINDS"]) == payload["counts"]["enemies"] == len(payload["enemies"]) == 128
+    assert len({row["scene"] for row in payload["enemies"]}) == 128
     assert int(consts["BT_OBS_ID_LO_MASK"]) == 127
     assert int(consts["BT_OBS_ID_HI_SHIFT"]) == 7
     assert int(consts["BT_OBS_T_ID_HI"]) == 11
     assert int(consts["BT_OBS_T_STEAL"]) == 5
-    assert int(consts["BT_OBS_T_V7"]) == 98
+    assert int(consts["BT_OBS_T_V7"]) == 136
 
     rl_obs_src = RL_OBS_PATH.read_text(encoding="utf-8")
     m_size = re.search(r"const\s+OBS_SIZE\s*:=\s*(\d+)", rl_obs_src)
-    assert m_size and int(m_size.group(1)) == int(consts["BT_OBS_SIZE_PINNED"]) == 587
+    assert m_size and int(m_size.group(1)) == int(consts["BT_OBS_SIZE_PINNED"]) == 625
     assert "const OBS_ID_LO_MASK := 127" in rl_obs_src
     assert "const OBS_ID_HI_SHIFT := 7" in rl_obs_src
     assert "const OBS_TARGET_ID_HI := 11" in rl_obs_src
     assert "const OBS_TARGET_STEAL := 5" in rl_obs_src
-    assert "const OBS_TARGET_V7 := 98" in rl_obs_src
+    assert "const OBS_TARGET_V7 := 136" in rl_obs_src
     assert "const ACTION_COUNT := 56" in rl_obs_src
 
     rl_cfg_src = RL_CFG_PATH.read_text(encoding="utf-8")
@@ -134,6 +136,15 @@ int main(void) {
     S.scalar_effect[BT_ISTR_HIT_PROTECTION] = 4.0f;
     S.wave = 19;
     S.pending_extra_elite = 1;
+    S.px = 500.0f; S.py = 400.0f;
+    S.e_used = 2;
+    bt_enemy_set_alive(&S, 0, 1); S.ekind[0] = 34; S.ex[0] = 540.0f; S.ey[0] = 400.0f; S.ehp[0] = 10.0f; S.emax[0] = 10.0f;
+    bt_enemy_set_alive(&S, 1, 1); S.ekind[1] = 127; S.ex[1] = 700.0f; S.ey[1] = 400.0f; S.ehp[1] = 100.0f; S.emax[1] = 100.0f;
+    S.n_births = 1;
+    S.births[0].active = 1; S.births[0].bclass = 0; S.births[0].neutral = 0; S.births[0].charmed_by = -1;
+    S.births[0].x = 580.0f; S.births[0].y = 460.0f; S.births[0].timer = 30.0f;
+    S.hole_n = 1; S.hole_x[0] = 600.0f; S.hole_y[0] = 400.0f;
+    S.pud_state[0][0] = 1; S.pud_small[0][0] = 0; S.pud_x[0][0] = 520.0f; S.pud_y[0][0] = 400.0f;
 
     bt_core_observe(&S, O);
     std::printf("[");
@@ -157,7 +168,7 @@ int main(void) {
     )
     res = subprocess.run([str(probe_bin)], check=True, capture_output=True, text=True)
     sim_obs = json.loads(res.stdout)
-    assert len(sim_obs) == 587
+    assert len(sim_obs) == 625
 
     # Reconstruct the bridge's rl_obs.gd v6 categorical/item fields directly from
     # brotato_obs_tables.json (the exact table rl_obs.gd loads at runtime).
@@ -224,6 +235,23 @@ int main(void) {
     assert sim_obs[511] == 0.0
     assert math.isclose(sim_obs[512], 1.0 / 60.0, rel_tol=0.0, abs_tol=1e-7)
     assert sim_obs[582:587] == [0.0, 0.0, 1.0, 0.0, 1.0]
+    # v7 H11 births [587..602], H12 enemy kind [603..608], H13 hazards [609..624]
+    assert sim_obs[587] == 1.0
+    assert math.isclose(sim_obs[588], 80.0 / 2048.0, rel_tol=0.0, abs_tol=1e-7)
+    assert math.isclose(sim_obs[589], 60.0 / 1536.0, rel_tol=0.0, abs_tol=1e-7)
+    assert math.isclose(sim_obs[590], 30.0 / 60.0, rel_tol=0.0, abs_tol=1e-7)
+    assert sim_obs[591:603] == [0.0] * 12
+    enemies_tbl = tables["enemies"]
+    baby_idx = next(r["index"] for r in enemies_tbl if r["scene"].endswith("/baby_alien.tscn"))
+    trex_idx = next(r["index"] for r in enemies_tbl if r["scene"].endswith("/tyranosaurus.tscn"))
+    assert sim_obs[603:609] == [float(baby_idx + 1), float(trex_idx + 1), 0.0, 0.0, 0.0, 0.0]
+    assert sim_obs[609] == 2.0
+    assert math.isclose(sim_obs[610], 20.0 / 2048.0, rel_tol=0.0, abs_tol=1e-7)
+    assert math.isclose(sim_obs[612], 80.0 / 200.0, rel_tol=0.0, abs_tol=1e-7)
+    assert sim_obs[613] == 1.0
+    assert math.isclose(sim_obs[614], 100.0 / 2048.0, rel_tol=0.0, abs_tol=1e-7)
+    assert math.isclose(sim_obs[616], 70.0 / 200.0, rel_tol=0.0, abs_tol=1e-7)
+    assert sim_obs[617:625] == [0.0] * 8
 
 
 def test_gdscript_syntax_check_if_godot_available():

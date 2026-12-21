@@ -1058,7 +1058,7 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
     t_steal = int(defined["BT_OBS_T_STEAL"])
     t_v7 = int(defined["BT_OBS_T_V7"])
     if (t_stats != 4 or t_lvlrr != 1 or t_crate != 4 or t_ban != 1
-            or t_lvloff != 4 or t_id_hi != 11 or t_steal != 5 or t_v7 != 98):
+            or t_lvloff != 4 or t_id_hi != 11 or t_steal != 5 or t_v7 != 136):
         raise ExportError(
             "the v7 target block changed shape (stats=%d, crate=%d, "
             "level-up reroll=%d, ban=%d, level-up offers=%d, id_hi=%d, steal=%d, v7=%d); "
@@ -1089,7 +1089,7 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
     fields += ["shop.item_steals"]
     for i in range(4):
         fields += ["shop%d.steal_caught_chance" % i]
-    # v7 completeness block (docs/brotato_obs_audit.md H1..H10, +98 floats)
+    # v7 completeness block (docs/brotato_obs_audit.md H1..H13, +136 floats)
     fields += [
         "stat.speed/100", "stat.dodge/100", "stat.percent_damage/100",
         "stat.melee_damage/20", "stat.ranged_damage/20", "stat.elemental_damage/20",
@@ -1128,6 +1128,22 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
         "wave.is_horde", "wave.is_fog",
         "next_wave.is_elite", "next_wave.is_horde", "next_wave.is_boss",
     ]
+    for i in range(4):
+        fields += [
+            "birth%d.present" % i,
+            "birth%d.dx/%s" % (i, _fmt_num(aw)),
+            "birth%d.dy/%s" % (i, _fmt_num(ah)),
+            "birth%d.rem_s" % i,
+        ]
+    for i in range(slots):
+        fields += ["enemy%d.kind_id_plus1" % i]
+    for i in range(4):
+        fields += [
+            "hazard%d.type" % i,
+            "hazard%d.dx/%s" % (i, _fmt_num(aw)),
+            "hazard%d.dy/%s" % (i, _fmt_num(ah)),
+            "hazard%d.radius/200" % i,
+        ]
 
     if is_fast and "BT_OBS_FAST_EXT" in defined:
         for i in range(4):

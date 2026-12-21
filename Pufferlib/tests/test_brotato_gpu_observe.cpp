@@ -197,6 +197,7 @@ static void randomize(BtState* s, int allow_ties) {
          * even when ealive == 0 */
         bt_enemy_set_dying(s, i, (rnd() & 1u)
             ? (unsigned char)rndi(BT_POOL_DEATH_FRAMES + 1) : 0);
+        s->ekind[i] = (unsigned char)rndi(BT_NKINDS);
         s->eelite[i] = (unsigned char)rndi(3);
         s->ecurse[i] = (unsigned char)rndi(2);
         s->eburn[i] = (rnd() & 3u) == 0 ? rndf(1.0f, 200.0f) : 0.0f;
@@ -261,6 +262,49 @@ static void randomize(BtState* s, int allow_ties) {
             s->maty[i] = rndf(0.0f, BT_ARENA_H);
         }
     }
+    /* H11: births */
+    s->n_births = rndi(32);
+    for (int i = 0; i < s->n_births; i++) {
+        s->births[i].active = (unsigned char)rndi(4);
+        s->births[i].bclass = (unsigned char)((rnd() & 3u) ? 0 : (1 + rndi(2)));
+        s->births[i].neutral = (unsigned char)((rnd() & 7u) == 0 ? 1 : 0);
+        s->births[i].charmed_by = (short)((rnd() & 7u) == 0 ? 0 : -1);
+        s->births[i].timer = rndf(-5.0f, 90.0f);
+        if (allow_ties) {
+            static const float off[7] = { -3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f };
+            s->births[i].x = s->px + off[rndi(7)];
+            s->births[i].y = s->py + off[rndi(7)];
+        } else {
+            s->births[i].x = rndf(0.0f, BT_ARENA_W);
+            s->births[i].y = rndf(0.0f, BT_ARENA_H);
+        }
+    }
+    /* H13: holes & puddles */
+    s->hole_n = (unsigned char)rndi(BT_MAX_HOLES + 1);
+    for (int i = 0; i < (int)s->hole_n; i++) {
+        if (allow_ties) {
+            static const float off[7] = { -3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f };
+            s->hole_x[i] = s->px + off[rndi(7)];
+            s->hole_y[i] = s->py + off[rndi(7)];
+        } else {
+            s->hole_x[i] = rndf(0.0f, BT_ARENA_W);
+            s->hole_y[i] = rndf(0.0f, BT_ARENA_H);
+        }
+    }
+    for (int t = 0; t < 2; t++) {
+        for (int k = 0; k < BT_PUDDLE_SLOTS; k++) {
+            s->pud_state[t][k] = (unsigned char)rndi(3);
+            s->pud_small[t][k] = (unsigned char)rndi(2);
+            if (allow_ties) {
+                static const float off[7] = { -3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f };
+                s->pud_x[t][k] = s->px + off[rndi(7)];
+                s->pud_y[t][k] = s->py + off[rndi(7)];
+            } else {
+                s->pud_x[t][k] = rndf(0.0f, BT_ARENA_W);
+                s->pud_y[t][k] = rndf(0.0f, BT_ARENA_H);
+            }
+        }
+    }
 }
 
 /* Force the tie-heavy selection geometry: >BT_SLOTS alive enemies on a small
@@ -293,7 +337,7 @@ static BtState g_live;
 static float g_live_obs[BT_OBS_SIZE];
 
 int main(void) {
-    check(BT_OBS_SIZE == 587, "BT_OBS_SIZE is 587");
+    check(BT_OBS_SIZE == 625, "BT_OBS_SIZE is 625");
 
     /* A. randomized synthetic states */
     int okA = 1;

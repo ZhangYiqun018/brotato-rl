@@ -4,14 +4,12 @@
 
 ## 一、审计汇总
 
-- **审计信息项总数**：76 项
-  - **已在 v6 观测中（完整覆盖）**：24 项
-  - **已在 v6 但存在信息截断或残缺（计入缺失/需补全）**：5 项
-  - **v6 完全缺失**：47 项
-- **缺失/残缺项按决策影响等级统计（共 52 项）**：
-  - **高影响（High）**：13 项（本任务观测 v7 先实现前 10 项 H1–H10，新增 98 维，总维度 `489 -> 587`；其余 3 项 H11–H13 记录编码方案供后续迭代）
-  - **中影响（Medium）**：22 项
-  - **低影响（Low）**：17 项
+- **审计信息项总数**：87 项（表 2.1–2.11 逐行统计；前版摘要曾误记为 76 项 / 中影响 22 项，本版已按实际表格行数校准）
+  - **已在 v6 观测中（完整覆盖）**：40 项
+  - **v6 缺失或存在信息截断（共 47 项）**：
+    - **高影响（High）**：13 项（观测 v7 已全部实现 H1–H13，共新增 **136 维**，总维度 `489 -> 625`）
+    - **中影响（Medium）**：19 项（第 4 节给出优先级排序与深度训练前准入建议）
+    - **低影响（Low）**：15 项
 
 ---
 
@@ -108,8 +106,8 @@
 | E03 | 最近 6 个敌人精英标记（`is_elite`） | `entities/units/enemies/bosses/boss.gd:4`, `rl_obs.gd:570-572` | 是：`obs[39+5k] = is_elite (0/1)` | — | 已观测精英，但不含 Boss（见 E05） |
 | E04 | 在场敌人总数 | `global/entity_spawner.gd:29-30`, `rl_obs.gd:1322` | 是：`obs[67] = enemy_count / 100` | — | 已完整观测 |
 | E05 | 最近 6 个敌人扩展状态：Boss 标记（`is_boss`）、诅咒（紫色描边）、燃烧（火焰粒子）、进化阵营（机械/突变）、减速（`decaying_bonus_speed < 0`）、实时速度向量 `(vx, vy)` | `entities/units/enemies/bosses/boss.gd:4`, `effect_behaviors/enemies/curse_enemy_effect_behavior.gd:9-10`, `entities/units/unit/unit.gd:50,66,149,810`, `entities/units/enemies/enemy.gd:39-40` | 否（Boss 在 `obs[39+5k]` 为 0 与普通怪无异；诅咒/燃烧/进化/减速/速度全缺失） | **高（H5）** | Boss/诅咒怪/进化怪威胁度与掉落收益远高于普通怪；燃烧与减速影响集火与风筝；实时速度向量反映冲锋方向与逼近速率，解决槽位跳变导致跨帧无法估计速度的痛点 |
-| E06 | 敌人具体类型/行为角色（冲锋/远程/奶妈/召唤师/宝藏怪 `is_loot`） | `entities/units/enemies/enemy.gd:9-10,30`, `brotato_waves.h` | 否 | **高（H12，报告保留）** | 玩家优先击杀宝藏怪、奶妈、召唤师并防范冲锋怪；需新增敌人类型编码或角色标志（超出前 10 项，方案见第 3 节） |
-| E07 | 敌人生成红叉预警位置与倒计时（`EntityBirth`） | `entities/birth/entity_birth.gd:8`, `main.gd:91,2129` | 否 | **高（H11，报告保留）** | 玩家凭地面红叉提前走位避开贴脸刷怪暴毙（超出前 10 项，方案见第 3 节） |
+| E06 | 敌人具体类型/行为角色（冲锋/远程/奶妈/召唤师/宝藏怪 `is_loot`） | `entities/units/enemies/enemy.gd:9-10,30`, `brotato_waves.h` | 否 | **高（H12）** | 玩家优先击杀宝藏怪、奶妈、召唤师并防范冲锋怪；v7 以 `ekind + 1`（1..128）配合 `enemy_emb` 嵌入无损覆盖全部 128 种敌人 |
+| E07 | 敌人生成红叉预警位置与倒计时（`EntityBirth`） | `entities/birth/entity_birth.gd:8`, `main.gd:91,2129` | 否 | **高（H11）** | 玩家凭地面红叉提前走位避开贴脸刷怪暴毙；v7 观测最近 4 个敌方出生预警位置与剩余秒数 |
 | E08 | 最近 6 个敌人绝对血量（`ehp` / `emax`） | `entities/units/unit/unit.gd:33-34` | 否（仅有比例 `ehp / emax`） | 中 | 结合波次与精英/Boss 标记可近似估计，但显式绝对血量有助于评估斩杀阈值 |
 | E09 | 敌人被魅惑状态（`_is_charmed`）与加速状态（Buffer `is_boosted`） | `entities/units/enemies/enemy.gd:43`, `entities/units/unit/unit.gd` | 否 | 低 | 仅特定道具/敌人触发，且魅惑怪不伤人，对主策略影响有限 |
 | E10 | 最近 N>6 敌人或 360° 扇区威胁密度 | `global/entity_spawner.gd:29-30` | 否（仅有最近 6 个 + 总数） | 中 | 高密度/潮汐波次中最近 6 个常集中在单侧，扇区密度可辅助防包围走位 |
@@ -137,7 +135,7 @@
 | G01 | 最近 1 个消耗品相对位置 | `items/consumables/consumable.gd`, `main.gd:90` | 是：`obs[77..78] = dx/2048, dy/1536` | — | 已观测位置，但未区分种类（见 G03） |
 | G02 | 地面材料（金币）最近位置、数量与总价值 | `items/materials/gold.gd:1-14`, `main.gd:23,33,980-1011` | 否 | **高（H8）** | 地面金币同时决定经济与升级经验，且上限 50 枚后合并；v6 完全看不到地面材料位置，严重削弱刷钱与走位吃经验能力 |
 | G03 | 消耗品类型区分（水果/普通宝箱/传说宝箱/毒水果/进化果实）与最近宝箱独立定位 | `items/consumables/consumable.gd:1-19`, `items/consumables/*/*.tres`, `dlcs/dlc_1/consumables/poisoned_fruit_data.tres` | 否（水果、宝箱、毒水果混在 `obs[77..78]` 中） | **高（H9）** | 满血时水果可留存、宝箱必拾、毒水果低血必躲；不区分类型导致策略错失宝箱或误食毒水果 |
-| G04 | 不可通行障碍洞（`Hole`）与地面有害潭（酸液潭 `AcidPuddle` / 汽油潭 `PetrolPuddle`） | `entities/gpe/hole/hole.gd:4-15`, `acid_puddle.gd:16-48`, `petrol_puddle.gd:16-43`, `global/gpe_spawner.gd:1-118` | 否 | **高（H13，报告保留）** | 酸液潭持续扣血、汽油潭减速 50%、空洞卡位；在含洞地图与 DLC2 进化波次对走位安全有高影响（超出前 10 项，方案见第 3 节） |
+| G04 | 不可通行障碍洞（`Hole`）与地面有害潭（酸液潭 `AcidPuddle` / 汽油潭 `PetrolPuddle`） | `entities/gpe/hole/hole.gd:4-15`, `acid_puddle.gd:16-48`, `petrol_puddle.gd:16-43`, `global/gpe_spawner.gd:1-118` | 否 | **高（H13）** | 酸液潭持续扣血、汽油潭减速 50%、空洞卡位；在含洞地图与 DLC2 进化波次对走位安全有高影响；v7 统一观测最近 4 个地形危险区的位置、类型与半径 |
 | G05 | 挖掘点（`DigSite`）位置与进度、偷猎区（`PoacherZone`）位置 | `entities/gpe/dig_site/dig_site.gd:17-62`, `poacher_zone.gd:19-39` | 否 | 中 | 仅特定地图（丛林）与角色（偷猎者）生效 |
 | G06 | 友方火焰潭（`FirePuddle`）位置 | `entities/gpe/fire_puddle/fire_puddle.gd:1-55` | 否 | 低 | 可引怪进火潭灼烧，但持续仅 2 秒，决策权重低 |
 | G07 | 地图实际尺寸（Explorer / Old 修正后的 `map_size`） | `singletons/player_run_data.gd:479`, `zones/zone_service.gd` | 否（固定按 `2048×1536` 归一化） | 低 | 可从角色 ID 与道具间接推断 |
@@ -163,11 +161,11 @@
 
 ---
 
-## 三、高影响缺失项编码方案（H1–H13）
+## 三、高影响缺失项编码方案与 v7 实现（H1–H13）
 
-本节给出全部 13 项“影响高、缺失”信息的编码设计。按照任务要求，**观测 v7 先实现前 10 项（H1–H10）**，全部追加在现有 v6 向量末尾（索引 `489..586`，新增 **98 维**，总维度 `489 -> 587`），保持 `0..488` 原索引与动作掩码契约零改动，且 `BtState` 大小零增长（`+0` 字节）。其余 3 项（H11–H13）保留完整设计方案供后续迭代。
+本节给出全部 13 项“影响高、缺失”信息的编码设计与落地规格。**观测 v7 已完整实现全部 H1–H13**，全部追加在现有 v6 向量末尾（索引 `489..624`，新增 **136 维**，总维度 `489 -> 625`），保持 `0..488` 原索引与动作掩码契约零改动，且 `BtState` 大小零增长（`+0` 字节）。
 
-### 3.1 观测 v7 落地方案（H1–H10，索引 `489..586`，+98 维）
+### 3.1 观测 v7 落地方案（H1–H13，索引 `489..624`，+136 维）
 
 | 项 | 索引范围 | 维数 | 字段与归一化方式 | CPU / GPU / 桥接逐位一致性 |
 |---|---|---|---|---|
@@ -181,24 +179,54 @@
 | **H8** 地面材料位置与总量 | `573..576` | 4 | `[573] nearest_mat_dx / 2048.0`, `[574] nearest_mat_dy / 1536.0`（按最小平方距离与最小索引选最近存活材料，无则 0）, `[575] floor_mat_count / 50.0`, `[576] floor_mat_value / 100.0` | **CPU/GPU 逐位一致**（warp argmin + 计数/价值归约）；**桥接逐位一致**（遍历 `scene._active_golds`，等距平局同既有顺序差异） |
 | **H9** 消耗品种类与最近宝箱 | `577..581` | 5 | `[577] nearest_cons_kind`（对应 `obs[77..78]` 最近消耗品：`0.0` 无、`1.0` 回血果、`2.0` 普通宝箱、`3.0` 传说宝箱、`-1.0` 毒水果、`0.5` 进化果实/零件）；`[578..581]` 最近未拾取宝箱（`conkind == 1 \|\| 2`）：`present (0/1)`, `dx / 2048.0`, `dy / 1536.0`, `is_legendary (0/1)` | **三端逐位一致**：CPU/GPU 读 `s->conkind[i]`；桥接映射 `consumable_data.my_id` 到同一编码 |
 | **H10** 波次状态与下一波预告 | `582..586` | 5 | `[582] wave.is_horde`（非商店且当前潮汐波为 1）, `[583] wave.is_fog`（非商店且当前迷雾波为 1）, `[584] next_wave.is_elite`（下一波计划精英或待刷偷窃/糖果袋精英）, `[585] next_wave.is_horde`（下一波计划潮汐波）, `[586] next_wave.is_boss`（下一波为 20 波或无尽 10 的倍数波） | **三端逐位一致**：CPU/GPU 读 `is_horde_wave`, `wave_fog`, `elite_wave/oe_wave`, `pending_extra_elite`, `pending_steal_elite_count`, `wave`, `endless`；桥接读 `scene._is_horde_wave`, `scene._is_fog_wave`, `RunData.elites_spawn`, `extra_enemies_next_wave`, `current_wave`, `is_endless_run` |
-
-### 3.2 其余高影响缺失项设计方案（H11–H13，留待后续迭代）
-
-| 项 | 建议维数 | 建议归一化方式 | CPU / GPU / 桥接一致性评估 |
-|---|---|---|---|
-| **H11** 最近 4 个敌人生成红叉预警（`EntityBirth`） | 12 维（4×3：`dx/2048`, `dy/1536`, `rem_frames / 60.0`） | 仅筛选 `bclass == 0` 且 `active != 0` 的敌方出生预警，按平方距离最近取前 4 | CPU/GPU 可直接读 `s->births[]` 逐位一致；桥接读 `Main._births_container` 下可见子节点 `_current_time_before_spawn / time_before_spawn`，需注意 `EntityGroupBirth`（85 帧）与普通 `EntityBirth`（60 帧）的区分与倒计时同步 |
-| **H12** 最近 6 个敌人类型/行为角色 | 6 维或 24 维（6×4 多热：`is_ranged`, `is_charger`, `is_support(healer/buffer/spawner)`, `is_loot`；或 6 个 `ekind` 整数桶接 `enemy_emb` 嵌入） | 行为角色多热无需新增嵌入表；若用 `ekind` 整数桶则需在 `brotato_net.cu` 增加 `enemy_emb` 表并在 `gen_obs_tables.py` 导出 `BT_KINDS` 映射表 | 行为角色多热在 CPU/GPU 可直接读 `BT_KINDS[ekind]` 静态表，桥接需从 `Enemy` 节点脚本/攻击行为类推导，需额外校验 DLC 敌人脚本映射一致性；若走 `ekind` ID 映射则三端可严格逐位一致 |
-| **H13** 最近障碍洞与地面有害潭（`Hole` / `AcidPuddle` / `PetrolPuddle`） | 12 维（最近 2 个 `Hole`×2：`dx/2048, dy/1536`；最近 2 个有害潭×4：`present, kind (+1 acid / -1 petrol), dx/2048, dy/1536`） | 空洞按 `hole_x/y` 最近 2 个；有害潭仅筛选 `pud_state == 1`（活跃且碰撞开启），按平方距离取前 2 | CPU/GPU 可直接读 `s->hole_x/y` 与 `s->pud_state/x/y` 逐位一致；桥接需遍历 `Main._gpe_container` 中 `Hole` / `AcidPuddle` / `PetrolPuddle` 节点（`is_active()` 为真），三端可保持一致 |
+| **H11** 出生红叉预警 | `587..602` | 16 | 最近 4 个敌方出生红叉（排除树、友方魅惑、建筑、宠物），按 `(d2 asc, idx asc)` 排序，每槽 4 维：`present (0/1)`, `dx / 2048.0`, `dy / 1536.0`, `max(0, rem_frames) / 60.0`；空槽全 0 | **CPU/GPU 逐位一致**（`s->births[]` 4 轮 warp argmin，不改写状态）；**桥接逐位一致**（遍历 `scene._births_container` 可见 `ENEMY`/`BOSS` 且 `charmed_by < 0` 节点，读 `_current_time_before_spawn / 60.0`） |
+| **H12** 最近 6 敌人行为类型 | `603..608` | 6 | 复用 `obs[35..64]` 同序 6 个敌人，每槽 1 维：`ekind + 1`（整数编码 `1..128`，空槽 `0.0`，bf16 无损往返）；在 `brotato_net.cu` 中查 129×16 `enemy_emb` 嵌入表，无损覆盖全部 128 种敌人的移动/攻击模式 | **三端逐位一致**：CPU/GPU 读 `s->ekind[e] + 1`；`gen_obs_tables.py` 导出 128 项 `enemies`（`BT_KIND_SCENE` 全唯一），桥接按 `enemy.filename`（优先）与 `enemy.enemy_id`（兜底）映射至相同索引 |
+| **H13** 地洞与有害地面区域 | `609..624` | 16 | 统一危险地形池（`Hole` / 活跃 `AcidPuddle` / 活跃 `PetrolPuddle`），按 `(d2 asc, idx asc)` 取最近 4 个，每槽 4 维：`type`（`0` 空、`1` Hole、`2` AcidPuddle、`3` PetrolPuddle）, `dx / 2048.0`, `dy / 1536.0`, `radius / 200.0`（Hole 70px -> `0.35`，Acid 40/80px -> `0.20/0.40`，Petrol 45/90px -> `0.225/0.45`） | **CPU/GPU 逐位一致**（160 槽位 4 轮 warp argmin）；**桥接逐位一致**（`ZoneService.forbidden_circles` 读 Hole 中心与固定物理半径 70px，`scene._gpe_container` 读活跃 `AcidPuddle`/`PetrolPuddle` 的 `base_r * _target_scale.x`，消除 tween 生长动画漂移） |
 
 ---
 
-## 四、对编码器、导出与下游训练（E 线）的影响
+## 四、中影响项优先级排序与深度训练前准入建议
 
-- **观测维度变化**：`BT_OBS_SIZE_PINNED` 从 `489` 增至 `587`（`+98` 维连续/二值特征，无新增离散 ID 拆分列）。
+经逐行核对，第 2 节中影响项共 **19 项**（前版摘要误记为 22 项）。按**对深度训练策略上限的边际收益、是否涉及动作合法性、是否可由现有嵌入表隐式推断、以及实现/维度成本**排出优先级，分为三个梯队：
+
+- **P1（建议在深度训练开始前加入，共 6 项，预计合计 +29 维）**：直接补齐剩余动作合法性盲区、防包围空间视野与高通用性核心机制，维度增量小且无需新增嵌入表。
+- **P2（视训练瓶颈或 DLC2 动作解禁再加入，共 8 项）**：其中 4 项与 DLC2 机械化动作强绑定（当前动作未开放），其余 4 项仅对特定流派或高弹幕场景产生增益。
+- **P3（不建议在深度训练前加入，共 5 项）**：均可从现有 `wpn_emb` / `enemy_emb` / H1 主属性隐式推断，或仅影响极少数特定地图与角色。
+
+| 优先级 | 排序 | 编号 | 信息项 | 预计维数 | 深度训练前加入建议 | 理由 |
+|---|---|---|---|---|---|---|
+| **P1** | 1 | W12 | 武器是否可继续合成升级（`upgrades_into != NONE && tier < max_weapon_tier`） | +6 | **建议加入** | 当前 `export_policy.py` 中唯一剩余的未观测动作合法性条件；缺失时策略无法分辨满级或受限武器的合成动作是否无效 |
+| **P1** | 2 | E10 | 360° 扇区敌人威胁密度（8 扇区存活敌人数 / 20） | +8 | **建议加入** | 潮汐波与无尽高密度波次中，最近 6 个敌人常挤在单侧，扇区密度直接解决被背面/侧面合围的走位盲区 |
+| **P1** | 3 | T01 | 树木（`Neutral`）最近位置与在场数量（`dx/W, dy/H, count/20`） | +3 | **建议加入** | 砍树是全角色通用的回血果与宝箱来源（对探险家/伐木工/神秘生物等收益极高），当前观测完全跳过树木 |
+| **P1** | 4 | U05 | 待处理升级次数与待开宝箱数量（`pending_lvl/5, pending_crate/5`） | +2 | **建议加入** | 决定升级阶段是否值得花金币刷新，以及评估进店前的属性与经济预期，维度成本极低 |
+| **P1** | 5 | U06 | 宝箱回收换钱价值（`recycling_value / 100`） | +1 | **建议加入** | 宝箱二选一（拿取 vs 回收）的直接经济依据，仅 1 维且三端易实现逐位一致 |
+| **P1** | 6 | S10 | 二级属性：战斗核心组（`pickup_range`, `explosion_damage`, `explosion_size`, `bounce`, `piercing`, `piercing_damage`, `damage_against_bosses`, `consumable_heal`, `knockback`） | +9 | **建议加入** | 爆炸流、穿透/弹射流、Boss 增伤与拾取半径直接影响流派配装与走位拾取范围，显式汇总避免网络从 294 道具数反推线性求和 |
+| **P2** | 7 | T02 | 友方建筑（炮台/花园/地雷）最近位置与数量 | +3 | 视工程流表现加入 | 工程流/炮台流绕炮台风筝与靠近花园吃果子有收益，对非工程流角色影响较小 |
+| **P2** | 8 | P10 | 待领奖金池（`bonus_gold` 钱袋） | +1 | 视经济策略表现加入 | 辅助评估中期刷双倍金币价值与下波预算，优先级低于即时动作合法性与战斗生存 |
+| **P2** | 9 | PR03 | 弹幕槽位扩展（>3 发）/ 检测半径扩大 / 激光与旋转弹形态 | +12~24 | 视 Boss 弹幕回放加入 | H7 已补齐近身 3 发速度向量，若后期评估显示多弹齐射波存在明显漏检再扩容 |
+| **P2** | 10 | P11 | 玩家酸液 DOT / 汽油减速实时状态 | +2 | 可延后 | H13 已观测酸液/汽油潭坐标与半径，踩中状态可结合玩家位置近似推断 |
+| **P2** | 11 | P12 | 机械零件数（`meca_parts`）与待处理突变 | +2 | 随 DLC2 动作解禁加入 | 仅在开放 DLC2 机械化/拆解动作后参与决策，动作解禁时须同步升为必选 |
+| **P2** | 12 | SH11 | 商店机械化报价、拆解价格与双 `EffectOption` 预览（DLC2） | +16~24 | 随 DLC2 动作解禁加入 | 与 `BT_ACT_BUY_OPT1_0` / `BT_ACT_DISMANTLE0` 动作绑定 |
+| **P2** | 13 | W13 | 武器机械化状态（`is_meca`, `meca_rank`, `meca_power`, 双选项预览） | +24~36 | 随 DLC2 动作解禁加入 | 与 `BT_ACT_MECHANIZE0..11` 动作绑定 |
+| **P2** | 14 | U07 | 宝箱机械化武器双选项预览（DLC2） | +4 | 随 DLC2 动作解禁加入 | 与 `BT_ACT_CRATE_TAKE_OPT1` 动作绑定 |
+| **P3** | 15 | W09 | 武器实际冷却周期时长（有效 `cooldown` ticks） | +6 | 不建议 | 可由 `wpn_emb` + `stat_attack_speed`（H1）+ 冷却比例推导 |
+| **P3** | 16 | W10 | 武器伤害缩放类型与静态二级属性（投射物数、穿透、最小射程等） | +24~36 | 不建议 | 静态属性已隐含于 `wpn_emb`，动态缩放输入已由 H1 全部补齐 |
+| **P3** | 17 | W11 | 武器套装羁绊计数（Weapon Sets） | +16~24 | 不建议 | 可由 6 槽 `wpn_emb` 组合直接学得 |
+| **P3** | 18 | E08 | 最近 6 个敌人绝对血量（`ehp` / `emax`） | +6 | 不建议 | H12（`enemy_emb`）+ 波次 + 精英/Boss/诅咒/进化标记 + 血量比例已能高精度估计绝对血量 |
+| **P3** | 19 | G05 | 挖掘点（`DigSite`）与偷猎区（`PoacherZone`）位置与进度 | +6 | 不建议 | 仅丛林地图与偷猎者角色生效，全局泛化性价比低 |
+
+---
+
+## 五、对编码器、导出与下游训练（E 线）的影响
+
+- **观测维度变化**：`BT_OBS_SIZE_PINNED` 从 `489`（v6）增至 `625`（v7 完整版 H1–H13，共 `+136` 维：130 维连续/二值特征 + 6 维离散敌人类型 ID 列）。
 - **自定义编码器（`brotato_net.cu`）**：
-  - `BT_ENC_CONT_D`：`466 -> 564`
-  - `BT_ENC_EMB_TOTAL`：保持 `192`（12 个类别槽 × `D=16`）
-  - `BT_ENC_PACKED_RAW`：`658 -> 756`
-  - `BT_ENC_PACKED_D`：`664 -> 760`（保持 8 对齐）
-  - `proj_w` 形状从 `[hidden, 664]` 变为 `[hidden, 760]`；`char_emb`/`wpn_emb`/`item_emb` 形状不变。
-- **对 E 线 checkpoint 的影响**：**不兼容旧 v6 checkpoint**。因输入投影矩阵 `proj_w` 列数由 `664` 增至 `760`，现有 489 维（v6）训练产物无法直接加载或继续微调，E 线需基于 v7（587 维）重新启动训练（或按需对新列做零初始化迁移脚本，但本仓库导出器与训练器遵循干净切换契约，不隐式填充旧权重）。
+  - 新增第 4 张嵌入表 `enemy_emb`：`(BT_NKINDS + 1) × 16 = 129 × 16 = 2064`（8 对齐，第 0 行恒 0 对应空槽）
+  - `BT_ENC_NCAT_SLOTS`：`12 -> 18`（1 角色 + 6 武器 + 4 商店 + 1 宝箱 + 6 敌人）
+  - `BT_ENC_NRAW_ID_COLS`：`23 -> 29`（新增 `603..608` 跳过连续拷贝，改由 `enemy_emb` 查表）
+  - `BT_ENC_CONT_D`：`466 -> 596`
+  - `BT_ENC_EMB_TOTAL`：`192 -> 288`（18 个类别槽 × `D=16`）
+  - `BT_ENC_PACKED_RAW`：`658 -> 884`
+  - `BT_ENC_PACKED_D`：`664 -> 888`（保持 8 对齐）
+  - `proj_w` 形状从 `[hidden, 664]`（v6）变为 `[hidden, 888]`（v7 完整版）；`char_emb`/`wpn_emb`/`item_emb` 形状不变，新增 `enemy_emb` 参数张量。
+- **对 E 线 checkpoint 的影响**：**不兼容旧 v6（489 维）与 v7 初版（587 维）checkpoint**。因输入投影矩阵 `proj_w` 列数变为 `888` 且新增 `enemy_emb` 参数，E 线需基于完整 v7（625 维）重新启动训练；如采纳第 4 节 P1 6 项（+29 维 -> 654 维），建议在正式深度训练启动前一次性并入，避免二次失效 checkpoint。

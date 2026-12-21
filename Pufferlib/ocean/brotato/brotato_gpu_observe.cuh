@@ -265,6 +265,87 @@ BT_HD static void btgo_observe_enemies(BT_DEVICE BtState* s, BT_DEVICE float* o,
         int sl = k / 7, f = k % 7;
         o[BT_OBS_V7_ENEXT_BASE + 7 * sl + f] = bt_obs_v7_enemy_ext(s, scr->ci[sl], f);
     }
+    for (int sl = mem; sl < out; sl += bp) {
+        o[BT_OBS_V7_ENKIND_BASE + sl] = bt_obs_v7_enemy_kind(s, scr->ci[sl]);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Nearest 4 enemy birth red-cross warnings (v7 H11: BT_OBS_V7_BIRTH_BASE..+15).
+// ---------------------------------------------------------------------------
+BT_HD static void btgo_observe_v7_births(BT_DEVICE BtState* s, BT_DEVICE float* o,
+        int mem, int lane, int bp) {
+    int nb = s->n_births;
+    if (nb < 0) nb = 0;
+    if (nb > BT_MAX_BIRTHS) nb = BT_MAX_BIRTHS;
+    int chosen[4] = { -1, -1, -1, -1 };
+    for (int slot = 0; slot < 4; slot++) {
+        float bd = (float)INFINITY;
+        int bpos = 0x7fffffff;
+        for (int i = mem; i < nb; i += bp) {
+            if (i == chosen[0] || i == chosen[1] || i == chosen[2] || i == chosen[3]) continue;
+            if (!bt_obs_v7_birth_is_enemy(&s->births[i])) continue;
+            float dx = s->births[i].x - s->px, dy = s->births[i].y - s->py;
+            float d = dx * dx + dy * dy;
+            if (bpos == 0x7fffffff || btgo_key_less(d, i, bd, bpos)) { bd = d; bpos = i; }
+        }
+        btgo_warp_argmin(&bd, &bpos, lane, bp);
+        if (mem == 0 && bpos != 0x7fffffff) {
+            int bb = BT_OBS_V7_BIRTH_BASE + 4 * slot;
+            float rem = s->births[bpos].timer;
+            if (rem < 0.0f) rem = 0.0f;
+            o[bb + 0] = 1.0f;
+            o[bb + 1] = (s->births[bpos].x - s->px) / BT_ARENA_W;
+            o[bb + 2] = (s->births[bpos].y - s->py) / BT_ARENA_H;
+            o[bb + 3] = rem / 60.0f;
+        }
+#if defined(__CUDA_ARCH__)
+        int picked = (bp > 1) ? __shfl_sync(BTGO_FULL_MASK, bpos, 0) : bpos;
+#else
+        int picked = bpos;
+#endif
+        if (picked == 0x7fffffff) break;
+        chosen[slot] = picked;
+    }
+    btgo_sync(bp);
+}
+
+// ---------------------------------------------------------------------------
+// Nearest 4 terrain hazards: holes / acid / petrol (v7 H13: BT_OBS_V7_HAZARD_BASE..+15).
+// ---------------------------------------------------------------------------
+BT_HD static void btgo_observe_v7_hazards(BT_DEVICE BtState* s, BT_DEVICE float* o,
+        int mem, int lane, int bp) {
+    int chosen[4] = { -1, -1, -1, -1 };
+    for (int slot = 0; slot < 4; slot++) {
+        float bd = (float)INFINITY;
+        int bpos = 0x7fffffff;
+        for (int idx = mem; idx < BT_OBS_V7_HAZARD_TOTAL; idx += bp) {
+            if (idx == chosen[0] || idx == chosen[1] || idx == chosen[2] || idx == chosen[3]) continue;
+            float ht, hx, hy, hr;
+            if (!bt_obs_v7_hazard_at(s, idx, &ht, &hx, &hy, &hr)) continue;
+            float dx = hx - s->px, dy = hy - s->py;
+            float d = dx * dx + dy * dy;
+            if (bpos == 0x7fffffff || btgo_key_less(d, idx, bd, bpos)) { bd = d; bpos = idx; }
+        }
+        btgo_warp_argmin(&bd, &bpos, lane, bp);
+        if (mem == 0 && bpos != 0x7fffffff) {
+            float ht = 0.0f, hx = 0.0f, hy = 0.0f, hr = 0.0f;
+            (void)bt_obs_v7_hazard_at(s, bpos, &ht, &hx, &hy, &hr);
+            int hb = BT_OBS_V7_HAZARD_BASE + 4 * slot;
+            o[hb + 0] = ht;
+            o[hb + 1] = (hx - s->px) / BT_ARENA_W;
+            o[hb + 2] = (hy - s->py) / BT_ARENA_H;
+            o[hb + 3] = hr / 200.0f;
+        }
+#if defined(__CUDA_ARCH__)
+        int picked = (bp > 1) ? __shfl_sync(BTGO_FULL_MASK, bpos, 0) : bpos;
+#else
+        int picked = bpos;
+#endif
+        if (picked == 0x7fffffff) break;
+        chosen[slot] = picked;
+    }
+    btgo_sync(bp);
 }
 
 // ---------------------------------------------------------------------------
@@ -718,8 +799,10 @@ BT_HD void btgo_observe_warp(BT_DEVICE BtState* s, BT_DEVICE float* o,
     // --- weapons / shop / profile / shop-action (79..160) -------------------
     btgo_observe_weapons(s, o, mem, bp);
 
-    // --- Demon/endless target block (161..197) ------------------------------
+    // --- Demon/endless target block (161..BT_OBS_SIZE-1) --------------------
     btgo_observe_target(s, o, mem, bp);
+    btgo_observe_v7_births(s, o, mem, lane, bp);
+    btgo_observe_v7_hazards(s, o, mem, lane, bp);
 }
 
 // ---------------------------------------------------------------------------

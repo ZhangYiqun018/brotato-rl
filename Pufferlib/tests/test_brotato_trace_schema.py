@@ -13,7 +13,7 @@ SPEC.loader.exec_module(TRACE)
 
 
 def row(tick=0, **changes):
-    result = dict(tick=tick, action=55, obs=[0.0] * 587, hp=10,
+    result = dict(tick=tick, action=55, obs=[0.0] * 625, hp=10,
                   wave=1, enemies=0, obs_complete=1,
                   contract="full_v7", obs_version=7)
     result.update(changes)
@@ -22,11 +22,12 @@ def row(tick=0, **changes):
 
 def test_current_schema_accepts_crate_action_and_preserves_identity():
     records = [row()]
-    assert TRACE.validate(records, Path("trace"), 587, False, 56) == (587, [])
-    assert TRACE.summarise(records, 587, False)["contract"] == "full_v7"
+    assert TRACE.validate(records, Path("trace"), 625, False, 56) == (625, [])
+    assert TRACE.summarise(records, 625, False)["contract"] == "full_v7"
 
 
 @pytest.mark.parametrize("changes", [
+    {"obs": [0.0] * 587},
     {"contract": "full_v6"},
     {"obs_version": 6},
     {"obs": [0.0] * 489},
@@ -45,7 +46,7 @@ def test_current_schema_accepts_crate_action_and_preserves_identity():
 ])
 def test_incompatible_row_is_rejected_even_after_valid_prefix(changes):
     with pytest.raises(TRACE.TraceError):
-        TRACE.validate([row(), row(1, **changes)], Path("trace"), 587, False, 56)
+        TRACE.validate([row(), row(1, **changes)], Path("trace"), 625, False, 56)
 
 
 def test_partial_diagnostics_cannot_enter_full_observation_pipeline():
@@ -53,4 +54,4 @@ def test_partial_diagnostics_cannot_enter_full_observation_pipeline():
                    obs=[0.0] * 6, obs_complete=0)]
     assert TRACE.validate(records, Path("trace"), 6, True, 56) == (6, [])
     with pytest.raises(TRACE.TraceError):
-        TRACE.validate(records, Path("trace"), 587, False, 56)
+        TRACE.validate(records, Path("trace"), 625, False, 56)

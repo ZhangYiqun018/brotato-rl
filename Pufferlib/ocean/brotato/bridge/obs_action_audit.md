@@ -531,9 +531,9 @@ Exported artifact mask (`export_policy.py`): clause `1_shop` tests `obs[484] != 
 
 
 
-# v7 Observation completeness extension (F4, obs 489 -> 587, actions 56)
+# v7 Observation completeness extension (F4, obs 489 -> 625, actions 56)
 
-Appended at indices `489..586` (+98 floats, `BT_OBS_T_V7 = 98`, `BT_OBS_SIZE_PINNED = 587`) without moving `0..488` or changing `sizeof(BtState)`:
+Appended at indices `489..624` (+136 floats, `BT_OBS_T_V7 = 136`, `BT_OBS_SIZE_PINNED = 625`) without moving `0..488` or changing `sizeof(BtState)`:
 
 | Slots | Block | Fields | Sim (`bt_core_observe` / `brotato_gpu_observe.cuh`) | Bridge (`rl_obs.gd`) |
 |---|---|---|---|---|
@@ -547,3 +547,6 @@ Appended at indices `489..586` (+98 floats, `BT_OBS_T_V7 = 98`, `BT_OBS_SIZE_PIN
 | 573..576 | H8 (4) | Floor materials (`nearest dx/W`, `dy/H`, `count/50`, `total_value/100`) | `s->matalive/x/y/val` | `material_features_v7` (`scene._active_golds`) |
 | 577..581 | H9 (5) | Nearest consumable kind + nearest floor crate (`present`, `dx/W`, `dy/H`, `is_legendary`) | `bt_obs_v7_cons_kind_code` + crate argmin | `consumable_features_with_ext` |
 | 582..586 | H10 (5) | Wave flags & next-wave forecast (`is_horde`, `is_fog`, `next_elite`, `next_horde`, `next_boss`) | `bt_obs_v7_wave_ext` | `wave_forecast_v7` |
+| 587..602 | H11 (16) | Nearest 4 enemy birth red-cross warnings x 4 (`present`, `dx/W`, `dy/H`, `rem_frames/60`) | `bt_obs_v7_birth_is_enemy` + 4-round argmin | `birth_features_v7` (`scene._births_container`) |
+| 603..608 | H12 (6) | Nearest 6 enemy kind IDs (`BT_KINDS` index + 1 in `[1..128]`, 0 empty; embedded via `enemy_emb`) | `bt_obs_v7_enemy_kind` on same `ci[0..5]` | `enemy_features_with_ext` (`enemy_by_scene`/`enemy_by_id`) |
+| 609..624 | H13 (16) | Nearest 4 terrain hazards x 4 (`type` 1 Hole / 2 Acid / 3 Petrol, `dx/W`, `dy/H`, `radius/200`) | `bt_obs_v7_hazard_at` + 4-round argmin | `hazard_features_v7` (`ZoneService.forbidden_circles` + `scene._gpe_container`) |
