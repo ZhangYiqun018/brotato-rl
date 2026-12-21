@@ -156,7 +156,9 @@ BT_HD static void bt_character_apply(BT_DEVICE BtState* s) {
         if (effect->custom_key == BT_ISTR_STARTING_ITEM ||
             effect->custom_key == BT_ISTR_STARTING_WEAPON)
             continue;
-        if (effect->opcode == BT_ITEMEFF_ITEM_EXPLODING)
+        if (effect->opcode == BT_ITEMEFF_ITEM_EXPLODING &&
+            effect->key != BT_ISTR_EXPLODE_ON_CONSUMABLE &&
+            effect->key != BT_ISTR_EXPLODE_ON_OVERKILL)
             continue;
         if (effect->opcode == BT_ITEMEFF_CLASS_BONUS) {
             bt_wstats_class_bonus_add(s, effect->aux_key, effect->aux2_key, effect->value);

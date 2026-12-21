@@ -884,3 +884,13 @@
 | `convert_bonus_gold`、`crate_chance`、`increase_material_value`、`materials_as_health`、`no_cure_between_wave`、`no_fruit_attracted_end_of_wave`、`pacifist`、`percent_materials`、`poisoned_fruit`、`gold` | `bt_apply_effect_row`、`bt_scalar_gold_pickup`、`bt_progress_end_wave` | `test_brotato_characters` |
 
 源码核对文件包括 `brotato_item_explosions.h`、`brotato_scalar_events.h`、`brotato_progression.h`、`brotato_core.h`、`weapon_service.gd`、`main.gd` 和对应角色 `.tres` 资源。
+
+
+## 第八批 B 组爆炸类效果实现登记
+
+| key | Godot 读取出处 | 模拟实现 | 行为测试与断言 |
+| --- | --- | --- | --- |
+| `explode_on_consumable` | `main.gd:968`, `singletons/run_data.gd:2439-2481` | `bt_apply_effect_row`, `bt_loot_consumable_take`, `bt_item_expl_on_consumable` | `explosive_character_effects` uses pickup entry and asserts offset position and area damage, with Bull control |
+| `explode_on_consumable_burning` | `main.gd:969`, `singletons/run_data.gd:2439-2481`, `effects/items/item_exploding_and_burn_effect.gd:2-4` | `BT_ITEMEFF_ITEM_EXPLODING_AND_BURN` registration and explosion-pool burning data | `explosive_character_effects` asserts area damage and burning state from pickup entry |
+| `explode_on_overkill` | `entities/units/enemies/enemy.gd:327-331` | `bt_apply_effect_row` registers the row and `bt_wfx_on_player_kill` applies `killing_blow >= max_health * value / 100` before `bt_item_expl_on_key` | `explosive_character_effects` covers Ogre's 200 percent threshold and death-position offset |
+| `fire_explosion` | `projectiles/player_explosion.gd:42-50` | `bt_apply_effect_row` registers FireTrailEffect, explosion start emits a scaled `fire_pud_*` puddle, and the fire-puddle pool applies burning | `explosive_character_effects` advances the explosion frame and asserts puddle position, burning state, and burn damage |

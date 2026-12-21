@@ -801,6 +801,7 @@ BT_HD static void bt_loot_consumable_take(BT_DEVICE BtState* s, int i) {
     /* main.gd:693-696 on_consumable_picked_up: explode_on_consumable at
      * the consumable's own position (spicy_sauce). */
     (void)bt_item_expl_on_consumable(s, s->conx[i], s->cony[i]);
+    (void)bt_item_expl_on_key(s, BT_ISTR_EXPLODE_ON_CONSUMABLE_BURNING, s->conx[i], s->cony[i]);
     if (kind >= BT_CONS_MECA_FRUIT) bt_evo_consumable_effects(s, kind);
 }
 
