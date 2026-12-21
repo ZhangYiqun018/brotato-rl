@@ -22,7 +22,7 @@
 			"src": "res/mods-unpacked/rlbridge-headlessrl/mod_main.gd",
 			"base": "payload",
 			"kind": "add",
-			"sha256": "1872b449ea48fd4396c33a01c58b7ec45bd0c98d29407c260820ff4e85f3156c",
+			"sha256": "5edbfba00e87b517dc42f94e4aa3d82883e24382ba66dc16e1ba77eceb2a5b2f",
 			"reason": "Mod entry point instantiated by ModLoader: waits for the game autoloads, repairs settings, applies them through ProgressData, boots the run via rl_run.gd (optional starting weapon), writes the full 141-float trace across combat/shop/level-up with the 21-action space and quits at the tick budget."
 		},
 		{
@@ -30,7 +30,7 @@
 			"src": "res/mods-unpacked/rlbridge-headlessrl/rl_cfg.gd",
 			"base": "payload",
 			"kind": "add",
-			"sha256": "ecc11a256777870b7e73f1091c8dc4131c142955814a834ed3052b38534aaf90",
+			"sha256": "0c639a9d2b8d8a1e80b9635d14d8dfca5edc579086f60fad26625363cba83ddc",
 			"reason": "Environment-variable configuration table; resolved values are copied into the run meta file."
 		},
 		{
@@ -46,7 +46,7 @@
 			"src": "res/mods-unpacked/rlbridge-headlessrl/rl_policy.gd",
 			"base": "payload",
 			"kind": "add",
-			"sha256": "78b61803c179f58123a06ccada4bc34921a7729d71b004e63bcf3600602b01c3",
+			"sha256": "00148a53acfba11d0662349f2fe31acf55deac5cdcdedcd79b6405f3fc88130e",
 			"reason": "Optional policy harness: loads the exported policy artifact, resets on run start and steps once per sample tick, and rejects any observation whose width differs from the artifact's (no padding, fail closed). Movement/shop action injection is implemented in rl_inject.gd / rl_progress.gd; the packaged 79-wide artifact is stale for the 141-float observer."
 		},
 		{
@@ -62,7 +62,7 @@
 			"src": "res/mods-unpacked/rlbridge-headlessrl/rl_trace.gd",
 			"base": "payload",
 			"kind": "add",
-			"sha256": "edf631f70dd112f289589cd0d500e53f35b7128211522fe4a6651985cbd46057",
+			"sha256": "a8a90fb7b1d389a23d2b4e004a09f96e7d79cd5af3c0e4d6e282d00a4490e1cc",
 			"reason": "Trace writer: the full 141-float observation rows (no header) and the partial diagnostics artifact (first line is a bridge_header record so the file cannot satisfy a full-observation contract), plus live scene-node helpers."
 		},
 		{
@@ -126,7 +126,7 @@
 			"src": "res/mods-unpacked/rlbridge-headlessrl/rl_obs.gd",
 			"base": "payload",
 			"kind": "add",
-			"sha256": "03b2755603e4e86d477e3bfb201402e5ffebb8256123263f8c857d31b5222e93",
+			"sha256": "b6883b6def99be3925d81325cf9270fcc9dabba0b17c6f8dab4e32f52aba586c",
 			"reason": "The 141-float core observation ported 1:1 from bt_core_observe (brotato_core.h) plus the frozen WeaponSchema map (brotato_weapon_observe.h): the 79 core features (player/shop/level-up/enemy/projectile/consumable, six-nearest enemy selection sort, three-nearest projectile rule) followed by six owned-weapon records x 8, four typed shop-offer records x 3 and two profile fields. Weapon tier/kind come from the canonical BT_WEAPONS row and cooldown/damage/range/crit from the live Weapon node's current_stats; a shop/level-up row carries the last captured arena weapon block. No field is padded or invented. The obs[165..168] lock flags are durable RunData state in every phase: a slot with a live offer is locked when that offer matches a lock entry by my_id (base_shop.gd:277-289), and a slot with no live offer keeps the entry's own flag (the lock list survives the shop scene, cleared only on the next shop entry at base_shop.gd:110-120, and its entries occupy the leading slots in push_back order per base_shop.gd:360-380) -- without that fallback the GO frame reported every slot unlocked though RunData still held the lock (v5_demon_s3 row 1854)."
 		},
 		{
@@ -134,7 +134,7 @@
 			"src": "res/mods-unpacked/rlbridge-headlessrl/rl_inject.gd",
 			"base": "payload",
 			"kind": "add",
-			"sha256": "997a5a30d3e2826f844c5d65f583f1a86cd5efa9632d7d62a065153e5e0dc440",
+			"sha256": "710f1375662d4dd74c102ae94f9292a415de441dc457545eebbb733491a1ec3e",
 			"reason": "Action selection (policy or deterministic scripted sequence) and movement injection through the native analog actions; owns the core BT_MOVE_X/BT_MOVE_Y table (21 actions: 0-8 movement, 9-20 nonmovement HOLD) and the action_applied verification."
 		},
 		{
@@ -142,7 +142,7 @@
 			"src": "brotato_obs_tables.json",
 			"external": true,
 			"kind": "add",
-			"sha256": "ae020dffa8964f8ea5334567abaabaea01ab832e43625c29e8cd1667bcf9364e",
+			"sha256": "86c39a5f29df545dfa12b32aa19b053ad68c05cfe77f8fd1f9720c78502b2107",
 			"reason": "Item/upgrade/weapon/character observation tables generated from the core's own headers (brotato_items.h BT_ITEMS/BT_ITEM_EFFECTS, brotato_upgrades.h BT_UPGRADES, brotato_weapons.h BT_WEAPONS per-tier rows, brotato_characters.h BT_CHARACTERS order) plus the core stat display-name lists from brotato.h. Required: without them the shop/level-up slots and the 141-float weapon/profile block cannot be encoded in the core's format. Generated, never committed.",
 			"generate_with": "python3 ocean/brotato/bridge/gen_obs_tables.py",
 			"derived_from": {
@@ -160,7 +160,7 @@
 			"src": "res/mods-unpacked/rlbridge-headlessrl/rl_progress.gd",
 			"base": "payload",
 			"kind": "add",
-			"sha256": "25c1201d91824d3ac6a8f6e95f9c921d3371e11bcd0d9065b688185383120801",
+			"sha256": "b2707ce93e7a87df9fa84c59fe0956b56abe5ba6bfa538805dab1c4606b07abd",
 			"reason": "Progression actions driven through the game's own handlers so waves advance: shop buy via base_shop.on_shop_item_buy_button_pressed, reroll via _on_RerollButton_pressed (:400), skip via _on_GoButton_pressed (:298), recycle via _on_item_discard_button_pressed (:707), combine via _on_item_combine_button_pressed (:622), level-up choice via UpgradesUIPlayerContainer._on_choose_button_pressed -> choose_button_pressed -> UpgradesUI._on_choose_button_pressed -> upgrade_selected -> Main.on_upgrade_selected (:185/:203). Each action is followed by a phase-specific post-condition check that decides action_applied (gold moved, offer list changed, scene left the shop, or the owned weapon count dropped by one)."
 		},
 		{

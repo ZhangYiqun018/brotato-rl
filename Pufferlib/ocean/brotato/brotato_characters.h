@@ -633,7 +633,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 255, 255, 0, 78, 0,
       0x0000u, 64, 0, 42, 0, 547, 17,
       0, 0, 0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 128, 6, 9, 0, 9, 0, 2, 0, 0, 1 },  /* res://dlcs/dlc_1/characters/gangster/gangster_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 128, 6, 9, 0, 9, 0, 2, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/gangster/gangster_data.tres */
     { BT_HOST_ONLY("character_generalist", "generalist",)
       6, 0, 0, 0, 99, 0, 0, 0,
       6, 7, 0, 255, 255, 0, 255, 255, 0, 78, 0,

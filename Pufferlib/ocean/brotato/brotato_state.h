@@ -350,8 +350,9 @@ BT_HD static inline int bt_geom_index(int kind) {
  *                       31..34 with its second, 35..38 dismantle offer id-35,
  *                       39..50 mechanize owned slot (id-39)/2 with option (id-39)%2
  *   DLC 2 crate:        29 take a meca crate weapon with option 0, 51 option 1
+ *   DLC 1 Gangster:     52..55 steal offer (id-52) when item_steals > 0
  * Masked ids must be ignored by the core as well as by the policy. */
-#define BT_ACTIONS 52
+#define BT_ACTIONS 56
 #define BT_ACT_HOLD 0
 #define BT_ACT_MOVE_N 1
 #define BT_ACT_MOVE_COUNT 9        /* combat ids 1..8 */
@@ -368,6 +369,8 @@ BT_HD static inline int bt_geom_index(int kind) {
 #define BT_ACT_DISMANTLE0 35       /* shop ids 35..38: dismantle meca offer id-35 */
 #define BT_ACT_MECHANIZE0 39       /* shop ids 39..50: slot (id-39)/2, option (id-39)%2 */
 #define BT_ACT_CRATE_TAKE_OPT1 51
+#define BT_ACT_STEAL0 52           /* shop ids 52..55: steal offer id-52 (base_shop.gd:697-730) */
+#define BT_STEAL_ELITE_MAX 4
 #define BT_SHOP_NONE 0
 /* shop_items_container.gd:27-28 `_buy_delay_timer.wait_time = 0.05` -> the
  * number of 60 Hz frames Godot's Timer needs to reach its timeout
@@ -724,6 +727,10 @@ struct Log {
      * plain floats so the harness's (const float*)log aggregation covers them. */
     float rw_total;
     float rw[BT_RW_NTERMS];
+    /* Snapshot-pool episode grouping: plain floats so flat Log reduction covers them. */
+    float start_wave;
+    float snapshot_starts;
+    float perf_snapshot;
 };
 
 /* gain_stat_for_every_stat_effect mechanics live in brotato_item_effects.h:
@@ -769,9 +776,57 @@ struct Log {
 #define BT_OBS_T_BAN 1
 #define BT_OBS_T_LVLOFF 4
 #define BT_OBS_T_ID_HI 11
+#define BT_OBS_T_STEAL 5           /* remaining steals + 4 per-slot caught chance */
+/* v7 observation completeness block (docs/brotato_obs_audit.md H1..H13 + P1 + DLC2 Meca, +248):
+ * 13 missing primary stats, 4 stat caps, 1 hit protection, 8 level-up tier/val,
+ * 42 enemy extended states (6x7), 10 global boss/elite slots (2x5), 6 enemy
+ * projectile velocities (3x2), 4 floor materials, 5 consumable kind + nearest
+ * crate, 5 wave flags + next-wave elite/horde/boss forecast, 16 nearest enemy
+ * birth warnings (4x4), 6 nearest enemy kind IDs (6x1, embedded in brotato_net),
+ * 16 nearest terrain hazards: holes/acid/petrol puddles (4x4), 6 weapon
+ * can-combine flags (W12), 8 enemy 360-deg sector densities (E10), 3 nearest
+ * tree + count (T01), 2 pending level-ups/crates (U05), 1 crate recycling value
+ * (U06), 9 combat core secondary stats (S10), 2 DLC2 meca resources (P12),
+ * 28 shop meca offers/dismantle/options (SH11, 4x7), 48 weapon meca state &
+ * previews (W13, 6x8), 5 crate meca state & options (U07). */
+#define BT_OBS_T_V7_STATS      13
+#define BT_OBS_T_V7_CAPS        4
+#define BT_OBS_T_V7_HITPROT     1
+#define BT_OBS_T_V7_LVLEXT      8
+#define BT_OBS_T_V7_ENEXT      42
+#define BT_OBS_T_V7_BOSS       10
+#define BT_OBS_T_V7_PROJVEL     6
+#define BT_OBS_T_V7_MAT         4
+#define BT_OBS_T_V7_CONSEXT     5
+#define BT_OBS_T_V7_WAVEEXT     5
+#define BT_OBS_T_V7_BIRTH      16
+#define BT_OBS_T_V7_ENKIND      6
+#define BT_OBS_T_V7_HAZARD     16
+#define BT_OBS_T_V7_WPNCANCOMB  6
+#define BT_OBS_T_V7_ENSECTOR    8
+#define BT_OBS_T_V7_TREES       3
+#define BT_OBS_T_V7_PENDING     2
+#define BT_OBS_T_V7_CRATEREC    1
+#define BT_OBS_T_V7_SECSTATS    9
+#define BT_OBS_T_V7_MECA_RES    2
+#define BT_OBS_T_V7_SHOP_MECA  28
+#define BT_OBS_T_V7_WPN_MECA   48
+#define BT_OBS_T_V7_CRATE_MECA  5
+#define BT_OBS_T_V7 248
+#if BT_OBS_T_V7 != (BT_OBS_T_V7_STATS + BT_OBS_T_V7_CAPS + BT_OBS_T_V7_HITPROT + \
+                    BT_OBS_T_V7_LVLEXT + BT_OBS_T_V7_ENEXT + BT_OBS_T_V7_BOSS + \
+                    BT_OBS_T_V7_PROJVEL + BT_OBS_T_V7_MAT + BT_OBS_T_V7_CONSEXT + \
+                    BT_OBS_T_V7_WAVEEXT + BT_OBS_T_V7_BIRTH + BT_OBS_T_V7_ENKIND + \
+                    BT_OBS_T_V7_HAZARD + BT_OBS_T_V7_WPNCANCOMB + BT_OBS_T_V7_ENSECTOR + \
+                    BT_OBS_T_V7_TREES + BT_OBS_T_V7_PENDING + BT_OBS_T_V7_CRATEREC + \
+                    BT_OBS_T_V7_SECSTATS + BT_OBS_T_V7_MECA_RES + BT_OBS_T_V7_SHOP_MECA + \
+                    BT_OBS_T_V7_WPN_MECA + BT_OBS_T_V7_CRATE_MECA)
+#error "BT_OBS_T_V7 literal pin disagrees with sum of BT_OBS_T_V7_* blocks"
+#endif
 #define BT_OBS_TARGET (BT_OBS_T_STATS + BT_OBS_T_LOCKS + BT_OBS_T_CRATE + \
                        BT_OBS_T_LVLRR + BT_OBS_T_ITEMS + BT_OBS_T_BAN + \
-                       BT_OBS_T_LVLOFF + BT_OBS_T_ID_HI)
+                       BT_OBS_T_LVLOFF + BT_OBS_T_ID_HI + BT_OBS_T_STEAL + \
+                       BT_OBS_T_V7)
 #define BT_OBS_SIZE (BT_OBS_PLAYER + BT_OBS_ITEMS + BT_OBS_UPGRADES + \
                      BT_OBS_ENEMIES + BT_OBS_WAVE + BT_OBS_PROJ + BT_OBS_CONS + \
                      BT_OBS_WEAPONS + BT_OBS_SHOP_EXT + BT_OBS_PROFILE + \
@@ -781,7 +836,7 @@ struct Log {
  * BT_OBS_SIZE_PINNED, rl_obs.gd asserts its own OBS_SIZE against it, and
  * tests/test_brotato_weapon_observe.cpp asserts BT_OBS_SIZE == this pin, so the
  * bridge can never drift from the sim.  Bump both together. */
-#define BT_OBS_SIZE_PINNED 484
+#define BT_OBS_SIZE_PINNED 737
 
 /* run_data.gd:19 BAN_MAX_TOKEN: the ban-button budget, and the divisor of the
  * BT_OBS_T_BAN observation field (ban_tokens / BT_BAN_MAX_TOKEN). */
@@ -1842,6 +1897,17 @@ typedef struct BtState {
     unsigned char crate_kind;
     unsigned short crate_id;
     unsigned char crate_cursed;
+    /* DLC 2 mechanized weapon crate (item_service.gd:349-364,689 ->
+     * dlc_2_data.gd:438-503 meca_item): when a weapon crate rolls mechanized,
+     * crate_meca = 1 and its two EffectOption rows sit here. */
+    unsigned char crate_meca;
+    unsigned char crate_mopt_stat[2];
+    int crate_mopt_val[2];
+    /* base_shop.gd:57,698-726: remaining steals in the current shop visit and
+     * neutral elites queued for the next wave by getting caught stealing. */
+    unsigned char shop_item_steals;
+    unsigned char pending_steal_elite_count;
+    short pending_steal_elites[BT_STEAL_ELITE_MAX];
     /* UpgradesUIPlayerContainer._reroll_count/_reroll_price
      * (upgrades_ui_player_container.gd:16,57-75): the level-up reroll is charged
      * in gold at ItemService.get_reroll_price(current_wave, _reroll_count) and
@@ -2410,6 +2476,10 @@ typedef struct BtState {
     float edpos[BT_MAX];
     float edspd[BT_MAX];
     float edidl[BT_MAX];
+    /* Per-episode snapshot-pool tracking (appended at tail for layout prefix stability). */
+    unsigned short ep_start_wave;
+    unsigned short snap_last_wave;
+    unsigned char ep_from_snapshot;
 } BtState;
 
 /* Keep membership and the source-compatible byte flags together. Callers that

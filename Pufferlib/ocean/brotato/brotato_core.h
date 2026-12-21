@@ -2865,6 +2865,11 @@ BT_HD static void bt_spawn_wave_extras(BT_DEVICE BtState* s) {
     /* main.gd:195 apply_evolution_to_current_elite runs before
      * _wave_manager.init builds the wave's elite groups */
     bt_elite_evo_apply(s);
+    for (int i = 0; i < (int)s->pending_steal_elite_count; i++) {
+        if (s->pending_steal_elites[i] >= 0)
+            bt_spawn_elite_group(s, (int)s->pending_steal_elites[i]);
+    }
+    s->pending_steal_elite_count = 0;
     if (s->pending_extra_elite >= 0) {
         bt_spawn_elite_group(s, (int)s->pending_extra_elite);
         s->pending_extra_elite = -1;
@@ -2931,6 +2936,236 @@ BT_HD static float bt_upgrade_offer_value(BT_DEVICE BtState* s, float base) {
 }
 
 /* Encode the observation vector: exactly BT_OBS_SIZE floats into `o`. */
+BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id);
+BT_HD static float bt_shop_steal_caught_chance(BT_DEVICE BtState* s, int slot);
+BT_HD static int bt_weapon_can_combine(BT_DEVICE BtState* s, int slot);
+BT_HD static int bt_obs_v7_crate_recycle_value(BT_DEVICE BtState* s);
+BT_HD static int bt_weapon_valid(unsigned short id);
+BT_HD static int bt_weapon_slot_available(BT_DEVICE BtState* s, unsigned short id);
+BT_HD static int bt_meca_offer_live(BT_DEVICE BtState* s, int slot);
+BT_HD static float bt_meca_dismantle_units(BT_DEVICE BtState* s, int slot);
+BT_HD static int bt_meca_can_dismantle(BT_DEVICE BtState* s, int slot);
+BT_HD static int bt_meca_can_mechanize_option(BT_DEVICE BtState* s, int slot);
+BT_HD static int bt_crate_can_take_weapon(BT_DEVICE BtState* s);
+
+/* Shared v7 observation encoders (CPU bt_core_observe + GPU btgo_observe_warp).
+ * Sources: docs/brotato_obs_audit.md H1..H13 + P1 + DLC2 Meca (P12/SH11/W13/U07). */
+#define BT_OBS_V7_BASE          (BT_OBS_SIZE - BT_OBS_T_V7)
+#define BT_OBS_V7_STATS_BASE    (BT_OBS_V7_BASE)
+#define BT_OBS_V7_CAPS_BASE     (BT_OBS_V7_STATS_BASE + BT_OBS_T_V7_STATS)
+#define BT_OBS_V7_HIT_BASE      (BT_OBS_V7_CAPS_BASE + BT_OBS_T_V7_CAPS)
+#define BT_OBS_V7_LVL_BASE      (BT_OBS_V7_HIT_BASE + BT_OBS_T_V7_HITPROT)
+#define BT_OBS_V7_ENEXT_BASE    (BT_OBS_V7_LVL_BASE + BT_OBS_T_V7_LVLEXT)
+#define BT_OBS_V7_BOSS_BASE     (BT_OBS_V7_ENEXT_BASE + BT_OBS_T_V7_ENEXT)
+#define BT_OBS_V7_PVEL_BASE     (BT_OBS_V7_BOSS_BASE + BT_OBS_T_V7_BOSS)
+#define BT_OBS_V7_MAT_BASE      (BT_OBS_V7_PVEL_BASE + BT_OBS_T_V7_PROJVEL)
+#define BT_OBS_V7_CONS_BASE     (BT_OBS_V7_MAT_BASE + BT_OBS_T_V7_MAT)
+#define BT_OBS_V7_WAVE_BASE     (BT_OBS_V7_CONS_BASE + BT_OBS_T_V7_CONSEXT)
+#define BT_OBS_V7_BIRTH_BASE    (BT_OBS_V7_WAVE_BASE + BT_OBS_T_V7_WAVEEXT)
+#define BT_OBS_V7_ENKIND_BASE   (BT_OBS_V7_BIRTH_BASE + BT_OBS_T_V7_BIRTH)
+#define BT_OBS_V7_HAZARD_BASE   (BT_OBS_V7_ENKIND_BASE + BT_OBS_T_V7_ENKIND)
+#define BT_OBS_V7_HAZARD_TOTAL  (BT_MAX_HOLES + 2 * BT_PUDDLE_SLOTS)
+#define BT_OBS_V7_CANCOMB_BASE  (BT_OBS_V7_HAZARD_BASE + BT_OBS_T_V7_HAZARD)
+#define BT_OBS_V7_ENSECTOR_BASE (BT_OBS_V7_CANCOMB_BASE + BT_OBS_T_V7_WPNCANCOMB)
+#define BT_OBS_V7_TREES_BASE    (BT_OBS_V7_ENSECTOR_BASE + BT_OBS_T_V7_ENSECTOR)
+#define BT_OBS_V7_PENDING_BASE  (BT_OBS_V7_TREES_BASE + BT_OBS_T_V7_TREES)
+#define BT_OBS_V7_CRATEREC_BASE (BT_OBS_V7_PENDING_BASE + BT_OBS_T_V7_PENDING)
+#define BT_OBS_V7_SECSTATS_BASE (BT_OBS_V7_CRATEREC_BASE + BT_OBS_T_V7_CRATEREC)
+#define BT_OBS_V7_MECARES_BASE  (BT_OBS_V7_SECSTATS_BASE + BT_OBS_T_V7_SECSTATS)
+#define BT_OBS_V7_SHOPMECA_BASE (BT_OBS_V7_MECARES_BASE + BT_OBS_T_V7_MECA_RES)
+#define BT_OBS_V7_WPNMECA_BASE  (BT_OBS_V7_SHOPMECA_BASE + BT_OBS_T_V7_SHOP_MECA)
+#define BT_OBS_V7_CRATEMECA_BASE (BT_OBS_V7_WPNMECA_BASE + BT_OBS_T_V7_WPN_MECA)
+
+BT_HD static inline float bt_obs_v7_stat(BT_DEVICE BtState* s, int k) {
+    switch (k) {
+    case 0:  return bt_core_stat_read(s, 3) / 100.0f;   /* stat_speed */
+    case 1:  return bt_core_stat_read(s, 4) / 100.0f;   /* stat_dodge */
+    case 2:  return bt_core_stat_read(s, 5) / 100.0f;   /* stat_percent_damage */
+    case 3:  return bt_core_stat_read(s, 6) / 20.0f;    /* stat_melee_damage */
+    case 4:  return bt_core_stat_read(s, 7) / 20.0f;    /* stat_ranged_damage */
+    case 5:  return bt_core_stat_read(s, 8) / 20.0f;    /* stat_elemental_damage */
+    case 6:  return bt_core_stat_read(s, 9) / 100.0f;   /* stat_crit_chance */
+    case 7:  return bt_core_stat_read(s, 13) / 100.0f;  /* stat_curse */
+    case 8:  return bt_core_stat_read(s, 15) / 100.0f;  /* stat_attack_speed */
+    case 9:  return bt_core_stat_read(s, 16) / 20.0f;   /* stat_engineering */
+    case 10: return bt_core_stat_read(s, 17) / 100.0f;  /* stat_lifesteal */
+    case 11: return bt_core_stat_read(s, 18) / 200.0f;  /* stat_range */
+    default: return bt_core_stat_read(s, 19) / 100.0f;  /* stat_evolution */
+    }
+}
+
+BT_HD static inline float bt_obs_v7_cap(BT_DEVICE BtState* s, int k) {
+    if (k == 0) return bt_stat_cap(4, s->stat_cap[4]) / 100.0f;
+    if (k == 1) {
+        float hc = bt_stat_cap(0, s->stat_cap[0]);
+        return hc < 1e8f ? (hc / 64.0f) : 0.0f;
+    }
+    float sc = bt_stat_cap(3, s->stat_cap[3]);
+    if (k == 2) return sc < 1e8f ? 1.0f : 0.0f;
+    return sc < 1e8f ? (sc / 100.0f) : 0.0f;
+}
+
+BT_HD static inline float bt_obs_v7_hitprot(BT_DEVICE BtState* s) {
+    if (s->phase == 1) {
+        int n = (int)s->scalar_effect[BT_ISTR_HIT_PROTECTION];
+        return n > 0 ? (float)n / 10.0f : 0.0f;
+    }
+    return (float)s->hit_prot / 10.0f;
+}
+
+BT_HD static inline float bt_obs_v7_lvlext(BT_DEVICE BtState* s, int slot, int is_val) {
+    unsigned short off = s->lvl_offers[slot];
+    if (off == (unsigned short)BT_UPGRADE_SLOT_OFFER) {
+        return is_val ? (BT_UPGRADE_SLOT_VALUE / 60.0f) : 0.0f;
+    }
+    int row = bt_lvl_offer_row(off);
+    if (row < 0) return 0.0f;
+    if (!is_val) return (float)BT_UPGRADES[row].tier / 4.0f;
+    float raw = BT_UPGRADES[row].value;
+    float v = s->phase == 2 ? bt_upgrade_offer_value(s, raw) : raw;
+    return v / 60.0f;
+}
+
+/* eevo codes match BT_EVO_MECA=1 / BT_EVO_MUTANT=2 (verified by static_assert
+ * after brotato_enemy_evolution.h is included). */
+BT_HD static inline float bt_obs_v7_enemy_ext(BT_DEVICE BtState* s, int e, int f) {
+    if (f == 0) return s->eelite[e] == 2 ? 1.0f : 0.0f;
+    if (f == 1) return s->ecurse[e] != 0 ? 1.0f : 0.0f;
+    if (f == 2) return s->eburn[e] > 0.0f ? 1.0f : 0.0f;
+    if (f == 3) return s->eevo[e] == 1 ? 1.0f : (s->eevo[e] == 2 ? -1.0f : 0.0f);
+    if (f == 4) return s->edecay[e] < (bt_decay_t)0.0 ? 1.0f : 0.0f;
+    if (f == 5) return (s->ealive[e] ? s->e_cmdvx[e] : s->edvx[e]) / 500.0f;
+    return (s->ealive[e] ? s->e_cmdvy[e] : s->edvy[e]) / 500.0f;
+}
+
+/* conkind codes match BT_CONS_FRUIT=0, ITEM_BOX=1, LEGENDARY_BOX=2,
+ * POISONED_FRUIT=7 (verified by static_assert after brotato_loot.h). */
+BT_HD static inline float bt_obs_v7_cons_kind_code(unsigned char kind) {
+    if (kind == 0u) return 1.0f;
+    if (kind == 1u) return 2.0f;
+    if (kind == 2u) return 3.0f;
+    if (kind == 7u) return -1.0f;
+    return 0.5f;
+}
+
+BT_HD static inline float bt_obs_v7_wave_ext(BT_DEVICE BtState* s, int k) {
+    if (k == 0) return (s->phase != 1 && s->is_horde_wave) ? 1.0f : 0.0f;
+    if (k == 1) return (s->phase != 1 && s->wave_fog) ? 1.0f : 0.0f;
+    int next_w = s->wave + 1;
+    int in_range = (s->endless || next_w <= BT_WAVES) ? 1 : 0;
+    if (k == 2) {
+        int has_sched = in_range && bt_wave_has_elite_event(s, next_w, 0);
+        int has_extra = (s->pending_extra_elite >= 0 || s->pending_steal_elite_count > 0) ? 1 : 0;
+        return (has_sched || has_extra) ? 1.0f : 0.0f;
+    }
+    if (k == 3) return (in_range && bt_wave_has_elite_event(s, next_w, 1)) ? 1.0f : 0.0f;
+    return (next_w == BT_WAVES || (s->endless && next_w > BT_WAVES && (next_w % 10) == 0))
+        ? 1.0f : 0.0f;
+}
+
+/* H11 filter: active enemy/boss red-cross birth warnings (exclude trees,
+ * charmed summons, structures and pets). */
+BT_HD static inline int bt_obs_v7_birth_is_enemy(BT_DEVICE const BtBirth* b) {
+    return b->active != 0u && b->bclass == 0u && b->neutral == 0u && b->charmed_by < 0;
+}
+
+/* H12: canonical BT_KINDS index + 1 (1..128, exact in bf16; 0 = empty). */
+BT_HD static inline float bt_obs_v7_enemy_kind(BT_DEVICE BtState* s, int e) {
+    unsigned char k = s->ekind[e];
+    return k < (unsigned char)BT_NKINDS ? (float)((unsigned int)k + 1u) : 0.0f;
+}
+
+/* H13 unified terrain hazard pool [0..BT_OBS_V7_HAZARD_TOTAL):
+ *   [0, BT_MAX_HOLES)                         -> Hole (type 1, r = BT_HOLE_RADIUS = 70)
+ *   [BT_MAX_HOLES, +BT_PUDDLE_SLOTS)          -> AcidPuddle (type 2, r = 40 small / 80 normal)
+ *   [BT_MAX_HOLES+BT_PUDDLE_SLOTS, +SLOTS)    -> PetrolPuddle (type 3, r = 45 small / 90 normal)
+ * Radii match BT_PUDDLE_RADIUS[t] * BT_PUDDLE_SMALL/NORMAL[t] (verified in tests). */
+BT_HD static inline int bt_obs_v7_hazard_at(BT_DEVICE BtState* s, int idx,
+        float* htype, float* hx, float* hy, float* hr) {
+    if (idx < BT_MAX_HOLES) {
+        if (idx >= (int)s->hole_n) return 0;
+        *htype = 1.0f;
+        *hx = s->hole_x[idx];
+        *hy = s->hole_y[idx];
+        *hr = BT_HOLE_RADIUS;
+        return 1;
+    }
+    int p = idx - BT_MAX_HOLES;
+    int t = p < BT_PUDDLE_SLOTS ? 0 : 1;
+    int k = t == 0 ? p : (p - BT_PUDDLE_SLOTS);
+    if (k < 0 || k >= BT_PUDDLE_SLOTS || s->pud_state[t][k] != 1u) return 0;
+    *htype = t == 0 ? 2.0f : 3.0f;
+    *hx = s->pud_x[t][k];
+    *hy = s->pud_y[t][k];
+    *hr = t == 0
+        ? (s->pud_small[0][k] ? 40.0f : 80.0f)
+        : (s->pud_small[1][k] ? 45.0f : 90.0f);
+    return 1;
+}
+
+/* E10: algebraic 8-octant partition around player (zero trig -> CPU/GPU/Godot bit-exact). */
+BT_HD static inline int bt_obs_v7_sector(float dx, float dy) {
+    float adx = dx < 0.0f ? -dx : dx;
+    float ady = dy < 0.0f ? -dy : dy;
+    return (dy < 0.0f ? 4 : 0) | (dx < 0.0f ? 2 : 0) | (ady > adx ? 1 : 0);
+}
+
+/* S10: 9 combat core secondary stats (matching SecondaryStatContainer / Utils.get_stat). */
+BT_HD static inline float bt_obs_v7_secstat(BT_DEVICE BtState* s, int k) {
+    switch (k) {
+    case 0: return s->scalar_effect[BT_ISTR_PICKUP_RANGE] / 200.0f;
+    case 1: return (s->scalar_effect[BT_ISTR_EXPLOSION_DAMAGE] *
+                    (s->gain_explosion_damage > 0.0f ? s->gain_explosion_damage : 1.0f)) / 100.0f;
+    case 2: return s->scalar_effect[BT_ISTR_EXPLOSION_SIZE] / 100.0f;
+    case 3: return s->scalar_effect[BT_ISTR_BOUNCE] / 5.0f;
+    case 4: return s->scalar_effect[BT_ISTR_PIERCING] / 5.0f;
+    case 5: return (s->scalar_effect[BT_ISTR_PIERCING_DAMAGE] *
+                    (s->gain_piercing_damage > 0.0f ? s->gain_piercing_damage : 1.0f)) / 100.0f;
+    case 6: return (s->scalar_effect[BT_ISTR_DAMAGE_AGAINST_BOSSES] *
+                    (s->gain_damage_against_bosses > 0.0f ? s->gain_damage_against_bosses : 1.0f)) / 100.0f;
+    case 7: return s->scalar_effect[BT_ISTR_CONSUMABLE_HEAL] / 20.0f;
+    default: return s->scalar_effect[BT_ISTR_KNOCKBACK] / 20.0f;
+    }
+}
+
+/* SH11: shop slot i DLC2 mechanized offer fields (7 floats; zero outside shop or non-meca). */
+BT_HD static inline float bt_obs_v7_shop_meca(BT_DEVICE BtState* s, int slot, int f) {
+    if (s->phase != 1 || !bt_meca_offer_live(s, slot)) return 0.0f;
+    switch (f) {
+    case 0: return 1.0f;
+    case 1: return bt_meca_dismantle_units(s, slot) / 100.0f;
+    case 2: return bt_meca_can_dismantle(s, slot) ? 1.0f : 0.0f;
+    case 3: return (float)((unsigned int)s->shop_mopt_stat[slot][0] + 1u) / 20.0f;
+    case 4: return (float)s->shop_mopt_val[slot][0] / 20.0f;
+    case 5: return (float)((unsigned int)s->shop_mopt_stat[slot][1] + 1u) / 20.0f;
+    default: return (float)s->shop_mopt_val[slot][1] / 20.0f;
+    }
+}
+
+/* W13: owned weapon slot i DLC2 mechanization state & shop preview (8 floats). */
+BT_HD static inline float bt_obs_v7_wpn_meca(BT_DEVICE BtState* s, int slot, int f) {
+    if (slot < 0 || slot >= (int)s->wpn_count || s->wpn_id[slot] == BT_WEAPON_NONE) return 0.0f;
+    if (f == 0) return s->wpn_meca[slot] ? 1.0f : 0.0f;
+    if (f == 1) return (float)s->wpn_meca_rank[slot] / 8.0f;
+    if (f == 2) return (float)s->wpn_meca_power[slot] / 20.0f;
+    if (f == 3) return bt_meca_can_mechanize_option(s, slot) ? 1.0f : 0.0f;
+    if (s->phase != 1 || !s->wpn_mopt_ok[slot]) return 0.0f;
+    if (f == 4) return (float)((unsigned int)s->wpn_mopt_stat[slot][0] + 1u) / 20.0f;
+    if (f == 5) return (float)s->wpn_mopt_val[slot][0] / 20.0f;
+    if (f == 6) return (float)((unsigned int)s->wpn_mopt_stat[slot][1] + 1u) / 20.0f;
+    return (float)s->wpn_mopt_val[slot][1] / 20.0f;
+}
+
+/* U07: crate weapon mechanization (can_take_opt1 + two EffectOption previews). */
+BT_HD static inline float bt_obs_v7_crate_meca(BT_DEVICE BtState* s, int k) {
+    if (s->phase != 2 || s->crate_kind != BT_SHOP_WEAPON || !s->crate_meca) return 0.0f;
+    if (k == 0) return bt_crate_can_take_weapon(s) ? 1.0f : 0.0f;
+    if (k == 1) return (float)((unsigned int)s->crate_mopt_stat[0] + 1u) / 20.0f;
+    if (k == 2) return (float)s->crate_mopt_val[0] / 20.0f;
+    if (k == 3) return (float)((unsigned int)s->crate_mopt_stat[1] + 1u) / 20.0f;
+    return (float)s->crate_mopt_val[1] / 20.0f;
+}
+
 BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
     if (o == 0) return;
     for (int i = 0; i < BT_OBS_SIZE; i++) o[i] = 0.0f;
@@ -3036,6 +3271,9 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
          * game + the 9 DLC elites).  Writing the raw class put a 2 into the
          * field for a wave-20 boss; the game writes 0. */
         o[b++] = (float)(s->eelite[e] == 1 ? 1 : 0);
+        int eb = BT_OBS_V7_ENEXT_BASE + 7 * sl;
+        for (int f = 0; f < 7; f++) o[eb + f] = bt_obs_v7_enemy_ext(s, e, f);
+        o[BT_OBS_V7_ENKIND_BASE + sl] = bt_obs_v7_enemy_kind(s, e);
     }
     b += (BT_SLOTS - out) * 5;
     o[b++] = (float)s->wave / (float)BT_WAVES;
@@ -3086,6 +3324,8 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
             o[b++] = (s->prx[best] - s->px) / BT_ARENA_W;
             o[b++] = (s->pry[best] - s->py) / BT_ARENA_H;
             o[b++] = s->prdmg[best] / 10.0f;
+            o[BT_OBS_V7_PVEL_BASE + 2 * slot + 0] = s->prvx[best] / 500.0f;
+            o[BT_OBS_V7_PVEL_BASE + 2 * slot + 1] = s->prvy[best] / 500.0f;
             s->pralive[best] = 2;
         } else { o[b++] = 0; o[b++] = 0; o[b++] = 0; }
     }
@@ -3093,16 +3333,27 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
 
     {
         int best = -1; float bd = 1e18f;
+        int cbest = -1; float cbd = 1e18f;
         for (int i = 0; i < (int)s->con_used; i++) {
             if (!s->conalive[i]) continue;
             float dx = s->conx[i] - s->px, dy = s->cony[i] - s->py;
             float d = dx * dx + dy * dy;
             if (d < bd) { bd = d; best = i; }
+            if ((s->conkind[i] == 1u || s->conkind[i] == 2u) && d < cbd) {
+                cbd = d; cbest = i;
+            }
         }
         if (best >= 0) {
             o[b++] = (s->conx[best] - s->px) / BT_ARENA_W;
             o[b++] = (s->cony[best] - s->py) / BT_ARENA_H;
+            o[BT_OBS_V7_CONS_BASE + 0] = bt_obs_v7_cons_kind_code(s->conkind[best]);
         } else { o[b++] = 0; o[b++] = 0; }
+        if (cbest >= 0) {
+            o[BT_OBS_V7_CONS_BASE + 1] = 1.0f;
+            o[BT_OBS_V7_CONS_BASE + 2] = (s->conx[cbest] - s->px) / BT_ARENA_W;
+            o[BT_OBS_V7_CONS_BASE + 3] = (s->cony[cbest] - s->py) / BT_ARENA_H;
+            o[BT_OBS_V7_CONS_BASE + 4] = s->conkind[cbest] == 2u ? 1.0f : 0.0f;
+        }
     }
     int tb = bt_weapon_observe_append(s, o, b);
     /* ---- Demon/endless block (v4 + v5 tail, BT_OBS_TARGET floats) --------
@@ -3150,6 +3401,172 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
             ? (float)(s->shop_id[i] >> BT_OBS_ID_HI_SHIFT) : 0.0f;
     o[tb++] = (s->crate_kind == BT_SHOP_ITEM || s->crate_kind == BT_SHOP_WEAPON)
         ? (float)(s->crate_id >> BT_OBS_ID_HI_SHIFT) : 0.0f;
+    /* Gangster steal state (base_shop.gd:57,697-730; item_service.gd:1354-1359). */
+    o[tb++] = (s->phase == 1 && s->shop_item_steals > 0) ? (float)s->shop_item_steals : 0.0f;
+    for (int i = 0; i < 4; i++) {
+        o[tb++] = (s->phase == 1 && bt_action_legal(s, BT_ACT_STEAL0 + i))
+            ? bt_shop_steal_caught_chance(s, i) : 0.0f;
+    }
+
+    /* v7 observation completeness block (H1..H10, indices 489..586).
+     * H5 (enext), H7 (projvel), H9 (consext) were already written during their
+     * selection passes above; write H1, H2, H3, H4, H6, H8, H10 here. */
+    for (int k = 0; k < BT_OBS_T_V7_STATS; k++)
+        o[BT_OBS_V7_STATS_BASE + k] = bt_obs_v7_stat(s, k);
+    for (int k = 0; k < BT_OBS_T_V7_CAPS; k++)
+        o[BT_OBS_V7_CAPS_BASE + k] = bt_obs_v7_cap(s, k);
+    o[BT_OBS_V7_HIT_BASE] = bt_obs_v7_hitprot(s);
+    for (int i = 0; i < 4; i++) {
+        o[BT_OBS_V7_LVL_BASE + 2 * i + 0] = bt_obs_v7_lvlext(s, i, 0);
+        o[BT_OBS_V7_LVL_BASE + 2 * i + 1] = bt_obs_v7_lvlext(s, i, 1);
+    }
+    {
+        /* H6: top-2 live boss/elite targets by (is_boss desc, dist_sq asc, slot asc). */
+        int chosen0 = -1;
+        for (int slot = 0; slot < 2; slot++) {
+            int best = -1, best_pr = 2;
+            float bd = 1e18f;
+            for (int i = bt_enemy_next(s, 0, 1); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, 1)) {
+                if (i == chosen0 || s->eneutral[i]) continue;
+                unsigned char el = s->eelite[i];
+                if (el != 1u && el != 2u) continue;
+                int pr = el == 2u ? 0 : 1;
+                float dx = s->ex[i] - s->px, dy = s->ey[i] - s->py;
+                float d = dx * dx + dy * dy;
+                if (best < 0 || pr < best_pr || (pr == best_pr && d < bd)) {
+                    best = i; best_pr = pr; bd = d;
+                }
+            }
+            if (best < 0) break;
+            int bb = BT_OBS_V7_BOSS_BASE + 5 * slot;
+            o[bb + 0] = 1.0f;
+            o[bb + 1] = s->eelite[best] == 2u ? 1.0f : 0.0f;
+            o[bb + 2] = (s->ex[best] - s->px) / BT_ARENA_W;
+            o[bb + 3] = (s->ey[best] - s->py) / BT_ARENA_H;
+            o[bb + 4] = s->ehp[best] / s->emax[best];
+            chosen0 = best;
+        }
+    }
+    {
+        /* H8: nearest floor material + floor count & total value. */
+        int best = -1; float bd = 1e18f;
+        int cnt = 0, val_sum = 0;
+        for (int i = 0; i < BT_MAX_MAT; i++) {
+            if (!s->matalive[i]) continue;
+            cnt++;
+            val_sum += (int)s->matval[i];
+            float dx = s->matx[i] - s->px, dy = s->maty[i] - s->py;
+            float d = dx * dx + dy * dy;
+            if (d < bd) { bd = d; best = i; }
+        }
+        if (best >= 0) {
+            o[BT_OBS_V7_MAT_BASE + 0] = (s->matx[best] - s->px) / BT_ARENA_W;
+            o[BT_OBS_V7_MAT_BASE + 1] = (s->maty[best] - s->py) / BT_ARENA_H;
+        }
+        o[BT_OBS_V7_MAT_BASE + 2] = (float)cnt / 50.0f;
+        o[BT_OBS_V7_MAT_BASE + 3] = (float)val_sum / 100.0f;
+    }
+    for (int k = 0; k < BT_OBS_T_V7_WAVEEXT; k++)
+        o[BT_OBS_V7_WAVE_BASE + k] = bt_obs_v7_wave_ext(s, k);
+    {
+        /* H11: nearest 4 enemy birth red-cross warnings by (dist_sq asc, idx asc). */
+        int nb = s->n_births;
+        if (nb < 0) nb = 0;
+        if (nb > BT_MAX_BIRTHS) nb = BT_MAX_BIRTHS;
+        int chosen[4] = { -1, -1, -1, -1 };
+        for (int slot = 0; slot < 4; slot++) {
+            int best = -1;
+            float bd = 0.0f;
+            for (int i = 0; i < nb; i++) {
+                if (i == chosen[0] || i == chosen[1] || i == chosen[2] || i == chosen[3]) continue;
+                if (!bt_obs_v7_birth_is_enemy(&s->births[i])) continue;
+                float dx = s->births[i].x - s->px, dy = s->births[i].y - s->py;
+                float d = dx * dx + dy * dy;
+                if (best < 0 || d < bd) { best = i; bd = d; }
+            }
+            if (best < 0) break;
+            chosen[slot] = best;
+            int bb = BT_OBS_V7_BIRTH_BASE + 4 * slot;
+            float rem = s->births[best].timer;
+            if (rem < 0.0f) rem = 0.0f;
+            o[bb + 0] = 1.0f;
+            o[bb + 1] = (s->births[best].x - s->px) / BT_ARENA_W;
+            o[bb + 2] = (s->births[best].y - s->py) / BT_ARENA_H;
+            o[bb + 3] = rem / 60.0f;
+        }
+    }
+    {
+        /* H13: nearest 4 terrain hazards (Hole / AcidPuddle / PetrolPuddle). */
+        int chosen[4] = { -1, -1, -1, -1 };
+        for (int slot = 0; slot < 4; slot++) {
+            int best = -1;
+            float bd = 0.0f;
+            float btype = 0.0f, bx = 0.0f, by = 0.0f, br = 0.0f;
+            for (int idx = 0; idx < BT_OBS_V7_HAZARD_TOTAL; idx++) {
+                if (idx == chosen[0] || idx == chosen[1] || idx == chosen[2] || idx == chosen[3]) continue;
+                float ht, hx, hy, hr;
+                if (!bt_obs_v7_hazard_at(s, idx, &ht, &hx, &hy, &hr)) continue;
+                float dx = hx - s->px, dy = hy - s->py;
+                float d = dx * dx + dy * dy;
+                if (best < 0 || d < bd) {
+                    best = idx; bd = d;
+                    btype = ht; bx = hx; by = hy; br = hr;
+                }
+            }
+            if (best < 0) break;
+            chosen[slot] = best;
+            int hb = BT_OBS_V7_HAZARD_BASE + 4 * slot;
+            o[hb + 0] = btype;
+            o[hb + 1] = (bx - s->px) / BT_ARENA_W;
+            o[hb + 2] = (by - s->py) / BT_ARENA_H;
+            o[hb + 3] = br / 200.0f;
+        }
+    }
+    /* P1 W12: per-slot weapon combine legality (bt_weapon_can_combine). */
+    for (int k = 0; k < BT_OBS_T_V7_WPNCANCOMB; k++)
+        o[BT_OBS_V7_CANCOMB_BASE + k] = bt_weapon_can_combine(s, k) ? 1.0f : 0.0f;
+    {
+        /* P1 E10 (8-sector live enemy threat density) + T01 (nearest tree & count). */
+        int sec[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+        int tbest = -1, tcnt = 0;
+        float tbd = 0.0f;
+        for (int i = bt_enemy_next(s, 0, 1); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, 1)) {
+            float dx = s->ex[i] - s->px, dy = s->ey[i] - s->py;
+            if (s->eneutral[i]) {
+                tcnt++;
+                float d = dx * dx + dy * dy;
+                if (tbest < 0 || d < tbd) { tbest = i; tbd = d; }
+            } else {
+                sec[bt_obs_v7_sector(dx, dy)]++;
+            }
+        }
+        for (int k = 0; k < 8; k++)
+            o[BT_OBS_V7_ENSECTOR_BASE + k] = (float)sec[k] / 20.0f;
+        if (tbest >= 0) {
+            o[BT_OBS_V7_TREES_BASE + 0] = (s->ex[tbest] - s->px) / BT_ARENA_W;
+            o[BT_OBS_V7_TREES_BASE + 1] = (s->ey[tbest] - s->py) / BT_ARENA_H;
+        }
+        o[BT_OBS_V7_TREES_BASE + 2] = (float)tcnt / 20.0f;
+    }
+    /* P1 U05: pending level-ups & pending crates. */
+    o[BT_OBS_V7_PENDING_BASE + 0] = (s->pending_upgrades > 0 ? (float)s->pending_upgrades : 0.0f) / 5.0f;
+    o[BT_OBS_V7_PENDING_BASE + 1] = (s->pending_items > 0 ? (float)s->pending_items : 0.0f) / 5.0f;
+    /* P1 U06: open crate recycling value / 100. */
+    o[BT_OBS_V7_CRATEREC_BASE] = (float)bt_obs_v7_crate_recycle_value(s) / 100.0f;
+    /* P1 S10: 9 combat core secondary stats. */
+    for (int k = 0; k < BT_OBS_T_V7_SECSTATS; k++)
+        o[BT_OBS_V7_SECSTATS_BASE + k] = bt_obs_v7_secstat(s, k);
+    /* DLC2 Meca block: P12 (2), SH11 (4x7), W13 (6x8), U07 (5). */
+    o[BT_OBS_V7_MECARES_BASE + 0] = (float)s->meca_parts / 10.0f;
+    o[BT_OBS_V7_MECARES_BASE + 1] = (float)s->pending_mutations / 5.0f;
+    for (int i = 0; i < 4; i++)
+        for (int f = 0; f < 7; f++)
+            o[BT_OBS_V7_SHOPMECA_BASE + 7 * i + f] = bt_obs_v7_shop_meca(s, i, f);
+    for (int i = 0; i < BT_SLOTS; i++)
+        for (int f = 0; f < 8; f++)
+            o[BT_OBS_V7_WPNMECA_BASE + 8 * i + f] = bt_obs_v7_wpn_meca(s, i, f);
+    for (int k = 0; k < BT_OBS_T_V7_CRATE_MECA; k++)
+        o[BT_OBS_V7_CRATEMECA_BASE + k] = bt_obs_v7_crate_meca(s, k);
 }
 
 /* Per-phase action mask for Agent.action_mask (one byte per id, 1 = legal).
@@ -3259,8 +3676,12 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
     s->difficulty = BT_RUN_DIFFICULTY;
     s->log.perf = 0.0f; s->log.score = 0.0f; s->log.episode_return = 0.0f;
     s->log.episode_length = 0.0f; s->log.n = 0.0f;
+    s->log.endless_wave = 0.0f;
     s->log.rw_total = 0.0f;
     for (int i = 0; i < BT_RW_NTERMS; i++) s->log.rw[i] = 0.0f;
+    s->log.start_wave = 0.0f;
+    s->log.snapshot_starts = 0.0f;
+    s->log.perf_snapshot = 0.0f;
     /* Keep rew fields deterministic across CPU/CUDA/Metal before any host
      * bt_reward_cfg_init runs; default scale 1.0 preserves bare-core tests. */
     s->rew.gamma = 0.99f;
@@ -3588,6 +4009,9 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     for (int i = 0; i < 4; i++) s->shop_locked[i] = s->shop_carried[i] = s->shop_carried_kind[i] = 0;
     s->curse_locked_shop_items_pity = 0;
     s->crate_kind = BT_SHOP_NONE; s->crate_id = 0; s->crate_cursed = 0;
+    s->crate_meca = 0;
+    s->crate_mopt_stat[0] = s->crate_mopt_stat[1] = 0;
+    s->crate_mopt_val[0] = s->crate_mopt_val[1] = 0;
     s->crate_extra_count = 0;
     s->lvl_reroll_count = 0; s->lvl_reroll_price = 0;
     s->ban_count = 0;
@@ -3735,6 +4159,8 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
      * shop action and consumed by the next bt_spawn_wave_extras, so a fresh run
      * starts with none armed.  Set BEFORE bt_enter_wave(1) below. */
     s->pending_extra_elite = -1;
+    s->shop_item_steals = 0;
+    s->pending_steal_elite_count = 0;
     s->items_spawned_this_wave = 0;
     /* scalar-event player state (brotato_scalar_events.h) */
     s->n_death_events = 0;
@@ -3814,6 +4240,9 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
      * first LiveStats snapshot equals the stat layer (after every wave-entry
      * stat add above) at full health. */
     bt_player_stats_reset(s);
+    s->ep_start_wave = (unsigned short)(s->wave > 0 ? s->wave : 1);
+    s->snap_last_wave = 0;
+    s->ep_from_snapshot = 0;
 }
 
 BT_HD void bt_core_add_log(BT_DEVICE BtState* s) {
@@ -3833,6 +4262,11 @@ BT_HD void bt_core_add_log(BT_DEVICE BtState* s) {
     s->log.episode_return += s->episode_return;
     s->log.episode_length += (float)s->ticks;
     s->log.n += 1.0f;
+    s->log.start_wave += (float)(s->ep_start_wave > 0 ? s->ep_start_wave : 1);
+    if (s->ep_from_snapshot) {
+        s->log.snapshot_starts += 1.0f;
+        s->log.perf_snapshot += (float)s->wave;
+    }
 }
 /* spawner.gd:9-18: a spawner's death emits its child spawns (forward decl). */
 BT_HD static void bt_spawn_death_children(BT_DEVICE BtState* s, float x, float y, int kind, int src,
@@ -7608,6 +8042,12 @@ BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dod
 /* DLC 2 evolved enemies: after the curse slice (it reads ecurse) and
  * bt_enemy_can_boost (brotato_enemy_motion.h). */
 #include "brotato_enemy_evolution.h"
+#if BT_EVO_MECA != 1 || BT_EVO_MUTANT != 2
+#error "bt_obs_v7_enemy_ext assumes BT_EVO_MECA==1 and BT_EVO_MUTANT==2"
+#endif
+#if BT_CONS_FRUIT != 0 || BT_CONS_ITEM_BOX != 1 || BT_CONS_LEGENDARY_BOX != 2 || BT_CONS_POISONED_FRUIT != 7
+#error "bt_obs_v7_cons_kind_code assumes BT_CONS_{FRUIT,ITEM_BOX,LEGENDARY_BOX,POISONED_FRUIT} == {0,1,2,7}"
+#endif
 #include "brotato_weapon_meca.h"
 #include "brotato_puddles.h"
 #include "brotato_mutation.h"
@@ -10265,11 +10705,14 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
     if (id < 0 || id >= BT_ACTIONS) return 0;
     if (s->phase == 0) return id < BT_ACT_MOVE_COUNT;
     if (s->phase == 2) {
-        /* crate: one consumable is shown, take / recycle only */
+        /* crate: one consumable is shown, take (opt 0 / opt 1 if meca) / recycle */
         if (s->crate_kind != BT_SHOP_NONE) {
-            if (s->crate_kind == BT_SHOP_WEAPON &&
-                (id == BT_ACT_CRATE_TAKE || id == BT_ACT_CRATE_TAKE_OPT1))
-                return bt_weapon_valid(s->crate_id) && bt_weapon_slot_available(s, s->crate_id);
+            if (s->crate_kind == BT_SHOP_WEAPON) {
+                if (id == BT_ACT_CRATE_TAKE) return bt_crate_can_take_weapon(s);
+                if (id == BT_ACT_CRATE_TAKE_OPT1)
+                    return s->crate_meca && bt_crate_can_take_weapon(s);
+                return id == BT_ACT_CRATE_RECYCLE;
+            }
             return id == BT_ACT_CRATE_TAKE || id == BT_ACT_CRATE_RECYCLE;
         }
         /* level-up: only a present offer; reroll needs >1 offer and gold
@@ -10337,6 +10780,17 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
         return bt_meca_can_dismantle(s, id - BT_ACT_DISMANTLE0);
     if (id >= BT_ACT_MECHANIZE0 && id < BT_ACT_MECHANIZE0 + 2 * BT_SLOTS)
         return bt_meca_can_mechanize_option(s, (id - BT_ACT_MECHANIZE0) / 2);
+    if (id >= BT_ACT_STEAL0 && id < BT_ACT_STEAL0 + 4) {
+        /* shop_items_container.gd:101-110 + base_shop.gd:698 */
+        int slot = id - BT_ACT_STEAL0;
+        if (!ready || s->shop_item_steals == 0) return 0;
+        unsigned char kind = s->shop_kind[slot];
+        unsigned short oid = s->shop_id[slot];
+        if (kind == BT_SHOP_ITEM && (int)oid < BT_NITEMS) return 1;
+        if (kind == BT_SHOP_WEAPON && bt_weapon_valid(oid))
+            return bt_wshop_slot_can_buy(s, slot);
+        return 0;
+    }
     return 0;
 }
 

@@ -1499,8 +1499,55 @@ __global__ void transpose_102(float* dst, const float* src, int A, int B, int C)
 // Cosine decay base → min over t in [0, T). Double for t/T (float loses
 // precision past 2^24). Caller passes epoch and total train epochs.
 float cosine_annealing(float base, float min_v, long t, long T) {
+    if (T <= 0) {
+        return base;
+    }
     double u = (double)t / (double)T;
+    if (u < 0.0) {
+        u = 0.0;
+    } else if (u > 1.0) {
+        u = 1.0;
+    }
     return min_v + 0.5f * (base - min_v) * (1.0f + (float)cos(M_PI * u));
+}
+
+// Recompute and upload LR + entropy schedule scalars from current epoch.
+static void puf_sync_schedules(PuffeRL* pufferl, cudaStream_t stream) {
+    Hypers* hypers = &pufferl->hypers;
+    long batch_size = (long)hypers->total_agents * hypers->horizon;
+    long total_epochs = (batch_size > 0 && hypers->world_size > 0)
+        ? (hypers->total_timesteps / hypers->world_size / batch_size) : 0;
+    long current_epoch = pufferl->epoch;
+
+    float lr = hypers->lr;
+    if (hypers->anneal_lr && total_epochs > 0) {
+        float lr_min = hypers->min_lr_ratio * hypers->lr;
+        lr = cosine_annealing(hypers->lr, lr_min, current_epoch, total_epochs);
+    }
+    cudaMemcpyAsync(pufferl->muon.lr, &lr, sizeof(float),
+        cudaMemcpyHostToDevice, stream);
+
+    float current_ent_coef = hypers->ent_coef;
+    if (hypers->anneal_ent_coef && total_epochs > 0) {
+        float ent_min = hypers->min_ent_coef_ratio * hypers->ent_coef;
+        current_ent_coef = cosine_annealing(
+            hypers->ent_coef, ent_min, current_epoch, total_epochs);
+    }
+    cudaMemcpyAsync(pufferl->ppo_bufs.ent_coef, &current_ent_coef,
+        sizeof(float), cudaMemcpyHostToDevice, stream);
+}
+
+// Push global step to env step-hooks (e.g. rw_decay_steps) on the env's active stream.
+static void puf_sync_env_step(PuffeRL* p) {
+#ifdef PUF_HAS_STEP_HOOK
+    if (PUF_BACKEND == PUF_GPU && p->streams != NULL) {
+        puf_bind_stream(p->streams[0]);
+    }
+    puf_on_step(p->vec->envs, PUF_BACKEND == PUF_GPU ? p->vec->total_agents : p->vec->size,
+        p->global_step * p->hypers.world_size);
+#else
+    (void)p;
+#endif
 }
 
 __global__ void clamp_precision_kernel(precision_t* dst, float lo, float hi, int n) {
@@ -1632,34 +1679,10 @@ void train_impl(PuffeRL* pufferl, RolloutBuf* src_arg) {
     RolloutBuf src = src_arg ? *src_arg : pufferl->rollouts;
     cudaStream_t train_stream = pufferl->train_stream;
 
-    int batch_size = hypers->total_agents * hypers->horizon;
-    bool anneal_lr = hypers->anneal_lr;
-    int current_epoch = pufferl->epoch;
-    Muon* muon = &pufferl->muon;
+    long batch_size = (long)hypers->total_agents * hypers->horizon;
 
-    // Schedule over this rank's train epochs (same as outer loop), not global
-    // total_timesteps/batch — multi-GPU would otherwise only traverse 1/W of the
-    // cosine and never reach min_lr / min_ent.
-    int total_epochs = hypers->total_timesteps / hypers->world_size / batch_size;
-    if (anneal_lr) {
-        float lr_min = hypers->min_lr_ratio * hypers->lr;
-        float lr = cosine_annealing(hypers->lr, lr_min, current_epoch, total_epochs);
-        cudaMemcpy(muon->lr, &lr, sizeof(float), cudaMemcpyHostToDevice);
-    }
-
-    // Annealed entropy coefficient — same cosine shape as lr. With PG signal
-    // alive, the entropy bonus that kept early-training exploratory becomes
-    // load-bearing dead weight late in training; cosine-decay frees the policy
-    // to commit harder on what it has already learned.
-    float current_ent_coef = hypers->ent_coef;
-    if (hypers->anneal_ent_coef) {
-        float ent_min = hypers->min_ent_coef_ratio * hypers->ent_coef;
-        current_ent_coef = cosine_annealing(
-            hypers->ent_coef, ent_min, current_epoch, total_epochs);
-    }
-    // Host write + H2D stay outside the graph; device ptr is what kernels read.
-    cudaMemcpyAsync(pufferl->ppo_bufs.ent_coef, &current_ent_coef,
-        sizeof(float), cudaMemcpyHostToDevice, train_stream);
+    // Host write + H2D stay outside the graph; device ptrs are what kernels read.
+    puf_sync_schedules(pufferl, train_stream);
 
     int slot = hypers->async ? pufferl->async_ready_slot : 0;
     int total_minibatches = hypers->replay_ratio * batch_size / hypers->minibatch_size;
@@ -1790,6 +1813,7 @@ const char* puf_checkpoint_path_key(Ini* ini, const char* key,
 }
 
 void puf_save_weights(PuffeRL* p, const char* path) {
+    cudaDeviceSynchronize();
     Policy* pol = &p->policies[0];
     Float mw = pol->master_weights;
     Allocator* alloc = &pol->params_alloc;
@@ -1819,6 +1843,8 @@ void puf_save_weights(PuffeRL* p, const char* path) {
     assert(fp && "failed to open weights for writing");
     assert(fwrite(buf, 1, nbytes, fp) == (size_t)nbytes
         && "failed to write weights");
+    assert(fflush(fp) == 0 && "failed to flush weights");
+    fsync(fileno(fp));
     fclose(fp);
     free(buf);
     assert(rename(tmp, path) == 0 && "failed to publish weights");
@@ -2159,8 +2185,9 @@ PuffeRL* create_pufferl(Ini* ini, TrainContext* ctx) {
     cudaMemcpy(pufferl->act_sizes, act_sizes,
         num_action_heads*sizeof(int), cudaMemcpyHostToDevice);
     cudaMemset(pufferl->losses, 0, NUM_LOSSES * sizeof(float));
-    cudaMemcpy(pufferl->muon.lr, &hypers.lr, sizeof(float), cudaMemcpyHostToDevice);
     cudaMemset(pufferl->muon.mb.data, 0, numel(pufferl->muon.mb.shape) * sizeof(float));
+    puf_sync_schedules(pufferl, pufferl->default_stream);
+    cudaStreamSynchronize(pufferl->default_stream);
 
 #ifdef PUFFER_NETHACK
     nethack_policy_init(ini);
@@ -2570,10 +2597,7 @@ double rollout_start(PuffeRL* p, int slot) {
 #ifdef PUFFER_NETHACK
     nethack_policy_on_rollout(p->global_step, p->hypers.total_timesteps);
 #endif
-#ifdef PUF_HAS_STEP_HOOK
-    puf_on_step(p->vec->envs, PUF_BACKEND == PUF_GPU ? p->vec->total_agents : p->vec->size,
-        p->global_step * p->hypers.world_size);
-#endif
+    puf_sync_env_step(p);
     p->write_slot = slot;
     if (p->hypers.async) {
         Prec* param = &p->policies[0].param;
@@ -3101,7 +3125,8 @@ EvalResult run_eval(Ini* ini, TrainContext* ctx, int mode, int verbose,
 }
 
 #define PUF_STATE_MAGIC 0x50554653u
-#define PUF_STATE_VERSION 1u
+#define PUF_STATE_VERSION_V1 1u
+#define PUF_STATE_VERSION 2u
 
 typedef struct {
     unsigned int magic;
@@ -3118,12 +3143,37 @@ typedef struct {
     double elapsed_sec;
     char layout_hash[65];
     char git_commit[65];
+} PufTrainStateHeaderV1;
+
+typedef struct {
+    unsigned int magic;
+    unsigned int version;
+    int obs_size;
+    int act_n;
+    int num_atns;
+    int hidden_size;
+    int num_layers;
+    int world_size;
+    long total_elems;
+    long global_step;
+    long epoch;
+    double elapsed_sec;
+    char layout_hash[65];
+    char git_commit[65];
+    int rng_num_buffers;
+    int rng_agents_per_buf;
+    int rng_state_sizeof;
+    int reserved_flags;
+    float saved_lr;
+    float saved_ent_coef;
+    unsigned long long rng_payload_bytes;
 } PufTrainStateHeader;
 
 static volatile sig_atomic_t g_puf_stop = 0;
+static volatile sig_atomic_t g_puf_stop_sig = 0;
 
 static void puf_handle_stop(int sig) {
-    (void)sig;
+    g_puf_stop_sig = sig;
     g_puf_stop = 1;
 }
 
@@ -3131,37 +3181,71 @@ static int puf_has_meta_str(const char* s) {
     return s && s[0] && strcmp(s, "None") != 0;
 }
 
-// Sidecar state + meta.json preserve step/epoch/momentum and layout contract while keeping .bin weights-only for eval.
+static const char* puf_basename(const char* path) {
+    if (!path) {
+        return "";
+    }
+    const char* slash = strrchr(path, '/');
+    return slash ? (slash + 1) : path;
+}
+
+// Sidecar state + meta.json preserve step/epoch/momentum/RNG/schedules and layout contract while keeping .bin weights-only for eval.
 void puf_save_train_state(Ini* ini, PuffeRL* p, const char* ckpt_path) {
+    cudaDeviceSynchronize();
     Policy* pol = &p->policies[0];
     long total_elems = pol->params_alloc.total_elems;
     const char* layout_hash = puf_ini_get_str(ini, "base", "layout_hash");
     const char* git_commit = puf_ini_get_str(ini, "base", "git_commit");
     double elapsed_sec = wall_clock() - p->start_time;
-    PufTrainStateHeader hdr = {
-        .magic = PUF_STATE_MAGIC,
-        .version = PUF_STATE_VERSION,
-        .obs_size = (int)OBS_SIZE,
-        .act_n = p->vec->mask_size,
-        .num_atns = (int)NUM_ATNS,
-        .hidden_size = p->hypers.hidden_size,
-        .num_layers = p->hypers.num_layers,
-        .world_size = p->hypers.world_size,
-        .total_elems = total_elems,
-        .global_step = p->global_step,
-        .epoch = p->epoch,
-        .elapsed_sec = elapsed_sec,
-    };
+
+    float saved_lr = p->hypers.lr;
+    float saved_ent_coef = p->hypers.ent_coef;
+    cudaMemcpy(&saved_lr, p->muon.lr, sizeof(float), cudaMemcpyDeviceToHost);
+    cudaMemcpy(&saved_ent_coef, p->ppo_bufs.ent_coef, sizeof(float), cudaMemcpyDeviceToHost);
+
+    int num_buffers = p->hypers.num_buffers;
+    int agents_per_buf = p->hypers.total_agents / num_buffers;
+    int rng_sizeof = (int)sizeof(curandStatePhilox4_32_10_t);
+    unsigned long long rng_buf_bytes = (unsigned long long)agents_per_buf * (unsigned long long)rng_sizeof;
+    unsigned long long rng_payload_bytes = (unsigned long long)num_buffers * rng_buf_bytes;
+
+    PufTrainStateHeader hdr = {0};
+    hdr.magic = PUF_STATE_MAGIC;
+    hdr.version = PUF_STATE_VERSION;
+    hdr.obs_size = (int)OBS_SIZE;
+    hdr.act_n = p->vec->mask_size;
+    hdr.num_atns = (int)NUM_ATNS;
+    hdr.hidden_size = p->hypers.hidden_size;
+    hdr.num_layers = p->hypers.num_layers;
+    hdr.world_size = p->hypers.world_size;
+    hdr.total_elems = total_elems;
+    hdr.global_step = p->global_step;
+    hdr.epoch = p->epoch;
+    hdr.elapsed_sec = elapsed_sec;
+    hdr.rng_num_buffers = num_buffers;
+    hdr.rng_agents_per_buf = agents_per_buf;
+    hdr.rng_state_sizeof = rng_sizeof;
+    hdr.saved_lr = saved_lr;
+    hdr.saved_ent_coef = saved_ent_coef;
+    hdr.rng_payload_bytes = rng_payload_bytes;
     if (puf_has_meta_str(layout_hash)) {
         snprintf(hdr.layout_hash, sizeof(hdr.layout_hash), "%s", layout_hash);
     }
     if (puf_has_meta_str(git_commit)) {
         snprintf(hdr.git_commit, sizeof(hdr.git_commit), "%s", git_commit);
     }
+
     int64_t mb_bytes = (int64_t)total_elems * sizeof(float);
     char* buf = (char*)malloc(mb_bytes);
     assert(buf && "failed to allocate train state buffer");
     cudaMemcpy(buf, p->muon.mb.data, mb_bytes, cudaMemcpyDeviceToHost);
+
+    char* rng_buf = (char*)malloc((size_t)rng_payload_bytes);
+    assert(rng_buf && "failed to allocate rng state buffer");
+    for (int i = 0; i < num_buffers; i++) {
+        cudaMemcpy(rng_buf + (size_t)i * (size_t)rng_buf_bytes,
+            p->rng_states[i], (size_t)rng_buf_bytes, cudaMemcpyDeviceToHost);
+    }
 
     char state_path[4128];
     char tmp_path[4160];
@@ -3173,7 +3257,12 @@ void puf_save_train_state(Ini* ini, PuffeRL* p, const char* ckpt_path) {
         && "failed to write train state header");
     assert(fwrite(buf, 1, mb_bytes, fp) == (size_t)mb_bytes
         && "failed to write optimizer momentum");
+    assert(fwrite(rng_buf, 1, (size_t)rng_payload_bytes, fp) == (size_t)rng_payload_bytes
+        && "failed to write trainer RNG states");
+    assert(fflush(fp) == 0 && "failed to flush train state");
+    fsync(fileno(fp));
     fclose(fp);
+    free(rng_buf);
     free(buf);
     assert(rename(tmp_path, state_path) == 0 && "failed to publish train state");
 
@@ -3182,50 +3271,62 @@ void puf_save_train_state(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     snprintf(meta_path, sizeof(meta_path), "%s.meta.json", ckpt_path);
     snprintf(meta_tmp, sizeof(meta_tmp), "%s.tmp.%d", meta_path, getpid());
     FILE* mfp = fopen(meta_tmp, "w");
-    if (mfp) {
-        Dict* env_sec = puf_ini_section(ini, "env", 0);
-        DictItem* it_char = dict_find(env_sec, "character");
-        DictItem* it_wpn = dict_find(env_sec, "starting_weapon");
-        DictItem* it_diff = dict_find(env_sec, "difficulty");
-        DictItem* it_endless = dict_find(env_sec, "endless");
-        fprintf(mfp,
-            "{\n"
-            "  \"env_name\": \"%s\",\n"
-            "  \"run_id\": \"%s\",\n"
-            "  \"base_commit\": \"%s\",\n"
-            "  \"layout_hash\": \"%s\",\n"
-            "  \"obs_size\": %d,\n"
-            "  \"actions\": %d,\n"
-            "  \"num_atns\": %d,\n"
-            "  \"hidden_size\": %d,\n"
-            "  \"num_layers\": %d,\n"
-            "  \"total_elems\": %ld,\n"
-            "  \"global_step\": %ld,\n"
-            "  \"epoch\": %ld,\n"
-            "  \"elapsed_sec\": %.3f",
-            p->env_name,
-            puf_ini_get_str(ini, "base", "run_id"),
-            hdr.git_commit[0] ? hdr.git_commit : "unknown",
-            hdr.layout_hash[0] ? hdr.layout_hash : "none",
-            (int)OBS_SIZE, p->vec->mask_size, (int)NUM_ATNS,
-            p->hypers.hidden_size, p->hypers.num_layers, total_elems,
-            p->global_step, p->epoch, elapsed_sec);
-        if (it_char && it_char->str) {
-            fprintf(mfp, ",\n  \"character\": \"%s\"", it_char->str);
-        }
-        if (it_wpn && it_wpn->str) {
-            fprintf(mfp, ",\n  \"starting_weapon\": \"%s\"", it_wpn->str);
-        }
-        if (it_diff) {
-            fprintf(mfp, ",\n  \"difficulty\": %d", (int)it_diff->value);
-        }
-        if (it_endless) {
-            fprintf(mfp, ",\n  \"endless\": %d", (int)it_endless->value);
-        }
-        fprintf(mfp, "\n}\n");
-        fclose(mfp);
-        rename(meta_tmp, meta_path);
+    assert(mfp && "failed to open checkpoint metadata for writing");
+    Dict* env_sec = puf_ini_section(ini, "env", 0);
+    DictItem* it_char = dict_find(env_sec, "character");
+    DictItem* it_wpn = dict_find(env_sec, "starting_weapon");
+    DictItem* it_diff = dict_find(env_sec, "difficulty");
+    DictItem* it_endless = dict_find(env_sec, "endless");
+    DictItem* it_decay = dict_find(env_sec, "rw_decay_steps");
+    fprintf(mfp,
+        "{\n"
+        "  \"env_name\": \"%s\",\n"
+        "  \"run_id\": \"%s\",\n"
+        "  \"base_commit\": \"%s\",\n"
+        "  \"layout_hash\": \"%s\",\n"
+        "  \"state_version\": %u,\n"
+        "  \"obs_size\": %d,\n"
+        "  \"actions\": %d,\n"
+        "  \"num_atns\": %d,\n"
+        "  \"hidden_size\": %d,\n"
+        "  \"num_layers\": %d,\n"
+        "  \"total_elems\": %ld,\n"
+        "  \"global_step\": %ld,\n"
+        "  \"epoch\": %ld,\n"
+        "  \"elapsed_sec\": %.3f,\n"
+        "  \"learning_rate\": %.9g,\n"
+        "  \"ent_coef\": %.9g,\n"
+        "  \"rng_saved\": true,\n"
+        "  \"rng_total_agents\": %d",
+        p->env_name,
+        puf_ini_get_str(ini, "base", "run_id"),
+        hdr.git_commit[0] ? hdr.git_commit : "unknown",
+        hdr.layout_hash[0] ? hdr.layout_hash : "none",
+        PUF_STATE_VERSION,
+        (int)OBS_SIZE, p->vec->mask_size, (int)NUM_ATNS,
+        p->hypers.hidden_size, p->hypers.num_layers, total_elems,
+        p->global_step, p->epoch, elapsed_sec,
+        saved_lr, saved_ent_coef, p->hypers.total_agents);
+    if (it_char && it_char->str) {
+        fprintf(mfp, ",\n  \"character\": \"%s\"", it_char->str);
     }
+    if (it_wpn && it_wpn->str) {
+        fprintf(mfp, ",\n  \"starting_weapon\": \"%s\"", it_wpn->str);
+    }
+    if (it_diff) {
+        fprintf(mfp, ",\n  \"difficulty\": %d", (int)it_diff->value);
+    }
+    if (it_endless) {
+        fprintf(mfp, ",\n  \"endless\": %d", (int)it_endless->value);
+    }
+    if (it_decay) {
+        fprintf(mfp, ",\n  \"rw_decay_steps\": %lld", (long long)it_decay->value);
+    }
+    fprintf(mfp, "\n}\n");
+    assert(fflush(mfp) == 0 && "failed to flush checkpoint metadata");
+    fsync(fileno(mfp));
+    fclose(mfp);
+    assert(rename(meta_tmp, meta_path) == 0 && "failed to publish checkpoint metadata");
 }
 
 int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
@@ -3250,11 +3351,20 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
         return 0;
     }
 
-    PufTrainStateHeader hdr = {0};
-    assert(fread(&hdr, sizeof(hdr), 1, fp) == 1
+    PufTrainStateHeaderV1 hdr_v1 = {0};
+    assert(fread(&hdr_v1, sizeof(hdr_v1), 1, fp) == 1
         && "failed to read train state header");
-    assert(hdr.magic == PUF_STATE_MAGIC && hdr.version == PUF_STATE_VERSION
+    assert(hdr_v1.magic == PUF_STATE_MAGIC
+        && (hdr_v1.version == PUF_STATE_VERSION_V1 || hdr_v1.version == PUF_STATE_VERSION)
         && "unsupported train state format");
+
+    PufTrainStateHeader hdr = {0};
+    memcpy(&hdr, &hdr_v1, sizeof(hdr_v1));
+    if (hdr.version == PUF_STATE_VERSION) {
+        assert(fseek(fp, 0, SEEK_SET) == 0 && "failed to rewind train state");
+        assert(fread(&hdr, sizeof(hdr), 1, fp) == 1
+            && "failed to read v2 train state header");
+    }
     hdr.layout_hash[64] = 0;
     hdr.git_commit[64] = 0;
     long expected_elems = p->policies[0].params_alloc.total_elems;
@@ -3299,9 +3409,45 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     assert(buf && "failed to allocate momentum restore buffer");
     assert((int64_t)fread(buf, 1, mb_bytes, fp) == mb_bytes
         && "failed to read optimizer momentum");
-    fclose(fp);
     cudaMemcpy(p->muon.mb.data, buf, mb_bytes, cudaMemcpyHostToDevice);
     free(buf);
+
+    int num_buffers = p->hypers.num_buffers;
+    int agents_per_buf = p->hypers.total_agents / num_buffers;
+    int rng_sizeof = (int)sizeof(curandStatePhilox4_32_10_t);
+    unsigned long long rng_buf_bytes = (unsigned long long)agents_per_buf * (unsigned long long)rng_sizeof;
+    unsigned long long expected_rng_bytes = (unsigned long long)num_buffers * rng_buf_bytes;
+    const char* rng_mode = "reseeded_v1";
+
+    if (hdr.version == PUF_STATE_VERSION
+            && hdr.rng_num_buffers == num_buffers
+            && hdr.rng_agents_per_buf == agents_per_buf
+            && hdr.rng_state_sizeof == rng_sizeof
+            && hdr.rng_payload_bytes == expected_rng_bytes) {
+        char* rng_buf = (char*)malloc((size_t)expected_rng_bytes);
+        assert(rng_buf && "failed to allocate rng restore buffer");
+        assert(fread(rng_buf, 1, (size_t)expected_rng_bytes, fp) == (size_t)expected_rng_bytes
+            && "failed to read trainer RNG states");
+        for (int i = 0; i < num_buffers; i++) {
+            cudaMemcpy(p->rng_states[i], rng_buf + (size_t)i * (size_t)rng_buf_bytes,
+                (size_t)rng_buf_bytes, cudaMemcpyHostToDevice);
+        }
+        free(rng_buf);
+        rng_mode = "exact";
+    } else {
+        // When world geometry changes across sessions (e.g. L4 6144 -> A100 8192) or
+        // loading legacy v1 state, advance RNG seed deterministically by step/epoch so
+        // resumed rollouts never replay step-0 action noise.
+        ulong derived_seed = p->seed
+            ^ ((ulong)hdr.global_step * 0x9E3779B97F4A7C15ULL)
+            ^ ((ulong)hdr.epoch * 0xBF58476D1CE4E5B9ULL);
+        for (int i = 0; i < num_buffers; i++) {
+            rng_init<<<grid_size(agents_per_buf), BLOCK_SIZE>>>(
+                p->rng_states[i], derived_seed + (ulong)i, agents_per_buf);
+        }
+        rng_mode = (hdr.version == PUF_STATE_VERSION) ? "reseeded_shape_changed" : "reseeded_v1";
+    }
+    fclose(fp);
 
     double now = wall_clock();
     p->global_step = hdr.global_step;
@@ -3309,12 +3455,41 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     p->last_log_step = hdr.global_step;
     p->last_log_time = now;
     p->start_time = now - hdr.elapsed_sec;
-    printf("Resumed full train state from %s (step=%ld epoch=%ld elapsed=%.1fs obs=%d act=%d layout_hash=%s commit=%s)\n",
-        ckpt_path, p->global_step, p->epoch, hdr.elapsed_sec,
+
+    puf_sync_schedules(p, p->default_stream);
+    puf_sync_env_step(p);
+    cudaDeviceSynchronize();
+
+    printf("Resumed full train state from %s (v%u step=%ld epoch=%ld elapsed=%.1fs rng=%s obs=%d act=%d layout_hash=%s commit=%s)\n",
+        ckpt_path, hdr.version, p->global_step, p->epoch, hdr.elapsed_sec, rng_mode,
         (int)OBS_SIZE, p->vec->mask_size,
         hdr.layout_hash[0] ? hdr.layout_hash : "none",
         hdr.git_commit[0] ? hdr.git_commit : "unknown");
     return 1;
+}
+
+static const char* PUF_METRICS_CSV_HEADER =
+    "agent_steps,epoch,uptime,sps,env_n,perf,score,episode_return,"
+    "episode_length,endless_wave,loss_total,loss_policy,loss_value,"
+    "loss_entropy,kl,clipfrac,vram_used_gb,vram_total_gb,gpu_percent\n";
+
+static void puf_append_metrics_resume_marker(const char* csv_path,
+        long agent_steps, long epoch, const char* ckpt_path, const char* layout_hash) {
+    struct stat st;
+    int write_header = (stat(csv_path, &st) != 0 || st.st_size == 0);
+    FILE* fp = fopen(csv_path, "a");
+    if (!fp) {
+        return;
+    }
+    if (write_header) {
+        fputs(PUF_METRICS_CSV_HEADER, fp);
+    }
+    fprintf(fp, "# resume,agent_steps=%ld,epoch=%ld,checkpoint=%s,layout_hash=%s\n",
+        agent_steps, epoch, puf_basename(ckpt_path),
+        puf_has_meta_str(layout_hash) ? layout_hash : "none");
+    fflush(fp);
+    fsync(fileno(fp));
+    fclose(fp);
 }
 
 static void puf_append_metrics_csv(const char* csv_path, Dict* log) {
@@ -3325,10 +3500,7 @@ static void puf_append_metrics_csv(const char* csv_path, Dict* log) {
         return;
     }
     if (write_header) {
-        fprintf(fp,
-            "agent_steps,epoch,uptime,sps,env_n,perf,score,episode_return,"
-            "episode_length,endless_wave,loss_total,loss_policy,loss_value,"
-            "loss_entropy,kl,clipfrac,vram_used_gb,vram_total_gb,gpu_percent\n");
+        fputs(PUF_METRICS_CSV_HEADER, fp);
     }
     fprintf(fp,
         "%.0f,%.0f,%.3f,%.2f,%.0f,%.6f,%.6f,%.6f,%.3f,%.6f,"
@@ -3357,8 +3529,14 @@ static void puf_append_metrics_csv(const char* csv_path, Dict* log) {
 
 TrainResult run_train(Ini* ini, TrainContext* ctx) {
     g_puf_stop = 0;
+    g_puf_stop_sig = 0;
     signal(SIGINT, puf_handle_stop);
     signal(SIGTERM, puf_handle_stop);
+    signal(SIGHUP, puf_handle_stop);
+    signal(SIGUSR1, puf_handle_stop);
+    double session_start = wall_clock();
+    double max_train_sec = puf_ini_get(ini, "base", "max_train_seconds");
+    double stop_margin_sec = puf_ini_get(ini, "base", "stop_margin_seconds");
     int use_selfplay = puf_ini_get(ini, "selfplay", "enabled");
     if (!use_selfplay) {
         puf_ini_put(ini, "vec.num_policies", "1");
@@ -3409,6 +3587,8 @@ TrainResult run_train(Ini* ini, TrainContext* ctx) {
     }
 
     char final_checkpoint[4096] = {0};
+    char resumed_checkpoint[4096] = {0};
+    int resumed_state = 0;
     {
         const char* load_spec = puf_ini_get_str(ini, "base", "load_model_path");
         char resume_buf[4096] = {0};
@@ -3425,7 +3605,8 @@ TrainResult run_train(Ini* ini, TrainContext* ctx) {
                 resume_buf, sizeof(resume_buf));
         }
         if (resume_path) {
-            puf_resume_train_checkpoint(ini, pufferl, resume_path);
+            resumed_state = puf_resume_train_checkpoint(ini, pufferl, resume_path);
+            snprintf(resumed_checkpoint, sizeof(resumed_checkpoint), "%s", resume_path);
             if (ctx->artifact_owner) {
                 snprintf(final_checkpoint, sizeof(final_checkpoint), "%s",
                     resume_path);
@@ -3465,7 +3646,11 @@ TrainResult run_train(Ini* ini, TrainContext* ctx) {
     long local_timesteps = total_timesteps / ctx->world_size;
     long train_epochs = local_timesteps / batch_size;
     long start_epoch = batch_size > 0 ? (pufferl->global_step / batch_size) : pufferl->epoch;
-    pufferl->epoch = start_epoch;
+    if (start_epoch != pufferl->epoch) {
+        pufferl->epoch = start_epoch;
+        puf_sync_schedules(pufferl, pufferl->default_stream);
+        cudaStreamSynchronize(pufferl->default_stream);
+    }
     long remaining_epochs = train_epochs > start_epoch ? (train_epochs - start_epoch) : 0;
     long checkpoint_interval = puf_ini_get(ini, "base", "checkpoint_interval");
     char target_key[128];
@@ -3473,11 +3658,22 @@ TrainResult run_train(Ini* ini, TrainContext* ctx) {
     char metrics_csv_path[4096];
     snprintf(metrics_csv_path, sizeof(metrics_csv_path), "%s/%s_metrics.csv",
         log_dir, run_id);
+    if (resumed_checkpoint[0] && ctx->artifact_owner) {
+        long agent_steps = pufferl->global_step * pufferl->hypers.world_size;
+        const char* cur_hash = puf_ini_get_str(ini, "base", "layout_hash");
+        puf_append_metrics_resume_marker(metrics_csv_path, agent_steps, pufferl->epoch,
+            resumed_checkpoint, cur_hash);
+        printf("[RESUME] agent_steps=%ld epoch=%ld full_state=%d checkpoint=%s layout_hash=%s\n",
+            agent_steps, pufferl->epoch, resumed_state,
+            puf_basename(resumed_checkpoint),
+            puf_has_meta_str(cur_hash) ? cur_hash : "none");
+    }
     Dict last_log = {0};
     // At most one history entry per train epoch (+1 final snapshot for log dump).
     PufLogHistory log_history;
     puf_log_history_init(&log_history, (int)remaining_epochs + 2);
     TrainResult result = {0};
+    int stopped_early = 0;
 
     for (long epoch = start_epoch; epoch < train_epochs; epoch++) {
         if (pufferl->hypers.async) {
@@ -3515,7 +3711,10 @@ TrainResult run_train(Ini* ini, TrainContext* ctx) {
             train_impl(pufferl, NULL);
         }
 
-        int stopping = g_puf_stop != 0;
+        double session_elapsed = wall_clock() - session_start;
+        double remaining_sec = (max_train_sec > 0.0) ? (max_train_sec - session_elapsed) : 0.0;
+        int time_stopping = (max_train_sec > 0.0 && remaining_sec <= stop_margin_sec);
+        int stopping = (g_puf_stop != 0) || time_stopping;
         char saved_checkpoint[4096] = {0};
         if (stopping || epoch == train_epochs - 1 || (checkpoint_interval > 0
                 && (epoch + 1) % checkpoint_interval == 0)) {
@@ -3618,9 +3817,16 @@ TrainResult run_train(Ini* ini, TrainContext* ctx) {
         }
         dict_clear(&new_log);
         if (stopping) {
+            stopped_early = 1;
             if (ctx->artifact_owner) {
-                printf("Graceful stop at step=%ld epoch=%ld checkpoint=%s\n",
-                    pufferl->global_step, pufferl->epoch, final_checkpoint);
+                if (g_puf_stop) {
+                    printf("Graceful stop (signal=%d) at step=%ld epoch=%ld checkpoint=%s\n",
+                        (int)g_puf_stop_sig, pufferl->global_step, pufferl->epoch, final_checkpoint);
+                } else {
+                    printf("Graceful stop (remaining=%.1fs <= margin=%.1fs, limit=%.1fs) at step=%ld epoch=%ld checkpoint=%s\n",
+                        remaining_sec, stop_margin_sec, max_train_sec,
+                        pufferl->global_step, pufferl->epoch, final_checkpoint);
+                }
             }
             break;
         }
@@ -3674,7 +3880,7 @@ TrainResult run_train(Ini* ini, TrainContext* ctx) {
     // child vec workers in BUF_RUNNING/BUF_WAITING while rank 0 waitpid()s
     // (and previously poisoned rank-0 CUDA graphs if children exited early).
     close_pufferl(pufferl);
-    if (ctx->artifact_owner && !g_puf_stop && !bot_ladder && !pool_eval
+    if (ctx->artifact_owner && !stopped_early && !g_puf_stop && !bot_ladder && !pool_eval
             && eval_episodes > 0 && eval_ckpt[0]) {
         puf_ini_put(ini, "base.load_model_path", eval_ckpt);
         TrainContext eval_ctx = {

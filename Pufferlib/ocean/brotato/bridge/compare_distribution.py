@@ -12,6 +12,9 @@ from distribution_stats import Comparison
 from eval_game import game_parallel, wait_for_game_memory
 
 HERE = Path(__file__).resolve().parent
+CONTRACT = json.loads((HERE / "state_contract.json").read_text(encoding="utf-8"))
+FULL_LAYOUTS = {("full_v6", 484),
+                (f"full_v{CONTRACT['contract_version']}", CONTRACT["observation"]["size"])}
 # crash_zone/elites/* 的场景使用 enemy_id，精英计划使用对应数据资源的 my_id。
 ENEMY_IDS = {
     "butcher": "elite_butcher", "colossus": "elite_colossus", "croc": "elite_croco",
@@ -63,7 +66,7 @@ def read_game(row, elite_probe, until_wave):
         if config[key] != value:
             raise ValueError(f"种子 {seed} 配置不符，{key}={config[key]}")
     facts = summary["run_boot"]["facts"]
-    if (not summary["ok"] or summary["contract"] != "full_v6" or summary["obs"]["obs_size"] != 484
+    if (not summary["ok"] or (summary["contract"], summary["obs"]["obs_size"]) not in FULL_LAYOUTS
             or summary["particles_rng"] or summary["incomplete_rows"] or summary["action"]["verify_mismatches"]
             or summary["progression"]["failures"] or facts["difficulty"] != 6
             or facts["character_found"] != PROFILE["character_id"]

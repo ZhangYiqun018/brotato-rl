@@ -1,13 +1,13 @@
 {
  "contract": "brotato-rl-full-state",
- "contract_version": 6,
+ "contract_version": 7,
  "full_contract_compatible": true,
- "document": "Trace contract for the Brotato RL bridge. Observation schema v6: 79 core features plus 62 weapon/shop/profile features (split integer IDs), 20 shop-action features, and the 323-float multi-character target block (4 stats, 4 locks, 4 crate, 1 lvl-reroll, 294 all-item owned counts n/(n+4), 1 ban, 4 lvl-presence, 11 high-bucket IDs), 484 floats total; 52 actions. Older checkpoints and traces are incompatible.",
+ "document": "Trace contract for the Brotato RL bridge. Observation schema v7 (final frozen): 489 v6 features plus the 248-float completeness block (H1..H13 + P1 + DLC2 Meca P12/SH11/W13/U07), 737 floats total; 56 actions (all 56 action legality conditions observed). Older checkpoints and traces are incompatible.",
  "artifacts": {
   "full": {
    "path": "<BROTATO_RL_TRACE>, default user://rl_trace.jsonl; smoke default $BROTATO_RUN_DIR/rl_out/rl_trace.<tag>.jsonl",
    "first_line": "a data record (no header line)",
-   "obs": "484 floats, core schema v6, obs_complete = 1, obs_version = 6",
+   "obs": "737 floats, core schema v7, obs_complete = 1, obs_version = 7",
    "consumed_by": "tests/brotato_trace_compare.py and ocean/brotato/bridge/parse_trace.py"
   },
   "partial": {
@@ -25,7 +25,7 @@
   "required": {
    "tick": "int, strictly increasing; the physics step the record describes",
    "action": "int; the action injected for that step, -1 when no action was ever injected",
-   "obs": "array of 484 finite numbers (partial mode: 6)",
+   "obs": "array of 737 finite numbers (partial mode: 6)",
    "hp": "number; RunData.get_player_current_health(0)",
    "wave": "int; RunData.current_wave",
    "enemies": "int; RunData.current_living_enemies",
@@ -63,7 +63,31 @@
     "165-173": "shop-owned state: 165..168 offer lock flag per slot (RunData.get_player_locked_shop_items / the core's shop_locked[]), 169 crate offer kind (0 none, 1 item, 2 weapon; item boxes are always items), 170 crate id (idx+1)/(N+1), 171 crate cursed, 172 crate ready (the offer exists and take/recycle are live), 173 level-up reroll price in gold (0 = free or not offered)",
     "174-467": "owned copy count of all BT_NITEMS (294) items in BT_ITEMS order, normalized as owned / (owned + 4.0)",
     "468-472": "v5 mask tail: 468 ban-token budget (remaining_ban_token / BAN_MAX_TOKEN, 0.0 when the ban UI is off), 469..472 level-up offer presence flag per slot (1.0 when the slot shows a real offer)",
-    "473-483": "v6 high 7-bit ID buckets (id >> 7, 0 when empty) paired with lo = (id & 127) + 1: 473..478 six weapon slots, 479..482 four shop offers, 483 crate offer"
+    "473-483": "v6 high 7-bit ID buckets (id >> 7, 0 when empty) paired with lo = (id & 127) + 1: 473..478 six weapon slots, 479..482 four shop offers, 483 crate offer",
+    "484-488": "Gangster shop steal state (zero outside phase 1): 484 remaining steals in current shop (base_shop.gd:57,698), 485..488 per-slot caught chance in (0, 0.95] from ItemService.get_chance_getting_caught when slot i is currently stealable (else 0.0)",
+    "489-501": "v7 H1: 13 missing primary stats: speed/100, dodge/100, percent_damage/100, melee_damage/20, ranged_damage/20, elemental_damage/20, crit_chance/100, curse/100, attack_speed/100, engineering/20, lifesteal/100, range/200, evolution/100",
+    "502-505": "v7 H2: core stat caps: dodge_cap/100, hp_cap/64 (0 when uncapped), speed_cap_active (0/1), speed_cap/100 (0 when uncapped)",
+    "506": "v7 H3: hit protection charges / 10 (live player._hit_protection in arena/level-up, RunData hit_protection effect in shop)",
+    "507-514": "v7 H4: 4 level-up slots x 2: tier/4 (1..4/4 for pooled offers, 0 for slot/empty) and unclamped value/60",
+    "515-556": "v7 H5: 6 nearest enemies x 7 (same slot order as obs[35..64]): is_boss, is_cursed, is_burning, evo_camp (+1 meca, -1 mutant, 0 none), is_slowed, vx/500, vy/500",
+    "557-566": "v7 H6: global top-2 live boss/elite targets x 5 (boss before elite, then nearest): present, is_boss, dx/2048, dy/1536, hp/max_hp",
+    "567-572": "v7 H7: 3 nearest enemy projectile velocities (same order as obs[68..76]): vx/500, vy/500",
+    "573-576": "v7 H8: floor materials: nearest dx/2048, nearest dy/1536, count/50, total_value/100",
+    "577-581": "v7 H9: nearest consumable kind (0 none, 1 fruit, 2 crate, 3 legendary crate, -1 poisoned, 0.5 evo/parts) + nearest floor crate (present, dx/2048, dy/1536, is_legendary)",
+    "582-586": "v7 H10: wave flags & next-wave forecast: wave.is_horde, wave.is_fog, next_wave.is_elite, next_wave.is_horde, next_wave.is_boss",
+    "587-602": "v7 H11: 4 nearest enemy birth red-cross warnings x 4: present (0/1), dx/2048, dy/1536, rem_frames/60",
+    "603-608": "v7 H12: 6 nearest enemy kind IDs (same order as obs[35..64]): BT_KINDS index + 1 in [1..128], 0 when empty (embedded by brotato_net enemy_emb)",
+    "609-624": "v7 H13: 4 nearest terrain hazards (Hole / AcidPuddle / PetrolPuddle) x 4: type (0 empty, 1 Hole, 2 AcidPuddle, 3 PetrolPuddle), dx/2048, dy/1536, radius/200",
+    "625-630": "v7 P1 W12: 6 weapon slots can_combine (bt_weapon_can_combine / RunData.can_combine, 0/1)",
+    "631-638": "v7 P1 E10: 8 algebraic octant live-enemy densities (count / 20)",
+    "639-641": "v7 P1 T01: nearest live tree dx/2048, dy/1536 and live tree count/20",
+    "642-643": "v7 P1 U05: pending level-ups / 5 and pending crates / 5",
+    "644": "v7 P1 U06: open crate recycling value / 100 (0 when no crate open)",
+    "645-653": "v7 P1 S10: 9 combat core secondary stats: pickup_range/200, explosion_damage/100, explosion_size/100, bounce/5, piercing/5, piercing_damage/100, damage_against_bosses/100, consumable_heal/20, knockback/20",
+    "654-655": "v7 DLC2 P12: player.meca_parts/10, player.pending_mutations/5",
+    "656-683": "v7 DLC2 SH11: 4 shop offers x 7 (zero outside shop/non-meca): is_meca, dismantle_price/100, can_dismantle, mopt0_stat+1/20, mopt0_val/20, mopt1_stat+1/20, mopt1_val/20",
+    "684-731": "v7 DLC2 W13: 6 weapon slots x 8: is_meca, meca_rank/8, meca_power/20, can_mechanize, mopt0_stat+1/20, mopt0_val/20, mopt1_stat+1/20, mopt1_val/20",
+    "732-736": "v7 DLC2 U07: crate.can_take_opt1 (BT_ACT_CRATE_TAKE_OPT1 legality) + 4 crate meca EffectOption preview fields (0 in sim while BtState has no crate_meca roll)"
    },
    "enemy_stats": "enemy.current_stats.health / max_stats.health / current_stats.damage; elite via the enemy's is_elite property",
    "projectile_damage": "Projectile.get_damage()",
@@ -114,8 +138,8 @@
   }
  },
  "action": {
-  "count": 31,
-  "table": "phase-factored, one masked discrete head. Combat (phase 0): 0 hold, 1 N, 2 NE, 3 E, 4 SE, 5 S, 6 SW, 7 W, 8 NW (core BT_MOVE_X/BT_MOVE_Y). Shop (phase 1): 0-3 buy offer i, 4 reroll, 8 go to the next wave, 9-14 recycle weapon slot (slot = action - 9), 15-20 combine weapon slot (slot = action - 15), 21-24 toggle lock on offer (slot = action - 21), 25-28 ban offer (slot = action - 25). Level-up (phase 2): 0-3 choose offer i, 4 reroll the offers. Crate (phase 2 with an open offer): 29 take the crate item, 30 recycle the crate item. Movement actions are 0..8 only; 9..30 are nonmovement.",
+  "count": 56,
+  "table": "phase-factored, one masked discrete head. Combat (phase 0): 0 hold, 1 N, 2 NE, 3 E, 4 SE, 5 S, 6 SW, 7 W, 8 NW (core BT_MOVE_X/BT_MOVE_Y). Shop (phase 1): 0-3 buy offer i, 4 reroll, 8 go to the next wave, 9-14 recycle weapon slot (slot = action - 9), 15-20 combine weapon slot (slot = action - 15), 21-24 toggle lock on offer (slot = action - 21), 25-28 ban offer (slot = action - 25), 31-34 buy meca offer option 1, 35-38 dismantle meca offer, 39-50 mechanize owned weapon slot/option, 52-55 steal offer (slot = action - 52). Level-up (phase 2): 0-3 choose offer i, 4 reroll the offers. Crate (phase 2 with an open offer): 29 take the crate item, 30 recycle the crate item, 51 take meca crate option 1. Movement actions are 0..8 only; 9..55 are nonmovement.",
   "injection": {
    "single_path": "the bridge node presses/releases the four analog actions the original movement behavior reads (analog_move_left/right/up/down; PlayerMovementBehavior.get_vector_for_input_prefix(\"analog_\") for a single non-coop player). MovementBehavior, Unit._can_move, collision and knockback stay in charge.",
    "applied_criterion": "action_applied = 1 when the player's _current_movement after the step equals the vector the ENGINE derives from the pressed actions (Input.get_vector at verify time) - not a table value. HOLD presses nothing and is a real, replayable action that never registers movement.",
@@ -171,8 +195,8 @@
   "launcher": "bash ocean/brotato/bridge/run_game.sh (canonical, parent-owned; the former brotato_run/smoke.sh was moved into the repo). Unique runs: BROTATO_RUN_DIR + BROTATO_TAG + BROTATO_ISO_HOME."
  },
  "observation": {
-  "size": 484,
-  "source": "bt_core_observe v6: 79 core + 48 weapon + 12 typed shop + 2 profile + 20 shop-action + 323 target (4 stats + 4 locks + 4 crate + 1 lvl-reroll + 294 all-items + 1 ban + 4 lvl-presence + 11 id_hi)",
+  "size": 737,
+  "source": "bt_core_observe v7 final: 489 v6 features + 248 v7 completeness features (H1..H13 + W12/E10/T01/U05/U06/S10 + P12/SH11/W13/U07)",
   "partial_size": 6,
   "note": "ranges under record.observer_fields.obs are documentation; this field is the authoritative width",
   "scale": {

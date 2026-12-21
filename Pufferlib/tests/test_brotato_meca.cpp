@@ -376,6 +376,169 @@ int main(void) {
         check(A.summon_fx[A.n_summon_fx - 1].meca == 5, "a meca copy's rows carry its meca_power");
     }
 
+    printf("[11] crate weapon mechanization (roll, U07 obs, take opt0/opt1, auto-combine, recycle)\n");
+    {
+        /* 11a: zero evolution and zero curse draws nothing and keeps crate plain */
+        fresh(101u);
+        A.stat_raw[BT_STAT_EVOLUTION] = 0.0f;
+        A.stat_raw[BT_STAT_CURSE] = 0.0f; A.curse = 0.0f;
+        A.crate_kind = BT_SHOP_WEAPON; A.crate_id = (unsigned short)w_up;
+        BtRng before = A.rng;
+        bt_meca_crate_modify(&A);
+        check(A.rng.state == before.state && !A.crate_meca && !A.crate_cursed,
+              "crate weapon with evo=0 and curse=0 draws no RNG and stays plain");
+
+        /* 11b: item crates never mechanize even at high evolution */
+        A.stat_raw[BT_STAT_EVOLUTION] = 1000.0f;
+        int meca = 0, n = 4000;
+        for (int k = 0; k < n; k++) {
+            A.crate_kind = BT_SHOP_ITEM; A.crate_id = 0;
+            bt_meca_crate_modify(&A);
+            meca += A.crate_meca;
+        }
+        check(meca == 0, "an item crate never mechanizes");
+
+        /* 11c: weapon crate mechanization frequency matches bt_meca_offer_chance and options are valid */
+        meca = 0;
+        int opt_ok = 1;
+        for (int k = 0; k < n; k++) {
+            A.crate_kind = BT_SHOP_WEAPON; A.crate_id = (unsigned short)w_up;
+            bt_meca_crate_modify(&A);
+            if (A.crate_meca) {
+                meca++;
+                if (A.crate_cursed) opt_ok = 0;
+                if (stat_cat(A.crate_mopt_stat[0]) == stat_cat(A.crate_mopt_stat[1])) opt_ok = 0;
+                if (A.crate_mopt_val[0] != bt_meca_stat_value(A.crate_mopt_stat[0], 1) ||
+                    A.crate_mopt_val[1] != bt_meca_stat_value(A.crate_mopt_stat[1], 1)) opt_ok = 0;
+            }
+        }
+        double want = bt_meca_offer_chance(&A);
+        check_near((double)meca / n, want, 4.0 * sqrt(want * (1.0 - want) / n),
+                   "weapon crate meca frequency matches bt_meca_offer_chance");
+        check(opt_ok, "meca crate weapon is uncursed and has 2 distinct-category rank-1 EffectOptions");
+
+        /* 11d: stat_evolution < stat_curse rolls curse first */
+        A.stat_raw[BT_STAT_EVOLUTION] = 5.0f;
+        A.stat_raw[BT_STAT_CURSE] = 200.0f; A.curse = 200.0f;
+        int cursed = 0; meca = 0;
+        for (int k = 0; k < n; k++) {
+            A.crate_kind = BT_SHOP_WEAPON; A.crate_id = (unsigned short)w_up;
+            bt_meca_crate_modify(&A);
+            cursed += A.crate_cursed;
+            meca += A.crate_meca;
+        }
+        double pc = BT_DLC1_CURSE_MAX_CURSE_ITEM_CHANCE * (1.0 - 1.0 / (1.0 + 200.0 / 50.0));
+        double pm = (1.0 - pc) * bt_meca_offer_chance(&A);
+        check_near((double)cursed / n, pc, 4.0 * sqrt(pc * (1.0 - pc) / n),
+                   "crate curse rolls first when evo < curse");
+        check_near((double)meca / n, pm, 4.0 * sqrt(pm * (1.0 - pm) / n),
+                   "crate meca only rolls on uncursed weapon crate");
+
+        /* 11e: end-to-end bt_progress_next_crate_offer with effect_crate_give_weapon */
+        fresh(102u);
+        A.scalar_effect[BT_ISTR_EFFECT_CRATE_GIVE_WEAPON] = 1.0f;
+        A.stat_raw[BT_STAT_EVOLUTION] = 500.0f;
+        int got_meca_crate = 0;
+        for (int k = 0; k < 20 && !got_meca_crate; k++) {
+            A.pending_items = 1;
+            A.pending_item_kind[0] = BT_CONS_ITEM_BOX;
+            bt_progress_next_crate_offer(&A);
+            if (A.crate_kind == BT_SHOP_WEAPON && A.crate_meca) got_meca_crate = 1;
+        }
+        check(got_meca_crate, "pending item box with crate_give_weapon rolls a mechanized weapon crate");
+
+        /* 11f: U07 obs, legality and taking option 0 vs option 1 */
+        fresh(103u);
+        float obs[BT_OBS_SIZE];
+        A.phase = 2;
+        A.crate_kind = BT_SHOP_WEAPON;
+        A.crate_id = (unsigned short)w_up;
+        A.crate_cursed = 0;
+        A.crate_meca = 0;
+        bt_core_observe(&A, obs);
+        check(bt_action_legal(&A, BT_ACT_CRATE_TAKE) && !bt_action_legal(&A, BT_ACT_CRATE_TAKE_OPT1),
+              "plain weapon crate allows TAKE (29) and masks TAKE_OPT1 (51)");
+        check(obs[732] == 0.0f && obs[733] == 0.0f && obs[734] == 0.0f &&
+              obs[735] == 0.0f && obs[736] == 0.0f,
+              "plain weapon crate keeps U07 [732..736] at 0");
+
+        A.crate_meca = 1;
+        A.crate_mopt_stat[0] = 0; A.crate_mopt_val[0] = 3;   /* max_hp +3 */
+        A.crate_mopt_stat[1] = 15; A.crate_mopt_val[1] = 5; /* attack_speed +5 */
+        bt_core_observe(&A, obs);
+        check(bt_action_legal(&A, BT_ACT_CRATE_TAKE) && bt_action_legal(&A, BT_ACT_CRATE_TAKE_OPT1),
+              "meca weapon crate exposes both TAKE (29) and TAKE_OPT1 (51)");
+        check(obs[732] == 1.0f, "U07[0] crate.can_take_opt1 == 1");
+        check_near(obs[733], 1.0 / 20.0, 1e-6, "U07[1] mopt0_stat (0+1)/20");
+        check_near(obs[734], 3.0 / 20.0, 1e-6, "U07[2] mopt0_val 3/20");
+        check_near(obs[735], 16.0 / 20.0, 1e-6, "U07[3] mopt1_stat (15+1)/20");
+        check_near(obs[736], 5.0 / 20.0, 1e-6, "U07[4] mopt1_val 5/20");
+
+        float hp0 = A.stat_raw[0], as0 = A.stat_raw[15];
+        bt_progress_choose_upgrade(&A, BT_ACT_CRATE_TAKE_OPT1);
+        check(A.wpn_count == 1 && A.wpn_id[0] == (unsigned short)w_up,
+              "TAKE_OPT1 adds the crate weapon");
+        check(A.wpn_meca[0] == 1 && A.wpn_meca_rank[0] == 1 &&
+              A.wpn_meca_power[0] == 1 && A.wpn_meca_parts[0] == 1,
+              "TAKE_OPT1 produces a rank-1 meca copy");
+        check(A.wpn_mod_n[0] == 1 && A.wpn_mod_stat[0][0] == 15 && A.wpn_mod_val[0][0] == 5,
+              "TAKE_OPT1 turns option 1 into the ModularEffect");
+        check_near(A.stat_raw[15] - as0, 5.0, 1e-6, "TAKE_OPT1 applies option 1 stat");
+        check_near(A.stat_raw[0] - hp0, 0.0, 1e-6, "TAKE_OPT1 does not apply option 0 stat");
+        check_near(A.stat_raw[BT_STAT_EVOLUTION], 1.0, 1e-6, "TAKE_OPT1 adds stat_evolution +1");
+
+        /* option 0 via BT_ACT_CRATE_TAKE (29) */
+        fresh(104u);
+        A.phase = 2;
+        A.crate_kind = BT_SHOP_WEAPON; A.crate_id = (unsigned short)w_up;
+        A.crate_meca = 1;
+        A.crate_mopt_stat[0] = 0; A.crate_mopt_val[0] = 3;
+        A.crate_mopt_stat[1] = 15; A.crate_mopt_val[1] = 5;
+        hp0 = A.stat_raw[0]; as0 = A.stat_raw[15];
+        bt_progress_choose_upgrade(&A, BT_ACT_CRATE_TAKE);
+        check(A.wpn_count == 1 && A.wpn_meca[0] == 1 &&
+              A.wpn_mod_stat[0][0] == 0 && A.wpn_mod_val[0][0] == 3,
+              "TAKE (29) on meca crate applies option 0");
+        check_near(A.stat_raw[0] - hp0, 3.0, 1e-6, "TAKE (29) applies option 0 stat");
+        check_near(A.stat_raw[15] - as0, 0.0, 1e-6, "TAKE (29) does not apply option 1 stat");
+
+        /* 11g: full slots + auto-combine on TAKE_OPT1 (main.gd:1489-1500) */
+        fresh(105u);
+        A.scalar_effect[BT_ISTR_WEAPON_SLOT] = 1.0f;
+        A.weapon_slot_limit = 1;
+        bt_weapon_add(&A, (unsigned short)w_up, 0, 0.0f);
+        A.phase = 2;
+        A.crate_kind = BT_SHOP_WEAPON; A.crate_id = (unsigned short)w_up;
+        A.crate_meca = 1;
+        A.crate_mopt_stat[0] = 0; A.crate_mopt_val[0] = 3;
+        A.crate_mopt_stat[1] = 15; A.crate_mopt_val[1] = 5;
+        bt_core_observe(&A, obs);
+        check(bt_action_legal(&A, BT_ACT_CRATE_TAKE) && bt_action_legal(&A, BT_ACT_CRATE_TAKE_OPT1) &&
+              obs[732] == 1.0f,
+              "full slots with compatible combine partner still allows TAKE and TAKE_OPT1");
+        as0 = A.stat_raw[15];
+        bt_progress_choose_upgrade(&A, BT_ACT_CRATE_TAKE_OPT1);
+        check(A.wpn_count == 1 && A.wpn_id[0] == BT_WEAPONS[w_up].upgrades_into,
+              "full-slot TAKE_OPT1 auto-combines into upgrades_into");
+        check(A.wpn_meca[0] == 1 && A.wpn_meca_rank[0] == 1 && A.wpn_meca_parts[0] == 1 &&
+              A.wpn_mod_n[0] == 1 && A.wpn_mod_stat[0][0] == 15 && A.wpn_mod_val[0][0] == 5,
+              "auto-combined crate weapon keeps meca flavor and option 1 ModularEffect");
+        check_near(A.stat_raw[15] - as0, 5.0, 1e-6, "auto-combined option 1 stat is applied");
+
+        /* 11h: recycling a meca weapon crate refunds 1 meca_part (main.gd:1512) */
+        fresh(106u);
+        A.phase = 2;
+        A.crate_kind = BT_SHOP_WEAPON; A.crate_id = (unsigned short)w_up;
+        A.crate_meca = 1;
+        A.crate_mopt_stat[0] = 0; A.crate_mopt_val[0] = 3;
+        A.crate_mopt_stat[1] = 15; A.crate_mopt_val[1] = 5;
+        int parts0 = A.meca_parts;
+        float mat0 = A.materials;
+        bt_progress_choose_upgrade(&A, BT_ACT_CRATE_RECYCLE);
+        check(A.meca_parts == parts0 + 1 && A.materials > mat0,
+              "recycling a meca weapon crate awards gold and refunds 1 meca_part");
+    }
+
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

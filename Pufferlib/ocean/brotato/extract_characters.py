@@ -253,6 +253,8 @@ IMPLEMENTED_EFFECT_KEYS = {
     "stronger_elites_on_kill": ("bt_spawn_kind_at", "test_brotato_g6"),
     "stronger_loot_aliens_on_kill": ("bt_spawn_kind_at", "test_brotato_g6"),
     "more_horde": ("bt_schedule_elites", "test_brotato_g6"),
+    "item_steals": ("bt_progress_steal_shop_offer", "test_brotato_steal"),
+    "item_steals_spawns_random_elite": ("bt_shop_steal_caught_chance", "test_brotato_steal"),
 }
 DESCRIPTIVE_EFFECT_KEYS = {
     "burn_weapon": (

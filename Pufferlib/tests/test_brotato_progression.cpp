@@ -54,7 +54,25 @@ static void test_baby_weapon_slot_upgrade_effect(void) {
     check(state.lvl_offers[0] == BT_UPGRADE_SLOT_OFFER && state.lvl_offers[1] == 0,
           "item_service.gd:901-905 returns one weapon-slot offer below 24 slots");
 }
+static void test_weapon_crate_observation() {
+    bt_core_init(&state, 1302, 0, 1, BT_CHARACTER_ARCHAEOLOGIST, BT_WEAPON_NONE);
+    state.phase = 2;
+    state.crate_kind = BT_SHOP_WEAPON;
+    state.crate_id = BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1;
+    int base = bt_weapon_recycle_value_from(&state, state.crate_id, BT_WEAPONS[state.crate_id].value);
+    // item_service.gd:1123–1127，考古学家的 75% 宝箱回收加成也作用于武器。
+    int expected = (int)(base * 1.75);
+    float obs[BT_OBS_SIZE];
+    bt_core_observe(&state, obs);
+    check(expected > base && obs[BT_OBS_V7_CRATEREC_BASE] == expected / 100.0f,
+          "v7 武器宝箱回收预览包含考古学家加成");
+    float before = state.materials;
+    bt_progress_crate_recycle(&state);
+    check(state.materials - before == expected, "武器宝箱回收实收与预览一致");
+}
+
 int main() {
+    test_weapon_crate_observation();
     test_baby_weapon_slot_upgrade_effect();
     reset();
     int recyclable = first_recyclable_item();

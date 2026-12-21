@@ -126,10 +126,9 @@ static func from_env() -> Dictionary:
 		# Optional policy harness (see rl_policy.gd).  Off by default: without it
 		# no action is ever produced and the trace keeps action = -1.
 		"policy": env_bool("BROTATO_RL_POLICY", false),
-		# Full 203-float observation (v5: the 161-float core block plus the
-		# appended Demon/endless block at 161..202, including the v5 ban budget
-		# and level-up presence fields) by default; partial mode writes the
-		# 6-value diagnostics trace with its bridge_header marker instead.
+		# Full 489-float observation (v6 multi-character layout + 5 Gangster steal
+		# fields at 484..488) by default; partial mode writes the 6-value
+		# diagnostics trace with its bridge_header marker instead.
 		"partial": env_bool("BROTATO_RL_PARTIAL", false),
 		"obs_tables": env_string("BROTATO_RL_OBS_TABLES",
 			"res://mods-unpacked/rlbridge-headlessrl/brotato_obs_tables.json"),
@@ -148,9 +147,10 @@ static func from_env() -> Dictionary:
 		"script_actions": env_string("BROTATO_RL_SCRIPT_ACTIONS", "8,2,4,6,0,3,1,5,7,0"),
 		"script_hold_ticks": env_int("BROTATO_RL_SCRIPT_HOLD_TICKS", 30),
 		# Optional deterministic shop sequence for the scripted source, e.g.
-		# "0,1,2,3,8" = try to buy slot 0, then 1, 2, 3, then skip.  Empty (default)
+		# "0,1,2,3,8" = try to buy slot 0, then 1, 2, 3, then skip, or "52,8" =
+		# try to steal slot 0 then skip (BT_ACT_STEAL0 = 52..55). Empty (default)
 		# delegates to the progression module's own scripted shop behaviour
-		# (reroll then skip).  Used to exercise the real purchase path on purpose.
+		# (reroll then skip).  Used to exercise the real purchase/steal path.
 		"script_shop_actions": env_string("BROTATO_RL_SCRIPT_SHOP_ACTIONS", ""),
 		"script_shop_actions_list": _parse_int_list(env_string("BROTATO_RL_SCRIPT_SHOP_ACTIONS", "")),
 		# Action-list source (action_source=file): a pre-recorded action stream,
