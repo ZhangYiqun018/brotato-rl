@@ -114,6 +114,14 @@ def stat_samples(lines, records, until):
             lines.append(f"|{n}|{kind}|" + "|".join(cols) + "|")
 
 
+def reach_comparison(records, permutations):
+    runs = estimate([(r["game"], r["sim"]) for r in records], permutations)
+    runs.metric("到达波次", lambda ep: len(ep["waves"]), False)
+    runs.metric("完成指定波次的比例", lambda ep: int(not ep["dead"]), False)
+    runs.metric("存活秒数", lambda ep: ep["ticks"] / 60, True)
+    return runs.rows
+
+
 def wave_report(records, permutations, until):
     until = until or max(len(r["game"]["by_wave"]) for r in records)
     comparisons, overall = compare_waves(records, until, permutations)
@@ -134,7 +142,14 @@ def wave_report(records, permutations, until):
             run = r[side]
             if run["dead"]:
                 lines.append(f"- {name}种子 {r['seed']} 在第 {len(run['waves'])} 波死亡，累计损血 {run['damage']} 点。")
-    lines += ["", "## 每局合计", "",
+    lines += ["", "## 全部对局", "",
+              f"到达波次包含死亡当波，存活时间累计至死亡或完成第 {until} 波。", "",
+              "|指标|真机均值|仿真均值|差距|检验|统计量|p|",
+              "|---|---:|---:|---:|---|---:|---:|"]
+    for r in reach_comparison(records, permutations):
+        lines.append(f"|{r.name}|{r.game:.4f}|{r.sim:.4f}|{gap_text(r.gap)}|{r.test}|"
+                     f"{r.statistic:.4f}|{r.p:.4f}|")
+    lines += ["", "## 完整对局合计", "",
              "|指标|真机均值|仿真均值|差距|检验|统计量|p|15% 所需局数/侧|最小可检出差距|当前功效|",
              "|---|---:|---:|---:|---|---:|---:|---:|---:|---:|"]
     for r, power in zip(overall.rows, overall.power, strict=True):

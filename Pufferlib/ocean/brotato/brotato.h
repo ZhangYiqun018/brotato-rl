@@ -666,6 +666,8 @@ void puf_init(Env* env, Dict* kwargs) {
     /* Same "after bt_core_init" placement and same reset-preserved contract as
      * particles_rng (bt_core_init defaults it to 0; bt_core_reset leaves it). */
     env->state.invulnerable = (unsigned char)(invulnerable ? 1 : 0);
+    DictItem* order_hurts = dict_find(kwargs, "order_hurts");
+    if (order_hurts) env->state.order_hurts = (unsigned char)(order_hurts->value != 0.0);
     /* ProgressData.is_evolution_active, an OPTIONAL [env] key: default 1 (both
      * DLCs active); 0 runs without the DLC 2 rules and draws. */
     {

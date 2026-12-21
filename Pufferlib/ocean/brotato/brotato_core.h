@@ -3076,6 +3076,7 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
      * bt_core_init, and bt_core_reset never clears it (like `endless`), so it
      * persists across episodes. */
     s->invulnerable = 0;
+    s->order_hurts = 1;
     s->spawn_rate = 3.0f;
     /* shop_items_container.gd:27-28 `_buy_delay_timer.wait_time = 0.05`: after a
      * completed purchase the container refuses every buy/steal for that Timer's
@@ -6555,7 +6556,8 @@ BT_HD static BtVec2 bt_mov_rand_pos(BT_DEVICE BtState* s, int kind);
 /* shooting_attack_behavior.gd:83-155 shoot(), with every flag from the table.
  * `A` is taken BY VALUE so a thread-local state override and a constant table
  * row share one code path without mixing MSL address spaces. */
-BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mvx, float mvy) {
+BT_HD static void bt_fire_shot_phase(BT_DEVICE BtState* s, int i, BtAttack A,
+                                     float mvx, float mvy, int animation_key) {
     if (s->e_speed_event_long[i]) {
         BT_CONST_PTR(BtSpeedEvents) V = &BT_KIND_SPEED_EVENTS[s->ekind[i]];
         short pct = s->estate[i] == 0xFF ? V->idle_pct : V->state_pct;
@@ -6693,6 +6695,8 @@ BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mv
                                       hx * scale, hy * scale, A.rotate_proj ? rot : 0.0f, friendly);
         if (pjx >= 0) {
             s->prsrc[pjx] = (unsigned short)i;   /* dodge/riposte source */
+            /* AnimationPlayer 的 shoot 回调在本帧物理节点遍历之后才添加弹体。 */
+            if (animation_key && !BT_SHAPE_IS_LASER(shape)) s->prage[pjx] = -BT_DT;
             /* EnemyProjectile / AcidProjectile carry the shooter's camp; the
              * laser scenes are no Projectile */
             if (shape != BT_SHAPE_LASER && shape != BT_SHAPE_LASER_CENTER &&
@@ -6710,6 +6714,11 @@ BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mv
     }
     s->eshots[i]++;
 }
+
+BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mvx, float mvy) {
+    bt_fire_shot_phase(s, i, A, mvx, mvy, 0);
+}
+
 /* boss.gd:122-126 state entry: the state's movement/attack behaviours become
  * current and the root script's on_state_changed(st) runs (unit.gd:141-149
  * reset_speed_stat for the percent BT_KIND_STATE_SPEED carries).  The new
@@ -6781,10 +6790,14 @@ BT_HD static void bt_enemy_enter_state(BT_DEVICE BtState* s, int i, int kind, in
     if (BT_KIND_STATE_SPEED[kind][st] != BT_STATE_SPEED_KEEP)
         s->espd[i] = bt_enemy_final_speed(s, (float)bt_kunit(s, i)->speed + s->espeed_rand[i],
                                           (float)BT_KIND_STATE_SPEED[kind][st]);
-    s->echarge[i] = 0.0f; s->ewind[i] = 0;
+    s->echarge[i] = 0.0f;
     s->eshots[i] = 0; s->espawn_n[i] = 0;
     /* an evolved unit's state wrapper starts its camp's child */
     BT_CONST_PTR(BtAttack) SA = bt_enemy_state_attack(s, i, kind, st);
+    /* boss.gd:114–129 只切换行为，enemy.gd:309–310 由当前行为接收在途动画的 shoot。 */
+    if (s->ewind[i] == 1 && s->ebeh[i] == BT_BEH_CHARGE && SA->beh == BT_BEH_SHOOT)
+        return;
+    s->ewind[i] = 0;
     int cd_dest = SA == &ss->atk ? BT_INITDEST_ATK_CD
                 : (s->eevo[i] == 1 ? BT_INITDEST_ATK_CD_MECA : BT_INITDEST_ATK_CD_MUTANT);
     float initial_cd = (float)SA->initial_cd_f;
@@ -7844,6 +7857,7 @@ BT_HD static void bt_eproj_phase(BT_DEVICE BtState* s, BT_THREAD float* r,
                                  const int* first_hit) {
     for (int i = 0; i < (int)s->pr_used; i++) {
         if (!s->pralive[i]) continue;
+        if (s->prage[i] < 0.0f) { s->prage[i] = 0.0f; continue; }
         int hell = s->pr_bhgen[i] != BT_BH_NOT_HELL;
         if (hell && bt_bh_projectile_out(s, i)) { s->pralive[i] = 0; continue; }
         int lsh = (int)s->prshape[i];
@@ -8948,7 +8962,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                 if (s->eatk[i] <= 0.0f) {
                     int fired = 0;
                     if (s->ewind[i] == 1) {
-                        bt_fire_shot(s, i, *atk, movement.x, movement.y);
+                        bt_fire_shot_phase(s, i, *atk, movement.x, movement.y, 1);
                         fired = 1;
                     }
                     int tail = (int)atk->anim_len_f - (int)atk->shoot_at_f;
@@ -8974,7 +8988,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                         s->eatk[i] = cd_f;   /* frames */
                         s->ewind[i] = 0;
                         if (s->e_finish_shot[i] && BT_KIND_FINISH_SHOT[s->ekind[i]] >= 0)
-                            bt_fire_shot(s, i, BT_FINISH_SHOTS[BT_KIND_FINISH_SHOT[s->ekind[i]]], movement.x, movement.y);
+                            bt_fire_shot_phase(s, i, BT_FINISH_SHOTS[BT_KIND_FINISH_SHOT[s->ekind[i]]], movement.x, movement.y, 1);
                         s->erecover[i] = A.recovery_cd;   /* animation_finished (:282-289) */
                         if (A.move_locked && A.recovery_cd == 0) { s->e_move_locked[i] = 0; s->e_cant_move[i] = 0; }
                     }
@@ -9144,6 +9158,10 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                     if (s->ewind[i] == 1) {
                         s->espawn_n[i] = (unsigned char)(s->espawn_n[i] +
                                                          bt_spawn_attack_volley(s, i, kind, atk));
+                        /* mom.gd:11–15 在召唤完成后额外射击一次，数量与子单位数无关。 */
+                        int shot = BT_KIND_SPAWN_SHOT[kind];
+                        if (s->estate[i] == 0 && shot >= 0)
+                            bt_fire_shot_phase(s, i, BT_SPAWN_SHOTS[shot], movement.x, movement.y, 1);
                         spawned = 1;
                     }
                     int tail = (int)atk->anim_len_f - (int)atk->shoot_at_f;

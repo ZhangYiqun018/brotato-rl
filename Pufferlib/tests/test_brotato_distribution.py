@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -12,7 +13,7 @@ sys.path.insert(0, str(BRIDGE))
 from compare_distribution import compile_sim, method_lines, simulate
 from distribution_stats import Comparison
 from eval_game import MIN_GAME_MEMORY_KIB, available_kib, game_parallel
-from wave_distribution import wave_data
+from wave_distribution import reach_comparison, wave_data
 
 
 def recorded():
@@ -57,6 +58,10 @@ def test_real_core_against_recording(tmp_path):
     assert rows[2].game == 154 / 8
     assert rows[3].game == 5 / 8
     assert rows[4].game == 0
+    reached, completed, seconds = reach_comparison(records, 255)
+    assert reached.game == 1.5
+    assert completed.game == completed.sim == 0
+    assert seconds.game == pytest.approx(11061 / 480)
     assert rows[-2].sizes[0] == 16
     assert "100.00%" in rows[-2].detail
     assert records[1]["sim"]["events"] == [[12, 1, ""], [15, 0, "elite_croco"], [17, 0, "elite_butcher"]]
@@ -66,7 +71,7 @@ def test_real_core_against_recording(tmp_path):
     # Godot 3.7-dev1，第 11 波直接开局，种子 103 的实际 enemy_id 为 butcher。
     assert simulate(exe, 103, 240, True)["waves"]["11"]["elite_butcher"] == 1
     assert not any(k.startswith("elite_") for k in simulate(exe, 102, 240, True)["waves"]["11"])
-    episode = json.loads(subprocess.check_output([str(exe), "101", "126000", "1", "30"]))
+    episode = json.loads(subprocess.check_output([str(exe), "101", "126000", "1", "30", "1"]))
     waves = wave_data(episode, 30)
     assert all(w["invulnerable"] == 1 for w in waves)
     # zone_1_crash/012/group_3.tres:9–11 与 d2_group_1.tres:8–15,21–23,31。
@@ -82,6 +87,40 @@ def test_real_core_against_recording(tmp_path):
     assert waves[15]["projectiles"] > 0
     with pytest.raises(ValueError, match="未完整覆盖"):
         wave_data(episode, 31)
+
+
+def test_focused_distribution(tmp_path):
+    exe = tmp_path / "focused"
+    subprocess.run([os.environ.get("CXX", "clang++"), "-std=c++17", "-O1", "-Wno-comment",
+                    "-ffp-contract=off", str(BRIDGE / "focused_distribution.cpp"), "-o", str(exe)], check=True)
+    rows = [json.loads(line) for line in subprocess.check_output([str(exe), "1"]).splitlines()]
+    # Godot 3.7-dev1，focused_distribution.gd，ZoneService.get_wave_data(0, 30)，种子 1。
+    assert rows[0]["groups"] == [
+        [1, 0, 266, 7, "horned_charger", 2, 3], [9, 0, 260, 8, "infected_slasher_egg", 2, 4],
+        [17, 1, -1, 7, "corrupted_buffer", 2, 3], [26, 1, 251, 8, "lamprey", 2, 4],
+        [34, 1, -1, 7, "corrupted_buffer", 2, 4], [42, 1, 282, 7, "corrupted_buffer", 2, 3],
+    ]
+    assert rows[0]["next"] == 2793082312
+    # Main.spawn_loot，每种条件抽取 4096 个独立种子。树木固定掉落 3 个材料。
+    values = {(9, 0): 3512, (9, 1): 2293, (10, 0): 3498, (10, 1): 2270}
+    loot = [r for r in rows if r["case"] == "loot"]
+    assert len(loot) == 32
+    for r in loot:
+        assert r["value"] == (4096 * 3 if r["tree"] else values[r["wave"], r["horde"]])
+    assert {"case": "harvest", "tree": 5, "gold": 10, "materials": 0, "bonus": 0} in rows
+    shots = {r["id"]: r for r in rows if r["case"] == "shot"}
+    # mom.gd:11–15，mom.tscn:112–127，第 25 秒开始随召唤额外发射单枚斩击弹。
+    late = [t for t in shots["mom"]["added"] if t > 25 * 60]
+    assert late and len(late) == len(set(late))
+    assert set(shots["mom"]["life"]) == {38}
+    assert set(shots["spitter"]["life"]) == {142}
+    # predator.tscn:51–87 与 enemy.gd:309–310。第 45 秒保留蓄力，余下 15 秒有 7 轮齐射。
+    assert 2700 < shots["predator"]["added"][0] <= 2700 + 48
+    assert shots["predator"]["count"] == 7 * 16
+    for ordered in ("0", "1"):
+        combat = [json.loads(line) for line in subprocess.check_output([str(exe), "1", ordered]).splitlines()]
+        assert [r["wave"] for r in combat] == [9, 10]
+        assert all(0 < r["hits"] <= r["shots"] and r["ordered"] == int(ordered) for r in combat)
 
 
 def test_game_admission():

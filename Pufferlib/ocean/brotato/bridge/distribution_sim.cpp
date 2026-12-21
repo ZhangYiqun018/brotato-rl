@@ -147,15 +147,16 @@ static void emit_waves() {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 4 && argc != 5) return 2;
+    if (argc < 4 || argc > 6) return 2;
     const auto seed = std::strtoull(argv[1], nullptr, 10);
     const int limit = std::atoi(argv[2]);
     const int wave_start = std::atoi(argv[3]);
-    until_wave = argc == 5 ? std::atoi(argv[4]) : 0;
+    until_wave = argc >= 5 ? std::atoi(argv[4]) : 0;
     if (wave_start < 1 || (until_wave ? until_wave < wave_start : wave_start != 1 && wave_start != 11)) return 2;
     bt_core_init_rng(&state, seed, 0, 1, BT_CHARACTER_DEMON, BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1, 0);
     state.endless = 1;
     state.invulnerable = until_wave > 0;
+    state.order_hurts = argc == 6 && std::atoi(argv[5]) != 0;
     state.start_wave = wave_start;
     state.difficulty = 6;
     state.particles_rng = 0;

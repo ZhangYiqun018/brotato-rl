@@ -873,9 +873,15 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
          * hook and the iterative death; ctx.was_crit returns the resolved
          * crit.  burning is rolled+applied by the caller above
          * (unit.gd:581 before unit.gd:285), so burn args are 0 here. */
+#ifdef BT_WPROJ_HIT_OBSERVER
+        float hp_before = s->ehp[j];
+#endif
         taken = bt_item_expl_hit_enemy(s, j, p->dmg, is_crit, p->crit_dmg,
                                        0.0f, 0.0f, 0.0f,
                                        0.0f, 0.0f, 0, 1, &k, &ctx);
+#ifdef BT_WPROJ_HIT_OBSERVER
+        if (taken > 0) BT_WPROJ_HIT_OBSERVER(s, j, hp_before, k);
+#endif
         is_crit = ctx.was_crit;
         if (k) { (*killed_total)++; *reward += R_KILL; }
         if (is_crit) {
@@ -1117,6 +1123,17 @@ BT_HD static void bt_wproj_enqueue_hit(BT_DEVICE BtState* s, int i, int j) {
  * spawn_gold's four rand_range).  Resolving the hit group after the birth gave
  * the newborn the idle word as its speed jitter: -16 instead of -10, speed 234
  * instead of 240, while every per-frame draw COUNT still matched. */
+/* Godot 的物理查询依赖堆地址。用帧内置换近似原版的回调顺序，保留两条游戏随机流。
+ * 桥接开启 BROTATO_RL_ORDER_HURTS 时直接按实例编号排序。 */
+BT_HD static unsigned int bt_wproj_hit_rank(unsigned int uid, unsigned int salt) {
+    unsigned int x = uid ^ salt;
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    return x ^ (x >> 16);
+}
+
 BT_HD static int bt_wproj_flush_hits(BT_DEVICE BtState* s, BT_THREAD float* reward) {
     if (s->hitq.n == 0u) return 0;
     int killed_total = 0;
@@ -1127,17 +1144,16 @@ BT_HD static int bt_wproj_flush_hits(BT_DEVICE BtState* s, BT_THREAD float* rewa
      * that frame's step -- i.e. right here, before this frame's detection pass.
      * Identity-checked entries only, so a recycled slot is never hurt. */
     int qn = (int)s->hitq.n;
-    /* RESOLUTION ORDER: ascending (victim creation, hitbox creation).  The
-     * scan above enqueued shot by shot in wproj SLOT order, which is not
-     * creation order (a freed slot is handed to the next spawn), so the drained
-     * prefix is sorted here by (victim uid, shot ordinal) -- the bridge's
-     * `_hurt_before` key.  Insertion sort, bounded by the pairs of one step. */
+    unsigned int salt = (unsigned int)s->seed * 0x9e3779b9u ^ (unsigned int)s->ticks;
     for (int a = 1; a < qn; a++) {
         unsigned int bu = s->hitq.b_uid[a], au = s->hitq.a_uid[a], ac = s->hitq.a_cre[a];
+        unsigned int rank = s->order_hurts ? bu : bt_wproj_hit_rank(bu, salt);
         short ba = s->hitq.b[a], aa = s->hitq.a[a];
         int b = a - 1;
-        while (b >= 0 && (s->hitq.b_uid[b] > bu ||
-                          (s->hitq.b_uid[b] == bu && s->hitq.a_cre[b] > ac))) {
+        while (b >= 0) {
+            unsigned int prev = s->hitq.b_uid[b];
+            if (!s->order_hurts) prev = bt_wproj_hit_rank(prev, salt);
+            if (prev < rank || (prev == rank && s->hitq.a_cre[b] <= ac)) break;
             s->hitq.b[b + 1] = s->hitq.b[b]; s->hitq.b_uid[b + 1] = s->hitq.b_uid[b];
             s->hitq.a[b + 1] = s->hitq.a[b]; s->hitq.a_uid[b + 1] = s->hitq.a_uid[b];
             s->hitq.a_cre[b + 1] = s->hitq.a_cre[b];

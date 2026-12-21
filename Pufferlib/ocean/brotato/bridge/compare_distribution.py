@@ -109,7 +109,8 @@ def collect(root, paths, elite_probe, until_wave):
         game, ticks = read_game(row, elite_probe, until_wave)
         start = time.perf_counter()
         if until_wave:
-            sim = json.loads(subprocess.check_output([str(exe), str(row["seed"]), str(ticks), "1", str(until_wave)]))
+            sim = json.loads(subprocess.check_output(
+                [str(exe), str(row["seed"]), str(ticks), "1", str(until_wave), str(int(PROFILE["order_hurts"]))]))
         else:
             sim = simulate(exe, row["seed"], ticks, elite_probe)
         records.append(dict(seed=row["seed"], game=game, sim=sim, game_s=row["wall_s"],

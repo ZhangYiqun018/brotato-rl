@@ -1492,20 +1492,24 @@ def parse_orbit_state_mul(resolver, table, scene):
     return out
 
 
-def parse_finish_shot(resolver, table, scene):
+def parse_script_shot(resolver, table, scene, member, trigger):
     script = table.get(".", {}).get("script")
     if not isinstance(script, tuple) or script[0] != "ext":
         return None
     text = open(resolver.find(script[1]), "r", encoding="utf-8", errors="replace").read()
-    if "finished_shooting" not in text or "second_phase_shooting_behavior.shoot()" not in text:
+    if member + ".shoot()" not in text:
         return None
-    m = re.search(r"onready\s+var\s+second_phase_shooting_behavior\s*=\s*\$(\w+)", text)
-    if not m:
-        raise ExtractError("%s: second phase behavior node missing" % scene)
+    m = re.search(r"onready\s+var\s+" + member + r"\s*=\s*\$(\w+)", text)
+    if not m or trigger not in text:
+        raise ExtractError("%s: unexpected trigger or missing node for %s" % (scene, member))
     row = extract_attack(resolver, table.get(m.group(1), {}), scene, "%s %s" % (scene, m.group(1)))
     if row is None or row["beh"] != BEH_SHOOT:
-        raise ExtractError("%s: second phase behavior is not ShootingAttackBehavior" % scene)
+        raise ExtractError("%s: %s is not ShootingAttackBehavior" % (scene, member))
     return row
+
+
+def parse_finish_shot(resolver, table, scene):
+    return parse_script_shot(resolver, table, scene, "second_phase_shooting_behavior", "finished_shooting")
 
 
 STATE_TIMER_BOSS = 0
@@ -3478,6 +3482,7 @@ def build(args):
     kind_death_delayed_shot = {}
     kind_death_delay = {}
     kind_finish_shot = {}
+    kind_spawn_shot = {}
     kind_lockshot = {}
     kind_trex_rows = {}
     kind_evo_atk = {}
@@ -3505,6 +3510,12 @@ def build(args):
                 kind_death_delay[scene] = death["delay_frames"]
         kind_states[scene] = scene_states(resolver, scene, table)
         kind_finish_shot[scene] = parse_finish_shot(resolver, table, scene)
+        kind_spawn_shot[scene] = parse_script_shot(
+            resolver, table, scene, "_spawning_shooting_behavior",
+            "if _current_state == 0:\n\t\t_spawning_shooting_behavior.shoot()")
+        if kind_spawn_shot[scene] and (not kind_states[scene] or
+                                      kind_states[scene][0]["attack"]["beh"] != BEH_SPAWN):
+            raise ExtractError("%s: expected spawning behavior in state 0" % scene)
         kind_evo_atk[scene] = {
             "root": evo_variant_rows(resolver, table, "AttackBehavior", scene),
             "states": [evo_variant_rows(resolver, table, st["path"], scene)
@@ -3608,6 +3619,8 @@ def build(args):
             kind_attack[scene]["proj_sweep"] = sweep_of(kind_attack[scene])
         if scene in kind_land_shot:
             kind_land_shot[scene]["proj_sweep"] = sweep_of(kind_land_shot[scene])
+        if kind_spawn_shot[scene]:
+            kind_spawn_shot[scene]["proj_sweep"] = sweep_of(kind_spawn_shot[scene])
         if scene in kind_death_shot:
             kind_death_shot[scene]["proj_sweep"] = sweep_of(kind_death_shot[scene])
         if scene in kind_death_cross_shot:
@@ -3698,6 +3711,7 @@ def build(args):
         "kind_speed_events": {s: parse_speed_events(resolver, scene_info(s)["table"], s)
                               for s in enemy_kinds},
         "kind_finish_shot": kind_finish_shot,
+        "kind_spawn_shot": kind_spawn_shot,
         "kind_trex": kind_trex_rows,
         "kind_evo_atk": kind_evo_atk,
         "kind_brachio": kind_brachio,
@@ -4857,6 +4871,7 @@ def emit_attacks(data, out_path):
 
     for scene in kinds:
         for a in [data["kind_attack"].get(scene), data["kind_land_shot"].get(scene),
+                  data["kind_spawn_shot"].get(scene),
                   data["kind_death_shot"].get(scene),
                   data["kind_death_cross_shot"].get(scene),
                   data["kind_death_delayed_shot"].get(scene)] + \
@@ -5071,17 +5086,19 @@ def emit_attacks(data, out_path):
         else:
             L.append("    { %d, %d, %d },  /* %s */" % (row["long"], row["idle"], row["state"], stem(scene)))
     L.append("};")
-    finish = [s for s in kinds if data["kind_finish_shot"].get(s) is not None]
-    L.append("#define BT_NFINISH_SHOTS %d" % max(1, len(finish)))
-    L.append("BT_TABLE BtAttack BT_FINISH_SHOTS[BT_NFINISH_SHOTS] = {")
-    for scene in finish:
-        L.append("    %s,  /* %s */" % (_attack_row(data["kind_finish_shot"][scene], stem(scene), inline=True), stem(scene)))
-    if not finish:
-        L.append("    %s," % _attack_row(None, "none", inline=True))
-    L.append("};")
-    L.append("BT_TABLE short BT_KIND_FINISH_SHOT[BT_NATTACKS] = {")
-    L.append("    " + ", ".join(str(finish.index(s)) if s in finish else "-1" for s in kinds))
-    L.append("};")
+    for event in ("FINISH", "SPAWN"):
+        shots = data["kind_%s_shot" % event.lower()]
+        scenes = [s for s in kinds if shots.get(s) is not None]
+        L.append("#define BT_N%s_SHOTS %d" % (event, max(1, len(scenes))))
+        L.append("BT_TABLE BtAttack BT_%s_SHOTS[BT_N%s_SHOTS] = {" % (event, event))
+        for scene in scenes:
+            L.append("    %s,  /* %s */" % (_attack_row(shots[scene], stem(scene), inline=True), stem(scene)))
+        if not scenes:
+            L.append("    %s," % _attack_row(None, "none", inline=True))
+        L.append("};")
+        L.append("BT_TABLE short BT_KIND_%s_SHOT[BT_NATTACKS] = {" % event)
+        L.append("    " + ", ".join(str(scenes.index(s)) if s in scenes else "-1" for s in kinds))
+        L.append("};")
     trex = [s for s in kinds if data["kind_trex"].get(s)]
     if len({(data["kind_trex"][s]["change_cd0"], data["kind_trex"][s]["last_cd0"],
              data["kind_trex"][s]["max_count"]) for s in trex}) > 1:

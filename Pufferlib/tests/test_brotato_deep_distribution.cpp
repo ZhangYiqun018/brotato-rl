@@ -122,6 +122,32 @@ static void charge_puddle(int evolution, int type) {
     assert(false && "冲刺未在 30 帧边界触发");
 }
 
+static int victim(unsigned seed, int ordered) {
+    start(9);
+    state.seed = seed;
+    state.order_hurts = ordered;
+    int first = bt_reserve_slot(&state);
+    bt_spawn_kind_at(&state, first, kind("chaser"), 400, 400, 0);
+    int second = bt_reserve_slot(&state);
+    bt_spawn_kind_at(&state, second, kind("chaser"), 400, 400, 0);
+    float hp = state.ehp[first];
+    BtWProjArgs shot = {};
+    shot.x = 400;
+    shot.y = 380;
+    shot.max_range = 500;
+    shot.speed = 600;
+    shot.rad = 15;
+    shot.dmg = 2;
+    shot.src_weapon_id = BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1;
+    shot.shape = BT_SHAPE_CIRCLE;
+    assert(bt_wproj_spawn(&state, shot) >= 0 && state.hitq.n == 2);
+    float reward = 0;
+    bt_wproj_flush_hits(&state, &reward);
+    // unit.gd:676–678，player_projectile.gd:107–113，零穿透弹仅伤害首个受击者。
+    assert((state.ehp[first] < hp) != (state.ehp[second] < hp));
+    return state.ehp[first] < hp ? 1 : 2;
+}
+
 int main() {
     // gargoyle.tscn:109、invoker.tscn:105、colossus.tscn:79。
     volley("gargoyle", 0, 25);
@@ -133,4 +159,12 @@ int main() {
     tree_drops();
     charge_puddle(BT_EVO_MUTANT, BT_PUDDLE_ACID);
     charge_puddle(BT_EVO_MECA, BT_PUDDLE_PETROL);
+    int winners = 0;
+    for (unsigned seed = 1; seed <= 32; ++seed) {
+        assert(victim(seed, 1) == 1);
+        int selected = victim(seed, 0);
+        assert(victim(seed, 0) == selected);
+        winners |= selected;
+    }
+    assert(winners == 3);
 }

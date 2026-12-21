@@ -1928,6 +1928,7 @@ typedef struct BtState {
      * offer, resolved at show time. */
     unsigned short crate_extra_key[8];
     unsigned char crate_extra_count;
+    unsigned char order_hurts;
     int crates_collected;
     float xp;
     int level;
