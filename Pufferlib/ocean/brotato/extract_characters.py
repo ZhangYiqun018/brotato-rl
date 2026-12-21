@@ -139,6 +139,37 @@ IMPLEMENTED_EFFECT_KEYS = {
     "explode_on_hit": ("bt_character_explode_on_hit", "test_brotato_characters"),
     "effect_crate_give_weapon": ("bt_progress_next_crate_offer", "test_brotato_characters"),
     "effect_no_weapon_in_shop": ("bt_progress_roll_shop", "test_brotato_characters"),
+    "accuracy": ("bt_apply_effect_row", "test_brotato_characters"),
+    "all_weapons_count_for_sets": ("bt_weapon_set_refresh", "test_brotato_characters"),
+    "can_attack_while_moving": ("bt_weapon_stats", "test_brotato_characters"),
+    "damage_against_bosses": ("bt_temporal_target_damage_mult", "test_brotato_characters"),
+    "dig_sites": ("bt_generation_set_dig_sites", "test_brotato_generation"),
+    "enemy_damage": ("bt_enemy_damage_effects_factor", "test_brotato_characters"),
+    "enemy_fruit_drops": ("bt_loot_roll_consumable", "test_brotato_characters"),
+    "enemy_gold_drops": ("bt_loot_gold_value", "test_brotato_characters"),
+    "enemy_health": ("bt_enemy_health_effects_factor", "test_brotato_characters"),
+    "enemy_speed": ("bt_enemy_speed_effects_factor", "test_brotato_characters"),
+    "explosion_damage": ("bt_explosion_damage", "test_brotato_characters"),
+    "gain_pct_gold_start_wave": ("bt_progress_piggy_bank", "test_brotato_characters"),
+    "gold_drops": ("bt_loot_gold_value", "test_brotato_characters"),
+    "harvesting_growth": ("bt_progress_harvest_timer", "test_brotato_characters"),
+    "items_price": ("bt_shop_price", "test_brotato_characters"),
+    "level_upgrades_modifications": ("bt_progress_roll_upgrade", "test_brotato_characters"),
+    "map_size": ("bt_generation_set_map_size", "test_brotato_generation"),
+    "max_melee_weapons": ("bt_weapon_stats", "test_brotato_characters"),
+    "max_ranged_weapons": ("bt_weapon_stats", "test_brotato_characters"),
+    "minimum_weapons_in_shop": ("bt_wshop_minimum_weapons_in_shop", "test_brotato_characters"),
+    "no_duplicate_weapons": ("bt_weapon_no_duplicate", "test_brotato_characters"),
+    "number_of_enemies": ("bt_neutral_enemy_count_modifier", "test_brotato_characters"),
+    "pickup_range": ("bt_scalar_attract_radius", "test_brotato_characters"),
+    "knockback": ("bt_weapon_stats", "test_brotato_characters"),
+    "piercing": ("bt_weapon_stats", "test_brotato_characters"),
+    "poacher_zone_materials": ("bt_generation_set_poacher_zones", "test_brotato_generation"),
+    "projectiles": ("bt_weapon_stats", "test_brotato_characters"),
+    "recycling_gains": ("bt_weapon_recycle_value", "test_brotato_characters"),
+    "trees": ("bt_neutral_tree_count_modifier", "test_brotato_characters"),
+    "trees_start_wave": ("bt_generation_set_trees_start_wave", "test_brotato_generation"),
+    "weapons_price": ("bt_weapon_price", "test_brotato_characters"),
 }
 IMPLEMENTED_CUSTOM_KEYS = {
     "starting_item": ("bt_character_starting_apply", "test_brotato_characters"),
@@ -406,7 +437,7 @@ def read_character(resolver, class_by_path, res_path):
                 gap("character_effect", "%s key=%s" % (cls, key), epath)
             else:
                 gap("character_effect", "unregistered key=%s" % key, epath)
-            if key in DEPENDENCY_KEYS:
+            if key in DEPENDENCY_KEYS and key not in IMPLEMENTED_EFFECT_KEYS:
                 gap("character_effect_dependency", key, epath)
             if my_id == "character_beast_master":
                 gap("character_effect_dependency", "beast_master", epath)
