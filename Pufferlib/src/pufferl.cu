@@ -1412,6 +1412,10 @@ static void env_close(VecEnv* vec) {
 void vec_log(VecEnv* vec, Dict* out, int clear) {
     Log aggregate = {0};
     float* acc = (float*)&aggregate;
+#ifdef PUF_HAS_VEC_LOG_EXTRA
+    Dict extra_out = {0};
+    puf_vec_log_extra(vec->envs, PUF_BACKEND == PUF_GPU ? vec->total_agents : vec->size, &extra_out);
+#endif
     env_log_sum(vec, &aggregate, clear);
 
     float n = aggregate.n;
@@ -1429,6 +1433,14 @@ void vec_log(VecEnv* vec, Dict* out, int clear) {
         dict_set(out, key, env_out.items[i].value);
     }
     dict_clear(&env_out);
+#ifdef PUF_HAS_VEC_LOG_EXTRA
+    for (int i = 0; i < extra_out.size; i++) {
+        char key[256];
+        snprintf(key, sizeof(key), "env/%s", extra_out.items[i].key);
+        dict_set(out, key, extra_out.items[i].value);
+    }
+    dict_clear(&extra_out);
+#endif
 }
 
 static Prec slice_rows(Prec p, int off, int n) {
@@ -2557,6 +2569,10 @@ static void log_history_bin_mean(PufLogHistory* h, const char* key,
 double rollout_start(PuffeRL* p, int slot) {
 #ifdef PUFFER_NETHACK
     nethack_policy_on_rollout(p->global_step, p->hypers.total_timesteps);
+#endif
+#ifdef PUF_HAS_STEP_HOOK
+    puf_on_step(p->vec->envs, PUF_BACKEND == PUF_GPU ? p->vec->total_agents : p->vec->size,
+        p->global_step * p->hypers.world_size);
 #endif
     p->write_slot = slot;
     if (p->hypers.async) {

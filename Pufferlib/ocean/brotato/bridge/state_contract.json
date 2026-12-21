@@ -1,13 +1,13 @@
 {
  "contract": "brotato-rl-full-state",
- "contract_version": 5,
+ "contract_version": 6,
  "full_contract_compatible": true,
- "document": "Trace contract for the Brotato RL bridge. Observation schema: 79 core features plus 62 weapon/shop/profile features, 20 shop-action features and the 42-float Demon/endless block, 203 floats total; 31 actions. Older checkpoints and traces are incompatible (v4 rows are rejected).",
+ "document": "Trace contract for the Brotato RL bridge. Observation schema v6: 79 core features plus 62 weapon/shop/profile features (split integer IDs), 20 shop-action features, and the 323-float multi-character target block (4 stats, 4 locks, 4 crate, 1 lvl-reroll, 294 all-item owned counts n/(n+4), 1 ban, 4 lvl-presence, 11 high-bucket IDs), 484 floats total; 52 actions. Older checkpoints and traces are incompatible.",
  "artifacts": {
   "full": {
    "path": "<BROTATO_RL_TRACE>, default user://rl_trace.jsonl; smoke default $BROTATO_RUN_DIR/rl_out/rl_trace.<tag>.jsonl",
    "first_line": "a data record (no header line)",
-   "obs": "203 floats, core schema, obs_complete = 1, obs_version = 5",
+   "obs": "484 floats, core schema v6, obs_complete = 1, obs_version = 6",
    "consumed_by": "tests/brotato_trace_compare.py and ocean/brotato/bridge/parse_trace.py"
   },
   "partial": {
@@ -25,7 +25,7 @@
   "required": {
    "tick": "int, strictly increasing; the physics step the record describes",
    "action": "int; the action injected for that step, -1 when no action was ever injected",
-   "obs": "array of 203 finite numbers (partial mode: 6)",
+   "obs": "array of 484 finite numbers (partial mode: 6)",
    "hp": "number; RunData.get_player_current_health(0)",
    "wave": "int; RunData.current_wave",
    "enemies": "int; RunData.current_living_enemies",
@@ -61,8 +61,9 @@
     "158-160": "reroll: exact gold price, free flag, and availability; zero outside the shop",
     "161-164": "Demon/endless: harvesting/100 (Utils.get_stat(stat_harvesting_hash,0)), luck/100 (Utils.get_stat(stat_luck_hash,0)), RunData.get_endless_factor() squashed as ef/(1+ef) (0 through wave 20), wave/50",
     "165-173": "shop-owned state: 165..168 offer lock flag per slot (RunData.get_player_locked_shop_items / the core's shop_locked[]), 169 crate offer kind (0 none, 1 item, 2 weapon; item boxes are always items), 170 crate id (idx+1)/(N+1), 171 crate cursed, 172 crate ready (the offer exists and take/recycle are live), 173 level-up reroll price in gold (0 = free or not offered)",
-    "174-197": "owned copy count of the 24 curated ArosRising High-Endless guide items (BT_OBS_GUIDE_ITEMS, brotato_core.h), min(count,4)/4: bag, crown, hunting trophy, coupon, dangerous bunny, recycling machine, lure, anvil, alien eyes, garden, improved tools, explosive shells, plastic explosive, alien tongue, sad tomato, torture, padding, tardigrade, silver bullet, grind magical leaf, vigilante ring, bloody hand, spicy sauce, alien magic",
-   "198-202": "v5 mask tail: 198 ban-token budget (remaining_ban_token / BAN_MAX_TOKEN, 0.0 when the ban UI is off), 199..202 level-up offer presence flag per slot (1.0 when the slot shows a real offer) - the two conditions the artifact's ban and level-up action mask read"
+    "174-467": "owned copy count of all BT_NITEMS (294) items in BT_ITEMS order, normalized as owned / (owned + 4.0)",
+    "468-472": "v5 mask tail: 468 ban-token budget (remaining_ban_token / BAN_MAX_TOKEN, 0.0 when the ban UI is off), 469..472 level-up offer presence flag per slot (1.0 when the slot shows a real offer)",
+    "473-483": "v6 high 7-bit ID buckets (id >> 7, 0 when empty) paired with lo = (id & 127) + 1: 473..478 six weapon slots, 479..482 four shop offers, 483 crate offer"
    },
    "enemy_stats": "enemy.current_stats.health / max_stats.health / current_stats.damage; elite via the enemy's is_elite property",
    "projectile_damage": "Projectile.get_damage()",
@@ -170,8 +171,8 @@
   "launcher": "bash ocean/brotato/bridge/run_game.sh (canonical, parent-owned; the former brotato_run/smoke.sh was moved into the repo). Unique runs: BROTATO_RUN_DIR + BROTATO_TAG + BROTATO_ISO_HOME."
  },
  "observation": {
-  "size": 203,
-  "source": "bt_core_observe: 79 core + 48 weapon + 12 typed shop + 2 profile + 20 shop-action + 42 Demon/endless (the v4 block plus the v5 ban/level-up-presence tail)",
+  "size": 484,
+  "source": "bt_core_observe v6: 79 core + 48 weapon + 12 typed shop + 2 profile + 20 shop-action + 323 target (4 stats + 4 locks + 4 crate + 1 lvl-reroll + 294 all-items + 1 ban + 4 lvl-presence + 11 id_hi)",
   "partial_size": 6,
   "note": "ranges under record.observer_fields.obs are documentation; this field is the authoritative width",
   "scale": {

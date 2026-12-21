@@ -56,6 +56,10 @@ typedef float obs_t;
 #include "pufferenv.h"
 #include "brotato_core.h"
 #include "brotato_sprites.h"
+#include "brotato_env_roster.h"
+
+#define PUF_HAS_VEC_LOG_EXTRA 1
+#define PUF_HAS_STEP_HOOK 1
 
 #define BT_WINDOW 960
 #define BT_HEIGHT 640
@@ -574,13 +578,41 @@ void puf_log(Log* log, Dict* out) {
     dict_set(out, "episode_return", log->episode_return);
     dict_set(out, "episode_length", log->episode_length);
     dict_set(out, "n", log->n);
-    /* Endless mode: the highest wave the run reached (0 for a campaign run). */
     dict_set(out, "endless_wave", log->endless_wave);
-    /* Potential-based shaping ledger (brotato_reward.h): one key per Phi group
-     * plus their sum, so a run shows both the total credit the shaping added and
-     * which guide group produced it. All zero when shaping is off. */
     dict_set(out, "rw_total", log->rw_total);
     for (int i = 0; i < BT_RW_NTERMS; i++) dict_set(out, BT_RW_TERM_NAME[i], log->rw[i]);
+}
+
+void puf_vec_log_extra(Env* envs, int count, Dict* out) {
+    double perf_sum[BT_NCHARACTERS];
+    double n_sum[BT_NCHARACTERS];
+    for (int c = 0; c < BT_NCHARACTERS; c++) {
+        perf_sum[c] = 0.0;
+        n_sum[c] = 0.0;
+    }
+    for (int i = 0; i < count; i++) {
+        float n = envs[i].log.n;
+        if (n <= 0.0f) continue;
+        unsigned short cid = envs[i].state.character;
+        if (cid >= (unsigned short)BT_NCHARACTERS) continue;
+        perf_sum[cid] += (double)envs[i].log.perf;
+        n_sum[cid] += (double)n;
+    }
+    for (int c = 0; c < BT_NCHARACTERS; c++) {
+        if (n_sum[c] <= 0.0) continue;
+        char key[96];
+        snprintf(key, sizeof(key), "perf_%s", BT_CHARACTERS[c].name);
+        dict_set(out, key, (float)(perf_sum[c] / n_sum[c]));
+    }
+}
+
+void puf_on_step(Env* envs, int count, long global_step) {
+    if (count <= 0 || envs == NULL) return;
+    if (envs[0].state.rew.decay_steps == (bt_u64)0) return;
+    bt_u64 step = global_step > 0 ? (bt_u64)global_step : (bt_u64)0;
+    for (int i = 0; i < count; i++) {
+        bt_reward_set_train_step(&envs[i].state, step);
+    }
 }
 
 void puf_init(Env* env, Dict* kwargs) {
@@ -590,11 +622,14 @@ void puf_init(Env* env, Dict* kwargs) {
     env->agents[0].policy = 0;
     int shop_steps = (int)dict_get(kwargs, "shop_steps");
     int zone = (int)dict_get(kwargs, "zone");
-    /* Profile selector: the ini carries canonical tokens ("bull", "none"); the
-     * host resolves them to ids once, exactly like the GPU backends do, so all
-     * three backends enter the same bt_core_init profile. */
-    unsigned short character = bt_character_id_from_name(dict_get_str(kwargs, "character"));
-    unsigned short starting_weapon = (unsigned short)bt_weapon_id_from_name(dict_get_str(kwargs, "starting_weapon"));
+    /* Capture the env index before applying the rng==0 seed fallback so env i
+     * deterministically maps to roster entry i % K (matching bt_gpu_init_kernel). */
+    unsigned int env_idx = env->rng;
+    BtEnvRoster roster;
+    bt_env_roster_resolve(kwargs, &roster);
+    int rslot = (int)(env_idx % (unsigned int)roster.count);
+    unsigned short character = roster.chars[rslot];
+    unsigned short starting_weapon = roster.weapons[rslot];
     /* Audio-RNG model, an OPTIONAL [env] key (dict_find, like `endless`):
      * default 1 keeps the legacy behaviour (the sim consumes the source's sound
      * draws); 0 selects the bridge's audiovisual neutralization, where the sound

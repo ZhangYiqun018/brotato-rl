@@ -1,0 +1,236 @@
+"""Integration test verifying v6 observation parity between the C++ sim
+(bt_core_observe) and the bridge tables / GDScript observer (gen_obs_tables.py,
+rl_obs.gd, rl_cfg.gd).
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import math
+import os
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+BRIDGE_DIR = ROOT / "ocean" / "brotato" / "bridge"
+MOD_DIR = BRIDGE_DIR / "mod" / "res" / "mods-unpacked" / "rlbridge-headlessrl"
+RL_OBS_PATH = MOD_DIR / "rl_obs.gd"
+RL_CFG_PATH = MOD_DIR / "rl_cfg.gd"
+
+
+def _load_gen_obs_tables():
+    spec = importlib.util.spec_from_file_location("gen_obs_tables_v6", BRIDGE_DIR / "gen_obs_tables.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_gen_obs_tables_and_rl_obs_constants_match_sim(tmp_path):
+    gen = _load_gen_obs_tables()
+    out_json = tmp_path / "brotato_obs_tables.json"
+    rc = gen.main(["--output", str(out_json)])
+    assert rc == 0
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+
+    consts = payload["core_revision"]["obs_constants"]
+    assert int(consts["BT_OBS_SIZE_PINNED"]) == 484
+    assert int(consts["BT_NITEMS"]) == payload["counts"]["items"] == 294
+    assert int(consts["BT_NWEAPONS"]) == payload["counts"]["weapons"] == 320
+    assert int(consts["BT_NCHARACTERS"]) == payload["counts"]["characters"] == 74
+    assert int(consts["BT_OBS_ID_LO_MASK"]) == 127
+    assert int(consts["BT_OBS_ID_HI_SHIFT"]) == 7
+    assert int(consts["BT_OBS_T_ID_HI"]) == 11
+
+    rl_obs_src = RL_OBS_PATH.read_text(encoding="utf-8")
+    m_size = re.search(r"const\s+OBS_SIZE\s*:=\s*(\d+)", rl_obs_src)
+    assert m_size and int(m_size.group(1)) == int(consts["BT_OBS_SIZE_PINNED"]) == 484
+    assert "const OBS_ID_LO_MASK := 127" in rl_obs_src
+    assert "const OBS_ID_HI_SHIFT := 7" in rl_obs_src
+    assert "const OBS_TARGET_ID_HI := 11" in rl_obs_src
+
+    rl_cfg_src = RL_CFG_PATH.read_text(encoding="utf-8")
+    assert "BROTATO_RL_CHARS" in rl_cfg_src
+    assert "BROTATO_RL_ENV_INDEX" in rl_cfg_src
+
+
+def test_bridge_v6_encoding_matches_compiled_sim_bit_for_bit(tmp_path):
+    """Compile and run a real C++ probe calling bt_core_observe across multiple
+    characters, >256 weapon/item IDs, crate offers and owned items, then verify
+    the bridge's table-driven v6 encoding reproduces every float bit-for-bit."""
+    gen = _load_gen_obs_tables()
+    out_json = tmp_path / "brotato_obs_tables.json"
+    assert gen.main(["--output", str(out_json)]) == 0
+    tables = json.loads(out_json.read_text(encoding="utf-8"))
+
+    probe_cpp = tmp_path / "obs_probe.cpp"
+    probe_bin = tmp_path / "obs_probe"
+    probe_cpp.write_text(
+        r'''
+#include <cstdio>
+#include <cstring>
+#include "brotato_core.h"
+
+static BtState S;
+static float O[BT_OBS_SIZE];
+
+int main(void) {
+    bt_core_init(&S, 777u, 0, 1, BT_CHARACTER_KNIGHT, BT_WEAPON_NONE);
+    S.phase = 1;
+    S.wpn_id[0] = 0;
+    S.wpn_tier[0] = BT_WEAPONS[0].tier;
+    S.wpn_id[1] = 128;
+    S.wpn_tier[1] = BT_WEAPONS[128].tier;
+    S.wpn_id[2] = (unsigned short)(BT_NWEAPONS - 1);
+    S.wpn_tier[2] = BT_WEAPONS[BT_NWEAPONS - 1].tier;
+    S.wpn_count = 3;
+
+    S.shop_kind[0] = BT_SHOP_ITEM;
+    S.shop_id[0] = 0;
+    S.shop_kind[1] = BT_SHOP_ITEM;
+    S.shop_id[1] = (unsigned short)(BT_NITEMS - 1);
+    S.shop_kind[2] = BT_SHOP_WEAPON;
+    S.shop_id[2] = 257;
+    S.shop_kind[3] = BT_SHOP_NONE;
+    S.shop_id[3] = 0;
+
+    S.crate_kind = BT_SHOP_ITEM;
+    S.crate_id = 200;
+    S.crate_cursed = 1;
+
+    S.item_owned[0] = 1;
+    S.item_owned[BT_ITEM_IDX_PADDING] = 4;
+    S.item_owned[BT_NITEMS - 1] = 9;
+    S.ban_mode = 1;
+    S.ban_tokens = 5;
+    S.lvl_offers[0] = 1;
+    S.lvl_offers[2] = (unsigned short)BT_UPGRADE_SLOT_OFFER;
+
+    bt_core_observe(&S, O);
+    std::printf("[");
+    for (int i = 0; i < BT_OBS_SIZE; i++) {
+        if (i) std::printf(",");
+        std::printf("%.9g", (double)O[i]);
+    }
+    std::printf("]\n");
+    return 0;
+}
+''',
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [
+            "g++", "-std=c++17", "-O2", "-Wno-narrowing", "-ffp-contract=off",
+            f"-I{ROOT}", f"-I{ROOT / 'ocean' / 'brotato'}",
+            str(probe_cpp), "-o", str(probe_bin), "-lm",
+        ],
+        check=True,
+    )
+    res = subprocess.run([str(probe_bin)], check=True, capture_output=True, text=True)
+    sim_obs = json.loads(res.stdout)
+    assert len(sim_obs) == 484
+
+    # Reconstruct the bridge's rl_obs.gd v6 categorical/item fields directly from
+    # brotato_obs_tables.json (the exact table rl_obs.gd loads at runtime).
+    items_tbl = tables["items"]
+    weapons_tbl = tables["weapons"]
+    chars_tbl = tables["characters"]
+    char_idx = next(c["index"] for c in chars_tbl if c["id"] == "character_knight")
+
+    # Profile character integer code.
+    assert sim_obs[139] == float(char_idx + 1)
+
+    # 6 weapon slots: lo in 79+8*slot, hi in 473+slot.
+    expected_wpns = [0, 128, len(weapons_tbl) - 1, None, None, None]
+    for slot, wid in enumerate(expected_wpns):
+        if wid is None:
+            assert sim_obs[79 + 8 * slot] == 0.0
+            assert sim_obs[473 + slot] == 0.0
+        else:
+            assert sim_obs[79 + 8 * slot] == float((wid & 127) + 1)
+            assert sim_obs[473 + slot] == float(wid >> 7)
+
+    # 4 shop offers: kind in 127+3*i, lo in 128+3*i, hi in 479+i.
+    expected_offers = [
+        (1.0, 0),
+        (1.0, len(items_tbl) - 1),
+        (2.0, 257),
+        (0.0, None),
+    ]
+    for i, (kind, oid) in enumerate(expected_offers):
+        assert sim_obs[127 + 3 * i] == kind
+        if oid is None:
+            assert sim_obs[128 + 3 * i] == 0.0
+            assert sim_obs[479 + i] == 0.0
+        else:
+            assert sim_obs[128 + 3 * i] == float((oid & 127) + 1)
+            assert sim_obs[479 + i] == float(oid >> 7)
+
+    # Crate offer: kind 169, lo 170, cursed 171, ready 172, hi 483.
+    assert sim_obs[169] == 1.0
+    assert sim_obs[170] == float((200 & 127) + 1)
+    assert sim_obs[171] == 1.0
+    assert sim_obs[172] == 1.0
+    assert sim_obs[483] == float(200 >> 7)
+
+    # All 294 owned item counts: owned / (owned + 4).
+    padding_idx = next(i for i, row in enumerate(items_tbl) if row["id"] == "padding")
+    owned_map = {0: 1, padding_idx: 4, len(items_tbl) - 1: 9}
+    for i in range(len(items_tbl)):
+        owned = owned_map.get(i, 0)
+        want = float(owned) / float(owned + 4) if owned > 0 else 0.0
+        assert math.isclose(sim_obs[174 + i], want, rel_tol=0.0, abs_tol=1e-7), (i, sim_obs[174 + i], want)
+
+    # Tail: ban budget [468] and level-up presence [469..472].
+    assert math.isclose(sim_obs[468], 5.0 / 8.0, rel_tol=0.0, abs_tol=1e-7)
+    assert sim_obs[469:473] == [1.0, 0.0, 1.0, 0.0]
+
+
+def test_gdscript_syntax_check_if_godot_available():
+    godot = os.environ.get("BROTATO_TEST_ENGINE") or os.environ.get("BROTATO_GODOT")
+    if not godot or not Path(godot).is_file():
+        pytest.skip("pinned Godot binary not present")
+    # rl_cfg.gd has no global game-class dependencies and parses standalone;
+    # rl_obs.gd references global class_name Enemy/Player from the game project,
+    # so validate it against BROTATO_GAME_ROOT when available.
+    res = subprocess.run(
+        [godot, "--no-window", "--check-only", "--script", str(RL_CFG_PATH)],
+        cwd=ROOT, capture_output=True, text=True, timeout=30,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    rl_obs_src = RL_OBS_PATH.read_text(encoding="utf-8")
+    # Guard against GDScript 3 parse error: `:=` on untyped autoload return.
+    assert "var owned := RunData.get_nb_item" not in rl_obs_src
+    assert "var owned = RunData.get_nb_item(item_id_hashes[i], 0)" in rl_obs_src
+
+
+def test_eval_game_multi_character_roster_resolution(tmp_path):
+    spec = importlib.util.spec_from_file_location("eval_game_v6", BRIDGE_DIR / "eval_game.py")
+    ev = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ev)
+
+    assert len(ev.CHARACTERS) == 74
+    assert ev.CHARACTERS["character_bull"] == 0
+    assert ev.CHARACTERS["character_knight"] == 1
+    assert ev.CHARACTERS["character_demon"] == 2
+    assert ev.CHARACTERS["character_captain"] == 13
+
+    parser = ev.build_parser()
+    args = parser.parse_args([
+        "--seeds", "1,2,3,4",
+        "--characters", "demon,bull,captain",
+        "--weapons", "none,none,none",
+    ])
+    args.run_root = tmp_path
+    roster = ev.resolve_eval_roster(args)
+    assert [r[0] for r in roster] == ["character_demon", "character_bull", "character_captain"]
+    assert [r[1] for r in roster] == [2, 0, 13]
+    assert all(r[3] == ev.BT_WEAPON_NONE for r in roster)
+
+    args_all = parser.parse_args(["--seeds", "1", "--characters", "all"])
+    args_all.run_root = tmp_path
+    roster_all = ev.resolve_eval_roster(args_all)
+    assert len(roster_all) == 74
+    assert [r[1] for r in roster_all] == list(range(74))

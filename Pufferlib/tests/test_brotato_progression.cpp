@@ -293,26 +293,26 @@ int main() {
         for (int i = 0; i < 4; i++) {
             check(state.lvl_offers[i] >= 1 && state.lvl_offers[i] <= BT_NUPGRADES,
                   "a rolled offer stores (BT_UPGRADES row + 1)");
-            check(obs[199 + i] == 1.0f, "a present level-up slot observes presence 1.0");
+            check(obs[469 + i] == 1.0f, "a present level-up slot observes presence 1.0");
         }
         state.lvl_offers[3] = 0;                    /* absent slot */
         bt_core_observe(&state, obs);
-        check(obs[202] == 0.0f, "an absent level-up slot observes presence 0.0");
+        check(obs[472] == 0.0f, "an absent level-up slot observes presence 0.0");
         check(near(obs[33], 0.0f) && near(obs[34], 0.3f),
               "an absent slot keeps the core's empty-slot encoding (BT_UPGRADES[0])");
         /* The row-0 offer (max_hp tier 1 stat 0 value 3) must not read as absent. */
         state.lvl_offers[3] = 1;
         bt_core_observe(&state, obs);
-        check(obs[202] == 1.0f, "BT_UPGRADES row 0 (stored as 1) is a present offer");
+        check(obs[472] == 1.0f, "BT_UPGRADES row 0 (stored as 1) is a present offer");
     }
     {
         float obs[BT_OBS_SIZE];
         state.ban_mode = 1; state.ban_tokens = 4;
         bt_core_observe(&state, obs);
-        check(near(obs[198], 0.5f), "obs[198] = ban_tokens / BT_BAN_MAX_TOKEN");
+        check(near(obs[468], 0.5f), "obs[468] = ban_tokens / BT_BAN_MAX_TOKEN");
         state.ban_mode = 0;
         bt_core_observe(&state, obs);
-        check(obs[198] == 0.0f, "ban mode off -> obs[198] is 0.0");
+        check(obs[468] == 0.0f, "ban mode off -> obs[468] is 0.0");
     }
     /* An absent slot has no choice node and the reroll button is hidden with a
      * single offer: both are no-ops, matching bt_action_legal. */

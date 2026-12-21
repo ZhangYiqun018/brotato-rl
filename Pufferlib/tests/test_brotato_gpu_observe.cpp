@@ -251,7 +251,7 @@ static BtState g_live;
 static float g_live_obs[BT_OBS_SIZE];
 
 int main(void) {
-    check(BT_OBS_SIZE == 203, "BT_OBS_SIZE is 203");
+    check(BT_OBS_SIZE == 484, "BT_OBS_SIZE is 484");
 
     /* A. randomized synthetic states */
     int okA = 1;

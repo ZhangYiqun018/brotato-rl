@@ -108,9 +108,9 @@ FLOAT_BYTES = 4  # precision_t == float in PRECISION_FLOAT builds (src/pufferl.c
 DEFAULT_CORE_DIR = Path(__file__).resolve().parents[1]
 # Every header the observation *and action* contract is read from, so the sha256
 # revision and the parsed constants cover the weapon/shop/profile extension.
-CORE_HEADERS = ("brotato.h", "brotato_core.h", "brotato_state.h",
-                "brotato_weapon_observe.h", "brotato_weapons.h",
-                "brotato_characters.h", "brotato_weapon_inventory.h",
+CORE_HEADERS = ("brotato.h", "brotato_items.h", "brotato_weapons.h",
+                "brotato_characters.h", "brotato_state.h", "brotato_core.h",
+                "brotato_weapon_observe.h", "brotato_weapon_inventory.h",
                 "brotato_weapon_shop.h", "brotato_progression.h")
 
 # Masked-off action logits.  The trainer substitutes -1e4 (not -inf) before the
@@ -200,14 +200,24 @@ def _count_initializers(text: str, pattern, what: str) -> int:
     return len([v for v in match.group(1).split(",") if v.strip()])
 
 
+def parse_all_items(sources: dict) -> list:
+    """Names of all BT_NITEMS items from brotato_items.h, in canonical table order."""
+    text = sources.get("brotato_items.h", "")
+    rows = re.findall(r"#define\s+BT_ITEM_IDX_([A-Z0-9_]+)\s+(\d+)\b", text)
+    if not rows:
+        raise ExportError("brotato_items.h does not define BT_ITEM_IDX_*; "
+                          "cannot name the owned-item observation fields")
+    ordered = sorted(((int(idx), name.lower()) for name, idx in rows), key=lambda x: x[0])
+    return [name for _, name in ordered]
+
+
 def parse_guide_items(sources: dict) -> list:
-    """Names of the curated guide items the v4 block reports, in table order."""
+    """Backward-compatible helper returning all canonical item names for v6."""
     match = _GUIDE_ITEMS.search(sources.get("brotato_core.h", ""))
     if match is None:
         match = _GUIDE_ITEMS.search(sources.get("brotato_state.h", ""))
     if match is None:
-        raise ExportError("brotato_core.h does not define BT_OBS_GUIDE_ITEMS; "
-                          "cannot name the guide-item observation fields")
+        return parse_all_items(sources)
     names = []
     for entry in match.group(1).split(","):
         entry = entry.strip()
@@ -601,14 +611,14 @@ def _join_continuations(text: str) -> str:
     return text.replace("\\\n", " ")
 
 
-def _parse_defines(text: str) -> dict:
+def _parse_defines(text: str, seed: dict | None = None) -> dict:
     """Evaluate the numeric/expression ``#define BT_*`` values in a header.
 
     Only pure arithmetic expressions over already-known ``BT_*`` names are
     accepted; anything else (function-like macros, string macros, type
     aliases) is skipped, so this can never invent a value.
     """
-    ns: dict = {}
+    ns: dict = dict(seed) if seed else {}
     for raw in _join_continuations(text).splitlines():
         line = _strip_comments(raw).strip()
         m = re.match(r"#define\s+([A-Za-z_]\w*)\s+(.*)$", line)
@@ -676,7 +686,7 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
             revision[key] = hashlib.sha256(raw).hexdigest()
             text = raw.decode("utf-8", "replace")
             sources[key] = text
-            defined.update(_parse_defines(text))
+            defined.update(_parse_defines(text, defined))
     else:
         for header in CORE_HEADERS:
             path = core_dir / header
@@ -688,7 +698,7 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
             revision[header] = hashlib.sha256(raw).hexdigest()
             text = raw.decode("utf-8", "replace")
             sources[header] = text
-            defined.update(_parse_defines(text))
+            defined.update(_parse_defines(text, defined))
     if missing:
         raise ExportError(
             "core headers not found under %s: %s (pass --core-dir)"
@@ -939,10 +949,10 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
 
     required = ("BT_ARENA_W", "BT_ARENA_H", "BT_MAX", "BT_SLOTS", "BT_WAVES",
                 "BT_MAX_PROJ", "BT_MAX_CONS", "BT_ACTIONS", "BT_OBS_SIZE",
-                "BT_NWEAPONS", "BT_NCHARACTERS", "BT_CHARACTER_SLOT_DEFAULT",
+                "BT_NITEMS", "BT_NWEAPONS", "BT_NCHARACTERS", "BT_CHARACTER_SLOT_DEFAULT",
                 "BT_OBS_T_STATS", "BT_OBS_T_LOCKS", "BT_OBS_T_CRATE",
                 "BT_OBS_T_LVLRR", "BT_OBS_T_ITEMS", "BT_OBS_T_BAN",
-                "BT_OBS_T_LVLOFF", "BT_OBS_SIZE_PINNED")
+                "BT_OBS_T_LVLOFF", "BT_OBS_T_ID_HI", "BT_OBS_SIZE_PINNED")
     absent = [name for name in required if name not in defined]
     if absent:
         raise ExportError(
@@ -989,9 +999,9 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
         fields += ["proj%d.dx/%s" % (i, _fmt_num(aw)),
                    "proj%d.dy/%s" % (i, _fmt_num(ah)), "proj%d.dmg*0.1" % i]
     fields += ["cons.dx/%s" % _fmt_num(aw), "cons.dy/%s" % _fmt_num(ah)]
-    # --- weapon / shop / profile extension (bt_weapon_observe_append) ---------
+    # --- weapon / shop / profile extension (bt_weapon_observe_append, v6) -----
     for i in range(slots):
-        fields += ["weapon%d.id/%d" % (i, weapons + 1),
+        fields += ["weapon%d.id_lo" % i,
                    "weapon%d.tier/4" % i,
                    "weapon%d.kind" % i,
                    "weapon%d.cooldown_frac" % i,
@@ -1000,11 +1010,9 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
                    "weapon%d.crit_chance" % i,
                    "weapon%d.cursed" % i]
     for i in range(4):
-        fields += ["shop%d.offer_type" % i, "shop%d.content_id" % i,
+        fields += ["shop%d.offer_type" % i, "shop%d.content_id_lo" % i,
                    "shop%d.cursed" % i]
-    # The core writes (character + 1) / (BT_NCHARACTERS + 1), so the index is
-    # recovered as round(field * (characters + 1)) - 1 (brotato_weapon_observe.h:170).
-    fields += ["profile.character_id_plus1/%d" % (characters + 1),
+    fields += ["profile.character_id_plus1",
                "profile.weapon_slot_limit/%s"
                % _fmt_num(int(defined["BT_CHARACTER_SLOT_DEFAULT"]))]
     fields += ["shop.currency_is_hp"]
@@ -1013,12 +1021,6 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
                    "shop%d.affordable_action" % i, "shop%d.buyable" % i]
     fields += ["shop.reroll_price", "shop.reroll_free", "shop.reroll_available"]
 
-    # --- Demon/endless block (v4, BT_OBS_TARGET floats) ----------------------
-    # Written by bt_core_observe (brotato_core.h:1436-1452): stats, the ids the
-    # shop module reserves (offer locks, open crate, level-up reroll - the sim
-    # writes zeros there until AuditShop lands that state, but the slots are
-    # part of the final layout), then the curated guide-item counts in
-    # BT_OBS_GUIDE_ITEMS order (brotato_core.h:1301).
     t_stats = int(defined["BT_OBS_T_STATS"])
     t_locks = int(defined["BT_OBS_T_LOCKS"])
     t_crate = int(defined["BT_OBS_T_CRATE"])
@@ -1026,30 +1028,34 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
     t_items = int(defined["BT_OBS_T_ITEMS"])
     t_ban = int(defined["BT_OBS_T_BAN"])
     t_lvloff = int(defined["BT_OBS_T_LVLOFF"])
-    if t_stats != 4 or t_lvlrr != 1 or t_crate != 4 or t_ban != 1 or t_lvloff != 4:
+    t_id_hi = int(defined["BT_OBS_T_ID_HI"])
+    if t_stats != 4 or t_lvlrr != 1 or t_crate != 4 or t_ban != 1 or t_lvloff != 4 or t_id_hi != 11:
         raise ExportError(
-            "the Demon/endless block changed shape (stats=%d, crate=%d, "
-            "level-up reroll=%d, ban=%d, level-up offers=%d); the schema mapping "
-            "needs updating" % (t_stats, t_crate, t_lvlrr, t_ban, t_lvloff))
+            "the v6 target block changed shape (stats=%d, crate=%d, "
+            "level-up reroll=%d, ban=%d, level-up offers=%d, id_hi=%d); the schema mapping "
+            "needs updating" % (t_stats, t_crate, t_lvlrr, t_ban, t_lvloff, t_id_hi))
     fields += ["target.harvesting/100", "target.luck/100",
                "target.endless_factor_squashed", "target.wave/50"]
     for i in range(t_locks):
         fields += ["shop%d.locked" % i]
-    fields += ["crate.offer_kind", "crate.offer_id", "crate.cursed",
+    fields += ["crate.offer_kind", "crate.offer_id_lo", "crate.cursed",
                "crate.ready"]
     fields += ["level_up.reroll_price"]
     guide_items = parse_guide_items(sources)
     if len(guide_items) != t_items:
-        raise ExportError("BT_OBS_GUIDE_ITEMS has %d entries but BT_OBS_T_ITEMS "
+        raise ExportError("item table has %d entries but BT_OBS_T_ITEMS "
                           "is %d" % (len(guide_items), t_items))
     for item in guide_items:
-        fields += ["item_%s.owned_frac" % item]
-    # v5 tail: the ban-token budget (the divisor is BT_BAN_MAX_TOKEN) and the
-    # four level-up offer presence flags.
+        fields += ["item_%s.owned_norm" % item]
     for _ in range(t_ban):
         fields += ["target.ban_tokens/8"]
     for i in range(t_lvloff):
         fields += ["level_up%d.offer_present" % i]
+    for i in range(slots):
+        fields += ["weapon%d.id_hi" % i]
+    for i in range(4):
+        fields += ["shop%d.content_id_hi" % i]
+    fields += ["crate.offer_id_hi"]
 
     if is_fast and "BT_OBS_FAST_EXT" in defined:
         for i in range(4):
@@ -1119,11 +1125,11 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
                       fields.index("shop1.buyable") - fields.index("shop0.buyable"),
                       fields.index("shop.reroll_available"),
                       next(i for i, f in enumerate(fields)
-                           if f.startswith("weapon0.id/")),
+                           if f.startswith("weapon0.id")),
                       (next(i for i, f in enumerate(fields)
-                            if f.startswith("weapon1.id/"))
+                            if f.startswith("weapon1.id"))
                        - next(i for i, f in enumerate(fields)
-                              if f.startswith("weapon0.id/"))),
+                              if f.startswith("weapon0.id"))),
                       ban_field, level_up_present_field, gold_field,
                       lvl_reroll_price_field)
 
@@ -1139,7 +1145,8 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
         "weapon_slot_default": int(defined["BT_CHARACTER_SLOT_DEFAULT"]),
         "target_block": {"stats": t_stats, "locks": t_locks, "crate": t_crate,
                          "level_up_reroll": t_lvlrr, "guide_items": t_items,
-                         "ban_tokens": t_ban, "level_up_offers": t_lvloff},
+                         "ban_tokens": t_ban, "level_up_offers": t_lvloff,
+                         "id_hi": t_id_hi},
         "guide_items": guide_items,
         "phase_field_index": phase_index,
         "crate_field_index": crate_index,
@@ -1150,11 +1157,11 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
         "shop_buyable_stride": fields.index("shop1.buyable") - fields.index("shop0.buyable"),
         "reroll_available_field": fields.index("shop.reroll_available"),
         "weapon_id_field": next(i for i, f in enumerate(fields)
-                                if f.startswith("weapon0.id/")),
+                                if f.startswith("weapon0.id")),
         "weapon_id_stride": (next(i for i, f in enumerate(fields)
-                                  if f.startswith("weapon1.id/"))
+                                  if f.startswith("weapon1.id"))
                              - next(i for i, f in enumerate(fields)
-                                    if f.startswith("weapon0.id/"))),
+                                    if f.startswith("weapon0.id"))),
         "ban_field": ban_field,
         "level_up_present_field": level_up_present_field,
         "level_up_present_count": t_lvloff,

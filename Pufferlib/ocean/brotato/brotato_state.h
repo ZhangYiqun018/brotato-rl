@@ -660,23 +660,32 @@ typedef struct {
  * with an empty config the shaping term is exactly 0.0f and the reward stream
  * is bit-identical to the unshaped one.  BtReward is POD and sits at the END
  * of BtState so CUDA/Metal layouts only grow. */
-#define BT_RW_NTERMS 6      /* Phi groups; each has its own Log field */
-#define BT_RW_NITEMS 16     /* key-item counts (table in brotato_reward.h) */
-#define BT_RW_NPIVOT 3      /* Pruner / Potato Thrower / Excalibur */
+#define BT_RW_NTERMS 8
+#define BT_RW_NITEMS 16
+#define BT_RW_NPIVOT 3
+#define BT_RW_GUIDE_ALL 0xFFFFu
+#define BT_RW_GUIDE_NONE 0xFFFEu
 struct BtReward {
-    float gamma;            /* MUST equal the trainer's [train] gamma */
-    float hp;               /* sqrt (log-shaped) max-HP progress */
-    float harvest;          /* stat_harvesting */
-    float luck;             /* stat_luck */
-    float materials;        /* banked materials, only from `late_wave` on */
-    float items;            /* fallback weight for every BT_RW_ITEM_IDX row */
-    float pivot;            /* owned pivot-weapon credit, weighted by tier */
-    float wave_scale;       /* 0 = off; extra R_WAVE multiplier past the campaign */
-    float wave;             /* per-wave completion reward; 0 = historical R_WAVE base */
+    float gamma;
+    float hp;
+    float harvest;
+    float luck;
+    float materials;
+    float items;
+    float pivot;
+    float wave_scale;
+    float wave;
+    float damage;
+    float auto_role;
+    float scale;
+    float decay_mult;
+    bt_u64 decay_steps;
     float item_w[BT_RW_NITEMS];
-    unsigned short pivot_family[BT_RW_NPIVOT];  /* BT_WEAPONS family row, 0xFFFF = unset */
-    int late_wave;          /* wave the materials term starts paying from */
-    int on;                 /* 0 = shaping disabled (the default) */
+    unsigned short pivot_family[BT_RW_NPIVOT];
+    unsigned short guide_char;
+    int harvest_max_wave;
+    int late_wave;
+    int on;
 };
 
 /* Ragged per-instance init-value pool (see pool_val[] in BtState).  A POOLABLE kind's id gets
@@ -744,16 +753,24 @@ struct Log {
  * (BT_OBS_T_BAN / T_LVLOFF) carries the last two legality conditions the
  * artifact could not express from the v4 width: the remaining ban tokens and
  * the per-slot level-up offer presence. */
-#define BT_OBS_T_STATS 4   /* harvesting/100, luck/100, endless squashed, wave/50 */
-#define BT_OBS_T_LOCKS 4   /* shop offer lock flag, per slot */
-#define BT_OBS_T_CRATE 4   /* crate offer kind / id / cursed / ready */
-#define BT_OBS_T_LVLRR 1   /* level-up reroll price (0 = free or not offered) */
-#define BT_OBS_T_ITEMS 24  /* curated guide-item owned counts, min(n,4)/4 */
-#define BT_OBS_T_BAN 1     /* ban tokens / BT_BAN_MAX_TOKEN (0 when ban_mode off) */
-#define BT_OBS_T_LVLOFF 4  /* level-up offer present flag, per slot */
+/* v6 multi-character layout: categorical IDs use exact integer buckets split
+ * at 7 bits (lo = (id & 127) + 1 in [1, 128], hi = id >> 7) so empty slots stay
+ * 0.0f and every ID in [0, 320) survives bf16 rollout casting without collisions.
+ * BT_OBS_T_ITEMS covers all BT_NITEMS owned counts via owned / (owned + 4.0f),
+ * using only IEEE-754 float32 add/div for CPU/CUDA/Metal bit-parity. */
+#define BT_OBS_ID_LO_MASK  127u
+#define BT_OBS_ID_HI_SHIFT 7
+#define BT_OBS_T_STATS 4
+#define BT_OBS_T_LOCKS 4
+#define BT_OBS_T_CRATE 4
+#define BT_OBS_T_LVLRR 1
+#define BT_OBS_T_ITEMS BT_NITEMS
+#define BT_OBS_T_BAN 1
+#define BT_OBS_T_LVLOFF 4
+#define BT_OBS_T_ID_HI 11
 #define BT_OBS_TARGET (BT_OBS_T_STATS + BT_OBS_T_LOCKS + BT_OBS_T_CRATE + \
                        BT_OBS_T_LVLRR + BT_OBS_T_ITEMS + BT_OBS_T_BAN + \
-                       BT_OBS_T_LVLOFF)
+                       BT_OBS_T_LVLOFF + BT_OBS_T_ID_HI)
 #define BT_OBS_SIZE (BT_OBS_PLAYER + BT_OBS_ITEMS + BT_OBS_UPGRADES + \
                      BT_OBS_ENEMIES + BT_OBS_WAVE + BT_OBS_PROJ + BT_OBS_CONS + \
                      BT_OBS_WEAPONS + BT_OBS_SHOP_EXT + BT_OBS_PROFILE + \
@@ -763,7 +780,7 @@ struct Log {
  * BT_OBS_SIZE_PINNED, rl_obs.gd asserts its own OBS_SIZE against it, and
  * tests/test_brotato_weapon_observe.cpp asserts BT_OBS_SIZE == this pin, so the
  * bridge can never drift from the sim.  Bump both together. */
-#define BT_OBS_SIZE_PINNED 203
+#define BT_OBS_SIZE_PINNED 484
 
 /* run_data.gd:19 BAN_MAX_TOKEN: the ban-button budget, and the divisor of the
  * BT_OBS_T_BAN observation field (ban_tokens / BT_BAN_MAX_TOKEN). */

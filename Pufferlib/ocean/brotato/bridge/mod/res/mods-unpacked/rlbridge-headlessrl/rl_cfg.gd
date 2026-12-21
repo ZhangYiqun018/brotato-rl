@@ -78,16 +78,30 @@ static func from_env() -> Dictionary:
 	if action_mode != "argmax":
 		action_mode = "sample"
 
+	var env_index := int(max(0, env_int("BROTATO_RL_ENV_INDEX", 0)))
+	var chars_list := _parse_string_list(env_string("BROTATO_RL_CHARS", ""))
+	var weapons_list := _parse_string_list(env_string("BROTATO_RL_WEAPONS", ""))
+	var resolved_char := env_string("BROTATO_RL_CHAR", DEFAULT_CHARACTER)
+	var resolved_weapon := env_string("BROTATO_RL_WEAPON", "")
+	if chars_list.size() > 0:
+		var rslot := env_index % chars_list.size()
+		var tok := str(chars_list[rslot])
+		resolved_char = tok if tok.begins_with("character_") else ("character_" + tok)
+		if weapons_list.size() > 0:
+			var wtok := str(weapons_list[0] if weapons_list.size() == 1 else weapons_list[rslot % weapons_list.size()])
+			if wtok == "auto" or wtok == "none":
+				resolved_weapon = ""
+			else:
+				resolved_weapon = wtok
+		else:
+			resolved_weapon = ""
+
 	var cfg := {
 		"enabled": env_bool("BROTATO_RL", false),
-		"character_id": env_string("BROTATO_RL_CHAR", DEFAULT_CHARACTER),
-		# Explicit starting weapon: a canonical source id string (e.g.
-		# "weapon_pistol"), resolved in-game from ItemService.weapons and added
-		# through RunData.add_weapon(..., is_selection=true) then
-		# RunData.add_starting_items_and_weapons(), exactly as the shipped weapon
-		# selection screen does.  Empty = the character's own starting weapons
-		# (Bull: none -> the default zero-slot weaponless run is preserved).
-		"starting_weapon": env_string("BROTATO_RL_WEAPON", ""),
+		"character_id": resolved_char,
+		"characters_list": chars_list,
+		"env_index": env_index,
+		"starting_weapon": resolved_weapon,
 		"danger": env_int("BROTATO_RL_DANGER", DEFAULT_DANGER),
 		"zone": env_int("BROTATO_RL_ZONE", DEFAULT_ZONE),
 		# 0 means "leave DebugService.starting_wave alone" (retail default is 1).
