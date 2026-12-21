@@ -359,6 +359,82 @@ BT_TABLE unsigned short BT_CHARACTER_START_ITEMS[16] = { 53, 238, 246, 226, 146,
 BT_TABLE unsigned char BT_CHARACTER_START_ITEM_CURSED[16] = { 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 BT_TABLE unsigned short BT_CHARACTER_START_EFFECT_WEAPONS[2] = { 11, 251 };
 
+BT_TABLE unsigned int BT_CHARACTER_BANNED_UPGRADES[BT_NCHARACTERS] = {
+    0u, /* character_bull */
+    0u, /* character_knight */
+    0u, /* character_demon */
+    0u, /* character_apprentice */
+    0u, /* character_archaeologist */
+    0u, /* character_arms_dealer */
+    65728u, /* character_arsonist */
+    0u, /* character_artificer */
+    0u, /* character_baby */
+    0u, /* character_beast_master */
+    0u, /* character_brawler */
+    0u, /* character_buccaneer */
+    0u, /* character_builder */
+    0u, /* character_captain */
+    0u, /* character_caveman */
+    0u, /* character_chef */
+    8u, /* character_chunky */
+    0u, /* character_crazy */
+    0u, /* character_creature */
+    0u, /* character_cryptid */
+    0u, /* character_curious */
+    320u, /* character_cyborg */
+    0u, /* character_diver */
+    0u, /* character_doctor */
+    0u, /* character_droid */
+    0u, /* character_druid */
+    0u, /* character_dwarf */
+    0u, /* character_engineer */
+    0u, /* character_entrepreneur */
+    0u, /* character_explorer */
+    0u, /* character_farmer */
+    0u, /* character_fisherman */
+    0u, /* character_gangster */
+    0u, /* character_generalist */
+    0u, /* character_ghost */
+    0u, /* character_gladiator */
+    0u, /* character_glutton */
+    131074u, /* character_golem */
+    0u, /* character_hiker */
+    4096u, /* character_hunter */
+    0u, /* character_jack */
+    0u, /* character_king */
+    0u, /* character_lich */
+    0u, /* character_loud */
+    0u, /* character_lucky */
+    0u, /* character_mad_scientist */
+    192u, /* character_mage */
+    0u, /* character_masochist */
+    0u, /* character_multitasker */
+    0u, /* character_mutant */
+    0u, /* character_ogre */
+    0u, /* character_old */
+    0u, /* character_one_arm */
+    0u, /* character_pacifist */
+    0u, /* character_poacher */
+    0u, /* character_ranger */
+    0u, /* character_renegade */
+    0u, /* character_romantic */
+    4096u, /* character_sailor */
+    0u, /* character_saver */
+    0u, /* character_sick */
+    0u, /* character_soldier */
+    0u, /* character_speedy */
+    0u, /* character_streamer */
+    0u, /* character_survivor */
+    192u, /* character_technomage */
+    16u, /* character_time_shifter */
+    0u, /* character_vagabond */
+    0u, /* character_vampire */
+    0u, /* character_variant */
+    0u, /* character_veteran */
+    0u, /* character_well_rounded */
+    0u, /* character_wildling */
+    131079u, /* character_wounded */
+};
 BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
     { BT_HOST_ONLY("character_bull", "bull",)
       0, 0, 0, 0, 99, 0, 1, 0,

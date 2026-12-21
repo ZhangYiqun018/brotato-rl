@@ -79,8 +79,8 @@
 #define BT_LOOT_GOLD_VALUE 1
 
 /* item_service.gd:24-25 */
-#define BT_LOOT_WANTED_TAG_CHANCE 0.05f
-#define BT_LOOT_BOOSTED_WANTED_TAG_CHANCE 0.10f
+#define BT_LOOT_WANTED_TAG_CHANCE 0.05
+#define BT_LOOT_BOOSTED_WANTED_TAG_CHANCE 0.10
 /* dlcs/dlc_1/dlc_data.tres (the SHIPPED instance of dlcs/dlc_1/dlc_1_data.gd;
  * the script's 0.03 / 0.03 / 0.01 defaults are all overridden): base_item_curse
  * and base_cursed_chest are 0.0 -- so a curse-free run rolls NO item curse draw
@@ -226,7 +226,11 @@ BT_HD static float bt_loot_endless_factor(int wave) {
 
 /* run_data.gd:437-442 sum_all_player_effects / get_player_count: the single
  * Bull contributes its whole raw stat. */
-BT_HD static float bt_loot_luck(BT_DEVICE BtState* s) { return s->luck * 0.01f; }
+BT_HD static double bt_loot_luck(BT_DEVICE BtState* s) { return s->luck / 100.0; }
+
+BT_HD static int bt_loot_roll(BT_DEVICE BtState* s, double chance) {
+    return chance != 0.0 && bt_math_randf(&s->rng) <= chance;
+}
 
 /* ---------------------------------------------------------------------------
  * main.gd:624-637 spawn_consumables' item_chance.
@@ -237,13 +241,10 @@ BT_HD static float bt_loot_luck(BT_DEVICE BtState* s) { return s->luck * 0.01f; 
  * `items_spawned_this_wave` is Main._items_spawned_this_wave (main.gd:48, 640);
  * a fresh Main scene per wave means it starts at 0 every wave.
  * ------------------------------------------------------------------------- */
-BT_HD static float bt_loot_item_chance(BT_DEVICE BtState* s, BT_CONST_PTR(BtUnitKind) K,
+BT_HD static double bt_loot_item_chance(BT_DEVICE BtState* s, BT_CONST_PTR(BtUnitKind) K,
                                        int items_spawned_this_wave, int wave) {
-    float luck = bt_loot_luck(s);
-    float item_chance =
-        (K->item_drop_chance * (1.0f + luck)) / (1.0f + (float)items_spawned_this_wave);
-    float crate_chance = s->scalar_effect[BT_ISTR_CRATE_CHANCE] * 0.01f;
-    item_chance += item_chance * crate_chance;
+    double item_chance = K->item_drop_chance * (1.0 + bt_loot_luck(s)) / (1.0 + items_spawned_this_wave);
+    item_chance += item_chance * (s->scalar_effect[BT_ISTR_CRATE_CHANCE] / 100.0);
     if (K->always_drop_consumables && K->item_drop_chance >= 1.0f && wave <= BT_WAVES)
         item_chance = 1.0f;
     return item_chance;
@@ -285,28 +286,27 @@ BT_HD static int bt_loot_consumable_for_tier(BT_DEVICE BtState* s, int tier) {
  *       tier = COMMON
  * DebugService.always_drop_crates is off in the recovered run and is not modelled.
  * ------------------------------------------------------------------------- */
-BT_HD static int bt_loot_roll_consumable(BT_DEVICE BtState* s, BT_CONST_PTR(BtUnitKind) K,
-                                         float item_chance, int is_boss, int wave) {
-    float luck = bt_loot_luck(s);
-    float drop_chance = K->base_drop_chance * (1.0f + luck);
-    if (drop_chance > 1.0f) drop_chance = 1.0f;
-    if (wave > BT_WAVES) drop_chance /= (1.0f + bt_loot_endless_factor(wave));
+BT_HD static double bt_loot_consumable_chance(BT_DEVICE BtState* s, BT_CONST_PTR(BtUnitKind) K, int wave) {
+    double chance = K->base_drop_chance * (1.0 + bt_loot_luck(s));
+    if (chance > 1.0) chance = 1.0;
+    return chance / (1.0 + bt_endless_factor_precise(wave));
+}
 
-    /* The left operand is evaluated first, so the draw happens even when
-     * always_drop_consumables would short-circuit the branch open. */
-    int rolled = bt_chance(s, drop_chance);
+BT_HD static int bt_loot_box_tier(int boss, int wave) {
+    return boss && wave <= BT_WAVES ? BT_LOOT_TIER_LEGENDARY : BT_LOOT_TIER_UNCOMMON;
+}
+
+BT_HD static int bt_loot_roll_consumable(BT_DEVICE BtState* s, BT_CONST_PTR(BtUnitKind) K,
+                                         double item_chance, int is_boss, int wave) {
+    int rolled = bt_loot_roll(s, bt_loot_consumable_chance(s, K, wave));
     if (rolled || K->always_drop_consumables) {
         int tier = bt_rng_randi_range(&s->utils_rng, (int)K->min_tier, (int)K->max_tier);
-        if (bt_chance(s, item_chance)) {
-            if (is_boss && wave <= BT_WAVES) tier = BT_LOOT_TIER_LEGENDARY;
-            else tier = BT_LOOT_TIER_UNCOMMON;
-        }
+        if (bt_loot_roll(s, item_chance)) tier = bt_loot_box_tier(is_boss, wave);
         return bt_loot_consumable_for_tier(s, tier);
     }
     /* enemy_fruit_drops has no producer for the Bull (0 -> bt_chance draws
      * nothing), but the branch is kept source-shaped. */
-    float fruit = (float)(int)s->scalar_effect[BT_ISTR_ENEMY_FRUIT_DROPS] * 0.01f;
-    if (bt_chance(s, fruit)) return bt_loot_consumable_for_tier(s, BT_LOOT_TIER_COMMON);
+    if (bt_chance_pct(s, (int)s->scalar_effect[BT_ISTR_ENEMY_FRUIT_DROPS])) return bt_loot_consumable_for_tier(s, BT_LOOT_TIER_COMMON);
     return BT_CONS_NONE;
 }
 
@@ -330,12 +330,12 @@ BT_HD static int bt_loot_counts_toward_wave(int kind) {
  * `neutral` selects the entity-specific bucket; enemy_gold_drops is 0 for the
  * Bull but is read for fidelity, neutral_gold_drops has no producer.
  * ------------------------------------------------------------------------- */
-BT_HD static float bt_loot_gold_value(BT_DEVICE BtState* s, int neutral, float base_value) {
-    float value = base_value;
+BT_HD static double bt_loot_gold_value(BT_DEVICE BtState* s, int neutral, float base_value) {
+    double value = base_value;
     int gold_drops = (int)s->scalar_effect[BT_ISTR_GOLD_DROPS];
     int specific = 0;
     if (!neutral) specific = (int)s->scalar_effect[BT_ISTR_ENEMY_GOLD_DROPS];
-    value += value * (float)(gold_drops + specific) / 100.0f;
+    value += value * (gold_drops + specific) / 100.0;
     float floor_value = BT_LOOT_MIN_GOLD_CHANCE * base_value;
     if (value < floor_value) value = floor_value;
     return value;
@@ -344,14 +344,16 @@ BT_HD static float bt_loot_gold_value(BT_DEVICE BtState* s, int neutral, float b
 /* main.gd:600-620 spawn_loot's gold gate.  Only ENEMY rolls it; a NEUTRAL drops
  * its value unconditionally.  wave_factor = wave*0.015; horde waves scale by
  * 0.65; always_drop_consumables forces 1.0 (which still consumes the draw). */
+BT_HD static double bt_loot_gold_chance(BT_CONST_PTR(BtUnitKind) K, int wave, int horde) {
+    if (K->always_drop_consumables) return 1.0;
+    double chance = wave < 5 ? 1.0 : 1.0 - wave * 0.015;
+    if (chance < 0.5) chance = 0.5;
+    return horde ? chance * 0.65 : chance;
+}
+
 BT_HD static int bt_loot_gold_drop(BT_DEVICE BtState* s, BT_CONST_PTR(BtUnitKind) K,
                                    int neutral, int wave, int horde) {
-    if (neutral) return 1;
-    float chance = wave < 5 ? 1.0f : (1.0f - (float)wave * 0.015f);
-    if (chance < 0.5f) chance = 0.5f;
-    if (horde) chance *= 0.65f;
-    if (K->always_drop_consumables) chance = 1.0f;
-    return bt_chance(s, chance);
+    return neutral || bt_loot_roll(s, bt_loot_gold_chance(K, wave, horde));
 }
 
 /* main.gd:618 gold_spread = clamp((value - 1) * 25, stats.gold_spread, 200).
@@ -365,10 +367,10 @@ BT_HD static int bt_loot_gold_spread(BT_CONST_PTR(BtUnitKind) K, float value) {
  *   spawn_count = value_floored (+1 if chance_success(residual))
  * Each created gold carries Gold.INITIAL_VALUE (1): the fractional value is
  * resolved into a NUMBER of one-material gold entities, not one big coin. */
-BT_HD static int bt_loot_gold_count(BT_DEVICE BtState* s, float value) {
+BT_HD static int bt_loot_gold_count(BT_DEVICE BtState* s, double value) {
     int floored = (int)value;                 /* GDScript int(): truncates toward zero */
-    float residual = value - (float)floored;
-    return floored + (bt_chance(s, residual) ? 1 : 0);
+    double residual = value - floored;
+    return floored + (bt_loot_roll(s, residual) ? 1 : 0);
 }
 
 /* main.gd:706-714: once MAX_GOLDS are alive the source adds INITIAL_VALUE (and
@@ -512,7 +514,7 @@ BT_HD static void bt_loot_consumable_arc(BT_DEVICE BtState* s, float x, float y,
  * entity creation and the post-drop instant-attract roll).  A full material
  * table sets pend_overflow -- an explicit, observable failure, never a silent
  * drop.  `spread` is bt_loot_gold_spread(K, value) from spawn_loot (main.gd:618). */
-BT_HD static void bt_loot_spawn_gold(BT_DEVICE BtState* s, float value, float x, float y,
+BT_HD static void bt_loot_spawn_gold(BT_DEVICE BtState* s, double value, float x, float y,
                                      int spread) {
     int count = bt_loot_gold_count(s, value);
     for (int i = 0; i < count; i++) {
@@ -569,6 +571,8 @@ BT_HD static int bt_loot_item_pool_ok(BT_DEVICE BtState* s, unsigned short it) {
     if (!(item->can_be_looted && item->max_nb != 0)) return 0;
     /* item_service.gd:242 required_dlc_stat; :427-447 update_pools adds the
      * Primal Dread camp lists past the camp-lock threshold */
+    if (BT_ITEM_DLC[it] & s->disabled_shop_dlcs) return 0;
+    if (s->difficulty < BT_ITEM_MIN_DIFFICULTY[it]) return 0;
     if (BT_ITEM_REQ_EVO[it] && !s->evo_active) return 0;
     return bt_evo_item_camp_ok(s, (int)BT_ITEM_EVO_CAMP[it]);
 }
@@ -577,7 +581,14 @@ BT_HD static int bt_loot_item_pool_ok(BT_DEVICE BtState* s, unsigned short it) {
  * once the player owns max_nb copies (owned_and_shop_items multiplicity). */
 BT_HD static int bt_loot_item_limited(BT_DEVICE BtState* s, unsigned short it) {
     BT_CONST_PTR(BtItem) item = &BT_ITEMS[it];
-    return item->max_nb > 0 && (int)s->item_owned[it] >= (int)item->max_nb;
+    if (item->max_nb <= 0) return 0;
+    int owned = s->item_owned[it];
+    unsigned short next = item->replaced_by;
+    for (int n = 0; next < BT_NITEMS && next != it && n < BT_NITEMS; n++) {
+        owned += s->item_owned[next];
+        next = BT_ITEMS[next].replaced_by;
+    }
+    return owned >= item->max_nb;
 }
 
 /* item_service.gd:424-436: use the active profile before the endless ban swap. */
@@ -602,24 +613,20 @@ BT_HD static int bt_loot_item_removed_from_shop(BT_DEVICE BtState* s, int it) {
  * in binary64), then _tiers_data is scanned from LEGENDARY down to COMMON.
  * Returns Tier.COMMON..LEGENDARY (0..3) -- the same value space as BtItem.tier.
  * ------------------------------------------------------------------------- */
+BT_HD static double bt_tier_threshold(int tier, int wave, double luck) {
+    int start = tier == 3 ? 7 : tier == 2 ? 3 : 1;
+    double bonus = tier == 3 ? 0.0023 : tier == 2 ? 0.02 : 0.06;
+    double cap = tier == 3 ? 0.08 : tier == 2 ? 0.25 : 0.6;
+    double base = wave > start ? (wave - start) * bonus : 0.0;
+    double chance = luck >= 0 ? base * (1.0 + luck) : base / (1.0 - luck);
+    return chance < cap ? chance : cap;
+}
+
 BT_HD static int bt_loot_item_tier(BT_DEVICE BtState* s, int wave) {
-    float draw = bt_rand_range(s, 0.0f, 1.0f);
-    float luck = bt_loot_luck(s);
-    int tier = BT_LOOT_TIER_COMMON;
-    for (int i = 3; i >= 0; i--) {
-        int min_wave; float base, bonus, limit;
-        if (i == 3)      { min_wave = 6; base = 0.0f; bonus = 0.0023f; limit = 0.08f; }
-        else if (i == 2) { min_wave = 2; base = 0.0f; bonus = 0.02f;   limit = 0.25f; }
-        else if (i == 1) { min_wave = 0; base = 0.0f; bonus = 0.06f;   limit = 0.6f;  }
-        else             { min_wave = 0; base = 1.0f; bonus = 0.0f;    limit = 1.0f;  }
-        float wave_base = (float)(wave - 1 - min_wave) * bonus;
-        if (wave_base < 0.0f) wave_base = 0.0f;
-        float wave_chance = luck >= 0.0f ? wave_base * (1.0f + luck)
-                                         : wave_base / (1.0f + bt_fabsf(luck));
-        float chance = base + wave_chance;
-        if (draw <= bt_minf(chance, limit)) { tier = i; break; }
-    }
-    return tier;
+    double draw = bt_rand_range(s, 0.0f, 1.0f);
+    for (int tier = 3; tier > 0; tier--)
+        if (draw <= bt_tier_threshold(tier, wave, bt_loot_luck(s))) return tier;
+    return 0;
 }
 
 /* _get_rand_item_for_wave's pool levels (item_service.gd:310-450):
@@ -669,8 +676,8 @@ BT_HD static int bt_loot_shares_tag(int a, int b) {
 BT_HD static int bt_loot_candidate(BT_DEVICE BtState* s, int it, int tier, int wave, int wanted,
                                     int level, int source, int mutation) {
     if (!bt_loot_pool_member(s, it, tier, wave, wanted, level)) return 0;
-    if (!mutation || !level) return 1;
-    if (source >= 0 && !bt_loot_shares_tag(it, source)) return 0;
+    if (!level) return 1;
+    if (mutation && source >= 0 && !bt_loot_shares_tag(it, source)) return 0;
     if (bt_wshop_offer_banned(s, BT_SHOP_ITEM, (unsigned short)it)) return 0;
     if (BT_ITEMS[it].max_nb > 0) {
         int owned = s->item_owned[it];
@@ -683,13 +690,16 @@ BT_HD static int bt_loot_candidate(BT_DEVICE BtState* s, int it, int tier, int w
     return 1;
 }
 
+BT_HD static double bt_loot_wanted_rate(BT_DEVICE BtState* s) {
+    return s->scalar_effect[BT_ISTR_BOOSTED_WANTED_ITEM_TAG] > 0.0f
+            ? BT_LOOT_BOOSTED_WANTED_TAG_CHANCE : BT_LOOT_WANTED_TAG_CHANCE;
+}
+
 BT_HD static int bt_loot_pick_item(BT_DEVICE BtState* s, int wave, int fixed_tier, int source, int mutation) {
     (void)bt_math_randf(&s->rng);                 /* rand_wanted := randf() (:303) */
     int tier = bt_loot_item_tier(s, wave);        /* (:303) */
     if (fixed_tier >= 0) tier = fixed_tier;       /* (:306) */
-    float wanted_chance = s->scalar_effect[BT_ISTR_BOOSTED_WANTED_ITEM_TAG] > 0.0f
-            ? BT_LOOT_BOOSTED_WANTED_TAG_CHANCE : BT_LOOT_WANTED_TAG_CHANCE;
-    int wanted = bt_chance(s, wanted_chance);   /* (:392-395) */
+    int wanted = bt_loot_roll(s, bt_loot_wanted_rate(s));
 
     int n[3];
     for (int lv = 0; lv < 3; lv++) {

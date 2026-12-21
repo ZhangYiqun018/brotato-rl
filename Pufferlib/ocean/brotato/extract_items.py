@@ -1665,16 +1665,24 @@ def _append_evo_camps(lines, data):
             for path in getattr(item_set, attr):
                 camp[path] = code
     req = {}
+    dlc = item_sets.dlc_masks(data["item_sets"], "items")
+    difficulty = {}
     for row in data["items"]:
         path = row["source"]
         if path not in camp:
             raise ExtractError("%s: in no item set list" % path)
         props = physics.parse_file(os.path.join(data["game_root"], path[len("res://"):])).root_props
         stat = get_str(props, "required_dlc_stat", "")
-        # "curse" (Abyssal Terrors) is always active in the run this core models
+        difficulty[path] = get_int(props, "minimum_difficulty", 0)
+        if stat == "curse":
+            dlc[path] |= 1
         if stat not in ("", "curse", "evolution"):
             raise ExtractError("%s: required_dlc_stat %r" % (path, stat))
         req[path] = 1 if stat == "evolution" else 0
+    for name, values in (("BT_ITEM_DLC", dlc), ("BT_ITEM_MIN_DIFFICULTY", difficulty)):
+        lines.append("BT_TABLE unsigned char %s[BT_NITEMS] = {" % name)
+        lines.append("    " + ", ".join(str(values[row["source"]]) for row in data["items"]))
+        lines.append("};")
     lines.append("/* Item pool camp: 0 = a set's regular items, 1 meca_items, 2 mutant_items,")
     lines.append(" * 3 evolution_items (item_service.gd:427-447 update_pools). */")
     lines.append("BT_TABLE unsigned char BT_ITEM_EVO_CAMP[BT_NITEMS] = {")

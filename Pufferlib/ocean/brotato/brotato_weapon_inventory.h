@@ -1069,80 +1069,33 @@ BT_HD static float bt_weapon_endless_factor(int wave) {
     float mult = 2.0f + (wave > 35 ? (float)(wave - 35) * 0.2f : 0.0f);
     return (((float)(ew * (ew + 1)) / 2.0f) / 100.0f) * mult;
 }
-/* item_service.gd:701-719 get_value with is_weapon = true, on an explicit base
- * value (`from_value`/`base_value` in the source). `affected` folds in the
- * weapons_price + items_price factors (the recycle path disables them past the
- * campaign's last wave). */
-BT_HD static float bt_weapon_specific_price(BT_DEVICE BtState* s, unsigned short id) {
-    if (!bt_weapon_valid(id)) return 0.0f;
-    for (int i = 0; i < s->n_sip; i++)
-        if (s->sip_key[i] == BT_ISTR_WEAPON_HARPOON_GUN &&
-                BT_WEAPONS[id].weapon_id == BT_ISTR_WEAPON_HARPOON_GUN)
-            return (float)s->sip_val[i];
-    return 0.0f;
+BT_HD static int bt_weapon_value_from_at(BT_DEVICE BtState* s, int wave, float base, int affected) {
+    return bt_economy_value(s, wave, base, affected, 1, 0);
 }
-
-BT_HD static int bt_weapon_value_from_at_specific(BT_DEVICE BtState* s, int wave, float base,
-                                                   int affected, float specific) {
-    float vawp = affected ? base * (1.0f + s->scalar_effect[BT_ISTR_WEAPONS_PRICE] * 0.01f) : base;
-    float ipf = affected ? 1.0f +
-        (s->scalar_effect[BT_ISTR_ITEMS_PRICE] + specific) * 0.01f : 1.0f;
-    float ef = affected ? bt_weapon_endless_factor(wave) / 5.0f : 0.0f;
-    float v = (vawp + (float)wave + vawp * (float)wave * s->base_inflation) * ipf * (1.0f + ef);
-    int r = (int)v;                 /* `as int` truncates */
-    return r < 1 ? 1 : r;
-}
-BT_HD static int bt_weapon_value_from_at(BT_DEVICE BtState* s, int wave, float base,
-                                          int affected) {
-    return bt_weapon_value_from_at_specific(s, wave, base, affected, 0.0f);
-}
-BT_HD static int bt_weapon_value_from(BT_DEVICE BtState* s, float base, int affected) {
-    return bt_weapon_value_from_at(s, (int)s->wave, base, affected);
-}
-BT_HD static int bt_weapon_value_affected_at(BT_DEVICE BtState* s, int wave,
-                                             unsigned short id, int affected) {
-    if (!bt_weapon_valid(id)) return 0;
-    float specific = bt_weapon_specific_price(s, id);
-    return bt_weapon_value_from_at_specific(s, wave, (float)BT_WEAPONS[id].value, affected, specific);
-}
-BT_HD static int bt_weapon_value_affected(BT_DEVICE BtState* s, unsigned short id, int affected) {
-    return bt_weapon_value_affected_at(s, (int)s->wave, id, affected);
-}
-/* Shop list price (base shop price before any discount); the _at form prices an
- * offer at the wave its ShopItem was created with (shop_item.gd:129-140). */
 BT_HD static int bt_weapon_price_at(BT_DEVICE BtState* s, int wave, unsigned short id) {
-    return bt_weapon_value_affected_at(s, wave, id, 1);
+    if (!bt_weapon_valid(id)) return 0;
+    float specific = BT_WEAPONS[id].weapon_id == BT_ISTR_WEAPON_HARPOON_GUN
+        ? bt_specific_items_price_pct(s, BT_ISTR_WEAPON_HARPOON_GUN) : 0.0f;
+    return bt_economy_value(s, wave, BT_WEAPONS[id].value, 1, 1, specific);
 }
 BT_HD static int bt_weapon_price(BT_DEVICE BtState* s, unsigned short id) {
-    return bt_weapon_value_affected(s, id, 1);
+    return bt_weapon_price_at(s, s->wave, id);
 }
-/* item_service.gd:732-742 get_recycling_value(wave, from_value, is_weapon=true).
- * `from_value` is the source's parameter, so the caller can fold a
- * specific_items_price factor into the base value first (base_shop.gd:718-720);
- * bt_weapon_recycle_value passes BT_WEAPONS[id].value unchanged. */
 BT_HD static int bt_weapon_recycle_value_from(BT_DEVICE BtState* s, unsigned short id, int from_value) {
     if (!bt_weapon_valid(id)) return 0;
-    if (from_value == 1) return 1;                    /* base_shop.gd's from_value == 1 shortcut */
-    int affected = (s->wave <= BT_WAVES) ? 1 : 0;     /* run_data.gd current_wave <= nb_of_waves */
-    float base = (float)from_value;
-    int shop_value = bt_weapon_value_from(s, base, 1);
-    float rv = (float)bt_weapon_value_from(s, base, affected);
-    float f = 0.25f + s->scalar_effect[BT_ISTR_RECYCLING_GAINS] * 0.01f;
-    if (f < 0.01f) f = 0.01f;
-    if (f > 1.0f) f = 1.0f;
-    rv *= f;
-    if (rv < 1.0f) rv = 1.0f;
-    int rec = (int)rv;
-    return shop_value < rec ? shop_value : rec;
+    return bt_economy_recycle(s, from_value, 1);
 }
-/* The owned copy's recycle value (gold), item_service.gd:732 with is_weapon=true
- * and the weapon's own base value. Demon's hp_shop never applies here: the
- * caller credits the result to s->materials (base_shop.gd:735 add_gold). */
 BT_HD static int bt_weapon_recycle_value(BT_DEVICE BtState* s, int slot) {
     if (slot < 0 || slot >= (int)s->wpn_count) return 0;
     unsigned short id = s->wpn_id[slot];
     if (!bt_weapon_valid(id)) return 0;
-    return bt_weapon_recycle_value_from(s, id, (int)BT_WEAPONS[id].value);
+    int base = (int)BT_WEAPONS[id].value;
+    for (int i = 0; i < s->n_sip; i++) {
+        if (s->sip_key[i] != BT_WEAPONS[id].weapon_id) continue;
+        base *= s->sip_val[i];  /* run_data.gd:2051-2062 */
+        break;
+    }
+    return bt_weapon_recycle_value_from(s, id, base);
 }
 
 /* ---------------------------------------------------------------------------

@@ -302,23 +302,18 @@ BT_HD static float bt_scalar_item_box_gold(BT_DEVICE BtState* s, int conkind) {
     return g > 0.0f ? g : 0.0f;
 }
 
-/* ---------------------------------------------------------------------------
- * Gold pickup (main.gd:798-854 + run_data.gd:829-835).
- * Source order: (increase_material_value -- no producer, skipped) ->
- * apply_common_gold_pickup_effects (chance_double_gold x2) ->
- * heal_when_pickup_gold (chance -> heal 1) -> dmg_when_pickup_gold
- * (handle_stat_damages) -> reload_when_pickup_gold (weapon-only) ->
- * materials += value, xp += value.
- * Returns the value to credit to materials AND xp (1:1).
- * ------------------------------------------------------------------------- */
+BT_HD static int bt_material_credit(BT_DEVICE BtState* s, int base, int boost) {
+    double value = base + base * (s->scalar_effect[BT_ISTR_INCREASE_MATERIAL_VALUE] / 100.0);
+    return value > 0 ? (int)-bt_ws_floor_d(-value * boost) : 0;  /* main.gd:1122 */
+}
+
 BT_HD static int bt_scalar_gold_pickup(BT_DEVICE BtState* s, int base_value) {
     /* main.gd:801-804: the pickup SOUND pick precedes every other draw of
      * on_gold_picked_up (apply_common_gold_pickup_effects / heal / dmg). */
     bt_combat_audio_gold_pickup(s);
     int boost = 1;
-    if (bt_chance(s, s->scalar_effect[BT_ISTR_CHANCE_DOUBLE_GOLD] * 0.01f)) boost = 2;
-    float material_factor = 1.0f + s->scalar_effect[BT_ISTR_INCREASE_MATERIAL_VALUE] * 0.01f;
-    int value = (int)((float)base_value * material_factor * (float)boost);
+    if (bt_chance_pct(s, (int)s->scalar_effect[BT_ISTR_CHANCE_DOUBLE_GOLD])) boost = 2;
+    int value = bt_material_credit(s, base_value, boost);
     if (bt_chance(s, s->scalar_effect[BT_ISTR_HEAL_WHEN_PICKUP_GOLD] * 0.01f))
         (void)bt_scalar_heal(s, 1.0f);
     (void)bt_scalar_chance_damages(s, BT_ISTR_DMG_WHEN_PICKUP_GOLD);

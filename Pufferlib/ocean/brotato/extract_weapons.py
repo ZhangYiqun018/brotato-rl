@@ -120,8 +120,9 @@ WFLAG_LOCKABLE = 0x02
 WFLAG_HAS_EFFECTS = 0x04
 WFLAG_IS_MELEE = 0x08
 
-# entity_service.gd:94 -- the only weapon_ids that spawn a structure.
-STRUCTURE_WEAPON_IDS = ("weapon_screwdriver", "weapon_wrench", "weapon_pruner")
+# entity_service.gd:141-147
+STRUCTURE_WEAPON_IDS = ("weapon_screwdriver", "weapon_wrench", "weapon_pruner",
+                        "weapon_crowbar", "weapon_awl", "weapon_carbon_bow")
 
 # weapon_service.gd DEFAULT_PROJECTILE_SCENE (used when a ranged stats row has
 # no projectile_scene).
@@ -916,6 +917,9 @@ def build_weapons(data, args):
     for path in pool:
         wb.weapon(path)
     wb.finish(templates)
+    masks = item_sets.dlc_masks(sets, "weapons")
+    for row in wb.weapons:
+        row["dlc"] = masks[row["source"]]
     seen = set()
     for text in REQUESTED_KEYS:
         if text not in seen:
@@ -1263,6 +1267,9 @@ def emit_weapons(wdata, out_path):
     lines.append(" * effect, dlc_1_data.gd:82). */")
     lines.append("#define BT_WEAPON_FX_CURSE_MAX %d" % max(0, max(
         (row["fx_count"] for row in weapons), default=0)))
+    lines.append("BT_TABLE unsigned char BT_WEAPON_DLC[BT_NWEAPONS] = {")
+    lines.append("    " + ", ".join(str(row["dlc"]) for row in weapons))
+    lines.append("};")
     lines.append("BT_TABLE BtWeaponDef BT_WEAPONS[BT_NWEAPONS] = {")
     for row in weapons:
         lines.append("    /* [%d] %s <- %s */" % (row["index"], row["my_id"], row["source"]))

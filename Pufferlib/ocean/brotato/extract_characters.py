@@ -155,7 +155,7 @@ IMPLEMENTED_EFFECT_KEYS = {
     "destroy_weapons": ("bt_wshop_shop_entry", "test_brotato_weapon_inventory"),
     "weapon_set_bonus": ("bt_weapon_set_refresh", "test_brotato_weapon_inventory"),
     "weapon_class_naval": ("bt_weapon_class_bonus_cursed", "test_brotato_enemy_curse"),
-    "weapon_harpoon_gun": ("bt_weapon_specific_price", "test_brotato_weapon_inventory"),
+    "weapon_harpoon_gun": ("bt_specific_items_price_pct", "test_brotato_economy_oracle"),
     "no_melee_weapons": ("bt_character_no_melee", "test_brotato_characters"),
     "no_ranged_weapons": ("bt_character_no_ranged", "test_brotato_characters"),
     "min_weapon_tier": ("bt_character_min_weapon_tier", "test_brotato_characters"),
@@ -423,6 +423,7 @@ def read_character(resolver, class_by_path, res_path):
         "ban_items": _STR_RE.findall(props.get("banned_items", "") or ""),
         "ban_consumables": _ban_consumables(res_path, props),
         "ban_meca_stats": _ban_meca_stats(res_path, props),
+        "ban_upgrades": _STR_RE.findall(props.get("banned_upgrades", "") or ""),
         "want_tags": _STR_RE.findall(props.get("wanted_tags", "") or ""),
         "starting_weapons": read_starting_weapons(resolver, pf, props),
         "effect_paths": [],
@@ -936,6 +937,13 @@ def emit_characters(data, out_path, game_root):
     lines.append("BT_TABLE unsigned short BT_CHARACTER_START_EFFECT_WEAPONS[%d] = { %s };" %
                  (max(1, len(start_effect_weapons)), ", ".join(str(i) for i in start_effect_weapons) if start_effect_weapons else "0"))
     lines.append("")
+    lines.append("BT_TABLE unsigned int BT_CHARACTER_BANNED_UPGRADES[BT_NCHARACTERS] = {")
+    for char in characters:
+        mask = 0
+        for name in char["ban_upgrades"]:
+            mask |= 1 << upgrades.STAT_ID[name.replace("upgrade_", "stat_", 1)]
+        lines.append("    %du, /* %s */" % (mask, char["id"]))
+    lines.append("};")
     lines.append("BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {")
     for index, char in enumerate(characters):
         link = char["link"] or {}

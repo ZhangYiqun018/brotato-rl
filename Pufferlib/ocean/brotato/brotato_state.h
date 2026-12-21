@@ -786,6 +786,7 @@ struct Log {
 /* run_data.gd:19 BAN_MAX_TOKEN: the ban-button budget, and the divisor of the
  * BT_OBS_T_BAN observation field (ban_tokens / BT_BAN_MAX_TOKEN). */
 #define BT_BAN_MAX_TOKEN 8
+#define BT_BAN_CAPACITY 13
 BT_HOT_TYPE(float, BtHotEx, BT_MAX, BT_HOT_EX);
 BT_HOT_TYPE(float, BtHotEy, BT_MAX, BT_HOT_EY);
 BT_HOT_TYPE(float, BtHotEhp, BT_MAX, BT_HOT_EHP);
@@ -1889,6 +1890,7 @@ typedef struct BtState {
      * run: 0 skips every evolution rule and draw.  spawn_evo is the camp the
      * spawn being activated inherits (bt_spawn_kind_src). */
     unsigned char evo_active, spawn_evo;
+    unsigned char disabled_shop_dlcs;  /* 1 Abyssal Terrors, 2 Primal Dread */
     /* PlayerRunData.meca_parts / pending_mutations, the run-wide pity counters
      * (run_data.gd:220-221) and this wave's drops (run_data.gd:222-223). */
     int meca_parts, pending_mutations;
@@ -1945,18 +1947,15 @@ typedef struct BtState {
      * ItemParentData.unlocked_by_default (progress_data.gd:884-895).  Only this
      * single bit of ProgressData.items_unlocked is representable here. */
     unsigned char lock_default_items;
-    /* Banned offer identities (run_data.gd:475,559-560 + shop_item.gd:204-210):
-     * players_data[].banned_items, keyed by my_id_hash; the offer is dropped
-     * from BOTH _get_rand_item_for_wave pools (:316-330).  Stored as canonical
-     * (kind, idx) because item and weapon hashes live in different spaces. */
-    unsigned char ban_kind[8];
-    unsigned short ban_id[8];
+    /* run_data.gd:22-24,305-312: 8 initial bans plus waves 4, 8, 12, 16, 20. */
+    unsigned char ban_token_last_gain_wave;
     unsigned char ban_count;
+    unsigned short ban_id[BT_BAN_CAPACITY];
     /* Granted-but-not-shown extra crate items (upgrades_ui.gd:100-105,141-159):
      * after the crate item, EACH granted key becomes its own take/recycle
      * offer, resolved at show time. */
-    unsigned short crate_extra_key[8];
     unsigned char crate_extra_count;
+    unsigned short crate_extra_key[8];
     int crates_collected;
     float xp;
     int level;

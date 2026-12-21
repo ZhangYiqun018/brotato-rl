@@ -512,15 +512,15 @@ BT_HD static int bt_row_owned(BT_DEVICE BtState* s, int row);
 BT_HD static int bt_row_get(BT_DEVICE BtState* s, int row, BT_CONST_PTR(BtItemEff) E, int i,
                             BT_THREAD int* value, BT_THREAD int* value2);
 
-BT_HD static float bt_loot_item_chance(BT_DEVICE BtState* s, BT_CONST_PTR(BtUnitKind) K,
+BT_HD static double bt_loot_item_chance(BT_DEVICE BtState* s, BT_CONST_PTR(BtUnitKind) K,
                                       int items_spawned_this_wave, int wave);
 BT_HD static int bt_loot_consumable_for_tier(BT_DEVICE BtState* s, int tier);
 BT_HD static int bt_loot_roll_consumable(BT_DEVICE BtState* s, BT_CONST_PTR(BtUnitKind) K,
-                                        float item_chance, int is_boss, int wave);
+                                        double item_chance, int is_boss, int wave);
 BT_HD static int bt_loot_counts_toward_wave(int kind);
 BT_HD static int bt_loot_gold_drop(BT_DEVICE BtState* s, BT_CONST_PTR(BtUnitKind) K,
                                   int neutral, int wave, int horde);
-BT_HD static float bt_loot_gold_value(BT_DEVICE BtState* s, int neutral, float base_value);
+BT_HD static double bt_loot_gold_value(BT_DEVICE BtState* s, int neutral, float base_value);
 BT_HD static int bt_loot_gold_spread(BT_CONST_PTR(BtUnitKind) K, float value);
 BT_HD static void bt_loot_item_place(BT_DEVICE float* arc, float dest_x, float dest_y);
 BT_HD static void bt_loot_consumable_arc(BT_DEVICE BtState* s, float x, float y,
@@ -528,7 +528,7 @@ BT_HD static void bt_loot_consumable_arc(BT_DEVICE BtState* s, float x, float y,
 BT_HD static int bt_loot_item_step(BT_DEVICE float* x, BT_DEVICE float* y, BT_DEVICE float* arc,
                                    BT_DEVICE unsigned char* attracted, int attractor_dead,
                                    float tx, float ty, float delta);
-BT_HD static void bt_loot_spawn_gold(BT_DEVICE BtState* s, float value, float x, float y, int spread);
+BT_HD static void bt_loot_spawn_gold(BT_DEVICE BtState* s, double value, float x, float y, int spread);
 /* brotato_enemy_modifiers.h (EnemyModifiers slice, G1 + the enemy final-stat
  * factors). Forward-declared here so brotato_pet_motion.h -- included BEFORE
  * that header -- can apply the G1 multiplier in its own melee/hurt handlers. */
@@ -698,13 +698,6 @@ BT_HD static float bt_wave_duration(int zone, int wave) {
     return (float)BT_ZONE_WAVE_DUR[zone][i];
 }
 
-/* run_data.gd:775-783 get_endless_factor is defined in brotato_loot.h, which
- * this TU includes later; declared here so the early price helpers below share
- * the one run-level factor the source's get_value/get_reroll_price use (the
- * weapon path, bt_weapon_value_from in brotato_weapon_inventory.h, already
- * folds the same term). */
-BT_HD static float bt_loot_endless_factor(int wave);
-
 /* item_service.gd:701 get_value -- wave-scaled list price. */
 BT_HD static float bt_item_price(int wave, int base, float base_inflation) {
     float v = (float)base;
@@ -713,27 +706,39 @@ BT_HD static float bt_item_price(int wave, int base, float base_inflation) {
     return p < 1.0f ? 1.0f : p;
 }
 
-/* item_service.gd:701-719 get_value with is_weapon = false and
- * affected_by_items_price_stat = true, at an EXPLICIT wave: (base + wave +
- * base*wave*0.1) * (1 + items_price/100) * (1 + endless_factor/5), truncated
- * with a floor of 1.  get_value's own `wave` argument drives BOTH the wave term
- * and get_endless_factor(wave), so a shop offer priced at its creation wave is
- * reproduced exactly by passing that wave (shop_item.gd:129-140). */
 BT_HD static float bt_specific_items_price_pct(BT_DEVICE BtState* s, unsigned short key) {
     for (int i = 0; i < s->n_sip; i++)
         if (s->sip_key[i] == key) return (float)s->sip_val[i];
     return 0.0f;
 }
-BT_HD static float bt_shop_price_at(BT_DEVICE BtState* s, int wave, unsigned short item) {
-    float base = (float)BT_ITEMS[item].price;
-    float specific = item == BT_ITEM_IDX_BAIT ? bt_specific_items_price_pct(s, BT_ISTR_ITEM_BAIT) : 0.0f;
-    float price = (base + (float)wave + base * (float)wave * s->base_inflation) *
-        (1.0f + (s->scalar_effect[BT_ISTR_ITEMS_PRICE] + specific) * 0.01f) *
-        (1.0f + bt_loot_endless_factor(wave) / 5.0f);
-    return bt_maxf(1.0f, (float)(int)price);
+BT_HD static int bt_economy_value(BT_DEVICE BtState* s, int wave, double base,
+                                   int affected, int weapon, double specific) {
+    /* item_service.gd:1090-1097: truncate only after all binary64 factors. */
+    int inflation = BT_DIFFICULTIES[s->difficulty].inflation_modifier;
+    double rate = inflation > 0 ? (1.0 + inflation / 100.0) / 10.0 : 0.1;
+    if (affected && weapon) base *= 1.0 + s->scalar_effect[BT_ISTR_WEAPONS_PRICE] / 100.0;
+    double price = base + wave + base * wave * rate;
+    if (affected) {
+        price *= 1.0 + (s->scalar_effect[BT_ISTR_ITEMS_PRICE] + specific) / 100.0;
+        price *= 1.0 + bt_endless_factor_precise(wave) / 5.0;
+    }
+    return price < 1.0 ? 1 : (int)price;
 }
-/* The run's-current-wave form (recycle values, item_service callers that pass
- * RunData.current_wave). */
+
+BT_HD static int bt_economy_recycle(BT_DEVICE BtState* s, int base, int weapon) {
+    if (base == 1) return 1;
+    int shop = bt_economy_value(s, s->wave, base, 1, weapon, 0);
+    int value = s->wave <= BT_WAVES ? shop : bt_economy_value(s, s->wave, base, 0, weapon, 0);
+    double rate = 0.25 + s->scalar_effect[BT_ISTR_RECYCLING_GAINS] / 100.0;
+    int result = (int)(value * (rate < 0.01 ? 0.01 : rate > 1 ? 1 : rate));
+    return result < 1 ? 1 : result < shop ? result : shop;
+}
+
+BT_HD static float bt_shop_price_at(BT_DEVICE BtState* s, int wave, unsigned short item) {
+    float specific = item == BT_ITEM_IDX_BAIT ? bt_specific_items_price_pct(s, BT_ISTR_ITEM_BAIT) : 0.0f;
+    return (float)bt_economy_value(s, wave, BT_ITEMS[item].price, 1, 0, specific);
+}
+
 BT_HD static float bt_shop_price(BT_DEVICE BtState* s, unsigned short item) {
     return bt_shop_price_at(s, (int)s->wave, item);
 }
@@ -786,7 +791,11 @@ BT_HD static float bt_observe_shop_price(BT_DEVICE BtState* s, int slot) {
  *   normal = int(wave * 0.75) + delta + delta * paid_reroll_count
  * The sqrt term is 1 for waves <= 20. */
 BT_HD static int bt_reroll_cost(int wave, int reroll_count) {
-    float d = 0.4f * (float)wave * bt_sqrtf(1.0f + bt_loot_endless_factor(wave));
+#if defined(__METAL_VERSION__)
+    double d = 0.4 * wave * bt_sqrtf(1.0 + bt_endless_factor_precise(wave));
+#else
+    double d = 0.4 * wave * sqrt(1.0 + bt_endless_factor_precise(wave));
+#endif
     int delta = (int)(d < 1.0f ? 1.0f : d);
     return (int)((float)wave * 0.75f) + delta + delta * reroll_count;
 }
@@ -814,6 +823,7 @@ BT_HD static float bt_xp_needed_pct(unsigned short character, int level) {
 
 /* --- kind classification (BT_KIND_CLASS: 0 enemy, 1 elite, 2 boss) --- */
 BT_HD static int bt_kind_class(int kind) { return (int)BT_KIND_CLASS[kind]; }
+BT_HD static int bt_loot_is_boss(int kind) { return bt_kind_class(kind) != 0; }
 BT_HD static int bt_behavior(int kind) { return (int)BT_ATTACKS[kind].beh; }
 BT_HD static int bt_kind_is_loot_alien(BT_DEVICE BtState* s, int kind) {
     for (int i = 0; i < (int)BT_ZONE_LOOT_GROUPS_N[s->zone]; i++) {
@@ -3181,6 +3191,7 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
     /* both DLCs active (the v1.2 run this core models); brotato.h's optional
      * `evolution` key turns the DLC 2 rules off */
     s->evo_active = 1;
+    s->disabled_shop_dlcs = 0;
     s->spawn_evo = 0;
     s->player_speed = BT_PLAYER_SPEED;
     s->wave_ovr = 0.0f;   /* table wave durations unless a replay hook sets it */
@@ -3578,6 +3589,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->crate_extra_count = 0;
     s->lvl_reroll_count = 0; s->lvl_reroll_price = 0;
     s->ban_count = 0;
+    s->ban_token_last_gain_wave = 0;
     /* run_data.gd:559-560: every run starts with BAN_MAX_TOKEN = 8 tokens; the
      * ban UI itself is gated by settings.ban_mode_toggled (run_data.gd:475,198). */
     s->ban_tokens = BT_BAN_MAX_TOKEN;
@@ -4157,8 +4169,8 @@ BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot
         if (s->eevo[j]) (void)bt_item_expl_on_key(s, BT_ISTR_EXPLODE_ON_EVOLVED_DEATH, x, y);
     }
     if (K->can_drop_consumables) {
-        float item_chance = bt_loot_item_chance(s, K, s->items_spawned_this_wave, s->wave);
-        int boss = !s->eneutral[j] && bt_kind_class(kind) == 2;
+        double item_chance = bt_loot_item_chance(s, K, s->items_spawned_this_wave, s->wave);
+        int boss = !s->eneutral[j] && bt_loot_is_boss(kind);
         int dug = !s->eneutral[j] && !K->always_drop_consumables && s->crate_dig[j] &&
                   bt_chance(s, (float)s->crate_dig[j] / 10000.0f);
         int consumable = dug ? bt_loot_consumable_for_tier(s, 1 /* Tier.UNCOMMON */)
@@ -4188,7 +4200,7 @@ BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot
     }
     if (bt_loot_gold_drop(s, K, s->eneutral[j], s->wave, s->is_horde_wave)) {
         float base_value = bt_enemy_death_gold_value(s, j, (float)K->value);
-        float value = bt_loot_gold_value(s, s->eneutral[j], base_value);
+        double value = bt_loot_gold_value(s, s->eneutral[j], base_value);
         /* main.gd:777-780: the dying unit's effect-behavior gold modifier
          * (curse_enemy_effect_behavior.gd:20-21 -> +33%) multiplies the drop,
          * BEFORE gold_spread (main.gd:618). */
@@ -10263,8 +10275,7 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
          * reroll button (base_shop.gd:400-410). */
         int free_reroll = s->free_rerolls_remaining > 0 || s->has_bonus_free_reroll;
         if (free_reroll) return 1;
-        float rr = bt_ceilf((float)bt_reroll_cost(s->wave, s->paid_rerolls) *
-            bt_maxf(0.1f, 1.0f + s->scalar_effect[BT_ISTR_REROLL_PRICE] * 0.01f));
+        float rr = (float)(s->shop_reroll_price > 0 ? s->shop_reroll_price : bt_discounted_reroll(s, s->paid_rerolls));
         return s->materials >= rr;
     }
     if (id == BT_ACT_SKIP) return 1;
@@ -10278,14 +10289,13 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
         return bt_weapon_can_combine(s, slot);     /* the game's own can_combine */
     }
     if (id >= BT_ACT_LOCK0 && id < BT_ACT_LOCK0 + 4) {
-        /* the lock button lives on the live ShopItem node, so a slot with no
-         * offer has nothing to lock; no reached profile carries disable_item_locking */
-        return s->shop_kind[id - BT_ACT_LOCK0] != BT_SHOP_NONE;
+        return s->shop_kind[id - BT_ACT_LOCK0] != BT_SHOP_NONE &&
+               s->scalar_effect[BT_ISTR_DISABLE_ITEM_LOCKING] <= 0.0f;
     }
     if (id >= BT_ACT_BAN0 && id < BT_ACT_BAN0 + 4) {
         int slot = id - BT_ACT_BAN0;
         if (s->shop_kind[slot] != BT_SHOP_ITEM) return 0;   /* weapons cannot be banned */
-        return s->ban_mode && s->ban_tokens > 0;            /* shop_item.gd:106-119 */
+        return s->ban_mode && s->ban_tokens > 0 && bt_wshop_bannable_item(s, slot);
     }
     if (id >= BT_ACT_BUY_OPT1_0 && id < BT_ACT_BUY_OPT1_0 + 4) {
         int slot = id - BT_ACT_BUY_OPT1_0;

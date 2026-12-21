@@ -3862,7 +3862,7 @@ def emit_waves(data, out_path):
     L.append("    unsigned short value;          /* material value per kill */")
     L.append("    unsigned short gold_spread;    /* extra material spread */")
     L.append("    float knockback_res;           /* knockback_resistance (0..1 factor) */")
-    L.append("    float base_drop_chance, item_drop_chance;")
+    L.append("    double base_drop_chance, item_drop_chance;")
     L.append("    float armor, armor_grow;       /* armor, armor_increase_each_wave */")
     L.append("    unsigned char can_drop_consumables, always_drop_consumables;")
     L.append("    unsigned char min_tier, max_tier; /* consumable tier bounds */")
@@ -3872,13 +3872,13 @@ def emit_waves(data, out_path):
     L.append("BT_TABLE BtUnitKind BT_KINDS[BT_NKINDS] = {")
     for scene in kinds:
         s = data["kind_stats"][scene]
-        L.append("    { %sf, %sf, %sf, %d, %sf, %sf, %sf, %d, %d, %sf, %sf, %sf, %sf, %sf, %d, %d, %d, %d },  /* %s */"
+        L.append("    { %sf, %sf, %sf, %d, %sf, %sf, %sf, %d, %d, %sf, %s, %s, %sf, %sf, %d, %d, %d, %d },  /* %s */"
                  % (fmt_float(s["health"]), fmt_float(s["health_increase_each_wave"]),
                     fmt_float(s["speed"]), s["speed_randomization"],
                     fmt_float(s["damage"]), fmt_float(s["damage_increase_each_wave"]),
                     fmt_float(s["attack_cd"]), s["value"], s["gold_spread"],
                     fmt_float(s["knockback_resistance"]),
-                    fmt_float(s["base_drop_chance"]), fmt_float(s["item_drop_chance"]),
+                    repr(float(s["base_drop_chance"])), repr(float(s["item_drop_chance"])),
                     fmt_float(s["armor"]), fmt_float(s["armor_increase_each_wave"]),
                     1 if s["can_drop_consumables"] else 0,
                     1 if s["always_drop_consumables"] else 0,
@@ -4419,13 +4419,13 @@ def emit_waves(data, out_path):
         L.append("BT_TABLE BtUnitKind BT_NEUTRALS[BT_NNEUTRALS] = {")
         for scene in neutrals:
             s = data["kind_stats"][scene]
-            L.append("    { %sf, %sf, %sf, %d, %sf, %sf, %sf, %d, %d, %sf, %sf, %sf, %sf, %sf, %d, %d, %d, %d },  /* %s */"
+            L.append("    { %sf, %sf, %sf, %d, %sf, %sf, %sf, %d, %d, %sf, %s, %s, %sf, %sf, %d, %d, %d, %d },  /* %s */"
                      % (fmt_float(s["health"]), fmt_float(s["health_increase_each_wave"]),
                         fmt_float(s["speed"]), s["speed_randomization"],
                         fmt_float(s["damage"]), fmt_float(s["damage_increase_each_wave"]),
                         fmt_float(s["attack_cd"]), s["value"], s["gold_spread"],
                         fmt_float(s["knockback_resistance"]),
-                        fmt_float(s["base_drop_chance"]), fmt_float(s["item_drop_chance"]),
+                        repr(float(s["base_drop_chance"])), repr(float(s["item_drop_chance"])),
                         fmt_float(s["armor"]), fmt_float(s["armor_increase_each_wave"]),
                         1 if s["can_drop_consumables"] else 0,
                         1 if s["always_drop_consumables"] else 0,

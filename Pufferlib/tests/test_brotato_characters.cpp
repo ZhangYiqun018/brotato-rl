@@ -213,7 +213,8 @@ static void demon_episode(void) {
 
     for (int w = 0; w < 6; w++) {
         s->materials += 30.0f * (float)s->wave;      /* the wave's gold income */
-        float m0 = s->materials, hp0 = s->max_hp;
+        /* run_data.gd:2262-2264: Demon can spend the stat down to zero. */
+        float m0 = s->materials, hp0 = bt_wshop_currency(s);
         bt_progress_end_wave(s);
         /* the shop/level-up transition fires at the 2.0 s EndWaveTimer; each
          * window frame also runs the killed nodes' death animation, which
@@ -227,7 +228,7 @@ static void demon_episode(void) {
          * offers appear depends on the run's RNG.  So measure the conversion on
          * its own: `hp_conv` is taken right after the wave-end window and before
          * the end-of-wave UI drain. */
-        float hp_conv = s->max_hp;
+        float hp_conv = bt_wshop_currency(s);
         /* drain the end-of-wave UI: an open crate offer (upgrades_ui.gd:88-115)
          * is taken first, otherwise a level-up choice */
         while (s->phase == 2) {
@@ -237,10 +238,10 @@ static void demon_episode(void) {
         check(s->phase == 1, "driver: the wave end opened the shop");
         int removed = (int)(m0 - s->materials);
         int converted = (int)(hp_conv - hp0);
-        int added = (int)(s->max_hp - hp0);
+        int added = (int)(bt_wshop_currency(s) - hp0);
         int chunks = (int)bt_floorf((m0 * 0.5f) / 13.0f);
         printf("  wave %d end: gold %.0f -> %.0f (removed %d), max_hp %.0f -> %.0f (+%d conv, +%d with level-ups)\n",
-               s->wave, m0, s->materials, removed, hp0, s->max_hp, converted, added);
+               s->wave, m0, s->materials, removed, hp0, bt_wshop_currency(s), converted, added);
         check(removed >= 0, "driver: conversion never adds gold");
         /* Coarse invariant: the driver converts 50% of the gold in 13-gold
          * chunks.  Which gold the conversion sees is the wave-end balance, and

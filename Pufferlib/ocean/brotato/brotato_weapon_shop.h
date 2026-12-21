@@ -78,17 +78,15 @@ BT_HD static int bt_progress_item_tier(BT_DEVICE BtState* s, int wave);
 
 /* --- source constants (item_service.gd:22-31) ----------------------------- */
 #define BT_WSHOP_NB_ITEMS 4
-#define BT_WSHOP_CHANCE_WEAPON               0.35f
-#define BT_WSHOP_CHANCE_WANTED_ITEM_TAG      0.05f
-#define BT_WSHOP_BOOSTED_WANTED_ITEM_TAG     0.10f
-#define BT_WSHOP_CHANCE_SAME_WEAPON          0.20f
-#define BT_WSHOP_CHANCE_SAME_WEAPON_SET      0.35f
+#define BT_WSHOP_CHANCE_WEAPON               0.35
+#define BT_WSHOP_CHANCE_SAME_WEAPON          0.23
+#define BT_WSHOP_CHANCE_SAME_WEAPON_SET      0.35
 #define BT_WSHOP_MAX_WAVE_TWO_WEAPONS_GUARANTEED 2
 #define BT_WSHOP_MAX_WAVE_ONE_WEAPON_GUARANTEED  5
-#define BT_WSHOP_BONUS_CHANCE_SAME_WEAPON_SET 0.20f
-#define BT_WSHOP_BONUS_CHANCE_SAME_WEAPON     0.05f
-#define BT_WSHOP_CHANCE_SAME_WEAPON_PER_UNIQUE_WEAPON 0.02f
-#define BT_WSHOP_CHANCE_SAME_WEAPON_SET_PER_UNIQUE_WEAPON 0.01f
+#define BT_WSHOP_BONUS_CHANCE_SAME_WEAPON_SET 0.20
+#define BT_WSHOP_BONUS_CHANCE_SAME_WEAPON     0.07
+#define BT_WSHOP_CHANCE_SAME_WEAPON_PER_UNIQUE_WEAPON 0.02
+#define BT_WSHOP_CHANCE_SAME_WEAPON_SET_PER_UNIQUE_WEAPON 0.01
 
 /* Source effect keys whose canonical BT_ISTR_* macros WeaponData added (ids
  * stable). `remove_shop_items` is an APPEND_KEY tag set in the core state, and
@@ -132,11 +130,14 @@ BT_HD static int bt_wshop_offer_cursed(BT_DEVICE BtState* s) {
 /* base_shop.gd:479-481 set_reroll_button_price: the stored button price for the
  * CURRENT shop (0 while a free reroll remains, else the discounted
  * get_reroll_price at the run's wave-now and paid-reroll count). */
+BT_HD static int bt_discounted_reroll(BT_DEVICE BtState* s, int count) {
+    double rate = 1.0 + s->scalar_effect[BT_ISTR_REROLL_PRICE] / 100.0;
+    return (int)-bt_ws_floor_d(-bt_reroll_cost(s->wave, count) * (rate < 0.1 ? 0.1 : rate));
+}
+
 BT_HD static void bt_wshop_refresh_reroll_price(BT_DEVICE BtState* s) {
     int free = s->free_rerolls_remaining > 0 || s->has_bonus_free_reroll;
-    s->shop_reroll_price = free ? 0 :
-        (int)bt_ceilf((float)bt_reroll_cost(s->wave, s->paid_rerolls) *
-        bt_maxf(0.1f, 1.0f + s->scalar_effect[BT_ISTR_REROLL_PRICE] * 0.01f));
+    s->shop_reroll_price = free ? 0 : bt_discounted_reroll(s, s->paid_rerolls);
 }
 
 /* --- currency (run_data.gd:1429-1437, shop_item.gd:132-140) --------------
@@ -212,13 +213,44 @@ BT_HD static int bt_wshop_set_shared(BT_DEVICE BtState* s, int w) {
 }
 /* _get_rand_item_for_wave weapon branch: the same-weapon branch wins over the
  * same-set branch, and both are skipped once rand_wanted >= CHANCE_SAME_SET. */
-BT_HD static int bt_wshop_pref_ok(BT_DEVICE BtState* s, int w, float rand_wanted,
-                                  float c_same, float c_set) {
-    if (rand_wanted < c_same) return bt_wshop_family_owned(s, w);
-    if (rand_wanted < c_set)  return bt_wshop_set_shared(s, w);
-    return 1;
+BT_HD static void bt_wshop_preferences(BT_DEVICE BtState* s, BT_THREAD double* same, BT_THREAD double* shared) {
+    int wave = s->wave;
+    int unique = 0;
+    for (int i = 0; i < (int)s->wpn_count; i++) {
+        unsigned short id = s->wpn_id[i];
+        if (!bt_weapon_valid(id)) continue;
+        int seen = 0;
+        for (int j = 0; j < i; j++)
+            if (bt_weapon_valid(s->wpn_id[j]) &&
+                bt_weapon_family(s->wpn_id[j]) == bt_weapon_family(id)) { seen = 1; break; }
+        if (!seen) unique++;
+    }
+    if (unique > 6) unique = 6;
+    double bonus = (double)(BT_WSHOP_MAX_WAVE_ONE_WEAPON_GUARANTEED + 1 - wave);
+    if (bonus < 0.0f) bonus = 0.0f;
+    *same = BT_WSHOP_CHANCE_SAME_WEAPON +
+        bonus * (BT_WSHOP_BONUS_CHANCE_SAME_WEAPON /
+                 (double)BT_WSHOP_MAX_WAVE_ONE_WEAPON_GUARANTEED) +
+        (double)unique * BT_WSHOP_CHANCE_SAME_WEAPON_PER_UNIQUE_WEAPON;
+    *shared = BT_WSHOP_CHANCE_SAME_WEAPON_SET +
+        bonus * (BT_WSHOP_BONUS_CHANCE_SAME_WEAPON_SET /
+                 (double)BT_WSHOP_MAX_WAVE_ONE_WEAPON_GUARANTEED) +
+        (double)unique * BT_WSHOP_CHANCE_SAME_WEAPON_SET_PER_UNIQUE_WEAPON;
 }
-/* Every removal the source applies to BOTH pool and backup (bans + excluded). */
+
+BT_HD static int bt_wshop_pref_ok(BT_DEVICE BtState* s, int w, double draw,
+                                  double same, double shared) {
+    int owned = bt_wshop_family_owned(s, w);
+    if (draw < same) return owned;
+    if (owned) return 0;
+    return draw >= shared || bt_wshop_set_shared(s, w);
+}
+
+BT_HD static int bt_wshop_weapon_pool_ok(BT_DEVICE BtState* s, int w, int tier) {
+    return bt_weapon_tier((unsigned short)w) == tier && BTW_LOOTABLE(w) &&
+           !(BT_WEAPON_DLC[w] & s->disabled_shop_dlcs);
+}
+
 BT_HD static int bt_wshop_weapon_ban(BT_DEVICE BtState* s, int w,
         BT_THREAD const unsigned char* prev_kind, BT_THREAD const unsigned short* prev_id,
         unsigned int prev_mask, int filled) {
@@ -251,7 +283,7 @@ BT_HD static int bt_wshop_weapon_ban(BT_DEVICE BtState* s, int w,
     }
     /* remove_shop_items contains the structure tag (EntityService.is_weapon_
      * spawning_structure). */
-    if (bt_wshop_no_structures(s) && BTW_STRUCT(w)) return 1;
+    if (bt_wshop_no_structures(s) && (BTW_STRUCT(w) || BT_WEAPONS[w].weapon_id == BT_ISTR_WEAPON_BOOMERANG)) return 1;
     return 0;
 }
 
@@ -264,16 +296,11 @@ BT_HD static void bt_wshop_generate(BT_DEVICE BtState* s, int slot, int increase
     int tier = bt_weapon_tier_clamp(s, bt_progress_item_tier(s, s->wave) + increase_tier);
     if (tier < BT_LOOT_TIER_COMMON) tier = BT_LOOT_TIER_COMMON;
     if (tier > BT_LOOT_TIER_LEGENDARY) tier = BT_LOOT_TIER_LEGENDARY;
-    float bonus = (float)(BT_WSHOP_MAX_WAVE_ONE_WEAPON_GUARANTEED + 1 - s->wave);
-    if (bonus < 0.0f) bonus = 0.0f;
-    float c_same = BT_WSHOP_CHANCE_SAME_WEAPON +
-        bonus * (BT_WSHOP_BONUS_CHANCE_SAME_WEAPON / (float)BT_WSHOP_MAX_WAVE_ONE_WEAPON_GUARANTEED);
-    float c_set = BT_WSHOP_CHANCE_SAME_WEAPON_SET +
-        bonus * (BT_WSHOP_BONUS_CHANCE_SAME_WEAPON_SET / (float)BT_WSHOP_MAX_WAVE_ONE_WEAPON_GUARANTEED);
-
+    double c_same, c_set;
+    bt_wshop_preferences(s, &c_same, &c_set);
     int npool = 0, nback = 0, nraw = 0;
     for (int w = 0; w < BT_NWEAPONS; w++) {
-        if (bt_weapon_tier((unsigned short)w) != tier || !BTW_LOOTABLE(w)) continue;
+        if (!bt_wshop_weapon_pool_ok(s, w, tier)) continue;
         nraw++;
         if (bt_wshop_weapon_ban(s, w, prev_kind, prev_id, prev_mask, filled)) continue;
         nback++;
@@ -288,7 +315,7 @@ BT_HD static void bt_wshop_generate(BT_DEVICE BtState* s, int slot, int increase
     int count = mode == 0 ? npool : (mode == 1 ? nback : nraw);
     int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)count);
     for (int w = 0; w < BT_NWEAPONS; w++) {
-        if (bt_weapon_tier((unsigned short)w) != tier || !BTW_LOOTABLE(w)) continue;
+        if (!bt_wshop_weapon_pool_ok(s, w, tier)) continue;
         int member;
         if (mode == 0) member = !bt_wshop_weapon_ban(s, w, prev_kind, prev_id, prev_mask, filled) &&
                                 bt_wshop_pref_ok(s, w, rand_wanted, c_same, c_set);
@@ -444,26 +471,21 @@ BT_HD static void bt_wshop_toggle_lock(BT_DEVICE BtState* s, int slot) {
         bt_wshop_unlock_offer(s, slot);
     }
 }
-/* shop_item.gd:204-210 ban_item + shop_items_container.gd:126-135: push the
- * offer's my_id_hash into players_data[].banned_items, spend one of the run's
- * BAN_MAX_TOKEN = 8 tokens and deactivate the offer. base_shop.gd:906-916 then
- * drops it and re-arms the emptied-shop bonus reroll. The ban UI is shown only
- * while `ban_mode` is on -- settings.ban_mode_toggled (run_data.gd:475,198),
- * which the RL bridge's default settings force true (rl_env.gd:34) -- and it is
- * ITEMS-only (shop_item.gd:108-124); the SHOP ban credits NO gold
- * (shop_item.gd:204-210 -- the crate ban at main.gd:1153 does). */
 BT_HD static int bt_wshop_offer_banned(BT_DEVICE BtState* s, int kind, unsigned short id) {
+    if (kind != BT_SHOP_ITEM) return 0;
     for (int i = 0; i < (int)s->ban_count; i++)
-        if ((int)s->ban_kind[i] == kind && s->ban_id[i] == id) return 1;
+        if (s->ban_id[i] == id) return 1;
     return 0;
 }
+BT_HD static int bt_wshop_bannable_item(BT_DEVICE BtState* s, int slot) {
+    if (slot < 0 || slot >= 4) return 0;
+    if (s->shop_kind[slot] != BT_SHOP_ITEM) return 0;
+    return s->character != BT_CHARACTER_FISHERMAN || s->shop_id[slot] != BT_ITEM_IDX_BAIT;
+}
 BT_HD static void bt_wshop_ban(BT_DEVICE BtState* s, int slot) {
-    if (slot < 0 || slot >= 4) return;
-    if (!s->ban_mode || s->ban_tokens == 0) return;
-    if (!(s->shop_available & (1u << slot)) || s->shop_kind[slot] == BT_SHOP_NONE) return;
-    if (s->shop_kind[slot] == BT_SHOP_WEAPON) return;
-    if (s->ban_count < 8 && !bt_wshop_offer_banned(s, BT_SHOP_ITEM, s->shop_id[slot])) {
-        s->ban_kind[s->ban_count] = BT_SHOP_ITEM;
+    if (!s->ban_mode || !s->ban_tokens || !bt_wshop_bannable_item(s, slot)) return;
+    if (!(s->shop_available & (1u << slot))) return;
+    if (s->ban_count < BT_BAN_CAPACITY && !bt_wshop_offer_banned(s, BT_SHOP_ITEM, s->shop_id[slot])) {
         s->ban_id[s->ban_count] = s->shop_id[slot];
         s->ban_count++;
     }
@@ -475,31 +497,8 @@ BT_HD static void bt_wshop_ban(BT_DEVICE BtState* s, int slot) {
     bt_wshop_refresh_reroll_price(s);   /* base_shop.gd:851 on_shop_item_banned */
 }
 
-/* --- item recycle value (item_service.gd:701-742, is_weapon = false) -------
- * The crate RECYCLE path (main.gd:1145) pays this in gold; get_value with
- * is_weapon = false drops the weapons_price factor (bt_weapon_value_from is the
- * weapon twin). */
-BT_HD static int bt_wshop_item_value(BT_DEVICE BtState* s, float base, int affected) {
-    float ipf = affected ? 1.0f + s->scalar_effect[BT_ISTR_ITEMS_PRICE] * 0.01f : 1.0f;
-    float ef = affected ? bt_loot_endless_factor(s->wave) / 5.0f : 0.0f;
-    float v = (base + (float)s->wave + base * (float)s->wave * s->base_inflation) * ipf * (1.0f + ef);
-    int r = (int)v;
-    return r < 1 ? 1 : r;
-}
 BT_HD static int bt_wshop_item_recycle_value(BT_DEVICE BtState* s, unsigned short item) {
-    if (item >= BT_NITEMS) return 0;
-    int from = (int)BT_ITEMS[item].price;
-    if (from == 1) return 1;                          /* get_recycling_value :743 */
-    int affected = (s->wave <= BT_WAVES) ? 1 : 0;     /* :733 current_wave <= nb_of_waves */
-    int shop_value = bt_wshop_item_value(s, (float)from, 1);
-    float rv = (float)bt_wshop_item_value(s, (float)from, affected);
-    float f = 0.25f + s->scalar_effect[BT_ISTR_RECYCLING_GAINS] * 0.01f;
-    if (f < 0.01f) f = 0.01f;
-    if (f > 1.0f) f = 1.0f;
-    rv *= f;
-    if (rv < 1.0f) rv = 1.0f;
-    int rec = (int)rv;
-    return shop_value < rec ? shop_value : rec;
+    return item < BT_NITEMS ? bt_economy_recycle(s, BT_ITEMS[item].price, 0) : 0;
 }
 
 /* --- combine / recycle sound (base_shop.gd:703,744) ------------------------
