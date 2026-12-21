@@ -5443,6 +5443,7 @@ BT_HD static int bt_living_tree_count(BT_DEVICE BtState* s) {
 BT_HD static float bt_link_special_source(BT_DEVICE BtState* s, unsigned short key,
                                           BT_THREAD int* supported) {
     *supported = 1;
+    if (key == BT_ISTR_KNOCKBACK) return s->scalar_effect[key];
     if (key == BT_ISTR_CRATES_COLLECTED) return (float)s->crates_collected;
     if (key == BT_ISTR_PERCENT_PLAYER_MISSING_HEALTH) {
         if (s->max_hp <= 0.0f) return 0.0f;
@@ -5965,8 +5966,9 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
         }
         break;
     }
-    case BT_ITEMEFF_EFFECT:
-    case BT_ITEMEFF_NULL: {
+    case BT_ITEMEFF_NULL:
+        break;
+    case BT_ITEMEFF_EFFECT: {
         if (cursed && E->key == BT_ISTR_STAT_CURSE) *curse_effect_present = 1;
         if (E->storage == 3 && E->custom_key == BT_ISTR_REMOVE_SHOP_ITEMS) {
             int found = 0;
@@ -5996,9 +5998,11 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
                 E->custom_key == BT_ISTR_TEMP_STATS_WHILE_BEING_IN_PUDDLE ||
                 E->custom_key == BT_ISTR_TEMP_STATS_ON_DODGE ||
                 E->custom_key == BT_ISTR_TEMP_STATS_WHILE_MOVING ||
+                E->custom_key == BT_ISTR_TEMP_CONSUMABLE_STATS_WHILE_MAX ||
                 E->custom_key == BT_ISTR_CONSUMABLE_STATS_WHILE_MAX ||
                 E->custom_key == BT_ISTR_STATS_BELOW_HALF_HEALTH)) {
-            if (E->custom_key == BT_ISTR_CONSUMABLE_STATS_WHILE_MAX ||
+            if (E->custom_key == BT_ISTR_TEMP_CONSUMABLE_STATS_WHILE_MAX ||
+                    E->custom_key == BT_ISTR_CONSUMABLE_STATS_WHILE_MAX ||
                     E->custom_key == BT_ISTR_STATS_BELOW_HALF_HEALTH) {
                 if (s->bk_count[row] == 0) s->bk_active[s->n_bk_active++] = row;
                 s->bk_count[row]++;
@@ -6221,8 +6225,7 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
         /* StructureEffect/TurretEffect/BuilderTurretEffect append to
          * Keys.structures_hash, PetEffect subclasses to Keys.stat_pets_hash;
          * the entities are created by the emulated StructureTimer. */
-        if (row_only) bt_register_summon_row(s, row, cursed ? mod : 0.0f);
-        else bt_register_summon(s, it, cursed ? mod : 0.0f);
+        bt_register_summon_row(s, row, cursed ? mod : 0.0f);
         break;
     case BT_ITEMEFF_TEMP_STATS_PER_INTERVAL: {
         int id = bt_core_id_from_istr(E->key);
@@ -6266,9 +6269,18 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
          * effective value, keeping this stat's own temp/link layers
          * (new_permanent = (other_eff - own_temp_eff - own_link_eff)/own_gain).
          * Under curse an extra axolotl_stats effect is added to both. */
-        int a = bt_core_id_from_istr(E->key);
-        int b = bt_core_id_from_istr(E->aux_key);
-        if (a != 255 && b != 255) {
+        // swap_max_min_stat_effect.gd:65-90 breaks ties in ItemService.stats order.
+        const unsigned char primary[] = {2, 15, 9, 4, 8, 16, 12, 0, 1, 17, 10, 6, 5, 18, 7, 3};
+        int a = -1, b = -1;
+        for (int i = 0; i < 16; ++i) {
+            int stat = primary[i];
+            float value = bt_core_stat_read(s, stat);
+            if (value <= 0.0f) continue;
+            if (a < 0 || value < bt_core_stat_read(s, a)) a = stat;
+            if (b < 0 || value > bt_core_stat_read(s, b)) b = stat;
+        }
+        if (a < 0) a = b = 0;
+        if (a != b || cursed) {
             float av = bt_core_stat_read(s, a), bv = bt_core_stat_read(s, b);
             float gan = s->stat_gain[a] != 0.0f ? s->stat_gain[a] : 1.0f;
             float gbn = s->stat_gain[b] != 0.0f ? s->stat_gain[b] : 1.0f;

@@ -853,9 +853,12 @@ class Builder(object):
                          ("set_id", "aux_key")):
             if src in props:
                 row[dst] = self.strings.intern(get_str(props, src, ""))
-        for src, dst in (("stat_name", "aux2_key"), ("stat_displayed_name", "aux2_key")):
+        # class_bonus_effect.gd:19 uses stat_name. Keep both strings in pool order.
+        for src in ("stat_name", "stat_displayed_name"):
             if src in props:
-                row[dst] = self.strings.intern(get_str(props, src, ""))
+                stat = self.strings.intern(get_str(props, src, ""))
+                if cls not in ("ClassBonusEffect", "WeaponTypeBonusEffect") or src == "stat_name" or "stat_name" not in props:
+                    row["aux2_key"] = stat
         # Weapon-only effect classes name their stat links with different
         # properties; capture them into the same generic slots.  Gated by class
         # so the item rows are byte-identical to the item-only generator.

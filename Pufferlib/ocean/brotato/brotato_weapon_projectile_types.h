@@ -20,6 +20,8 @@
  */
 #pragma once
 
+#define BT_WPROJ_RECT 9
+
 /* Declared capacity of the player projectile pool.  The unmodified loadout that
  * maximises concurrent shots is 6x chain_gun tier 4 (nb_projectiles 3,
  * cooldown 2 ticks, max_range 500, projectile_speed 3000 -> 12 flight frames
@@ -172,7 +174,7 @@ typedef struct {
     int   piercing;  float pierce_reduce;   /* piercing_dmg_reduction        */
     int   bounce;    float bounce_reduce;   /* bounce_dmg_reduction          */
     float rad, offx, offy;           /* hit circle: centre pos+rotate(offx,offy) */
-    int   shape;                     /* BT_SHAPE_* (player shots: circle)    */
+    int   shape;                     /* BT_SHAPE_CIRCLE or BT_WPROJ_RECT */
     int   crit_pierce, crit_bounce;  /* player pierce_on_crit/bounce_on_crit charges */
     int   attack_id;                 /* ShootingBehavior._get_next_attack_id */
     float rot_speed;                 /* PlayerProjectile.rotation_speed      */
@@ -213,7 +215,7 @@ typedef struct {
     short grenade_target;
     unsigned char wall_bounces;
     float rot;                  /* Node2D rotation (radians)               */
-    float rad, offx, offy;      /* hitbox circle: radius + root-local centre */
+    float rad, offx, offy;      /* radius or rectangle half width, root-local centre */
     float dmg;                  /* current Hitbox.damage (pierce/bounce decay) */
     float range_timer;          /* _time_until_max_range (seconds)          */
     float speed;                /* velocity magnitude (bounce keeps it)     */
@@ -254,7 +256,7 @@ typedef struct {
     float onhit_range, onhit_speed, onhit_rad, onhit_offx, onhit_offy;
     float onhit_pierce_reduce, onhit_bounce_reduce;
     int   onhit_piercing, onhit_bounce;
-    unsigned char shape;        /* BT_SHAPE_* (player shots: circle)         */
+    unsigned char shape;        /* BT_SHAPE_CIRCLE or BT_WPROJ_RECT */
     unsigned char flags;        /* BT_WPROJ_F_*                              */
     unsigned char ign_overflow; /* invalid/exhausted source-object identity */
     unsigned char armed;        /* 0 on the spawn frame (deferred add)       */

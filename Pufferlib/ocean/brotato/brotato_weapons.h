@@ -1621,40 +1621,40 @@ BT_TABLE unsigned short BT_WEAPON_EFF_INDEX[270] = {
  * the scene overrides it (DelayedPlayerProjectile.delay is otherwise a
  * runtime rand_range(0, 3) the RNG owner must draw). */
 BT_TABLE BtWeaponProjSpec BT_WEAPON_PROJ_SPEC[BT_NWEAPON_PROJ_SPEC] = {
-    { 0, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet/bullet_projectile.tscn */
-    { 787, 44.0f, 1.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://dlcs/dlc_1/weapons/ranged/javelin/javelin_projectile.tscn */
-    { 806, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/blowgun_projectile/blowgun_projectile.tscn */
-    { 186, 44.0f, 24.0f, 4.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/blue_flames/blue_flame_projectile.tscn */
-    { 720, 44.0f, 21.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bolt/bolt_projectile.tscn */
-    { 838, 44.0f, 1.0f, -1.0f, 25.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/boomerang/boomerang_projectile.tscn */
-    { 782, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_flute/bullet_flute.tscn */
-    { 702, 44.0f, 23.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_ghost_scepter/bullet_ghost_scepter.tscn */
-    { 792, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 63.0714f, -400.0f },   /* res://projectiles/bullet_harpoon/bullet_harpoon.tscn */
-    { 195, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_laser/bullet_laser.tscn */
-    { 723, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_laser/delayed_bullet_laser.tscn */
-    { 673, 44.0f, 3.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_lightning/lightning_projectile.tscn */
-    { 690, 44.0f, 3.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_medical/bullet_medical.tscn */
-    { 741, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_particle_accelerator/particle_accelerator_projectile.tscn */
-    { 750, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_rail_gun/rail_gun_bullet.tscn */
-    { 693, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_shredder/bullet_shredder.tscn */
-    { 699, 44.0f, 21.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_slingshot/slingshot_projectile.tscn */
-    { 711, 44.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 133.5f, -200.0f },   /* res://projectiles/bullet_taser/delayed_taser_projectile.tscn */
-    { 210, 44.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 133.5f, -200.0f },   /* res://projectiles/bullet_taser/taser_projectile.tscn */
-    { 670, 44.0f, 23.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_wand/bullet_wand.tscn */
-    { 333, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/circular_saw/circular_saw.tscn */
-    { 745, 44.0f, 1.0f, -1.0f, 0.0f, 20.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/fireball_projectile/fireball_projectile.tscn */
-    { 319, 44.0f, 24.0f, 4.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/flames/flame_projectile.tscn */
-    { 784, 44.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/grenade/grenade_projectile.tscn */
-    { 799, 44.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/grenade_mine/grenade_mine_projectile.tscn */
-    { 743, 44.0f, 1.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/icicle/icicle_projectile.tscn */
-    { 803, 44.0f, 1.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/molotov/molotov_projectile.tscn */
-    { 713, 44.0f, 21.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/nuclear_launcher/nuclear_projectile.tscn */
-    { 717, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/obliterator/obliterator_bullet.tscn */
-    { 715, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/potato/potato_bullet.tscn */
-    { 199, 44.0f, 21.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/rocket/rocket_projectile.tscn */
-    { 697, 44.0f, 1.0f, -1.0f, 25.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/shuriken/shuriken_projectile.tscn */
-    { 676, 44.0f, 24.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/spike/bullet_spike.tscn */
-    { 833, 44.0f, 21.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://weapons/ranged/carbon_bow/carbon_bow_projectile.tscn */
+    { 0, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet/bullet_projectile.tscn */
+    { 787, 44.0f, 1.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://dlcs/dlc_1/weapons/ranged/javelin/javelin_projectile.tscn */
+    { 806, 0.0f, -5.0f, 1.0f, 42.0f, 10.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/blowgun_projectile/blowgun_projectile.tscn */
+    { 186, 44.0f, 24.0f, 4.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/blue_flames/blue_flame_projectile.tscn */
+    { 720, 44.0f, 21.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bolt/bolt_projectile.tscn */
+    { 838, 44.0f, 1.0f, -1.0f, 0.0f, 0.0f, 0.0f, 25.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/boomerang/boomerang_projectile.tscn */
+    { 782, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_flute/bullet_flute.tscn */
+    { 702, 44.0f, 23.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_ghost_scepter/bullet_ghost_scepter.tscn */
+    { 792, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 63.0714f, -400.0f },   /* res://projectiles/bullet_harpoon/bullet_harpoon.tscn */
+    { 195, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_laser/bullet_laser.tscn */
+    { 723, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_laser/delayed_bullet_laser.tscn */
+    { 673, 44.0f, 3.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_lightning/lightning_projectile.tscn */
+    { 690, 44.0f, 3.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_medical/bullet_medical.tscn */
+    { 741, 0.0f, 50.0f, 0.5f, 50.0f, 22.5f, 100.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_particle_accelerator/particle_accelerator_projectile.tscn */
+    { 750, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_rail_gun/rail_gun_bullet.tscn */
+    { 693, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_shredder/bullet_shredder.tscn */
+    { 699, 44.0f, 21.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_slingshot/slingshot_projectile.tscn */
+    { 711, 44.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 133.5f, -200.0f },   /* res://projectiles/bullet_taser/delayed_taser_projectile.tscn */
+    { 210, 44.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 133.5f, -200.0f },   /* res://projectiles/bullet_taser/taser_projectile.tscn */
+    { 670, 44.0f, 23.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/bullet_wand/bullet_wand.tscn */
+    { 333, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/circular_saw/circular_saw.tscn */
+    { 745, 44.0f, 1.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 20.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/fireball_projectile/fireball_projectile.tscn */
+    { 319, 44.0f, 24.0f, 4.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/flames/flame_projectile.tscn */
+    { 784, 44.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/grenade/grenade_projectile.tscn */
+    { 799, 44.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/grenade_mine/grenade_mine_projectile.tscn */
+    { 743, 44.0f, 1.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/icicle/icicle_projectile.tscn */
+    { 803, 44.0f, 1.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/molotov/molotov_projectile.tscn */
+    { 713, 44.0f, 21.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/nuclear_launcher/nuclear_projectile.tscn */
+    { 717, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/obliterator/obliterator_bullet.tscn */
+    { 715, 44.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/potato/potato_bullet.tscn */
+    { 199, 44.0f, 21.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/rocket/rocket_projectile.tscn */
+    { 697, 44.0f, 1.0f, -1.0f, 0.0f, 0.0f, 0.0f, 25.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/shuriken/shuriken_projectile.tscn */
+    { 676, 44.0f, 24.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://projectiles/spike/bullet_spike.tscn */
+    { 833, 44.0f, 21.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },   /* res://weapons/ranged/carbon_bow/carbon_bow_projectile.tscn */
 };
 
 #define BT_NWEAPON_GEOM 95

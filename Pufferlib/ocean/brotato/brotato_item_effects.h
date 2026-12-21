@@ -5830,7 +5830,7 @@ BT_TABLE BtItemEff BT_ITEM_EFF_ROWS[1493] = {
       0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [706] ClassBonusEffect  <- res://items/characters/brawler/brawler_effect_1.tres */
     { 44, 3, 0, 0, 0x00000000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      401, 0, 0, 402, 47, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
+      401, 0, 0, 402, 403, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
       65535, 65535, 78, 0, 50, 0, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
       0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [707] Effect  <- res://items/characters/brawler/brawler_effect_2.tres */
@@ -5855,7 +5855,7 @@ BT_TABLE BtItemEff BT_ITEM_EFF_ROWS[1493] = {
       0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [711] ClassBonusEffect  <- res://items/characters/crazy/crazy_effect_1.tres */
     { 44, 3, 0, 0, 0x00000000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      406, 0, 0, 407, 29, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
+      406, 0, 0, 407, 408, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
       65535, 65535, 78, 0, 100, 0, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
       0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [712] Effect  <- res://items/characters/crazy/crazy_effect_2.tres */
@@ -6085,7 +6085,7 @@ BT_TABLE BtItemEff BT_ITEM_EFF_ROWS[1493] = {
       0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [757] ClassBonusEffect  <- res://items/characters/wildling/wildling_effect_1.tres */
     { 44, 3, 0, 0, 0x00000000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      401, 0, 0, 426, 51, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
+      401, 0, 0, 426, 427, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
       65535, 65535, 82, 0, 30, 0, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
       0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [758] Effect  <- res://items/characters/wildling/wildling_effect_2.tres */
@@ -6210,7 +6210,7 @@ BT_TABLE BtItemEff BT_ITEM_EFF_ROWS[1493] = {
       0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [782] ClassBonusEffect  <- res://items/characters/ghost/ghost_effect_1.tres */
     { 44, 3, 0, 0, 0x00000000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      401, 0, 0, 438, 440, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
+      401, 0, 0, 438, 439, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
       65535, 65535, 85, 0, 10, 0, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
       0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [783] Effect  <- res://items/characters/ghost/ghost_effect_2.tres */
@@ -6350,7 +6350,7 @@ BT_TABLE BtItemEff BT_ITEM_EFF_ROWS[1493] = {
       0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [810] ClassBonusEffect  <- res://items/characters/doctor/doctor_effect_1.tres */
     { 44, 3, 0, 0, 0x00000000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      401, 0, 0, 446, 47, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
+      401, 0, 0, 446, 403, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
       65535, 65535, 86, 0, 200, 0, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
       0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [811] Effect  <- res://items/characters/doctor/doctor_effect_2.tres */
@@ -7425,7 +7425,7 @@ BT_TABLE BtItemEff BT_ITEM_EFF_ROWS[1493] = {
       0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [1025] ClassBonusEffect  <- res://dlcs/dlc_1/characters/diver/effects/diver_effect_1b.tres */
     { 44, 3, 0, 0, 0x00000000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      406, 0, 0, 407, 562, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
+      406, 0, 0, 407, 561, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
       65535, 65535, 122, 0, 200, 0, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
       0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [1026] StatGainsModificationEffect  <- res://dlcs/dlc_1/characters/diver/effects/diver_effect_1c.tres */
@@ -7525,7 +7525,7 @@ BT_TABLE BtItemEff BT_ITEM_EFF_ROWS[1493] = {
       0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [1045] WeaponTypeBonusEffect  <- res://dlcs/dlc_1/characters/romantic/effects/romantic_effect_0a.tres */
     { 68, 3, 0, 0, 0x00000000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      0, 0, 578, 0, 29, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
+      0, 0, 578, 0, 408, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
       65535, 65535, 126, 0, 50, 0, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
       0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [1046] GainStatForEveryStatEffect  <- res://dlcs/dlc_1/characters/romantic/effects/romantic_effect_1.tres */

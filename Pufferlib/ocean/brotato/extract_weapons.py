@@ -381,8 +381,11 @@ WEAPON_SET_FIELDS = (
 WEAPON_PROJ_FIELDS = (
     ("scene", "unsigned short", "BT_ISTR_* projectile PackedScene path (BT_ISTR_NONE = default bullet)"),
     ("hit_radius", "float", "Hitbox Area2D CircleShape2D radius"),
-    ("hit_x", "float", "Hitbox circle centre (scene-root frame)"),
-    ("hit_y", "float", "Hitbox circle centre (scene-root frame)"),
+    ("hit_x", "float", "Hitbox centre (scene-root frame)"),
+    ("hit_y", "float", "Hitbox centre (scene-root frame)"),
+    ("hit_hx", "float", "RectangleShape2D half width"),
+    ("hit_hy", "float", "RectangleShape2D half height"),
+    ("beam_width", "float", "ParticleAcceleratorProjectile sprite width"),
     ("rot_speed", "float", "PlayerProjectile.rotation_speed (export)"),
     ("stop_delay", "float", "Projectile.stop_delay (export)"),
     ("delay", "float", "DelayedPlayerProjectile.delay scene override (0 = runtime rand_range)"),
@@ -692,6 +695,18 @@ class WeaponBuilder(object):
         delay = get_float(root, "delay", 0.0)
         sidx = self.builder.scene(scene_res)
         hit_r, hit_x, hit_y = self.builder.scene_rows[sidx]["hit"]
+        hit_hx = hit_hy = beam_width = 0.0
+        if not hit_r:
+            for path in table:
+                if path.split("/")[-2:] != ["Hitbox", "Collision"]:
+                    continue
+                nodes = path.split("/")
+                chain = ["/".join(nodes[:i + 1]) for i in range(len(nodes))]
+                hit_x, hit_y, scale = physics.compose_circle(
+                    self.builder.R, table, chain, scene_res)
+                _, hx, hy, radius = read_shape(self.builder.R, table[path].get("shape"), scene_res)
+                hit_hx, hit_hy, hit_r = hx * scale, hy * scale, radius * scale
+                break
         slow_rad = slow_amt = 0.0
         for path in table:
             if path.split("/")[-1] != "SlowHitbox":
@@ -709,12 +724,17 @@ class WeaponBuilder(object):
                             encoding="utf-8", errors="replace").read()
             except OSError:
                 text = ""
+            if "class_name ParticleAcceleratorProjectile" in text:
+                texture = table["Contents/Sprite"]["texture"]
+                with open(self.builder.R.find(texture[1]), "rb") as source:
+                    beam_width = struct.unpack(">I", source.read(20)[16:20])[0]
             match = re.search(r"add_decaying_speed\(\s*(-?\s*\d+(?:\.\d+)?)", text)
             if match:
                 slow_amt = float(re.sub(r"\s+", "", match.group(1)))
         return {
             "scene": 0 if scene_res == DEFAULT_BULLET_SCENE else self.strings.intern(scene_res),
             "hit_radius": hit_r, "hit_x": hit_x, "hit_y": hit_y,
+            "hit_hx": hit_hx, "hit_hy": hit_hy, "beam_width": beam_width,
             "rot_speed": rot, "stop_delay": stop, "delay": delay,
             "slow_rad": slow_rad, "slow_amt": slow_amt, "path": scene_res,
         }
@@ -1155,9 +1175,10 @@ def emit_weapons(wdata, out_path):
     lines.append(" * runtime rand_range(0, 3) the RNG owner must draw). */")
     lines.append("BT_TABLE BtWeaponProjSpec BT_WEAPON_PROJ_SPEC[BT_NWEAPON_PROJ_SPEC] = {")
     for row in proj:
-        lines.append("    { %d, %s, %s, %s, %s, %s, %s, %s, %s },   /* %s */"
+        lines.append("    { %d, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s },   /* %s */"
                      % (row["scene"], cfloat(row["hit_radius"]), cfloat(row["hit_x"]),
-                        cfloat(row["hit_y"]), cfloat(row["rot_speed"]),
+                        cfloat(row["hit_y"]), cfloat(row["hit_hx"]), cfloat(row["hit_hy"]),
+                        cfloat(row["beam_width"]), cfloat(row["rot_speed"]),
                         cfloat(row["stop_delay"]), cfloat(row["delay"]),
                         cfloat(row["slow_rad"]), cfloat(row["slow_amt"]), row["path"]))
     lines.append("};")

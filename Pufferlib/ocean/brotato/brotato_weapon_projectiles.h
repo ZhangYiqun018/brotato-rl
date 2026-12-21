@@ -805,6 +805,20 @@ BT_HD static void bt_wproj_slow(BT_DEVICE BtState* s, int i) {
  * player/weapon fire and BEFORE the explosion tick).  Returns the number of
  * kills; *reward gains R_KILL for each.
  * ------------------------------------------------------------------------- */
+/* Oriented-rect / circle overlap (the clamp kernel bt_proj_hits_enemy uses). */
+BT_HD static int bt_weapon_rect_hits_circle(float cx, float cy, float ang,
+                                           float hx, float hy,
+                                           float px, float py, float pr) {
+    float sc = bt_cosf(ang), ss = bt_sinf(ang);
+    float dx = px - cx, dy = py - cy;
+    float lx = sc * dx + ss * dy;
+    float ly = -ss * dx + sc * dy;
+    float qx = lx < -hx ? -hx : (lx > hx ? hx : lx);
+    float qy = ly < -hy ? -hy : (ly > hy ? hy : ly);
+    float ex = lx - qx, ey = ly - qy;
+    return (ex * ex + ey * ey) <= pr * pr ? 1 : 0;
+}
+
 /* Projectile-vs-enemy Hurtbox overlap at an explicit projectile centre (cx,cy).
  * Shared by the serial scan below and the parallel candidate pre-scan
  * (btf_combat_phase_wproj), so both evaluate the identical predicate -- the
@@ -813,7 +827,13 @@ BT_HD static int bt_wproj_overlaps(BT_DEVICE BtState* s, int i, int j, float cx,
     BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, j);
     float dx = cx - (s->ex[j] + G->hurt_x);
     float dy = cy - (s->ey[j] + G->hurt_y);
-    float rr = s->wproj.p[i].rad + G->hurt_radius;
+    BT_DEVICE const BtWProj* p = &s->wproj.p[i];
+    if (p->shape == BT_WPROJ_RECT) {
+        BT_CONST_PTR(BtWeaponProjSpec) spec = bt_weapon_proj_spec(s->wproj.cache_scene[i]);
+        return bt_weapon_rect_hits_circle(cx, cy, p->rot, p->rad, spec->hit_hy,
+            s->ex[j] + G->hurt_x, s->ey[j] + G->hurt_y, G->hurt_radius);
+    }
+    float rr = p->rad + G->hurt_radius;
     return (dx * dx + dy * dy <= rr * rr) ? 1 : 0;
 }
 

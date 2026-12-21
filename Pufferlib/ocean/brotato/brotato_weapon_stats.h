@@ -1010,6 +1010,9 @@ BT_HD static void bt_ws_resolve_core(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemWe
     /* --- 8. attack speed + cooldown (:211-234) --- */
     float atk_spd = (bt_core_stat_read(s, 15) + o->attack_speed_mod) / 100.0f;
     o->atk_spd = atk_spd;
+    // weapon_service.gd:236-247 rounds the long reload before adjusting either cooldown.
+    int reload = o->additional_cd_every == -1 ? 0 :
+        (int)bt_roundf((float)o->cooldown * o->additional_cd_multiplier);
     if (o->cooldown < BT_WEAPON_MIN_COOLDOWN) o->cooldown = BT_WEAPON_MIN_COOLDOWN;
     o->cooldown = bt_apply_atk_spd_mod_cd(o->cooldown, atk_spd);
     if (atk_spd > 0.0f) {
@@ -1017,6 +1020,9 @@ BT_HD static void bt_ws_resolve_core(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemWe
         o->recoil = (int)((float)o->recoil / (1.0f + atk_spd));
         o->recoil_duration /= (1.0f + atk_spd);
     }
+    if (reload > 0)
+        o->additional_cd_multiplier = bt_ws_maxf(1.0f,
+            (float)bt_apply_atk_spd_mod_cd(reload, atk_spd) / (float)o->cooldown);
     bt_ws_apply_min_cd(s, o, atk_spd);
     bt_ws_apply_max_cd(s, o, atk_spd);
 

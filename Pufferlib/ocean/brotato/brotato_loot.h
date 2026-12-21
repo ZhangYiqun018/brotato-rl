@@ -797,6 +797,16 @@ BT_HD static void bt_loot_consumable_take(BT_DEVICE BtState* s, int i) {
         else s->pending_item_kind[s->pending_items++] = s->conkind[i];
     }
     s->conalive[i] = 0;
+    // player.gd:1103-1108 checks health before the consumable heals.
+    if (was_full && !s->end_wave_active) {
+        for (int a = 0; a < s->n_bk_active; ++a) {
+            int row = s->bk_active[a];
+            BT_CONST_PTR(BtItemEff) effect = &BT_ITEM_EFF_ROWS[row];
+            if (effect->custom_key != BT_ISTR_TEMP_CONSUMABLE_STATS_WHILE_MAX) continue;
+            int id = bt_core_id_from_istr(effect->key);
+            if (id != 255) bt_core_stat_add_temp(s, id, bt_row_sum_v(s, row, effect));
+        }
+    }
     /* #2 consumable_stats_while_max (only while at full HP) */
     if (was_full) {
         for (int a = 0; a < s->n_bk_active; a++) {

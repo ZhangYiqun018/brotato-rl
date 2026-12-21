@@ -541,20 +541,6 @@ BT_HD static void bt_melee_anim(BT_DEVICE const BtState* s, int slot, int anim,
     }
 }
 
-/* Oriented-rect / circle overlap (the clamp kernel bt_proj_hits_enemy uses). */
-BT_HD static int bt_melee_rect_hits_circle(float cx, float cy, float ang,
-                                           float hx, float hy,
-                                           float px, float py, float pr) {
-    float sc = bt_cosf(ang), ss = bt_sinf(ang);
-    float dx = px - cx, dy = py - cy;
-    float lx = sc * dx + ss * dy;
-    float ly = -ss * dx + sc * dy;
-    float qx = lx < -hx ? -hx : (lx > hx ? hx : lx);
-    float qy = ly < -hy ? -hy : (ly > hy ? hy : ly);
-    float ex = lx - qx, ey = ly - qy;
-    return (ex * ex + ey * ey) <= pr * pr ? 1 : 0;
-}
-
 /* Knockback (unit.gd take_damage): 0.2*hitbox_dir + 0.8*attacker->victim times
  * the final amount; negative -> pull formula (+ decaying speed), piercing ->
  * bt_piercing_knockback_amount.  Every shipped melee weapon has knockback >= 0.
@@ -1376,7 +1362,7 @@ BT_HD static int bt_melee_scan_slot(BT_DEVICE BtState* s, int slot,
             if (!bt_saber_deflectable(s, i)) continue;
             int hit = G->shape == BT_WEAPON_SHAPE_CIRCLE
                 ? bt_circle_overlap(bt_v2(cx, cy), G->hit_circle_r, bt_v2(s->prx[i], s->pry[i]), s->prrad[i])
-                : bt_melee_rect_hits_circle(cx, cy, ang, G->hit_rect_hx, G->hit_rect_hy,
+                : bt_weapon_rect_hits_circle(cx, cy, ang, G->hit_rect_hx, G->hit_rect_hy,
                                             s->prx[i], s->pry[i], s->prrad[i]);
             if (hit) bt_saber_deflect(s, slot, i, e->stats);
         }
@@ -1409,7 +1395,7 @@ BT_HD static int bt_melee_scan_slot(BT_DEVICE BtState* s, int slot,
             hit = bt_circle_overlap(bt_v2(cx, cy), G->hit_circle_r,
                                     bt_v2(hx, hy), B->hurt_radius);
         else
-            hit = bt_melee_rect_hits_circle(cx, cy, ang,
+            hit = bt_weapon_rect_hits_circle(cx, cy, ang,
                                             G->hit_rect_hx, G->hit_rect_hy,
                                             hx, hy, B->hurt_radius);
         if (!hit) continue;
