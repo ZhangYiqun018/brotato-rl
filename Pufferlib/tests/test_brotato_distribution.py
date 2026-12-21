@@ -11,6 +11,8 @@ BRIDGE = TESTS.parent / "ocean/brotato/bridge"
 sys.path.insert(0, str(BRIDGE))
 from compare_distribution import compile_sim, method_lines, simulate
 from distribution_stats import Comparison
+from eval_game import MIN_GAME_MEMORY_KIB, available_kib, game_parallel
+from wave_distribution import wave_data
 
 
 def recorded():
@@ -64,6 +66,31 @@ def test_real_core_against_recording(tmp_path):
     # Godot 3.7-dev1，第 11 波直接开局，种子 103 的实际 enemy_id 为 butcher。
     assert simulate(exe, 103, 240, True)["waves"]["11"]["elite_butcher"] == 1
     assert not any(k.startswith("elite_") for k in simulate(exe, 102, 240, True)["waves"]["11"])
+    episode = json.loads(subprocess.check_output([str(exe), "101", "126000", "1", "30"]))
+    waves = wave_data(episode, 30)
+    assert all(w["invulnerable"] == 1 for w in waves)
+    # zone_1_crash/012/group_3.tres:9–11 与 d2_group_1.tres:8–15,21–23,31。
+    assert waves[11]["composition"]["bruiser"] == 9 * 2 + 6
+    # boss.gd:44–54，invoker_stats.tres:9–14，run_data.gd:1396–1403。
+    assert [waves[w-1]["bosses"] for w in (10, 20, 30)] == [0, 2, 2]
+    assert waves[19]["stats"]["boss_wizard"][3:] == [35100, 47]
+    assert waves[29]["stats"]["boss_wizard"][3:] == [204330, 150]
+    assert waves[20]["factor"] == pytest.approx(0.02)
+    assert waves[29]["factor"] == pytest.approx(1.1)
+    assert [waves[w-1]["duration"] for w in (1, 20, 21, 30)] == [20, 90, 60, 60]
+    assert all(w["ticks"] == w["duration"]*60-1 for w in waves)
+    assert waves[15]["projectiles"] > 0
+    with pytest.raises(ValueError, match="未完整覆盖"):
+        wave_data(episode, 31)
+
+
+def test_game_admission():
+    assert [game_parallel(k) for k in (1, 6, 7, 18)] == [1, 6, 6, 6]
+    with pytest.raises(ValueError):
+        game_parallel(0)
+    assert MIN_GAME_MEMORY_KIB == 12 * 1024**2
+    if sys.platform.startswith("linux"):
+        assert available_kib(Path("/proc/meminfo")) > 0
 
 
 def test_script_driver_danger(tmp_path):

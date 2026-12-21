@@ -1131,6 +1131,9 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     /* evolution_scene_effect_behavior.gd:106-146 runs right after it. */
     if (!neutral) bt_enemy_evo_roll(s, slot, kind, (int)s->spawn_evo);
     else s->eevo[slot] = 0;
+#ifdef BT_SPAWN_OBSERVER
+    BT_SPAWN_OBSERVER(s, slot);
+#endif
 }
 
 /* Find a free enemy slot, culling a random live enemy (no loot, no credit) to
@@ -6539,6 +6542,9 @@ BT_HD static int bt_spawn_projectile(BT_DEVICE BtState* s, float x, float y, flo
     s->pralive[pj] = 1;
     if (pj >= (int)s->pr_used) s->pr_used = (unsigned short)(pj + 1);
     s->prcre[pj] = (unsigned short)(++s->pr_cre_next);   /* creation ordinal */
+#ifdef BT_SHOT_OBSERVER
+    if (!friendly && shape != BT_SHAPE_ORBIT) BT_SHOT_OBSERVER(s);
+#endif
     return pj;
 }
 
@@ -6557,7 +6563,6 @@ BT_HD static void bt_fire_shot(BT_DEVICE BtState* s, int i, BtAttack A, float mv
         s->e_speed_event_long[i] = 0;
     }
     int nproj = A.nproj ? (int)A.nproj : 1;
-    if (nproj > 24) nproj = 24;
     float ex = s->ex[i], ey = s->ey[i];
     /* enemy.gd:148-151 set_attack_behavior_damage: a ShootingAttackBehavior's
      * projectile_damage = get_final_enemy_damage(base_damage(wave), percent)
@@ -7069,11 +7074,12 @@ BT_HD static void bt_enemy_self_boost(BT_DEVICE BtState* s, int i, int kind) {
  * volley that ignores the behavior's cooldown.  The roll happens at the entry
  * (the sim's hit resolution), the volley at the deferred boundary -- the same
  * one-frame queue the player's hurt_area_entered_deferred uses (`epend`). */
+BT_HD static int bt_enemy_fly_roll(BT_DEVICE BtState* s, int i, int from_ranged_or_pet) {
+    return from_ranged_or_pet && !s->eneutral[i] && bt_chance(s, BT_KIND_PROJ_CHANCE[s->ekind[i]]);
+}
+
 BT_HD static void bt_enemy_fly_react(BT_DEVICE BtState* s, int i, int from_ranged_or_pet) {
-    if (!from_ranged_or_pet) return;
-    float chance = BT_KIND_PROJ_CHANCE[s->ekind[i]];
-    if (chance == 0.0f) return;
-    if (bt_chance(s, chance)) s->eflypend[i] = 1;
+    if (bt_enemy_fly_roll(s, i, from_ranged_or_pet)) s->eflypend[i] = 1;
 }
 
 /* The class of hitbox.from the Hurtbox area_entered overrides test
@@ -7112,22 +7118,25 @@ BT_HD static void bt_enemy_hurtbox_entered(BT_DEVICE BtState* s, int j, int from
 /* Deferred boundary for the queued reactions: the attack behavior's shoot(),
  * i.e. the same volley path the animation's method key takes, with the unit's
  * current movement vector (shoot_in_unit_direction reads it). */
+BT_HD static void bt_enemy_fly_shoot(BT_DEVICE BtState* s, int i) {
+    int kind = s->ekind[i];
+    BT_CONST_PTR(BtAttack) atk = &BT_ATTACKS[kind];
+    int ns = (int)BT_NKIND_STATES[kind];
+    if (ns > 0 && (int)s->estate[i] < ns) {
+        BT_CONST_PTR(BtAtkState) sst = &BT_ATTACK_STATES[kind][s->estate[i]];
+        if (sst->atk.beh == BT_BEH_SHOOT) atk = &sst->atk;
+    }
+    if ((int)atk->beh != BT_BEH_SHOOT) return;
+    BtVec2 mv = atk->shoot_in_unit_dir ? bt_enemy_move(s, i) : bt_v2zero();
+    bt_fire_shot(s, i, *atk, mv.x, mv.y);
+}
+
 BT_HD static void bt_enemy_fly_flush(BT_DEVICE BtState* s) {
     for (int i = 0; i < (int)s->e_used; i++) {
         if (!s->eflypend[i]) continue;
         s->eflypend[i] = 0;
-        if (!s->ealive[i] || s->eneutral[i]) continue;
-        int kind = s->ekind[i];
-        if (BT_KIND_PROJ_CHANCE[kind] == 0.0f) continue;
-        BT_CONST_PTR(BtAttack) atk = &BT_ATTACKS[kind];
-        int ns = (int)BT_NKIND_STATES[kind];
-        if (ns > 0 && (int)s->estate[i] < ns) {
-            BT_CONST_PTR(BtAtkState) sst = &BT_ATTACK_STATES[kind][s->estate[i]];
-            if (sst->atk.beh == BT_BEH_SHOOT) atk = &sst->atk;
-        }
-        if ((int)atk->beh != BT_BEH_SHOOT) continue;
-        BtVec2 mv = bt_enemy_move(s, i);
-        bt_fire_shot(s, i, *atk, mv.x, mv.y);
+        if (!s->ealive[i] || s->eneutral[i] || BT_KIND_PROJ_CHANCE[s->ekind[i]] == 0.0f) continue;
+        bt_enemy_fly_shoot(s, i);
     }
 }
 
@@ -8978,10 +8987,10 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         } else if (beh == BT_BEH_CHARGE) {
             float cdur = atk->charge_duration;
             float cspd = atk->charge_speed;
-            /* charging_attack_behavior.gd:72-76: an evolved charger leaves a
-             * puddle every 30 frames while move-locked */
+            /* charging_attack_behavior.gd:73–76,150–154：冲刺倒计时本身也是移动锁。 */
             s->e_chg_frames[i]++;
-            if (s->e_move_locked[i] && s->e_chg_frames[i] % BT_PUDDLE_CHARGE_PERIOD == 0)
+            if ((s->echarge[i] > 0.0f || s->e_move_locked[i]) &&
+                s->e_chg_frames[i] % BT_PUDDLE_CHARGE_PERIOD == 0)
                 bt_puddle_enemy_spawn(s, i, 0);
             /* the recovery Timer runs beside the cooldown clock: only movement
              * is held, a new wind-up may still start */

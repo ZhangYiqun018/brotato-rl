@@ -2100,9 +2100,7 @@ def parse_death_spawn(resolver, table, scene):
 # --------------------------------------------------------------------------
 # Wave / group / unit resources
 # --------------------------------------------------------------------------
-def parse_unit(resolver, res_path):
-    parsed = resolver.parse(res_path)
-    rp = parsed.root_props
+def parse_unit(parsed, rp, res_path):
     if get_str(rp, "unit_scene_name", "") == "" and "unit_scene" not in rp:
         raise ExtractError("%s: not a wave unit resource" % res_path)
     scene = _one_ref(parsed, rp.get("unit_scene"), res_path)
@@ -2122,7 +2120,18 @@ def parse_unit(resolver, res_path):
 def parse_group(resolver, res_path):
     parsed = resolver.parse(res_path)
     rp = parsed.root_props
-    units = [parse_unit(resolver, u) for u in _refs(parsed, rp.get("wave_units_data"))]
+    units = []
+    # zone_1_crash/012/d2_group_1.tres:31 混用外部与内嵌资源，入队顺序取决于原数组顺序。
+    for kind, index in re.findall(r"(Ext|Sub)Resource\(\s*(\d+)\s*\)", rp.get("wave_units_data", "")):
+        if kind == "Ext":
+            path = parsed.ext_path(index)
+            unit = resolver.parse(path)
+            units.append(parse_unit(unit, unit.root_props, path))
+            continue
+        block = parsed.subs.get(int(index))
+        if block is None:
+            raise ExtractError(f"{res_path}: missing WaveUnitData SubResource({index})")
+        units.append(parse_unit(parsed, block["props"], f"{res_path}::{index}"))
     return {
         "timing": get_int(rp, "spawn_timing", 1),
         "chance": get_float(rp, "spawn_chance", 1.0),

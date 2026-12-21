@@ -764,16 +764,8 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
         p->hit_crit = 0;
         return;
     }
-    /* fly.gd:6-11: the target's Hurtbox area_entered handler rolls the
-     * reaction chance when the entering hitbox's `from` IS a
-     * RangedWeapon (or a shooting Pet -- those shots live in the `pr*`
-     * pool and are handled there).  The hurt itself is deferred
-     * (unit.gd:610-611), but the ROLL happens in the handler, so it
-     * precedes every damage draw below; a nested projectiles_on_hit
-     * child inherits the parent weapon's canonical id
-     * (bt_wproj_spawn_onhit_n), so it triggers exactly when its own
-     * weapon is a RangedWeapon. */
-    bt_enemy_hurtbox_entered(s, j, bt_hit_from_weapon((int)p->src_weapon_id));
+    if (BT_KIND_DEATH_SHOT[s->ekind[j]] >= 0)
+        bt_enemy_hurtbox_entered(s, j, bt_hit_from_weapon((int)p->src_weapon_id));
     int exploded = 0;
     int is_crit = 0;
     float taken = 0.0f;
@@ -1154,19 +1146,25 @@ BT_HD static int bt_wproj_flush_hits(BT_DEVICE BtState* s, BT_THREAD float* rewa
         s->hitq.b[b + 1] = ba; s->hitq.b_uid[b + 1] = bu;
         s->hitq.a[b + 1] = aa; s->hitq.a_uid[b + 1] = au; s->hitq.a_cre[b + 1] = (unsigned short)ac;
     }
-    for (int q = 0; q < qn; q++) {
-        int hi = (int)s->hitq.a[q];
-        int hj = (int)s->hitq.b[q];
+    /* horned_fly.gd:6–11 在进入时判定反击。unit.gd:676–678 在后续伤害回调才检查子弹是否已停止。 */
+    unsigned int reactions[(BT_HITQ_CAP + 31) / 32] = {0};
+    for (int q = 0; q < qn; ++q) {
+        int hi = s->hitq.a[q], hj = s->hitq.b[q];
         if (hi < 0 || hi >= BT_MAX_WPROJ || hj < 0 || hj >= BT_MAX) continue;
-        /* unit.gd:537-539: the victim's own guard.  A shot that this drain
-         * already stopped (hitbox `active` false, projectile.gd:56-67) or whose
-         * slot was recycled (owner_uid) never hurts; a recycled Hurtbox owner
-         * (bt_wproj_eid) never does either. */
-        if (!s->wproj.p[hi].alive) continue;
-        if (s->wproj.p[hi].flags & BT_WPROJ_F_STOPPING) continue;
-        if (s->wproj.p[hi].owner_uid != s->hitq.a_uid[q]) continue;
         if (!s->ealive[hj] || bt_wproj_eid(s, hj) != s->hitq.b_uid[q]) continue;
-        bt_wproj_apply_hit(s, hi, hj, reward, &killed_total);
+        BT_DEVICE BtWProj* p = &s->wproj.p[hi];
+        if (!p->alive || (p->flags & BT_WPROJ_F_STOPPING) || p->owner_uid != s->hitq.a_uid[q]) continue;
+        if (bt_enemy_fly_roll(s, hj, bt_hit_from_weapon(p->src_weapon_id) == BT_HIT_FROM_RANGED))
+            reactions[q >> 5] |= 1u << (q & 31);
+    }
+    for (int q = 0; q < qn; ++q) {
+        int hi = s->hitq.a[q], hj = s->hitq.b[q];
+        if (hi < 0 || hi >= BT_MAX_WPROJ || hj < 0 || hj >= BT_MAX) continue;
+        if (!s->ealive[hj] || bt_wproj_eid(s, hj) != s->hitq.b_uid[q]) continue;
+        BT_DEVICE BtWProj* p = &s->wproj.p[hi];
+        if (p->alive && !(p->flags & BT_WPROJ_F_STOPPING) && p->owner_uid == s->hitq.a_uid[q])
+            bt_wproj_apply_hit(s, hi, hj, reward, &killed_total);
+        if (reactions[q >> 5] & (1u << (q & 31))) bt_enemy_fly_shoot(s, hj);
     }
     /* A nested child spawned by one of those hurts is added at this frame's
      * flush, so its hitbox is enabled for THIS frame's step: the spawn site

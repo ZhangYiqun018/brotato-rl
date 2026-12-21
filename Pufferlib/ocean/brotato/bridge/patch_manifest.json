@@ -22,7 +22,7 @@
 			"src": "res/mods-unpacked/rlbridge-headlessrl/mod_main.gd",
 			"base": "payload",
 			"kind": "add",
-			"sha256": "f51a975da46ffc854e8c2ae656e4fef47b97485eb6c8fa4b512651a1f3838660",
+			"sha256": "1872b449ea48fd4396c33a01c58b7ec45bd0c98d29407c260820ff4e85f3156c",
 			"reason": "Mod entry point instantiated by ModLoader: waits for the game autoloads, repairs settings, applies them through ProgressData, boots the run via rl_run.gd (optional starting weapon), writes the full 141-float trace across combat/shop/level-up with the 21-action space and quits at the tick budget."
 		},
 		{

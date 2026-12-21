@@ -183,12 +183,29 @@ var _last_health := 0
 var _measured_scene := 0
 var _measured_tick := 0
 var _measure_shop := true
+var _wave_stats := {}
+var _until_wave := 0
 
 
 func _count_enemy(enemy) -> void:
 	var kinds: Dictionary = _counts.waves[str(RunData.current_wave)]
 	var key := str(enemy.enemy_id)
 	kinds[key] = int(kinds.get(key, 0)) + 1
+	if _until_wave == 0:
+		return
+	if enemy is Boss:
+		if enemy.is_elite:
+			_wave_stats.elites += 1
+		else:
+			_wave_stats.bosses += 1
+	var hp := int(enemy.max_stats.health)
+	var dmg := int(enemy.current_stats.damage)
+	if not _wave_stats.stats.has(key):
+		_wave_stats.stats[key] = [0, 0, 0, hp, dmg]
+	var totals: Array = _wave_stats.stats[key]
+	totals[0] += 1
+	totals[1] += hp
+	totals[2] += dmg
 
 
 func _count_health(_unit, hp, _max_hp) -> void:
@@ -211,12 +228,18 @@ func _count_pickup(item, gold: bool) -> void:
 		item.connect("picked_up", self, "_forget_pickup")
 	if gold:
 		_counts.materials += added
+		if _until_wave:
+			_wave_stats.materials += added
 		return
 	var kind = item.consumable_data.my_id_hash
 	if kind == Keys.consumable_item_box_hash or kind == Keys.consumable_legendary_item_box_hash:
 		_counts.crates += 1
+		if _until_wave:
+			_wave_stats.crates += 1
 	else:
 		_counts.consumables += 1
+		if _until_wave:
+			_wave_stats.consumables += 1
 
 
 func _measure_arena(scene, player) -> void:
@@ -226,6 +249,14 @@ func _measure_arena(scene, player) -> void:
 		_measure_shop = true
 		_drops.clear()
 		_counts.waves[str(RunData.current_wave)] = {}
+		if _until_wave:
+			_wave_stats = {"ticks": 0, "materials": 0, "consumables": 0, "crates": 0,
+					"projectiles": 0, "elites": 0, "bosses": 0, "stats": {}, "shot_types": {},
+					"horde": int(RunData.is_elite_wave(EliteType.HORDE)),
+					"invulnerable": int(RunData.invulnerable),
+					"factor": RunData.get_endless_factor(),
+					"duration": scene.get_node("WaveTimer").wait_time}
+			_counts.by_wave[str(RunData.current_wave)] = _wave_stats
 		var spawner = scene.get("_entity_spawner")
 		# entity_spawner.gd:414,450 新建实例也会发出 enemy_respawned。
 		spawner.connect("enemy_respawned", self, "_count_enemy")
@@ -241,6 +272,8 @@ func _measure_arena(scene, player) -> void:
 		return
 	if scene.get_node("WaveTimer").time_left > 0:
 		_counts.ticks += 1
+		if _until_wave:
+			_wave_stats.ticks += 1
 
 
 func _count_offers(scene) -> void:
@@ -272,6 +305,10 @@ func _ready() -> void:
 		return
 	_fast_eval = (OS.get_environment("BROTATO_RL_FAST_EVAL") == "1")
 	_measure = OS.get_environment("BROTATO_RL_DISTRIBUTION") == "1"
+	if _measure:
+		_until_wave = int(OS.get_environment("BROTATO_RL_UNTIL_WAVE"))
+		if _until_wave > 0:
+			_counts["by_wave"] = {}
 	_force_pre_boot_state()
 	var tree := get_tree()
 	if tree != null and not tree.is_connected("node_added", self, "_on_node_added"):
@@ -373,6 +410,10 @@ func _viewport_snapshot(scene) -> Dictionary:
 
 
 func _on_node_added(node: Node) -> void:
+	if _until_wave and not _wave_stats.empty() and node is Projectile and node.get_parent().name == "EnemyProjectiles":
+		_wave_stats.projectiles += 1
+		var key := str(node.get_script().resource_path).get_file()
+		_wave_stats.shot_types[key] = int(_wave_stats.shot_types.get(key, 0)) + 1
 	_register_particle_node(node)
 	_register_hurt_diag(node)
 	_install_hurt_order(node)
@@ -1126,6 +1167,9 @@ func _physics_process(_delta: float) -> void:
 
 	# --- progression phases -------------------------------------------------
 	if is_shop:
+		if _until_wave > 0 and _counts.waves.has(str(_until_wave)):
+			_finish("wave_limit")
+			return
 		_shop_ticks += 1
 		_out_of_scene_ticks = 0
 		_phase_counts["shop"] += 1

@@ -85,8 +85,10 @@ class Comparison:
         pooled = np.r_[x, y]
         pooled = pooled[np.isfinite(pooled)]
         cuts = np.unique(pooled)
-        if not ks and cuts.size > 10:
-            cuts = np.unique(np.quantile(pooled, np.arange(1, 11)/10, method="higher"))
+        if not ks and (cuts.size > 10 or (cuts.size > 2 and cuts.size == pooled.size)):
+            # 稀疏计数若每个取值自成一格，置换后 χ² 恒定。
+            bins_n = min(10, max(2, len(self.pairs) // 5))
+            cuts = np.unique(np.quantile(pooled, np.arange(1, bins_n+1)/bins_n, method="higher"))
         def bins(v):
             return np.eye(len(cuts)+1)[np.searchsorted(cuts, v), :-1]
         a, b = bins(x), bins(y)

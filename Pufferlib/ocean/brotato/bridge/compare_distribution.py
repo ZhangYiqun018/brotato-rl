@@ -9,13 +9,15 @@ import time
 import numpy as np
 
 from distribution_stats import Comparison
+from eval_game import game_parallel, wait_for_game_memory
 
 HERE = Path(__file__).resolve().parent
 # crash_zone/elites/* 的场景使用 enemy_id，精英计划使用对应数据资源的 my_id。
-ELITE_IDS = {
+ENEMY_IDS = {
     "butcher": "elite_butcher", "colossus": "elite_colossus", "croc": "elite_croco",
     "gargoyle": "elite_demon", "mantis": "elite_insect", "mom": "elite_mom",
     "monk": "elite_monk", "rhino": "elite_rhino",
+    "invoker": "boss_wizard", "predator": "boss_crab",
 }
 PROFILE = {
     "character_id": "character_demon", "starting_weapon": "weapon_ghost_scepter_1",
@@ -27,23 +29,26 @@ PROFILE = {
 }
 
 
-def run_game(root, seeds, parallel, seconds, elite_probe):
+def run_game(root, seeds, parallel, seconds, elite_probe, until_wave):
     path = root / "game.json"
     env = {k: v for k, v in os.environ.items() if not k.startswith("BROTATO_RL_")}
     env.update(BROTATO_RL_DISTRIBUTION="1", BROTATO_RL_SCRIPT_ACTIONS=PROFILE["script_actions"],
                BROTATO_RL_SCRIPT_HOLD_TICKS=str(PROFILE["script_hold_ticks"]))
+    env["BROTATO_RL_UNTIL_WAVE"] = str(until_wave)
+    wait_for_game_memory()
     subprocess.run([sys.executable, str(HERE / "eval_game.py"), "--game-only", "--endless",
                     "--danger", "6", "--action-source", "script", "--tag-prefix", "dist",
                     "--character", PROFILE["character_id"], "--weapon", PROFILE["starting_weapon"],
                     "--run-root", str(root), "--seeds", ",".join(map(str, seeds)),
-                    "--parallel", str(parallel), "--max-seconds", str(seconds),
-                    "--watchdog", str(max(240, seconds * 4)), "--sample-every", "60",
+                    "--parallel", str(game_parallel(parallel)), "--max-seconds", str(seconds),
+                    "--watchdog", str(max(240, seconds * 4)), "--sample-every", "240" if until_wave else "60",
+                    *(["--invulnerable"] if until_wave else []),
                     "--start-wave", "11" if elite_probe else "0",
                     "--json", str(path)], env=env, check=True)
     return path
 
 
-def read_game(row, elite_probe):
+def read_game(row, elite_probe, until_wave):
     seed = row["seed"]
     if row["status"] != "ok" or not row["check_ok"]:
         raise ValueError(f"种子 {seed} 真机运行异常，{row['status']} {row['failure']}")
@@ -52,6 +57,8 @@ def read_game(row, elite_probe):
     expected = PROFILE | {"seed": str(seed)}
     if elite_probe:
         expected.update(wave=11, max_ticks=240)
+    if until_wave:
+        expected.update(invulnerable=True)
     for key, value in expected.items():
         if config[key] != value:
             raise ValueError(f"种子 {seed} 配置不符，{key}={config[key]}")
@@ -64,10 +71,15 @@ def read_game(row, elite_probe):
         raise ValueError(f"种子 {seed} 桥接校验失败，见 {row['summary']}")
     result = summary["distribution"]
     complete = summary["reason"] == "death" and result["dead"]
+    if until_wave:
+        complete = complete or (summary["reason"] == "wave_limit" and not result["dead"])
     if not complete and not (elite_probe and summary["reason"] == "tick_budget" and summary["ticks"] == 240):
-        raise ValueError(f"种子 {seed} 未死亡，需增加 --max-seconds")
+        raise ValueError(f"种子 {seed} 未达到终止条件，检查 --max-seconds")
     for wave, counts in result["waves"].items():
-        result["waves"][wave] = {ELITE_IDS.get(k, k): v for k, v in counts.items()}
+        result["waves"][wave] = {ENEMY_IDS.get(k, k): v for k, v in counts.items()}
+        if until_wave:
+            detail = result["by_wave"][wave]
+            detail["stats"] = {ENEMY_IDS.get(k, k): v for k, v in detail["stats"].items()}
     return result, config["max_ticks"]
 
 
@@ -85,17 +97,21 @@ def simulate(exe, seed, ticks, elite_probe):
     return result
 
 
-def collect(root, path, elite_probe):
-    run = json.loads(path.read_text())
-    seeds = run["seeds"]
-    if sorted(seeds) != sorted({r["seed"] for r in run["game"]}) or len(seeds) != len(run["game"]):
+def collect(root, paths, elite_probe, until_wave):
+    runs = [json.loads(path.read_text()) for path in paths]
+    seeds = [seed for run in runs for seed in run["seeds"]]
+    game_rows = [row for run in runs for row in run["game"]]
+    if sorted(seeds) != sorted({r["seed"] for r in game_rows}) or len(seeds) != len(game_rows):
         raise ValueError("真机记录缺失或种子重复")
     exe = compile_sim(root)
     records = []
-    for row in run["game"]:
-        game, ticks = read_game(row, elite_probe)
+    for row in sorted(game_rows, key=lambda r: r["seed"]):
+        game, ticks = read_game(row, elite_probe, until_wave)
         start = time.perf_counter()
-        sim = simulate(exe, row["seed"], ticks, elite_probe)
+        if until_wave:
+            sim = json.loads(subprocess.check_output([str(exe), str(row["seed"]), str(ticks), "1", str(until_wave)]))
+        else:
+            sim = simulate(exe, row["seed"], ticks, elite_probe)
         records.append(dict(seed=row["seed"], game=game, sim=sim, game_s=row["wall_s"],
                             sim_s=time.perf_counter()-start))
     return records
@@ -175,7 +191,7 @@ def report(records, permutations):
         "",
         "相对差距按（仿真均值 − 真机均值）/ 真机均值计算。两侧均为零记 0，仅真机为零记 ∞。"
         "构成以总变差距离衡量，等于各类别占比差绝对值之和的一半。明细按真机和仿真顺序列出频数、占比、相对差距及该类对其余类别的检验。",
-        f"KS 比较经验分布，Pearson χ² 比较计数频数表或类别构成，计数取值超过十种时按合并样本十分位数分箱。"
+        f"KS 比较经验分布，Pearson χ² 比较计数频数表或类别构成。计数取值超过十种或超过两种且均不重复时，按合并样本分位数分为 2 至 10 组。"
         f"各检验在同种子内成对交换整局 {permutations} 次，p 值未作多重比较校正。单一类别的检验统计量为 0。",
         "",
         "|指标|真机 / 仿真样本数|真机均值|仿真均值|差距|检验|统计量|p 值|超过 15%|",
@@ -205,15 +221,20 @@ def main():
     p.add_argument("--run-root", required=True, type=Path)
     p.add_argument("--first-seed", type=int, default=101)
     p.add_argument("--episodes", type=int, default=192)
-    p.add_argument("--parallel", type=int, default=8)
-    p.add_argument("--max-seconds", type=int, default=240)
+    p.add_argument("--parallel", type=int, default=6, help="并行局数上限 6，Linux 可用内存低于 12 GiB 时等待")
+    p.add_argument("--max-seconds", type=int)
+    p.add_argument("--until-wave", type=int, default=0, help="双方开启调试无敌，统计到指定波次结束")
     p.add_argument("--permutations", type=int, default=9999)
     p.add_argument("--elite-probe", action="store_true", help="从第 11 波开始，单独核验前 4 秒精英入场率")
     p.add_argument("--schedule-oracle", type=Path, help="由 elite_schedule.gd 生成的开局精英计划 JSONL")
     source = p.add_mutually_exclusive_group()
-    source.add_argument("--game-json", type=Path, help="读取带分布统计的 eval_game.py 结果，重跑仿真")
+    source.add_argument("--game-json", type=Path, nargs="+", help="读取一批或多批 eval_game.py 结果，重跑仿真")
     source.add_argument("--pairs", type=Path, help="从保存的 pairs.json 重算检验")
     args = p.parse_args()
+    if args.until_wave < 0 or (args.until_wave and args.elite_probe):
+        p.error("--until-wave 需为正数，且不可与 --elite-probe 同用")
+    if args.max_seconds is None:
+        args.max_seconds = 2100 if args.until_wave else 240
     root = args.run_root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     if args.permutations < 1 or args.episodes < 2 or args.parallel < 1 or args.max_seconds < 1:
@@ -223,15 +244,20 @@ def main():
     else:
         seeds = range(args.first_seed, args.first_seed + args.episodes)
         seconds = 4 if args.elite_probe else args.max_seconds
-        path = args.game_json or run_game(root, seeds, args.parallel, seconds, args.elite_probe)
-        records = collect(root, path, args.elite_probe)
+        paths = args.game_json or [run_game(root, seeds, args.parallel, seconds, args.elite_probe, args.until_wave)]
+        records = collect(root, paths, args.elite_probe, args.until_wave)
     if args.schedule_oracle:
         add_schedule(records, args.schedule_oracle)
     if len(records) < 2 or len({r["seed"] for r in records}) != len(records):
         p.error("至少需要两对不同种子的记录")
     if not args.pairs:
         (root / "pairs.json").write_text(json.dumps(records, indent=2) + "\n")
-    (root / "report.md").write_text(report(records, args.permutations), encoding="utf-8")
+    if args.until_wave or "by_wave" in records[0]["game"]:
+        from wave_distribution import wave_report
+        output = wave_report(records, args.permutations, args.until_wave)
+    else:
+        output = report(records, args.permutations)
+    (root / "report.md").write_text(output, encoding="utf-8")
 
 
 if __name__ == "__main__":

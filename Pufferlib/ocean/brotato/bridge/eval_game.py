@@ -41,12 +41,15 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+from contextlib import contextmanager
+import errno
 import hashlib
 import json
 import math
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -56,6 +59,54 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]                      # .../Pufferlib
 RUN_GAME = HERE / "run_game.sh"
 POLICY_DIR = REPO / "ocean" / "brotato" / "policy"
+MAX_GAME_JOBS = 6
+MIN_GAME_MEMORY_KIB = 12 * 1024 * 1024
+
+
+def game_parallel(requested):
+    if requested < 1:
+        raise ValueError("--parallel 必须为正数")
+    return min(requested, MAX_GAME_JOBS)
+
+
+def available_kib(path):
+    for line in path.read_text().splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1])
+    raise RuntimeError(f"{path} 缺少 MemAvailable")
+
+
+def wait_for_game_memory():
+    if not sys.platform.startswith("linux"):
+        return
+    notified = False
+    while available_kib(Path("/proc/meminfo")) < MIN_GAME_MEMORY_KIB:
+        if not notified:
+            print("可用内存不足 12 GiB，暂停启动新实例", file=sys.stderr, flush=True)
+            notified = True
+        time.sleep(5)
+
+
+@contextmanager
+def game_slot():
+    if not sys.platform.startswith("linux"):
+        yield
+        return
+    # Linux 抽象套接字在进程退出时自动释放，让多个评估命令共享上限。
+    while True:
+        for i in range(MAX_GAME_JOBS):
+            with socket.socket(socket.AF_UNIX) as slot:
+                try:
+                    slot.bind(f"\0brotato-game-{os.getuid()}-{i}")
+                except OSError as exc:
+                    if exc.errno != errno.EADDRINUSE:
+                        raise
+                    continue
+                wait_for_game_memory()
+                yield
+                return
+        time.sleep(2)
+
 
 def _load_characters() -> dict[str, int]:
     # Parse all BT_CHARACTER_* ids from brotato_characters.h so eval covers the full roster.
@@ -2141,8 +2192,13 @@ def run_launcher(launcher: Path, env: dict, display_num: int = 199,
         # logs/captures and stays rejected instead of being masked.
         attempts = kwargs.pop("display_attempts", 3)
         result = None
+        waited = 0.0
         for attempt in range(max(1, attempts)):
-            result = subprocess.run(cmd, env=env, cwd=str(REPO), **kwargs)
+            before = time.monotonic()
+            with game_slot():
+                waited += time.monotonic() - before
+                result = subprocess.run(cmd, env=env, cwd=str(REPO), **kwargs)
+            result.game_wait_s = waited
             text = (result.stdout or "") + (result.stderr or "")
             if not wraps or "X11 Display is not available" not in text:
                 return result
@@ -2640,6 +2696,7 @@ def run_game_episode(args, tag: str, seed: int, stage: Path,
                             capture_output=True, text=True,
                             timeout=args.watchdog + 120)
         rc, stdout, stderr = proc.returncode, proc.stdout, proc.stderr
+        metrics["game_wait_s"] = proc.game_wait_s
     except subprocess.TimeoutExpired as exc:
         rc, stdout, stderr = 124, exc.stdout or "", exc.stderr or ""
         metrics["status"] = "bridge_failure"
@@ -2651,7 +2708,7 @@ def run_game_episode(args, tag: str, seed: int, stage: Path,
                 policy_srv.wait(timeout=3)
             except Exception:
                 policy_srv.kill()
-    metrics["wall_s"] = round(time.time() - started, 2)
+    metrics["wall_s"] = round(time.time() - started - metrics.get("game_wait_s", 0.0), 2)
     metrics["rc"] = rc
     (out_dir / ("harness.%s.log" % tag)).write_text(
         "harness: xvfb display :%d (run root %s)\n" % (display_num, args.run_root)
@@ -3269,7 +3326,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--seeds", default="",
                    help="comma list, e.g. 1,2,3,4 (not needed by --sim-bench)")
     p.add_argument("--parallel", type=int, default=4,
-                   help="game episodes to run at once (default 4)")
+                   help="并发真机局数，默认 4，上限 6，Linux 可用内存低于 12 GiB 时等待")
     p.add_argument("--max-seconds", type=int, default=1200,
                    help="simulated seconds per episode (default 1200, > the 1050 s "
                         "20-wave campaign)")
@@ -3370,6 +3427,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    args.parallel = game_parallel(args.parallel)
     if getattr(args, "fast_eval", False):
         args.native_policy = True
         if args.sample_every == 6:
