@@ -731,12 +731,22 @@ int main(void) {
         init(BT_CHARACTER_BUCCANEER);
         check_near(A.scalar_effect[BT_ISTR_INCREASE_MATERIAL_VALUE], 100.0f, 0.0f,
                    "Buccaneer registers increase_material_value=100");
+        check_near((float)bt_scalar_gold_pickup(&A, 10), 20.0f, 0.0f,
+                   "Buccaneer gold pickup doubles value by main.gd:1083-1088");
         init(BT_CHARACTER_SURVIVOR);
         check_near(A.scalar_effect[BT_ISTR_CRATE_CHANCE], 25.0f, 0.0f,
                    "Survivor registers crate_chance=25");
         init(BT_CHARACTER_DROID);
         check_near(A.scalar_effect[BT_ISTR_MATERIALS_AS_HEALTH], 1.0f, 0.0f,
                    "Droid registers materials_as_health=1");
+        A.materials = 5.0f; A.hp = A.max_hp;
+        float droid_hp = A.hp;
+        float droid_reward = 0.0f;
+        bt_player_damage(&A, 3.0f, 0, -1, &droid_reward);
+        check_near(A.materials, 2.0f, 0.0f,
+                   "Droid spends materials before health on player.gd:531-535");
+        check_near(A.hp, droid_hp, 0.0f,
+                   "Droid materials absorb damage before health changes");
         init(BT_CHARACTER_VETERAN);
         check_near(A.scalar_effect[BT_ISTR_NO_CURE_BETWEEN_WAVE], 1.0f, 0.0f,
                    "Veteran registers no_cure_between_wave=1");
