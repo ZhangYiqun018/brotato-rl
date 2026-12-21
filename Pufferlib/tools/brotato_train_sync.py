@@ -3,19 +3,23 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass, field
+import json
 import os
 from pathlib import Path
+import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
 import time
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 import uuid
 
 DEFAULT_SMOKE_TIMESTEPS = 1_000_000_000
 DEFAULT_TRAIN_TIMESTEPS = 1_000_000_000_000
 CHECKPOINT_SIDECAR_SUFFIXES = ("", ".state", ".meta.json")
+_STEP_RE = re.compile(r"(\d+)\.bin$")
 
 
 def resolve_run_schedule(
@@ -45,6 +49,44 @@ def resolve_run_schedule(
     }
 
 
+def compute_stop_budget(
+    max_minutes: float,
+    margin_minutes: float | None = None,
+) -> dict[str, float]:
+    max_min = float(max_minutes)
+    if max_min < 0:
+        raise ValueError(f"max_minutes must be non-negative, got {max_minutes}")
+    if max_min == 0.0:
+        return {
+            "limit_sec": 0.0,
+            "margin_sec": 0.0,
+            "save_at_sec": 0.0,
+            "watchdog_sec": 0.0,
+        }
+
+    limit_sec = round(max_min * 60.0, 3)
+    if margin_minutes is None:
+        auto_margin_min = min(10.0, max(1.0, max_min * 0.05))
+        eff_margin_min = min(auto_margin_min, max_min * 0.25)
+    else:
+        eff_margin_min = float(margin_minutes)
+        if eff_margin_min < 0 or eff_margin_min >= max_min:
+            raise ValueError(
+                f"margin_minutes must be in [0, max_minutes), got margin={margin_minutes}, max={max_minutes}"
+            )
+
+    margin_sec = round(eff_margin_min * 60.0, 3)
+    save_at_sec = max(0.0, round(limit_sec - margin_sec, 3))
+    grace_sec = min(30.0, max(5.0, margin_sec * 0.25)) if margin_sec > 0 else 5.0
+    watchdog_sec = round(min(limit_sec, save_at_sec + grace_sec), 3)
+    return {
+        "limit_sec": limit_sec,
+        "margin_sec": margin_sec,
+        "save_at_sec": save_at_sec,
+        "watchdog_sec": watchdog_sec,
+    }
+
+
 def _is_finalized_ckpt_file(path: Path) -> bool:
     if not path.is_file():
         return False
@@ -52,6 +94,30 @@ def _is_finalized_ckpt_file(path: Path) -> bool:
     if name.startswith(".") or ".tmp." in name or name.endswith(".tmp"):
         return False
     return True
+
+
+def _checkpoint_sort_key(ckpt_path: Path) -> tuple[int, str]:
+    match = _STEP_RE.search(ckpt_path.name)
+    step = int(match.group(1)) if match else -1
+    return (step, ckpt_path.name)
+
+
+def check_checkpoint_triplet(ckpt_path: Path) -> tuple[bool, str]:
+    if not _is_finalized_ckpt_file(ckpt_path) or ckpt_path.stat().st_size <= 0:
+        return False, f"missing or empty .bin ({ckpt_path.name})"
+    state_path = Path(str(ckpt_path) + ".state")
+    if not _is_finalized_ckpt_file(state_path) or state_path.stat().st_size <= 0:
+        return False, f"missing or empty .state ({state_path.name})"
+    meta_path = Path(str(ckpt_path) + ".meta.json")
+    if not _is_finalized_ckpt_file(meta_path) or meta_path.stat().st_size <= 0:
+        return False, f"missing or empty .meta.json ({meta_path.name})"
+    try:
+        parsed = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return False, f"corrupt .meta.json ({meta_path.name}): {exc}"
+    if not isinstance(parsed, dict):
+        return False, f"non-object .meta.json ({meta_path.name})"
+    return True, ""
 
 
 def atomic_copy_file(src: Path, dst: Path) -> None:
@@ -131,6 +197,7 @@ class DriveSyncer:
         deadline = time.monotonic() + timeout_sec
         pulled_logs: list[str] = []
         pulled_checkpoints: list[str] = []
+        skipped_incomplete: list[dict[str, str]] = []
 
         for local_dst, drive_src in self._priority_pairs():
             if not drive_src.is_file():
@@ -144,13 +211,21 @@ class DriveSyncer:
             self.synced_ckpt_files.add(p.name)
 
         if pull_latest_ckpt:
-            drive_bins = [p for p in drive_files if p.name.endswith(".bin")]
-            if drive_bins:
-                latest_bin = drive_bins[-1]
+            drive_bins = sorted(
+                (p for p in drive_files if p.name.endswith(".bin")),
+                key=_checkpoint_sort_key,
+                reverse=True,
+            )
+            chosen_bin: Path | None = None
+            for cand in drive_bins:
+                ok, reason = check_checkpoint_triplet(cand)
+                if ok:
+                    chosen_bin = cand
+                    break
+                skipped_incomplete.append({"checkpoint": str(cand), "reason": reason})
+            if chosen_bin is not None:
                 for suffix in CHECKPOINT_SIDECAR_SUFFIXES:
-                    src = Path(str(latest_bin) + suffix)
-                    if not src.is_file():
-                        continue
+                    src = Path(str(chosen_bin) + suffix)
                     dst = self.local_ckpt_dir / src.name
                     if dst.is_file() and dst.stat().st_size == src.stat().st_size:
                         continue
@@ -161,6 +236,7 @@ class DriveSyncer:
         return {
             "pulled_logs": pulled_logs,
             "pulled_checkpoints": pulled_checkpoints,
+            "skipped_incomplete": skipped_incomplete,
             "known_drive_ckpt_files": len(self.synced_ckpt_files),
         }
 
@@ -257,6 +333,116 @@ def resolve_resume_path(resume_from: str, drive_root: Path) -> Path:
     return Path(drive_root) / candidate
 
 
+def _collect_auto_search_dirs(
+    drive_root: Path,
+    local_ckpt_dir: Path,
+    drive_ckpt_dir: Path | None,
+    run_id: str | None,
+) -> list[Path]:
+    dirs: list[Path] = []
+    seen: set[str] = set()
+
+    def _add(p: Path | None) -> None:
+        if p is None:
+            return
+        key = str(p)
+        if key not in seen:
+            seen.add(key)
+            dirs.append(p)
+
+    _add(drive_ckpt_dir)
+    if run_id:
+        _add(Path(drive_root) / "checkpoints" / "brotato" / run_id)
+        _add(Path(drive_root) / "checkpoints" / run_id)
+    _add(local_ckpt_dir)
+    return dirs
+
+
+def find_latest_valid_checkpoint(
+    puffer_dir: Path,
+    search_dirs: Sequence[Path],
+    bin_obs_size: int,
+    bin_actions: int,
+    bin_num_atns: int,
+    expected_layout_hash: str,
+) -> dict[str, Any]:
+    tools_dir = str(Path(__file__).resolve().parent)
+    if tools_dir not in sys.path:
+        sys.path.insert(0, tools_dir)
+    import brotato_train_meta  # type: ignore
+
+    candidates: list[Path] = []
+    seen_paths: set[str] = set()
+    for d in search_dirs:
+        if not d.is_dir():
+            continue
+        for p in d.iterdir():
+            if not _is_finalized_ckpt_file(p) or not p.name.endswith(".bin"):
+                continue
+            key = str(p.resolve())
+            if key in seen_paths:
+                continue
+            seen_paths.add(key)
+            candidates.append(p)
+
+    candidates.sort(key=_checkpoint_sort_key, reverse=True)
+    skipped_incomplete: list[dict[str, str]] = []
+    skipped_mismatch: list[dict[str, str]] = []
+
+    for ckpt in candidates:
+        ok, reason = check_checkpoint_triplet(ckpt)
+        if not ok:
+            skipped_incomplete.append({"checkpoint": str(ckpt), "reason": reason})
+            continue
+        try:
+            verification = brotato_train_meta.verify_checkpoint(
+                puffer_dir=puffer_dir,
+                ckpt_path=ckpt,
+                bin_obs_size=bin_obs_size,
+                bin_actions=bin_actions,
+                bin_num_atns=bin_num_atns,
+                expected_layout_hash=expected_layout_hash,
+                require_state=True,
+            )
+        except RuntimeError as exc:
+            skipped_mismatch.append({"checkpoint": str(ckpt), "reason": str(exc)})
+            continue
+        return {
+            "checkpoint": ckpt,
+            "verification": verification,
+            "skipped_incomplete": skipped_incomplete,
+            "skipped_mismatch": skipped_mismatch,
+        }
+
+    return {
+        "checkpoint": None,
+        "verification": None,
+        "skipped_incomplete": skipped_incomplete,
+        "skipped_mismatch": skipped_mismatch,
+    }
+
+
+def _stage_checkpoint_triplet(
+    source_ckpt: Path,
+    dest_dir: Path,
+    timeout_sec: float,
+    copy_helper_cmd: Sequence[str] | None,
+) -> Path:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    staged_ckpt = dest_dir / source_ckpt.name
+    if staged_ckpt.resolve() == source_ckpt.resolve():
+        return staged_ckpt
+    deadline = time.monotonic() + timeout_sec
+    for suffix in CHECKPOINT_SIDECAR_SUFFIXES:
+        src = Path(str(source_ckpt) + suffix)
+        dst = Path(str(staged_ckpt) + suffix)
+        if dst.is_file() and dst.stat().st_size == src.stat().st_size:
+            continue
+        remaining = deadline - time.monotonic()
+        atomic_copy_with_timeout(src, dst, remaining, copy_helper_cmd)
+    return staged_ckpt
+
+
 def prepare_resume(
     puffer_dir: Path,
     drive_root: Path,
@@ -269,6 +455,9 @@ def prepare_resume(
     expected_layout_hash: str,
     timeout_sec: float = 60.0,
     copy_helper_cmd: Sequence[str] | None = None,
+    resume_mode: str = "auto",
+    drive_ckpt_dir: Path | None = None,
+    run_id: str | None = None,
 ) -> dict[str, Any]:
     tools_dir = str(Path(__file__).resolve().parent)
     if tools_dir not in sys.path:
@@ -276,6 +465,11 @@ def prepare_resume(
     import brotato_train_meta  # type: ignore
 
     explicit = resume_from.strip()
+    mode_norm = resume_mode.strip() if isinstance(resume_mode, str) else ("auto" if resume_mode else "off")
+    mode_lower = mode_norm.lower()
+    if not explicit and mode_lower not in ("", "auto", "off", "none", "false", "fresh"):
+        explicit = mode_norm
+
     if explicit:
         source_ckpt = resolve_resume_path(explicit, drive_root)
         verification = brotato_train_meta.verify_checkpoint(
@@ -287,49 +481,152 @@ def prepare_resume(
             expected_layout_hash=expected_layout_hash,
             require_state=True,
         )
-        local_resume_dir.mkdir(parents=True, exist_ok=True)
-        deadline = time.monotonic() + timeout_sec
-        staged_ckpt = local_resume_dir / source_ckpt.name
-        for suffix in CHECKPOINT_SIDECAR_SUFFIXES:
-            src = Path(str(source_ckpt) + suffix)
-            dst = Path(str(staged_ckpt) + suffix)
-            remaining = deadline - time.monotonic()
-            atomic_copy_with_timeout(src, dst, remaining, copy_helper_cmd)
+        staged_ckpt = _stage_checkpoint_triplet(
+            source_ckpt=source_ckpt,
+            dest_dir=local_resume_dir,
+            timeout_sec=timeout_sec,
+            copy_helper_cmd=copy_helper_cmd,
+        )
         return {
             "mode": "explicit",
             "source_checkpoint": str(source_ckpt),
             "load_model_path": str(staged_ckpt),
             "resumed_from": str(source_ckpt),
+            "skipped_incomplete": [],
+            "skipped_mismatch": [],
             "verification": verification,
         }
 
-    existing_bins = sorted(local_ckpt_dir.glob("*.bin")) if local_ckpt_dir.is_dir() else []
-    if not existing_bins:
+    if mode_lower in ("off", "none", "false", "fresh"):
         return {
             "mode": "fresh",
             "source_checkpoint": "",
             "load_model_path": "None",
             "resumed_from": "",
+            "skipped_incomplete": [],
+            "skipped_mismatch": [],
             "verification": None,
         }
 
-    latest_ckpt = existing_bins[-1]
-    verification = brotato_train_meta.verify_checkpoint(
+    search_dirs = _collect_auto_search_dirs(
+        drive_root=drive_root,
+        local_ckpt_dir=local_ckpt_dir,
+        drive_ckpt_dir=drive_ckpt_dir,
+        run_id=run_id,
+    )
+    found = find_latest_valid_checkpoint(
         puffer_dir=puffer_dir,
-        ckpt_path=latest_ckpt,
+        search_dirs=search_dirs,
         bin_obs_size=bin_obs_size,
         bin_actions=bin_actions,
         bin_num_atns=bin_num_atns,
         expected_layout_hash=expected_layout_hash,
-        require_state=True,
     )
+    chosen: Path | None = found["checkpoint"]
+    if chosen is None:
+        if found["skipped_mismatch"]:
+            first_bad = found["skipped_mismatch"][0]
+            raise RuntimeError(
+                f"no compatible checkpoint found in {[str(d) for d in search_dirs]}; "
+                f"latest mismatch ({first_bad['checkpoint']}): {first_bad['reason']}"
+            )
+        return {
+            "mode": "fresh",
+            "source_checkpoint": "",
+            "load_model_path": "None",
+            "resumed_from": "",
+            "skipped_incomplete": found["skipped_incomplete"],
+            "skipped_mismatch": [],
+            "verification": None,
+        }
+
+    # If chosen checkpoint lives in local_ckpt_dir already, load in place; otherwise stage from Drive.
+    if chosen.parent.resolve() == local_ckpt_dir.resolve():
+        load_path = chosen
+    else:
+        load_path = _stage_checkpoint_triplet(
+            source_ckpt=chosen,
+            dest_dir=local_resume_dir,
+            timeout_sec=timeout_sec,
+            copy_helper_cmd=copy_helper_cmd,
+        )
     return {
         "mode": "auto",
-        "source_checkpoint": str(latest_ckpt),
-        "load_model_path": str(latest_ckpt),
-        "resumed_from": latest_ckpt.name,
-        "verification": verification,
+        "source_checkpoint": str(chosen),
+        "load_model_path": str(load_path),
+        "resumed_from": chosen.name,
+        "skipped_incomplete": found["skipped_incomplete"],
+        "skipped_mismatch": found["skipped_mismatch"],
+        "verification": found["verification"],
     }
+
+
+class GracefulTrainController:
+    def __init__(
+        self,
+        proc: subprocess.Popen[Any],
+        budget: dict[str, float],
+        log_fn: Callable[[str], None] | None = None,
+    ) -> None:
+        self.proc = proc
+        self.budget = budget
+        self.log_fn = log_fn or (lambda msg: print(msg, flush=True))
+        self._lock = threading.Lock()
+        self.stop_reason: str | None = None
+        self._watchdog_timer: threading.Timer | None = None
+        self._prev_handlers: dict[int, Any] = {}
+
+    def request_stop(self, reason: str, sig: int = signal.SIGTERM) -> None:
+        with self._lock:
+            if self.stop_reason is not None or self.proc.poll() is not None:
+                return
+            self.stop_reason = reason
+        self.log_fn(f"[stop] {reason}，向训练进程发送信号 {sig} 触发保存与退出...")
+        try:
+            self.proc.send_signal(sig)
+        except OSError:
+            pass
+
+    def _on_signal(self, signum: int, _frame: Any) -> None:
+        self.request_stop(f"收到系统断开/中断信号({signum})", sig=signal.SIGTERM)
+
+    def install(self) -> None:
+        if threading.current_thread() is threading.main_thread():
+            for sig_name in ("SIGTERM", "SIGHUP", "SIGUSR1"):
+                sig = getattr(signal, sig_name, None)
+                if sig is None:
+                    continue
+                try:
+                    self._prev_handlers[sig] = signal.getsignal(sig)
+                    signal.signal(sig, self._on_signal)
+                except (OSError, ValueError):
+                    pass
+
+        watchdog_sec = float(self.budget.get("watchdog_sec", 0.0))
+        if watchdog_sec > 0.0:
+            self._watchdog_timer = threading.Timer(
+                watchdog_sec,
+                self.request_stop,
+                args=(
+                    f"剩余时长低于安全阈值(limit={self.budget['limit_sec']:.0f}s, "
+                    f"margin={self.budget['margin_sec']:.0f}s)",
+                    signal.SIGTERM,
+                ),
+            )
+            self._watchdog_timer.daemon = True
+            self._watchdog_timer.start()
+
+    def cleanup(self) -> None:
+        if self._watchdog_timer is not None:
+            self._watchdog_timer.cancel()
+            self._watchdog_timer = None
+        if threading.current_thread() is threading.main_thread():
+            for sig, prev in self._prev_handlers.items():
+                try:
+                    signal.signal(sig, prev)
+                except (OSError, ValueError):
+                    pass
+            self._prev_handlers.clear()
 
 
 def main() -> int:
