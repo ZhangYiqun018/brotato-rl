@@ -1712,6 +1712,7 @@ typedef struct BtState {
     float dmg_stat;         /* explosion scales x3 this */
     float speed_bonus;
     float materials;
+    unsigned char materials_depleted;
     float speed_pct, dodge, dmg_pct, crit, luck;
     float melee, ranged, elemental;
     /* core stat ids 14..18 (source upgrade pool: accuracy, attack_speed,

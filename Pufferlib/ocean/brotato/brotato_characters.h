@@ -426,7 +426,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 23, 1,
       0x0000u, 13, 0, 11, 1, 141, 23,
       0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 40, 3, 3, 0, 3, 0, 0, 0, 0, 1 },  /* res://dlcs/dlc_1/characters/buccaneer/buccaneer_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 40, 3, 3, 0, 3, 0, 0, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/buccaneer/buccaneer_data.tres */
     { BT_HOST_ONLY("character_builder", "builder",)
       6, 0, 0, 0, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 24, 6,
