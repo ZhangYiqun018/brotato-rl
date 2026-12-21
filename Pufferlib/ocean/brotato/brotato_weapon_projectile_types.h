@@ -120,6 +120,8 @@ BT_HD static inline int bt_uidset_set(BT_DEVICE BtUidSet* s, unsigned int word, 
                                  * does not raise it never has those members
                                  * read, so an unset view can never be read. */
 #define BT_WPROJ_F_BOOMERANG 32u
+#define BT_WPROJ_F_GRENADE 64u
+#define BT_WPROJ_F_FUSING 128u
 #define BT_BOOMERANG_NONE 0
 #define BT_BOOMERANG_OUT 1
 #define BT_BOOMERANG_APEX 2
@@ -207,6 +209,9 @@ typedef struct {
 
 typedef struct {
     float x, y, vx, vy;
+    unsigned int grenade_uid;
+    short grenade_target;
+    unsigned char wall_bounces;
     float rot;                  /* Node2D rotation (radians)               */
     float rad, offx, offy;      /* hitbox circle: radius + root-local centre */
     float dmg;                  /* current Hitbox.damage (pierce/bounce decay) */

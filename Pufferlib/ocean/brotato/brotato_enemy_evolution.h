@@ -538,7 +538,7 @@ BT_HD static void bt_enemy_evo_apply(BT_DEVICE BtState* s, int slot, int kind, i
         s->emax[slot] = hp; s->ehp[slot] = hp;
         s->edmg[slot] = dmg;
         s->e_dmg_pct[slot] = (float)dmg_pct;
-        s->espd[slot] = bt_enemy_final_speed(s, (float)K->speed + s->espeed_rand[slot], (float)spd_pct);
+        s->espd[slot] = bt_enemy_slot_speed(s, slot, (float)K->speed + s->espeed_rand[slot], (float)spd_pct);
         s->eboosted[slot] = 1;
         s->eboost_hp[slot] = (float)hp_pct;
         s->eboost_dmg[slot] = (float)dmg_pct;

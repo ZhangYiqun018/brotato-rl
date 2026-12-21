@@ -88,7 +88,7 @@ BT_HD static void bt_enemy_lifecycle_angry(BT_DEVICE BtState* s, int slot) {
     s->ehp[slot] = s->emax[slot];
     s->edmg[slot] = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1, dmg_pct);
     s->e_dmg_pct[slot] = dmg_pct;
-    s->espd[slot] = bt_enemy_final_speed(s, (float)K->speed + s->espeed_rand[slot], spd_pct);
+    s->espd[slot] = bt_enemy_slot_speed(s, slot, (float)K->speed + s->espeed_rand[slot], spd_pct);
 }
 
 /* --- charm: collision layers, hurtbox and friendliness -------------------
@@ -167,6 +167,7 @@ BT_HD static void bt_enemy_lifecycle_charm(BT_DEVICE BtState* s, int slot, int p
     s->e_charm_timer[slot] = BT_CHARM_DURATION;
     s->e_charm_shield[slot] = 1;                 /* _absorb_next_damage */
     if (player_index >= 0 && player_index < 4) s->charm_count[player_index]++;
+    bt_burn_sources_clear(s, slot);
     s->eburn[slot] = 0.0f; s->eburndmg[slot] = 0.0f;   /* stop_burning(): the
                                  * core models burning as the frame countdown +
                                  * tick damage only, so clearing both is the

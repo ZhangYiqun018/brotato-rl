@@ -653,7 +653,35 @@ BT_HD static int bt_loot_pool_member(BT_DEVICE BtState* s, int it, int tier, int
  * the next draw, made by apply_item_effect_modifications before the item is
  * applied (dlc_1_data.gd:33-43).
  * ------------------------------------------------------------------------- */
-BT_HD static int bt_loot_pick_box_item(BT_DEVICE BtState* s, int wave, int fixed_tier) {
+BT_HD static int bt_wshop_offer_banned(BT_DEVICE BtState* s, int kind, unsigned short id);
+
+BT_HD static int bt_loot_shares_tag(int a, int b) {
+    BT_CONST_PTR(BtItem) x = &BT_ITEMS[a];
+    BT_CONST_PTR(BtItem) y = &BT_ITEMS[b];
+    for (int i = 0; i < x->tag_count; i++)
+        for (int j = 0; j < y->tag_count; j++)
+            if (BT_ITEM_TAGS[x->tag_first + i] == BT_ITEM_TAGS[y->tag_first + j]) return 1;
+    return 0;
+}
+
+BT_HD static int bt_loot_candidate(BT_DEVICE BtState* s, int it, int tier, int wave, int wanted,
+                                    int level, int source, int mutation) {
+    if (!bt_loot_pool_member(s, it, tier, wave, wanted, level)) return 0;
+    if (!mutation || !level) return 1;
+    if (source >= 0 && !bt_loot_shares_tag(it, source)) return 0;
+    if (bt_wshop_offer_banned(s, BT_SHOP_ITEM, (unsigned short)it)) return 0;
+    if (BT_ITEMS[it].max_nb > 0) {
+        int owned = s->item_owned[it];
+        for (int i = 0; i < 4; i++) {
+            int locked = s->shop_locked[i] ? s->shop_kind[i] : s->shop_carried_kind[i];
+            if (locked == BT_SHOP_ITEM && s->shop_id[i] == it) owned++;
+        }
+        if (owned >= BT_ITEMS[it].max_nb) return 0;
+    }
+    return 1;
+}
+
+BT_HD static int bt_loot_pick_item(BT_DEVICE BtState* s, int wave, int fixed_tier, int source, int mutation) {
     (void)bt_math_randf(&s->rng);                 /* rand_wanted := randf() (:303) */
     int tier = bt_loot_item_tier(s, wave);        /* (:303) */
     if (fixed_tier >= 0) tier = fixed_tier;       /* (:306) */
@@ -665,7 +693,7 @@ BT_HD static int bt_loot_pick_box_item(BT_DEVICE BtState* s, int wave, int fixed
     for (int lv = 0; lv < 3; lv++) {
         int c = 0;
         for (int i = 0; i < BT_NITEMS; i++)
-            c += bt_loot_pool_member(s, i, tier, wave, wanted, lv);
+            c += bt_loot_candidate(s, i, tier, wave, wanted, lv, source, mutation);
         n[lv] = c;
     }
     int level = n[2] ? 2 : (n[1] ? 1 : 0);
@@ -675,7 +703,7 @@ BT_HD static int bt_loot_pick_box_item(BT_DEVICE BtState* s, int wave, int fixed
     int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)count);   /* (:437) */
     int chosen = (int)BT_ITEM_NONE, seen = 0;
     for (int i = 0; i < BT_NITEMS; i++) {
-        if (!bt_loot_pool_member(s, i, tier, wave, wanted, level)) continue;
+        if (!bt_loot_candidate(s, i, tier, wave, wanted, level, source, mutation)) continue;
         if (seen++ == pick) { chosen = i; break; }
     }
     /* item_service.gd:431-432: only when the primary pool was used, the
@@ -685,11 +713,15 @@ BT_HD static int bt_loot_pick_box_item(BT_DEVICE BtState* s, int wave, int fixed
         int repick = (int)bt_rng_bounded(&s->rng, (unsigned int)count);
         int rseen = 0;
         for (int i = 0; i < BT_NITEMS; i++) {
-            if (!bt_loot_pool_member(s, i, tier, wave, wanted, level)) continue;
+            if (!bt_loot_candidate(s, i, tier, wave, wanted, level, source, mutation)) continue;
             if (rseen++ == repick) { chosen = i; break; }
         }
     }
     return chosen;
+}
+
+BT_HD static int bt_loot_pick_box_item(BT_DEVICE BtState* s, int wave, int fixed_tier) {
+    return bt_loot_pick_item(s, wave, fixed_tier, -1, 0);
 }
 
 /* ---------------------------------------------------------------------------

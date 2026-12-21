@@ -213,6 +213,7 @@ typedef struct {
     float         health_boost;     /* ScapegoatEffect.health_boost             */
     unsigned int  wuid;     /* owning weapon copy's uid, BT_WEAPON_UID_NONE for an item */
     int           meca;     /* the owning weapon's meca_power (dlc_2_data.gd:253-273)   */
+    unsigned int fruits_eaten;
 } BtSummonFx;
 
 /* One owned VARIANT of a canonical effect row. The source applies one effect
@@ -234,7 +235,7 @@ typedef struct { int value, value2; unsigned short count; } BtRowVariant;
 #define BT_RVAR_POOL 1024
 #endif
 #define BT_RVAR_MIN_CAP 4
-/* Acquisition-order values for the three consumable shop items. */
+/* Acquisition-order values for the consumable shop items. */
 typedef struct { int price, curse, hp_start, modifier; } BtShopItemCopy;
 
 /* Core stat ids: 0..12 unchanged, 13 = DLC curse, 14..18 the five stats the
@@ -796,6 +797,16 @@ BT_HOT_TYPE(unsigned char, BtHotEkind, BT_MAX, BT_HOT_EKIND);
 BT_HOT_TYPE(unsigned char, BtHotEdying, BT_MAX, BT_HOT_EDYING);
 
 
+typedef struct {
+    unsigned int source;
+    float damage;
+    unsigned short ticks, next;
+} BtBurnSource;
+
+#define BT_BURN_SOURCES (BT_MAX * BT_SLOTS)
+#if BT_BURN_SOURCES > 65535 || BT_MAX_PET > 255
+#error "Burn record or summon source index exceeds its storage"
+#endif
 typedef struct BtState {
     /* numeric episode log; read by the harness, never touched by bt_core_reset */
     struct Log log;
@@ -1454,6 +1465,7 @@ typedef struct BtState {
      * samples pets at THIS pair, one integration behind pet_x/pet_y. */
     float pet_hx[BT_MAX_PET], pet_hy[BT_MAX_PET];
     unsigned char pet_lm_pressed[BT_MAX_PET];
+    unsigned int dart_inside[BT_MAX_PET][(BT_MAX + 31) / 32];
     float pet_dmg[BT_MAX_PET], pet_range[BT_MAX_PET];
     float pet_cd[BT_MAX_PET], pet_timer[BT_MAX_PET];
     float pet_pspeed[BT_MAX_PET], pet_spread[BT_MAX_PET];
@@ -1644,6 +1656,7 @@ typedef struct BtState {
     /* Owned multiplicity per item index (ItemData pool bookkeeping: max_nb
      * limits, recycling, ...). Exact, so a purchase is never lost. */
     unsigned short item_owned[BT_NITEMS];
+    unsigned short item_mutant_owned[BT_NITEMS];
     unsigned short item_cursed_owned[BT_NITEMS];   /* the cursed copies among them */
     /* --- source stat layering (run_data.gd:1305-1313 get_stat/get_stat_gain,
      * temp_stats.gd:37-42, linked_stats.gd:12-78) -------------------------------
@@ -1706,8 +1719,13 @@ typedef struct BtState {
     /* burning on hit (BT_ITEM_BURNING): per-enemy remaining FRAMES (BurningData
      * duration * the unit.tscn BurningTimer period) + the damage of one tick */
     float eburn[BT_MAX], eburndmg[BT_MAX];
+    BtBurnSource burn_sources[BT_BURN_SOURCES];
+    unsigned short burn_head[BT_MAX], burn_free, burn_used;
+    unsigned short crate_dig[BT_MAX];
+    unsigned char pr_summon[BT_MAX_PROJ];
     float burn_chance, burn_dmg, burn_dur;   /* player's burn chance/damage/ticks */
     unsigned char fire_pud_alive[40];
+    unsigned int fire_pud_source[40], fire_pud_inside[40][(BT_MAX + 31) / 32];
     float fire_pud_x[40], fire_pud_y[40], fire_pud_t[40];
     float fire_pud_dmg[40], fire_pud_dur[40];
     float fire_pud_scale_x[40], fire_pud_scale_y[40];
@@ -1792,7 +1810,8 @@ typedef struct BtState {
     int initial_free_rerolls;
     unsigned char has_bonus_free_reroll;
     BtShopItemCopy shop_copies[3][BT_MAX_PENDING];
-    unsigned short shop_copy_head[3], shop_copy_count[3];
+    unsigned char scanner_curse[BT_MAX_PENDING], scanner_knockback[BT_MAX_PENDING];
+    unsigned short shop_copy_head[4], shop_copy_count[4];
     int pending_items;      /* item boxes deferred to wave end      */
     unsigned char pending_item_kind[BT_MAX_PENDING]; /* FIFO; legendary boxes retain tier */
     int items_spawned_this_wave;
@@ -1805,7 +1824,8 @@ typedef struct BtState {
      * fill_shop_items keeps player_locked_items and fills only the rest), so
      * locked[i] == 1 means slot i still holds its original offer. Gated by the
      * disable_item_locking effect (no producer on any reached profile). */
-    unsigned char shop_locked[4];
+    unsigned char shop_locked[4], shop_carried[4], shop_carried_kind[4];
+    int curse_locked_shop_items_pity;
     /* Crate (item box) offer held during the level-up phase instead of being
      * auto-taken: upgrades_ui_player_container.gd:88-95 show_consumable_data ->
      * ItemService.process_item_box, taken by :183-190 or recycled by :192-199
@@ -1940,6 +1960,10 @@ typedef struct BtState {
     float xp_need;
 
     int wave, ticks, kills, waves_cleared, done, won, tick_in_wave, cleared_game;
+    int last_damage_second;
+    int enemy_slow_frames;
+    float enemy_time_factor;
+    unsigned char low_hp_slow_triggered;
     int group_last_second; /* WaveManager._last_time_checked */
     bt_clock_t time_left;   /* engine Timer.time_left: binary64, advanced by the float32 delta */
     float spawn_timer, wave_duration, episode_return, dmg_taken;

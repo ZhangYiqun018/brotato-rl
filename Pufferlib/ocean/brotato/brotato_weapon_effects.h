@@ -813,12 +813,17 @@ BT_HD static int bt_wfx_weapon_explode_src(BT_DEVICE BtState* s, unsigned short 
  * is_healing / can_burn_enemies gates -- i.e. the draw happens even when the
  * burning cannot be applied (utils.gd's get_chance_success still skips its own
  * draw at chance 0).  Callers pass can_burn = 0 for an is_healing hitbox. */
-BT_HD static int bt_wfx_weapon_burn_apply(BT_DEVICE BtState* s, int enemy_slot, float can_burn,
+BT_HD static int bt_wfx_weapon_burn_from(BT_DEVICE BtState* s, int enemy_slot, unsigned int uid, float can_burn,
                                           float burn_chance, float burn_dmg, float burn_dur) {
     if (!bt_chance(s, burn_chance)) return 0;
     if (can_burn <= 0.0f) return 0;
-    bt_apply_enemy_burn(s, enemy_slot, burn_dmg, burn_dur);
+    bt_apply_burn_from(s, enemy_slot, uid, burn_dmg, burn_dur);
     return 1;
+}
+
+BT_HD static int bt_wfx_weapon_burn_apply(BT_DEVICE BtState* s, int enemy_slot, float can_burn,
+                                          float burn_chance, float burn_dmg, float burn_dur) {
+    return bt_wfx_weapon_burn_from(s, enemy_slot, BT_WEAPON_UID_NONE, can_burn, burn_chance, burn_dmg, burn_dur);
 }
 
 /* ---------------------------------------------------------------------------
