@@ -8,7 +8,7 @@
 | --- | ---: | ---: | ---: | ---: |
 | 道具 | 0 | 22 | 11 | 0 |
 | 武器 | 11 | 36 | 0 | 0 |
-| 角色 | 32 | 0 | 2 | 19 |
+| 角色 | 32 | 1 | 2 | 18 |
 
 第一批实现 35 行，第二批实现 23 行。角色列记录 87daeda 的状态，后续合并由门禁重新扫描。扫描仪资源 lifeform_scanner.tres:27 的 max_nb 为 -1。仿真沿用 BT_MAX_PENDING 的容量并按取得顺序保存诅咒和击退值，每份 2 字节，队列满时置 curse_overflow。
 
@@ -97,7 +97,7 @@
 | 1056 | items/characters/archaeologist/archaeologist_effect_crate_recycling.tres | Effect | ITEM_BOX_RECYCLING_GAINS | item_service.gd:1125 | 已有 | bt_progress_crate_recycle | test_brotato_progression.cpp |
 | 1062 | items/characters/droid/droid_effect_meca_parts_on_level_up.tres | Effect | MECA_PARTS_ON_LEVEL_UP | main.gd:1156 | 未实现 | — | — |
 | 1064 | items/characters/droid/droid_effect_no_level_upgrades.tres | Effect | NO_LEVEL_UPGRADES | main.gd:1145 | 未实现 | — | — |
-| 1066 | items/characters/time_shifter/time_shifter_effect_5.tres | Effect | TIME_SHIFT_ON_HIT | player.gd:607 | 未实现 | — | — |
+| 1066 | items/characters/time_shifter/time_shifter_effect_5.tres | Effect | TIME_SHIFT_ON_HIT | player.gd:575,607-608,1317-1326，player.tscn:1402-1404，entity_service.gd:13-33 | 本次实现 | bt_player_damage | test_brotato_time_shift.cpp |
 | 1067 | items/characters/time_shifter/time_shifter_effect_7.tres | Effect | EFFECT_MIXING_UP_WAVE | zone_service.gd:130 | 未实现 | — | — |
 | 1077 | items/characters/caveman/caveman_effect_1.tres | Effect | FOG_OF_WAR_PERMANENT | main.gd:252 / run_data.gd:2044 | 未实现 | — | — |
 | 1078 | items/characters/caveman/caveman_effect_5.tres | Effect | BURN_WEAPON | dlc_2_data.gd:77 仅在变异排除表列出，run_data.gd:2044 的武器回收读取 fog_of_war_permanent | 无运行时读取 | — | — |

@@ -215,6 +215,7 @@ IMPLEMENTED_EFFECT_KEYS = {
     "no_fruit_attracted_end_of_wave": ("bt_loot_wave_end_begin", "test_brotato_loot"),
     "pacifist": ("bt_progress_end_wave", "test_brotato_progression"),
     "cryptid": ("bt_progress_end_wave", "test_brotato_character_summons"),
+    "time_shift_on_hit": ("bt_player_damage", "test_brotato_time_shift"),
     "group_structures": ("bt_summon_pos", "test_brotato_character_summons"),
     "max_turret_count": ("bt_restrict_turret_count", "test_brotato_character_summons"),
     "beast_master_effect": ("bt_scaling_damage", "test_brotato_character_summons"),

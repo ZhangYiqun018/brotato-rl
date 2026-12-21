@@ -7305,6 +7305,13 @@ BT_HD static void bt_zone_update(BT_DEVICE BtState* s, int b) {
 }
 
 
+/* entity_service.gd:29-33 */
+BT_HD static void bt_slow_enemy_time(BT_DEVICE BtState* s, int percent, int seconds) {
+    float factor = bt_maxf(0.05f, 1.0f - (float)percent / 100.0f);
+    s->enemy_time_factor = s->enemy_slow_frames > 0 ? bt_minf(s->enemy_time_factor, factor) : factor;
+    if (s->enemy_slow_frames < seconds * 60) s->enemy_slow_frames = seconds * 60;
+}
+
 BT_HD static void bt_trigger_low_hp_slow(BT_DEVICE BtState* s) {
     if (s->low_hp_slow_triggered) return;
     for (int a = 0; a < s->n_bk_active; a++) {
@@ -7312,10 +7319,7 @@ BT_HD static void bt_trigger_low_hp_slow(BT_DEVICE BtState* s) {
         BT_CONST_PTR(BtItemEff) e = &BT_ITEM_EFF_ROWS[row];
         if (e->opcode != BT_ITEMEFF_SLOW_TIME_WHEN_BELOW_HP || !s->bk_count[row]) continue;
         if (s->hp * 100.0f > s->p_max_hp * (float)e->hp_threshold) continue;
-        int duration = (int)bt_row_max_v2(s, row, e);
-        float factor = bt_maxf(0.05f, 1.0f - 0.01f * (float)e->value);
-        s->enemy_time_factor = bt_minf(s->enemy_time_factor, factor);
-        if (s->enemy_slow_frames < duration * 60) s->enemy_slow_frames = duration * 60;
+        bt_slow_enemy_time(s, e->value, (int)bt_row_max_v2(s, row, e));
         s->low_hp_slow_triggered = 1;
     }
 }
@@ -7414,6 +7418,9 @@ BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dod
     if (taken > 0.0f) {
         bt_trigger_low_hp_slow(s);
         (void)bt_temporal_on_hit(s);
+        /* player.gd:607-608,1317-1326, player.tscn:1402-1404 */
+        int shift = (int)s->scalar_effect[BT_ISTR_TIME_SHIFT_ON_HIT];
+        if (shift > 0) bt_slow_enemy_time(s, shift, 3);
         bt_release_spines(s);
     }
     if (s->hp <= 0.0f && s->scalar_effect[BT_ISTR_DAMAGE_TAKEN_ON_MATERIALS] > 0.0f &&
@@ -9370,16 +9377,6 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             }
         }
 
-        /* contact-damage suppression (enemy.gd:100): the scaled stored knockback
-         * magnitude strictly exceeds the movement-input magnitude, where the
-         * movement input is `get_move_input()` = `_current_movement.normalized()
-         * * get_move_speed()` (unit.gd:218-219) and `get_move_speed()` is
-         * `max(0.0, current_stats.speed + bonus_speed + decaying_bonus_speed)`
-         * (unit.gd:222-223).  The decaying term is therefore part of the compared
-         * magnitude -- it is the SAME expression the frame's own velocity uses
-         * (bt_next_velocity below receives s->edecay[i]); passing 0.0f here
-         * dropped the term and let a decaying-slowed unit keep its hitbox
-         * ENABLED (enemy.gd:102-105) exactly while the slow was at its largest. */
         /* unit.gd:170: a persistent shooting/jump lock holds the unit; the dash
          * moves along _current_movement whatever the flags say */
         if (!(s->echarge[i] > 0.0f) && (s->e_move_locked[i] || s->e_cant_move[i])) can_move = 0;
@@ -9396,12 +9393,10 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         BtVec2 kb = bt_v2mul(bt_v2(s->ekbx[i], s->ekby[i]), bt_knockback_scale(G->knockback_resistance));
         s->esup[i] = (bt_v2lensq(kb) > bt_v2lensq(mv)) ? 1 : 0;
 
-        /* cached velocity: movement input + decayed stored knockback */
-        BtVec2 stored = bt_v2(s->ekbx[i], s->ekby[i]);
-        BtVec2 out_stored;
-        BtVec2 vel = bt_next_velocity(can_move ? movement : bt_v2zero(), base_spd, bonus,
-                                      s->edecay[i], G->knockback_resistance, stored, &out_stored);
-        s->ekbx[i] = out_stored.x; s->ekby[i] = out_stored.y;
+        /* enemy.gd:157-162, unit.gd:259-274，时间倍率仅作用于移动输入。 */
+        BtKnockbackTick tick = bt_knockback_advance(bt_v2(s->ekbx[i], s->ekby[i]), G->knockback_resistance);
+        BtVec2 vel = bt_v2add(mv, tick.velocity);
+        s->ekbx[i] = tick.stored.x; s->ekby[i] = tick.stored.y;
         /* unit.gd:158-161: bonus-speed decay AFTER this tick's velocity.  The
          * accumulator is binary64 (bt_decay_t, brotato_physics_math.h) and the
          * steps are 60 * (double)BT_DT and that * 5 -- 1.0000000521540642 and
