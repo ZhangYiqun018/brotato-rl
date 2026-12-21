@@ -56,6 +56,7 @@ BT_HD static void bt_dart_trap_step(BT_DEVICE BtState* s, int p) {
     bt_ws_resolve_core(s, &BT_ITEM_WSTATS[e->stats], 1, 0, 0.0f, 0, 0, BT_ITEM_SCALING, BT_NITEM_SCALING,
                        BT_ITEM_SCALING, BT_NITEM_SCALING, BT_WSFLAG_SPECIAL_SPAWN, 0, &st);
     st.damage = (int)s->pet_dmg[p];
+    st.max_range = (int)s->pet_range[p];
     st.crit_chance = s->pet_crit_chance[p]; st.crit_damage = s->pet_crit_dmg[p];
     for (int i = 0; i < e->value2; i++) {
         bt_combat_audio_special_projectile(s, e->stats);

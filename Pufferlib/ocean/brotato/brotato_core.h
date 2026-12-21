@@ -2311,17 +2311,19 @@ BT_HD static int bt_zone_elite_camp_of(BT_DEVICE BtState* s, int kind) {
 
 BT_HD static void bt_add_more_horde_waves(BT_DEVICE BtState* s, int from_wave,
                                           int to_wave, int count, int* at) {
-    int free_waves[BT_ELITE_EVENTS];
+    // run_data.gd:1193,1219-1225. The candidate window can exceed the event count.
+    enum { window = 9 };
+    int free_waves[window];
     int nfree = 0;
     for (int wave = from_wave; wave <= to_wave; wave++) {
         if (wave % 10 == 0) continue;
         int used = 0;
         for (int i = 0; i < BT_ELITE_EVENTS; i++)
             if ((int)s->elite_wave[i] == wave) { used = 1; break; }
-        if (!used && nfree < BT_ELITE_EVENTS) free_waves[nfree++] = wave;
+        if (!used && nfree < window) free_waves[nfree++] = wave;
     }
     for (int i = nfree - 1; i > 0; i--) {
-        int j = (int)bt_rng_bounded(&s->utils_rng, (unsigned int)(i + 1));
+        int j = (int)bt_rng_bounded(&s->rng, (unsigned int)(i + 1));
         int tmp = free_waves[i]; free_waves[i] = free_waves[j]; free_waves[j] = tmp;
     }
     int add = count < nfree ? count : nfree;
@@ -4780,6 +4782,8 @@ BT_HD static int bt_structures_can_crit(BT_DEVICE BtState* s) {
     return s->scalar_effect[BT_ISTR_STRUCTURES_CAN_CRIT] > 0.0f;
 }
 
+#include "brotato_summon_stats.h"
+
 /* init_base_stats builds new_stats from args.effects (weapon_service.gd:190-196):
  * an ExplodingEffect in that array sets is_exploding, and ItemExplodingEffect /
  * ItemExplodingWhenBelowHPEffect subclass it, so any of the three opcodes counts.
@@ -4904,7 +4908,7 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
      * .gd:12), and is_pet = StructureEffect.is_pet or the BotOMine effect. */
     int struct_like = struct_hash || op == BT_ITEMEFF_BOT_O_MINE;
     int struct_pet = struct_like && (pet_class || E->is_pet);
-    BT_CONST_PTR(BtItemWeaponStats) W = has_w ? &BT_ITEM_WSTATS[E->stats] : 0;
+    BT_CONST_PTR(BtItemWeaponStats) W = bt_summon_base(s, E);
     int branch = bt_struct_curse_branch(E, W);
     /* dlc_2_data.gd:1189-1226 _boost_evolved_structure_effect, StructureEffect
      * rows with stats only: 1 spawn_cooldown > 0 (the cadence was boosted at
@@ -5002,7 +5006,7 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
     }
     int base_dmg = (int)W->damage;
     int cd_ticks = (int)W->cooldown;
-    float base_range = (float)(W->max_range > 0 ? W->max_range : 300);
+    float base_range = (float)W->max_range;
     float crit_dmg = W->crit_damage;
     if (mb == 1 || mb == 2) {
         /* _boost_evolved_weapon_stats: damage and scaling * (1 + 0.03 p), crit
@@ -5019,25 +5023,21 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
             base_range = base_range / (1.0f + mod);
         }
     }
-    /* weapon_service.gd:237-249: apply_scaling_stats_to_damage, then the
-     * init-time multiplier (set_bonus_dmg + percent_dmg_bonus +
-     * exploding_dmg_bonus; no weapon sets exist here), computed once like
-     * init_*_stats, never per shot. is_exploding is set by an ExplodingEffect in
-     * the row's nested effects array (rocket turret, landmines/BotOMine bombs). */
-    float dmgf = (float)bt_scaling_damage(s, base_dmg, W->scaling_first, W->scaling_count, wmod,
-                                          pet_class || struct_pet);
-    float bonus = bt_summon_percent_bonus(s, struct_like, struct_pet);
-    if (bt_eff_is_exploding(E)) bonus += bt_explosion_damage(s) * 0.01f;
-    dmgf = bt_roundf(dmgf * bonus);
-    if (dmgf < 1.0f) dmgf = 1.0f;
-    s->pet_dmg[p] = dmgf;
     if (mod != 0.0f && struct_hash && branch == 4) {
         /* dlc_1_data.gd:94-96: cooldown = apply_attack_speed_mod_to_cooldown(
          * cooldown / TICKS_PER_SECOND, mod) * TICKS_PER_SECOND -- the whole-second
          * conversion happens BEFORE the modulo, then back to ticks. */
         cd_ticks = bt_apply_atk_spd_mod_cd(cd_ticks / 60, mod) * 60;
     }
-    cd_ticks = bt_apply_atk_spd_mod_cd(cd_ticks, 0.0f);       /* MIN_COOLDOWN=2 */
+    BtSummonWeapon resolved;
+    bt_summon_weapon(s, W, op, struct_like, pet_class || struct_pet, bt_eff_is_exploding(E),
+                     base_dmg, cd_ticks, base_range, wmod, &resolved);
+    cd_ticks = resolved.cooldown;
+    s->pet_dmg[p] = E->is_burning ? 1.0f : (float)resolved.damage; // flame_turret.gd:11-13
+    s->pet_range[p] = (float)resolved.range;
+    s->pet_pspeed[p] = (float)resolved.speed;
+    s->pet_spread[p] = resolved.spread;
+    s->pet_nproj[p] = (unsigned char)bt_minf(255, bt_maxf(0, (float)resolved.projectiles));
     s->pet_cd[p] = (float)cd_ticks / 60.0f;
     /* the burning this entity's shots carry (weapon_service.gd:296-333) */
     {
@@ -5047,13 +5047,6 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
         s->pet_burn_dmg[p] = bdm;
         s->pet_burn_dur[p] = bdu;
     }
-    /* range addition per init_*_stats (weapon_service.gd:39,51,85): a structure
-     * or structure-pet adds structure_range, a melee pet stat_range/2, a ranged
-     * pet and the ProjectileEffect stat_range; every shipped stats row has
-     * min_range 0, so the MIN_RANGE clamp is 25. */
-    float r_add = struct_like ? bt_structure_range(s)
-                              : bt_core_stat_read(s, 18) * (W->kind == 1 ? 0.5f : 1.0f);
-    s->pet_range[p] = bt_maxf(25.0f, base_range + r_add);
     /* weapon_service.gd:251-253: the player's stat_crit_chance is added unless the
      * entity is a structure and structures_can_crit is not owned; the weapon's own
      * crit_chance/crit_damage always apply. unit.gd:285-300 rolls it per hit and
@@ -5065,9 +5058,6 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
     }
     s->pet_crit_chance[p] = crit;
     s->pet_crit_dmg[p] = crit_dmg;
-    s->pet_pspeed[p] = (float)(W->projectile_speed > 0 ? W->projectile_speed : 500);
-    s->pet_nproj[p] = (unsigned char)(W->nb_projectiles > 0 ? W->nb_projectiles : 1);
-    s->pet_spread[p] = W->projectile_spread;
     /* Turret.gd: `var _cooldown: float = 0.0` -- a FRESH turret starts ready and
      * fires the moment a target is in range (the animation only delays the shot,
      * which this core does not model).  `_cooldown` is a class-member
@@ -5696,26 +5686,9 @@ BT_HD static int bt_apply_atk_spd_mod_cd(int base_cd, float mod) {
  * then dlc_1_data.gd:381-386 _boost_scaling_sats (ratio * (1+mod)). */
 BT_HD static int bt_scaling_damage(BT_DEVICE BtState* s, int damage,
                                    unsigned short first, unsigned short count, float mod, int is_pet) {
-    float sum = 0.0f;
-    unsigned int present = 0;
-    for (int i = 0; i < (int)count; i++) {
-        if ((int)(first + i) >= BT_NITEM_SCALING) break;
-        BtItemScaling sc = BT_ITEM_SCALING[first + i];
-        int id = bt_core_id_from_istr(sc.stat);
-        if (id == 255) continue;
-        present |= 1u << id;
-        sum += bt_core_stat_read(s, id) * (sc.ratio * (1.0f + mod));
-    }
-    /* weapon_service.gd:673-686 copies the first ratio only to missing stats,
-     * before apply_scaling_stats_to_damage truncates the total (:525-526). */
-    if (is_pet && count && first < BT_NITEM_SCALING && s->scalar_effect[BT_ISTR_BEAST_MASTER_EFFECT] > 0.0f) {
-        const int ids[] = {6, 7, 8, 16};
-        float ratio = BT_ITEM_SCALING[first].ratio * (1.0f + mod);
-        for (int i = 0; i < 4; i++)
-            if (!(present & (1u << ids[i]))) sum += bt_core_stat_read(s, ids[i]) * ratio;
-    }
-    int v = (int)((float)damage + sum);
-    return v < 1 ? 1 : v;
+    BtSummonScaling scaling;
+    bt_summon_scaling(s, first, count, mod, is_pet, 0, &scaling);
+    return bt_summon_scaled_damage(s, damage, &scaling);
 }
 
 /* weapon_service.gd:551-557 get_structure_attack_speed: the structure_attack_speed
@@ -5735,7 +5708,9 @@ BT_HD static float bt_get_structure_attack_speed(BT_DEVICE BtState* s) {
 /* weapon_service.gd:560-565 apply_structure_attack_speed_effects. */
 BT_HD static int bt_apply_structure_attack_speed(BT_DEVICE BtState* s, int base_cooldown) {
     if (base_cooldown <= 0) return base_cooldown;
-    return bt_apply_atk_spd_mod_cd(base_cooldown, bt_get_structure_attack_speed(s) / 100.0f);
+    double mod = (double)bt_get_structure_attack_speed(s) / 100.0;
+    int ticks = (int)(mod < 0 ? base_cooldown * (1.0 - mod) : base_cooldown / (1.0 + mod));
+    return ticks < 2 ? 2 : ticks;
 }
 
 
@@ -7609,6 +7584,7 @@ BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dod
  * evil_mob gold).  Included last: it uses bt_enemy_final_health/damage/speed
  * from brotato_enemy_modifiers.h and the movement helpers. */
 #include "brotato_enemy_lifecycle.h"
+#include "brotato_pet_attacks.h"
 
 BT_HD static float bt_enemy_death_gold_value(BT_DEVICE BtState* s, int slot, float base) {
     if (!s->eneutral[slot] && (BT_KIND_MOVK[s->ekind[slot]] & BT_MOVK_EVIL_MOB))
@@ -7988,6 +7964,41 @@ BT_HD static void bt_burn_tick_one(BT_DEVICE BtState* s, int i, BT_THREAD float*
     }
 }
 
+BT_HD static void bt_ammosaurus_weapon(BT_DEVICE BtState* s, int p, int ai, BT_THREAD BtPlayerWeaponStats* result) {
+    int best = -1, best_tier = -1;
+    float best_dps = -1.0f;
+
+    for (int q = 0; q < (int)s->wpn_count && q < BT_SLOTS; q++) {
+        BtPlayerWeaponStats current;
+        if (!bt_weapon_stats(s, q, &current)) continue;
+        float dps = (float)current.damage * (float)(current.nb_projectiles > 0 ? current.nb_projectiles : 1) /
+                    (float)(current.cooldown > 0 ? current.cooldown : 1);
+        int tier = (int)s->wpn_tier[q];
+        if (best < 0 || tier > best_tier || (tier == best_tier && dps > best_dps)) {
+            best = q; best_tier = tier; best_dps = dps; *result = current;
+        }
+    }
+    if (best < 0) {
+        BtPlayerWeaponStats current;
+        BT_CONST_PTR(BtPetAI) A = &BT_PET_AI[ai];
+        bt_ws_resolve_core(s, A->default_wstats < BT_NITEM_WSTATS
+                              ? &BT_ITEM_WSTATS[A->default_wstats] : 0,
+                          1, 0, 0.0f, 0, 0, BT_ITEM_SCALING, BT_NITEM_SCALING,
+                          BT_ITEM_SCALING, BT_NITEM_SCALING, 0, 0, &current);
+        *result = current;
+    }
+    s->pet_weapon_slot[p] = (short)best;
+    s->pet_weapon_ranged[p] = (unsigned char)(result->kind == BT_WEAPON_KIND_RANGED);
+    s->pet_dmg[p] = (float)(result->damage > 0 ? result->damage : 1);
+    s->pet_cd[p] = (float)(result->cooldown > 0 ? result->cooldown : 2) / 60.0f;
+    s->pet_timer[p] = s->pet_cd[p];
+    s->pet_range[p] = (float)(result->max_range > 0 ? result->max_range : 25);
+    s->pet_pspeed[p] = (float)(result->projectile_speed > 0 ? result->projectile_speed : 500);
+    s->pet_nproj[p] = (unsigned char)(result->nb_projectiles > 0 ? result->nb_projectiles : 1);
+    s->pet_spread[p] = result->projectile_spread;
+    s->pet_weapon_ready[p] = 1;
+}
+
 /* burning_particles.gd:43-51, unit_burning_particles.tscn:48,98.
  * Deferred collision activation permits one transfer per chain per frame. */
 BT_HD static void bt_burn_spread(BT_DEVICE BtState* s) {
@@ -7995,6 +8006,8 @@ BT_HD static void bt_burn_spread(BT_DEVICE BtState* s) {
     for (int i = bt_enemy_next(s, 0, 1); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, 1)) {
         if (!s->eburn_spread[i] || s->eburn[i] <= 0.0f || s->epend_die[i]) continue;
         if (received[i >> 5] & (1u << (i & 31))) continue;
+        // burning_particles.gd:43-51,89-95. Use enemy insertion order for simultaneous area entries.
+        int recipient = -1;
         for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
             if (s->eburn[j] > 0.0f || s->eneutral[j] || s->epend_die[j]) continue;
             if (!(bt_enemy_body_layer(s, j) & BT_LBIT_ENEMIES)) continue;
@@ -8003,6 +8016,10 @@ BT_HD static void bt_burn_spread(BT_DEVICE BtState* s) {
             if (!bt_phys_shape_overlap(bt_v2(s->ex[i], s->ey[i]), 128.0f, 0, 0, BT_PHYS_SHAPE_CIRCLE,
                     pos, g->body_radius, g->body_height, g->body_rotation,
                     g->body_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE, 0)) continue;
+            if (recipient < 0 || s->e_act[j] < s->e_act[recipient]) recipient = j;
+        }
+        if (recipient >= 0) {
+            int j = recipient;
             int source = s->burn_head[i];
             unsigned int uid = source ? s->burn_sources[source - 1].source : BT_WEAPON_UID_NONE;
             float duration = bt_ceilf(s->eburn[i] / bt_burn_period_frames(s));
@@ -8010,7 +8027,6 @@ BT_HD static void bt_burn_spread(BT_DEVICE BtState* s) {
             s->eburn_spread[j] = s->eburn_spread[i] - 1;
             s->eburn_spread[i] = 0;
             received[j >> 5] |= 1u << (j & 31);
-            break;
         }
     }
 }
@@ -9748,38 +9764,8 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         if (!s->pet_alive[p] || s->pet_weapon_ready[p]) continue;
         int ai = bt_pet_ai_index_row((int)s->pet_opcode[p], (int)s->pet_row[p]);
         if (ai < 0 || BT_PET_AI[ai].subclass != 2) continue;
-        int best = -1, best_tier = -1;
-        float best_dps = -1.0f;
-        BtPlayerWeaponStats best_stats;
-        for (int q = 0; q < (int)s->wpn_count && q < BT_SLOTS; q++) {
-            BtPlayerWeaponStats current;
-            if (!bt_weapon_stats(s, q, &current)) continue;
-            float dps = (float)current.damage * (float)(current.nb_projectiles > 0 ? current.nb_projectiles : 1) /
-                        (float)(current.cooldown > 0 ? current.cooldown : 1);
-            int tier = (int)s->wpn_tier[q];
-            if (best < 0 || tier > best_tier || (tier == best_tier && dps > best_dps)) {
-                best = q; best_tier = tier; best_dps = dps; best_stats = current;
-            }
-        }
-        if (best < 0) {
-            BtPlayerWeaponStats current;
-            BT_CONST_PTR(BtPetAI) A = &BT_PET_AI[ai];
-            bt_ws_resolve_core(s, A->default_wstats < BT_NITEM_WSTATS
-                                  ? &BT_ITEM_WSTATS[A->default_wstats] : 0,
-                              1, 0, 0.0f, 0, 0, BT_ITEM_SCALING, BT_NITEM_SCALING,
-                              BT_ITEM_SCALING, BT_NITEM_SCALING, 0, 0, &current);
-            best_stats = current;
-        }
-        s->pet_weapon_slot[p] = (short)best;
-        s->pet_weapon_ranged[p] = (unsigned char)(best_stats.kind == BT_WEAPON_KIND_RANGED);
-        s->pet_dmg[p] = (float)(best_stats.damage > 0 ? best_stats.damage : 1);
-        s->pet_cd[p] = (float)(best_stats.cooldown > 0 ? best_stats.cooldown : 2) / 60.0f;
-        s->pet_timer[p] = s->pet_cd[p];
-        s->pet_range[p] = (float)(best_stats.max_range > 0 ? best_stats.max_range : 25);
-        s->pet_pspeed[p] = (float)(best_stats.projectile_speed > 0 ? best_stats.projectile_speed : 500);
-        s->pet_nproj[p] = (unsigned char)(best_stats.nb_projectiles > 0 ? best_stats.nb_projectiles : 1);
-        s->pet_spread[p] = best_stats.projectile_spread;
-        s->pet_weapon_ready[p] = 1;
+        BtPlayerWeaponStats resolved;
+        bt_ammosaurus_weapon(s, p, ai, &resolved);
     }
     });
 
@@ -9821,11 +9807,13 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         /* Turret.should_shoot refuses while `_pending_die` (turret.gd:78), but
          * turret.gd:39 keeps decrementing `_cooldown` every frame the node is
          * alive: a structure killed by MAX_STRUCTURES only plays its death
-         * animation 3.0 s later (structure.gd:69-76), so its cooldown keeps
+         * animation 5.0 s later (structure.gd:69-76), so its cooldown keeps
          * running until then, it just cannot fire.  A Garden overrides
          * should_shoot without that test (garden.gd:9-10) and is handled by
          * bt_structure_spawning_tick below. */
         if (s->pet_pool_pending[p]) continue;
+        if (s->pet_opcode[p] == BT_ITEMEFF_BONK_DOG && bt_bonk_attack(s, p)) continue;
+        if (s->pet_opcode[p] == BT_ITEMEFF_BLAZEMANDER && bt_blazemander_attack(s, p)) continue;
         if (s->pet_timer[p] > 0.0f) continue;
         int tgt = -1; float bd = s->pet_range[p] * s->pet_range[p];
         /* the pet TargetBehavior scans the ENEMY list only; neutral trees are
@@ -9859,19 +9847,22 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                                s->pet_opcode[p] == BT_ITEMEFF_BUILDER_TURRET);
         float next_rot = bt_atan2f(s->ey[tgt] - oy, s->ex[tgt] - ox);
         if (is_turret_shoot || s->pet_subclass[p] == 3) {
-            BT_CONST_PTR(BtItemWeaponStats) W =
-                &BT_ITEM_WSTATS[BT_ITEM_EFF_ROWS[s->pet_row[p]].stats];
+            BT_CONST_PTR(BtItemWeaponStats) W = bt_summon_base(s, &BT_ITEM_EFF_ROWS[s->pet_row[p]]);
             next_rot += bt_rand_range(s, -1.0f + W->accuracy, 1.0f - W->accuracy);
             if (!is_turret_shoot) s->pet_timer[p] = s->pet_cd[p];
             if (is_turret_shoot) (void)bt_rng_bounded(&s->rng, 1u);   /* shooting_sounds pick (1 draw) */
+        } else if (s->pet_opcode[p] == BT_ITEMEFF_CATLING_GUN) {
+            s->pet_timer[p] = bt_catling_interval(s->pet_cd[p], s->pet_mad[p]) / 60.0f;
         } else {
             s->pet_timer[p] = s->pet_cd[p];
         }
-        if (s->pet_subclass[p] == 2 && !s->pet_weapon_ranged[p]) {
+        if ((s->pet_subclass[p] == 2 && !s->pet_weapon_ranged[p]) ||
+            (BT_ITEM_EFF_ROWS[s->pet_row[p]].stats < BT_NITEM_WSTATS &&
+             BT_ITEM_WSTATS[BT_ITEM_EFF_ROWS[s->pet_row[p]].stats].kind == 1)) {
             bt_enemy_hurtbox_entered(s, tgt, BT_HIT_FROM_PET_SHOOTER);
             int melee_kill = 0;
             (void)bt_item_expl_hit_enemy(s, tgt, s->pet_dmg[p], 0, 1.0f,
-                                         0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1,
+                                         s->pet_burn_chance[p], s->pet_burn_dmg[p], s->pet_burn_dur[p], 0.0f, 0.0f, -1,
                                          0, &melee_kill, 0);
             if (melee_kill) r += R_KILL;
             continue;
@@ -9880,8 +9871,8 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * WeaponStats speed/spread/count (player-style, hits enemies). The
          * weapon's burning_data rides the shot (init_burning_data at spawn,
          * weapon_service.gd:296-333): the hitbox applies it to the target. */
-        int np = s->pet_nproj[p] ? (int)s->pet_nproj[p] : 1;
-        for (int k = 0; k < np && k < 12; k++) {
+        int np = (int)s->pet_nproj[p];
+        for (int k = 0; k < np; k++) {
             float a;
             if (is_turret_shoot || s->pet_subclass[p] == 3) {
                 a = bt_rand_range(s, next_rot - s->pet_spread[p], next_rot + s->pet_spread[p]);
@@ -9918,9 +9909,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * animation is not modelled (see the block comment above), so the draw
          * is taken immediately after the volley, as for Garden. */
         if (is_turret_shoot) {
-            BT_CONST_PTR(BtItemWeaponStats) W =
-                &BT_ITEM_WSTATS[BT_ITEM_EFF_ROWS[s->pet_row[p]].stats];
-            float mc = (float)bt_apply_structure_attack_speed(s, (int)W->cooldown);
+            float mc = (float)bt_turret_cooldown(s, p);
             float lo = mc * 0.7f;
             if (lo < 1.0f) lo = 1.0f;
             float hi = mc * 1.3f;

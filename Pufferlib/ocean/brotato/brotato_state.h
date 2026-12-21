@@ -153,11 +153,11 @@
  * tree one idle frame later.  bt_enemy_clean_up_room adds this to edying. */
 #define BT_POOL_DEATH_IDLE_EXTRA 1
 
-/* Structure.gd:9 PENDING_DIE_DURATION = 3.0 s: Structure.deferred_die() leaves
+/* structure.gd:20 PENDING_DIE_DURATION = 5.0 s: Structure.deferred_die() leaves
  * `structures` at once (it emits `died`, structure.gd:72-76) but only plays the
- * death animation 3.0 s later, so its node reaches the pool
+ * death animation 5.0 s later, so its node reaches the pool
  * BT_POOL_PENDING_FRAMES + BT_POOL_DEATH_FRAMES ticks after the eviction. */
-#define BT_POOL_PENDING_FRAMES 180
+#define BT_POOL_PENDING_FRAMES 300
 
 /* Live structure/pet entities (entity_spawner.gd:10 MAX_STRUCTURES) and owned
  * structure/pet EFFECT instances (Keys.structures_hash + Keys.stat_pets_hash).
@@ -1506,7 +1506,7 @@ typedef struct BtState {
      * `_angle` (wandering_bot.gd:4-8).  A structure node re-enters its scene's
      * stack 1.0 s after death (entity.tscn's `death` animation calls
      * death_animation_finished at t=1.0 s -> free_entity -> add_node_to_pool)
-     * and 4.0 s after a Structure.deferred_die() (PENDING_DIE_DURATION 3.0 s
+     * and 6.0 s after a Structure.deferred_die() (PENDING_DIE_DURATION 5.0 s
      * then that same death).  The pool is per WAVE: Main is rebuilt every wave
      * (main.gd:1304 -> ui/menus/shop/base_shop.gd:346) and Main._exit_tree
      * (main.gd:1727-1737) queue_frees the whole pool, so
@@ -1529,7 +1529,7 @@ typedef struct BtState {
      *                       pending (turret.gd:78 `not _pending_die`) but a
      *                       Garden does NOT (garden.gd:9-10).
      *   pet_pool_die_at[p]  the s->ticks bt_struct_pool_tick calls die() on
-     *                       (3.0 s after the eviction).
+     *                       (5.0 s after the eviction).
      *   pet_pool_stamp      monotonic pet_pool_seq allocation stamp.
      *   pet_pool_overflow   1 = no free slot could host the new instance. The
      *                       source's pool is unbounded (scene.instance() on a
@@ -1556,7 +1556,7 @@ typedef struct BtState {
     unsigned char pet_dead[BT_MAX_PET];     /* Scapegoat: unit dead (reviving) */
     unsigned char pet_zone_in[BT_MAX_PET];  /* DocMoth: boost zone covers the player */
     unsigned char pet_tree_in[BT_MAX_PET];  /* Lootworm: TreeArea2D holds >=1 tree */
-    unsigned char pet_melee[BT_MAX_PET];    /* Lootworm: melee swing in progress */
+    unsigned char pet_melee[BT_MAX_PET];    /* Lootworm swing flag or Bonk Dog charge frames */
     unsigned char pet_mad[BT_MAX_PET];      /* CatlingGun: player/pet inside PlayerTriggerZone */
     unsigned char pet_subclass[BT_MAX_PET]; /* Pet subclass behaviour selector */
     unsigned char pet_weapon_ready[BT_MAX_PET]; /* Ammosaurus copied weapon initialised */
@@ -1568,7 +1568,7 @@ typedef struct BtState {
     float pet_float_hp[BT_MAX_PET];         /* Scapegoat _floating_health */
     float pet_hurt_cd[BT_MAX_PET];          /* Scapegoat INVULNERABLE_COOLDOWN */
     float pet_revive_dur[BT_MAX_PET];       /* Scapegoat revive_duration (this instance) */
-    float pet_melee_cd[BT_MAX_PET];         /* Lootworm melee cooldown (s) */
+    float pet_melee_cd[BT_MAX_PET];         /* Lootworm cooldown / Mosquitor phase (s), secondary attack wait (ticks) */
     float pet_hit_dmg[BT_MAX_PET];          /* Lootworm _hitbox.damage (persists within a wave) */
     short pet_melee_tgt[BT_MAX_PET];        /* Lootworm: tree slot for the deferred hit (-1 none) */
     float pet_wb_dist[BT_MAX_PET];          /* WanderingBot: class-init `distance` (rand_range 100..200) */

@@ -577,7 +577,9 @@ class Builder(object):
             row["ranged_speed_factor"] = get_float(root, "ranged_speed_factor", 0.5)
             default_ref = root.get("default_weapon_data")
             if isinstance(default_ref, tuple) and default_ref[0] == "ext":
-                row["default_wstats"] = self.weapon_stats(default_ref[1])
+                weapon = self.R.parse(default_ref[1])
+                stats_id, = _ANY_REF_RE.findall(weapon.root_props["stats"])
+                row["default_wstats"] = self.weapon_stats(weapon.ext_path(stats_id))
         elif cls == "Mosquitor":
             row["subclass"] = 3
         stats_ref = root.get("stats")
@@ -643,7 +645,10 @@ class Builder(object):
             row["fallback_any"] = 1
             row["exclude_elite_boss"] = 1 if get_bool(tb, "exclude_elite_and_boss_target", False) else 0
         row["target_player_if_none"] = 1 if get_bool(tb, "target_player_if_no_target", False) else 0
-        for field, node in PET_AI_CLASSES[opcode_name].items():
+        zones = PET_AI_CLASSES[opcode_name]
+        if row["target"] == "BT_PET_TARGET_ENEMY" and "target" not in zones:
+            zones = dict(zones, target="TargetBehavior/Range")
+        for field, node in zones.items():
             radius, x, y = self.zone_circle(table, node)
             row["zones"][field] = (radius, x, y)
         # The pet's own `effects` array (DocMoth: applied to every player inside

@@ -111,8 +111,8 @@
       "sites": [
         "singletons/run_data.gd"
       ],
-      "core": "brotato_combat_audio.h bt_combat_audio_clip / bt_combat_audio_player_hurt, brotato_birth_audio.h, brotato_progression.h, brotato_character_runtime.h",
-      "evidence": "player hurt/dodge sound picks are one bounded draw each and are covered by the draw parity; level-up/shop progression paths are exercised by the 6500-tick invulnerable reference (waves 1-4)"
+      "core": "brotato_combat_audio.h bt_combat_audio_clip / bt_combat_audio_player_hurt, brotato_birth_audio.h, brotato_progression.h, brotato_character_runtime.h, brotato_core.h bt_add_more_horde_waves",
+      "evidence": "player hurt/dodge sound picks are one bounded draw each and are covered by the draw parity; level-up/shop progression paths are exercised by the 6500-tick invulnerable reference (waves 1-4). run_data.gd:1219-1225 shuffles free waves with n-1 global randi draws. test_veteran_horde_shuffle_matches_engine checks the resulting wave sequence and next draw."
     },
     {
       "id": "shop-and-items",
@@ -141,8 +141,8 @@
         "entities/units/pet/bonk_dog/bonk_dog.gd",
         "entities/units/pet/bot_o_mine/bot_o_mine.gd"
       ],
-      "core": "brotato_structures.h bt_structure_spawning_tick, brotato_pet_motion.h",
-      "evidence": "pet/structure slots are part of the state dump and the movement/targeting draws appear in the per-step parity window"
+      "core": "brotato_structures.h bt_structure_spawning_tick, brotato_pet_motion.h, brotato_pet_attacks.h",
+      "evidence": "pet/structure slots are part of the state dump and the movement/targeting draws appear in the per-step parity window. bonk_dog.gd:38,136 and blazemander.gd:31,142 use global draws for secondary cooldowns, jump sound and ring spread. test_summons_match_engine compares seeded initial cooldowns."
     },
     {
       "id": "projectiles",

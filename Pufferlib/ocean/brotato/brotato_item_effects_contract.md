@@ -14,7 +14,7 @@ value is resolved from the recovered v1.2 item-set resources.
 | effect rows `BT_ITEM_EFF_ROWS` | 1493 |
 | effect index `BT_ITEM_EFF_INDEX` | 717 |
 | weapon stats `BT_ITEM_WSTATS` | 52 |
-| scaling rows `BT_ITEM_SCALING` | 80 |
+| scaling rows `BT_ITEM_SCALING` | 81 |
 | burning rows `BT_ITEM_BURNING` | 29 |
 | scene geometry `BT_ITEM_SCENES` | 63 |
 | pet behaviour `BT_PET_AI` | 12 |
