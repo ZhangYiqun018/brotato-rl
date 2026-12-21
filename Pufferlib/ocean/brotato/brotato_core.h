@@ -3409,7 +3409,14 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
      * are bull_explosion_stats.tres, the Bull's only damage source (the weapon
      * base crit is added on top of the player stat at the explosion). */
     s->materials = BT_START_MATERIALS;   /* DebugService.starting_gold = 30 */
+    s->gain_explosion_damage = 1.0f;
+    s->gain_piercing_damage = 1.0f;
+    s->gain_bounce_damage = 1.0f;
+    s->gain_damage_against_bosses = 1.0f;
+    s->crates_collected = 0;
     s->character_xp_gain_link = 0.0f;
+    s->character_explosion_size_link = 0.0f;
+    s->character_structure_attack_speed_link = 0.0f;
     s->pet_n = 0;
     s->burn_chance = 0.0f; s->burn_dmg = 0.0f; s->burn_dur = 0.0f;
     for (int i = 0; i < BT_NITEM_EFF_ROWS; i++) s->lk_count[i] = 0;
@@ -4602,7 +4609,8 @@ BT_HD static float bt_structure_range(BT_DEVICE BtState* s) {
     return s->scalar_effect[BT_ISTR_STRUCTURE_RANGE];
 }
 BT_HD static float bt_explosion_damage(BT_DEVICE BtState* s) {
-    return s->scalar_effect[BT_ISTR_EXPLOSION_DAMAGE];
+    float gain = s->gain_explosion_damage > 0.0f ? s->gain_explosion_damage : 1.0f;
+    return s->scalar_effect[BT_ISTR_EXPLOSION_DAMAGE] * gain;
 }
 BT_HD static int bt_structures_can_crit(BT_DEVICE BtState* s) {
     return s->scalar_effect[BT_ISTR_STRUCTURES_CAN_CRIT] > 0.0f;
@@ -5282,16 +5290,14 @@ BT_HD static void bt_add_projectile_emitter(BT_DEVICE BtState* s, unsigned short
 BT_HD static float bt_link_special_source(BT_DEVICE BtState* s, unsigned short key,
                                           BT_THREAD int* supported) {
     *supported = 1;
+    if (key == BT_ISTR_CRATES_COLLECTED) return (float)s->crates_collected;
     if (key == BT_ISTR_PERCENT_PLAYER_MISSING_HEALTH) {
         if (s->max_hp <= 0.0f) return 0.0f;
         float missing = 1.0f - s->hp / s->max_hp;
-        return missing > 0.0f ? missing * 100.0f : 0.0f;
+        return missing > 0.0f ? (float)bt_roundf(missing * 100.0f) : 0.0f;
     }
     if (key == BT_ISTR_FREE_WEAPON_SLOTS)
-        return (float)((int)bt_character_weapon_slots(s->character) -
-                       (int)s->wpn_count - (int)s->wpn_start_count > 0
-                       ? (int)bt_character_weapon_slots(s->character) -
-                         (int)s->wpn_count - (int)s->wpn_start_count - 1 : 0);
+        return (float)((int)bt_character_weapon_slots(s->character) - (int)s->wpn_count);
     if (key == BT_ISTR_ITEM_BAIT) return (float)s->item_owned[BT_ITEM_IDX_BAIT];
     if (key == BT_ISTR_DUPLICATE_ITEM) {
         int n = 0;
@@ -5302,16 +5308,27 @@ BT_HD static float bt_link_special_source(BT_DEVICE BtState* s, unsigned short k
         int tier = key == BT_ISTR_COMMON_ITEM ? 0 : key == BT_ISTR_LEGENDARY_ITEM ? 3 : -1;
         int n = 0;
         for (int i = 0; i < BT_NITEMS; i++)
-            if (s->item_owned[i] && (tier < 0 || BT_ITEMS[i].tier == tier)) n++;
+            if (i != BT_ITEM_IDX_TUMOR && s->item_owned[i] &&
+                (tier < 0 || BT_ITEMS[i].tier == tier)) n++;
         return (float)n;
     }
     if (key == BT_ISTR_STRUCTURE || key == BT_ISTR_PET) {
         int n = 0;
         for (int i = 0; i < s->n_summon_fx; i++)
-            if (s->summon_fx[i].copies > 0 &&
-                ((key == BT_ISTR_PET && s->summon_fx[i].is_pet) ||
-                 (key == BT_ISTR_STRUCTURE && !s->summon_fx[i].is_pet))) n += s->summon_fx[i].copies;
-        if (key == BT_ISTR_STRUCTURE && n > 0) n++;
+            if (s->summon_fx[i].copies > 0) {
+                BT_CONST_PTR(BtItemEff) fx = &BT_ITEM_EFF_ROWS[s->summon_fx[i].row];
+                int structure = !s->summon_fx[i].is_pet || fx->is_structure;
+                if ((key == BT_ISTR_PET && s->summon_fx[i].is_pet && !fx->is_structure) ||
+                    (key == BT_ISTR_STRUCTURE && structure)) n++;
+            }
+        if (key == BT_ISTR_STRUCTURE && s->item_owned[BT_ITEM_IDX_POCKET_FACTORY] > 0)
+            n += s->item_owned[BT_ITEM_IDX_POCKET_FACTORY];
+        return (float)n;
+    }
+    if (key == BT_ISTR_LIVING_TREE) {
+        int n = 0;
+        for (int i = 0; i < s->e_used; i++)
+            if (s->ealive[i] && s->eneutral[i]) n++;
         return (float)n;
     }
     *supported = 0;
@@ -5320,7 +5337,11 @@ BT_HD static float bt_link_special_source(BT_DEVICE BtState* s, unsigned short k
 
 BT_HD static void bt_recompute_links(BT_DEVICE BtState* s) {
     s->scalar_effect[BT_ISTR_XP_GAIN] -= s->character_xp_gain_link;
+    s->scalar_effect[BT_ISTR_EXPLOSION_SIZE] -= s->character_explosion_size_link;
+    s->structure_attack_speed -= s->character_structure_attack_speed_link;
     s->character_xp_gain_link = 0.0f;
+    s->character_explosion_size_link = 0.0f;
+    s->character_structure_attack_speed_link = 0.0f;
     for (int id = 0; id < BT_NSTATS; id++) s->link_stat[id] = 0.0f;
     for (int r = 0; r < BT_NITEM_EFF_ROWS; r++) {
         if (s->lk_count[r] == 0) continue;
@@ -5364,6 +5385,20 @@ BT_HD static void bt_recompute_links(BT_DEVICE BtState* s) {
                     s->character_xp_gain_link += gain;
                     continue;
                 }
+                if (t == 255 && E->key == BT_ISTR_EXPLOSION_SIZE) {
+                    float gain = bt_stat_link_gain((float)E->value, special,
+                                                   (float)E->nb_stat_scaled);
+                    s->scalar_effect[BT_ISTR_EXPLOSION_SIZE] += gain;
+                    s->character_explosion_size_link += gain;
+                    continue;
+                }
+                if (t == 255 && E->key == BT_ISTR_STRUCTURE_ATTACK_SPEED) {
+                    float gain = bt_stat_link_gain((float)E->value, special,
+                                                   (float)E->nb_stat_scaled);
+                    s->structure_attack_speed += gain;
+                    s->character_structure_attack_speed_link += gain;
+                    continue;
+                }
                 if (t == 255) continue;
                 s->link_stat[t] += bt_stat_link_gain((float)E->value, special,
                                                      (float)E->nb_stat_scaled)
@@ -5382,6 +5417,23 @@ BT_HD static void bt_recompute_links(BT_DEVICE BtState* s) {
                     s->link_stat[t] += bt_stat_link_gain((float)bt_rvar(s,r)[i].value, bn,
                                                          (float)E->nb_stat_scaled)
                                        * (float)bt_rvar(s,r)[i].count;
+            }
+            continue;
+        }
+        if (t == 255 && (E->key == BT_ISTR_EXPLOSION_SIZE ||
+                         E->key == BT_ISTR_STRUCTURE_ATTACK_SPEED)) {
+            float srcraw = s->stat_raw[src] +
+                (E->perm_stats_only ? 0.0f : s->temp_stat[src]);
+            float srcv = srcraw * s->stat_gain[src];
+            float gain = bt_stat_link_gain((float)E->value, srcv,
+                                           (float)E->nb_stat_scaled) *
+                         (float)s->lk_count[r];
+            if (E->key == BT_ISTR_EXPLOSION_SIZE) {
+                s->scalar_effect[BT_ISTR_EXPLOSION_SIZE] += gain;
+                s->character_explosion_size_link += gain;
+            } else {
+                s->structure_attack_speed += gain;
+                s->character_structure_attack_speed_link += gain;
             }
             continue;
         }
@@ -5902,7 +5954,9 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
          * bt_recompute_links resolves the supported ones and gains nothing for
          * the rest, exactly like linked_stats.gd's `else: continue`.  Bailing
          * here would silently drop Padding's materials link. */
-        if (t == 255 && E->key != BT_ISTR_XP_GAIN) break;
+        if (t == 255 && E->key != BT_ISTR_XP_GAIN &&
+            E->key != BT_ISTR_EXPLOSION_SIZE &&
+            E->key != BT_ISTR_STRUCTURE_ATTACK_SPEED) break;
         if (E->nb_stat_scaled == 0) break;
         /* register the copy's variant; the link recomputes from final stats */
         bt_row_variant_add(s, row, nv, nv2);

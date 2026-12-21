@@ -98,6 +98,8 @@ CHAR_STAT_KEYS = (
     ("stat_range", 18),
 )
 CHAR_STAT_ID = {key: sid for key, sid in CHAR_STAT_KEYS}
+NONCORE_GAIN_KEYS = {"explosion_damage", "piercing_damage", "bounce_damage",
+                     "damage_against_bosses"}
 NSTATS = len(CHAR_STAT_KEYS)
 # brotato_core.h bt_core_stat_sync: 19 core stat ids 0..18, dense.
 if sorted(CHAR_STAT_ID.values()) != list(range(NSTATS)) or NSTATS != 19:
@@ -118,6 +120,12 @@ DISPATCHER_CLASSES = {
     "ClassBonusEffect", "WeaponTypeBonusEffect",
 }
 DEPENDENCY_KEYS = {"dig_sites", "poacher_zone_materials", "trees_start_wave", "map_size"}
+DYNAMIC_STAT_SOURCES = {
+    "crates_collected", "different_item", "duplicate_item", "free_weapon_slots",
+    "common_item", "legendary_item", "item_bait", "living_tree", "pet", "structure",
+    "percent_player_missing_health",
+}
+LINK_TARGET_KEYS = {"xp_gain", "explosion_size", "structure_attack_speed"}
 
 # Character effects are allowed into the generated profile only when a core
 # consumer and a behavior test are named here.  A dispatcher opcode by itself
@@ -150,6 +158,8 @@ IMPLEMENTED_EFFECT_KEYS = {
     "enemy_health": ("bt_enemy_health_effects_factor", "test_brotato_characters"),
     "enemy_speed": ("bt_enemy_speed_effects_factor", "test_brotato_characters"),
     "explosion_damage": ("bt_explosion_damage", "test_brotato_characters"),
+    "explosion_size": ("bt_character_apply", "test_brotato_characters"),
+    "structure_attack_speed": ("bt_character_apply", "test_brotato_characters"),
     "gain_pct_gold_start_wave": ("bt_progress_piggy_bank", "test_brotato_characters"),
     "gold_drops": ("bt_loot_gold_value", "test_brotato_characters"),
     "harvesting_growth": ("bt_progress_harvest_timer", "test_brotato_characters"),
@@ -368,7 +378,8 @@ def read_character(resolver, class_by_path, res_path):
                 gap("character_effect", "unregistered key=%s" % key, epath)
             for stat_key in _STR_RE.findall(eprops.get("stats_modified", "") or ""):
                 if stat_key not in CHAR_STAT_ID:
-                    gap("character_effect", "%s key=%s" % (cls, stat_key), epath)
+                    if stat_key not in NONCORE_GAIN_KEYS:
+                        gap("character_effect", "%s key=%s" % (cls, stat_key), epath)
                     continue
                 if stat_key == "stat_accuracy":
                     continue
@@ -376,10 +387,12 @@ def read_character(resolver, class_by_path, res_path):
         elif cls == CLASS_STAT_LINK:
             target = get_str(eprops, "key", "")
             source = get_str(eprops, "stat_scaled", "")
-            if target not in CHAR_STAT_ID or source not in CHAR_STAT_ID and source != "materials":
+            if (target not in CHAR_STAT_ID and target not in LINK_TARGET_KEYS) or (source not in CHAR_STAT_ID and
+                                              source != "materials" and
+                                              source not in DYNAMIC_STAT_SOURCES):
                 gap("character_effect", "%s key=%s source=%s" %
                     (cls, target, source), epath)
-            else:
+            elif target in CHAR_STAT_ID and (source in CHAR_STAT_ID or source == "materials"):
                 if out["link"] is None:
                     out["link"] = {
                         "target": _char_stat_id(epath, target),
@@ -522,7 +535,9 @@ def build(args):
                     raise ExtractError("%s: starting weapon %s is not in the weapon pool" % (rel, key))
                 char["start_effect_weapons"].append(weapon_ids[key])
             if effect["opcode"] == CLASS_STAT_GAINS:
-                continue
+                modified = _STR_RE.findall(props.get("stats_modified", "") or "")
+                if not any(stat in NONCORE_GAIN_KEYS for stat in modified):
+                    continue
             if effect["opcode"] == "Effect" and key in CHAR_STAT_ID and \
                     get_int(props, "storage_method", 0) == STORAGE_SUM:
                 continue

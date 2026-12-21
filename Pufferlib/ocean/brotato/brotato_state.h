@@ -1572,7 +1572,13 @@ typedef struct BtState {
      * harvesting_growth, ...). SUM-storage Effects accumulate, REPLACE-storage
      * ones overwrite; the shop/XP/harvest consumers read them from here. */
     float scalar_effect[BT_NITEM_STRS];
+    float gain_explosion_damage;
+    float gain_piercing_damage;
+    float gain_bounce_damage;
+    float gain_damage_against_bosses;
     float character_xp_gain_link;
+    float character_explosion_size_link;
+    float character_structure_attack_speed_link;
     /* --- scalar-event player state (brotato_scalar_events.h, ScalarEvents) ---
      * player.gd:746-755 creates an independent timer per healed HP. The ring
      * covers the complete source-derived duration, preserving overlapping
@@ -1883,6 +1889,7 @@ typedef struct BtState {
      * offer, resolved at show time. */
     unsigned short crate_extra_key[8];
     unsigned char crate_extra_count;
+    int crates_collected;
     float xp;
     int level;
     /* run_data.gd:767-768 get_next_level_xp_needed: a binary64 threshold

@@ -1045,9 +1045,9 @@ BT_HD static void bt_ws_resolve_core(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemWe
         float proj = 0.0f;
         if ((int)BT_ISTR_PROJECTILES < BT_NITEM_STRS) proj = s->scalar_effect[BT_ISTR_PROJECTILES];
         float pdb = 0.0f, bdb = 0.0f, pierce = 0.0f, bn = 0.0f;
-        if ((int)BT_ISTR_PIERCING_DAMAGE < BT_NITEM_STRS) pdb = s->scalar_effect[BT_ISTR_PIERCING_DAMAGE];
+        if ((int)BT_ISTR_PIERCING_DAMAGE < BT_NITEM_STRS) pdb = s->scalar_effect[BT_ISTR_PIERCING_DAMAGE] * (s->gain_piercing_damage > 0.0f ? s->gain_piercing_damage : 1.0f);
 #ifdef BT_ISTR_BOUNCE_DAMAGE
-        if ((int)BT_ISTR_BOUNCE_DAMAGE < BT_NITEM_STRS) bdb = s->scalar_effect[BT_ISTR_BOUNCE_DAMAGE];
+        if ((int)BT_ISTR_BOUNCE_DAMAGE < BT_NITEM_STRS) bdb = s->scalar_effect[BT_ISTR_BOUNCE_DAMAGE] * (s->gain_bounce_damage > 0.0f ? s->gain_bounce_damage : 1.0f);
 #endif
         if ((int)BT_ISTR_PIERCING < BT_NITEM_STRS) pierce = s->scalar_effect[BT_ISTR_PIERCING];
         if ((int)BT_ISTR_BOUNCE < BT_NITEM_STRS) bn = s->scalar_effect[BT_ISTR_BOUNCE];
