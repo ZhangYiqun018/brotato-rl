@@ -694,6 +694,16 @@ int main(void) {
     printf("[17] dynamic character links and stat-gain modifiers\n");
     {
         /* gain_stat_for_every_stat_effect.gd:21-25 and linked_stats.gd:29-68. */
+        unsigned short pistol = bt_weapon_id_from_name("weapon_pistol_1");
+        init_weapon(BT_CHARACTER_CAPTAIN, pistol);
+        check_near(A.scalar_effect[BT_ISTR_XP_GAIN], 300.0f, 0.0f,
+                   "Captain uses 5 free slots after its starting weapon is added");
+
+        unsigned short screwdriver = bt_weapon_id_from_name("weapon_screwdriver_1");
+        init_weapon(BT_CHARACTER_TECHNOMAGE, screwdriver);
+        check_near(A.elemental, 6.0f, 0.0f,
+                   "Technomage refreshes its link after the screwdriver structure is added");
+
         init(BT_CHARACTER_ARCHAEOLOGIST);
         A.crates_collected = 2;
         bt_recompute_links(&A);

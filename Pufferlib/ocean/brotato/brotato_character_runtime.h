@@ -416,6 +416,7 @@ BT_HD static void bt_character_starting_apply(BT_DEVICE BtState* s) {
         if (weapon < BT_NWEAPONS) bt_weapon_starting_enqueue(s, weapon, 0);
     }
     (void)bt_weapon_starting_apply(s);
+    bt_recompute_links(s);
     if (s->scalar_effect[BT_ISTR_WEAPON_SET_BONUS] != 0.0f &&
             s->stat_raw[4] != 0.0f && s->stat_raw[9] == 0.0f)
         bt_core_stat_add(s, 9, s->stat_raw[4]);

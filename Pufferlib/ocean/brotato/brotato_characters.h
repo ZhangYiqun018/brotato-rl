@@ -4,7 +4,7 @@
  * recovered Godot 3.x sources.  Regenerate with:
  *
  *   python3 ocean/brotato/extract_characters.py \
- *       --game-root /mnt/e/brotato-work/game/v1.2.0.7/recovered \
+ *       --game-root /home/dev/game/v1.2.0.7/recovered \
  *       --characters-out ocean/brotato/brotato_characters.h
  *
  * Canonical ids are stable: Bull 0, Knight 1, Demon 2, then source id order.
