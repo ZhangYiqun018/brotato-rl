@@ -91,8 +91,13 @@ BT_HD static void bt_weapon_set_refresh(BT_DEVICE BtState* s) {
     }
 
     /* 3. apply the tier for every set with >= 2 weapons */
+    int weapon_set_bonus_left = (int)s->scalar_effect[BT_ISTR_WEAPON_SET_BONUS];
     for (int i = 0; i < BT_NWEAPON_SETS; i++) {
         int c = (int)cnt[i];
+        if (c > 0 && weapon_set_bonus_left > 0) {
+            c += weapon_set_bonus_left;
+            weapon_set_bonus_left = 0;
+        }
         if (c < 2) continue;
         BT_CONST_PTR(BtWeaponSet) set = &BT_WEAPON_SETS[i];
         int nb = (int)set->nb_tiers;

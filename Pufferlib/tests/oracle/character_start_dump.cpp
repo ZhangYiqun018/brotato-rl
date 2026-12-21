@@ -41,10 +41,14 @@ int main(void) {
         json_str(ch_name);
         printf(",\"supported\":1,\"stats\":{");
         for (int i = 0; i < BT_NSTATS; i++) {
+            if (i == 14) continue;
             printf("%s", i ? "," : "");
             json_str(BT_STAT_KEYS[i]);
             printf(":%.6g", (double)bt_core_stat_read(&S, i));
         }
+        printf(",\"xp_gain\":%.6g,\"explosion_damage\":%.6g",
+               (double)S.scalar_effect[BT_ISTR_XP_GAIN],
+               (double)S.scalar_effect[BT_ISTR_EXPLOSION_DAMAGE]);
         printf("},\"capped\":{");
         for (int k = 0; k < (int)(sizeof(CAPPED) / sizeof(CAPPED[0])); k++) {
             printf("%s", k ? "," : "");

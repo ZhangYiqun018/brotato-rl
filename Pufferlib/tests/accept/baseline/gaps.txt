@@ -83,5 +83,4 @@ extract_characters: gap: unmodeled character_effect unregistered key=weapon_clas
 extract_characters: gap: unmodeled character_effect unregistered key=weapon_harpoon_gun (res://dlcs/dlc_1/characters/diver/effects/diver_effect_1.tres)
 extract_characters: gap: unmodeled character_effect unregistered key=weapon_set_bonus (res://items/characters/one_arm/one_arm_effect_weapon_set_bonus.tres)
 extract_characters: gap: unmodeled character_effect unregistered key=weapon_slot_upgrades (res://items/characters/baby/effects/baby_effect_1.tres)
-extract_characters: gap: unmodeled character_effect unregistered key=xp_gain (res://dlcs/dlc_1/characters/creature/effects/creature_effect_4.tres)
 extract_characters: gap: unmodeled character_effect_dependency beast_master (res://items/characters/beast_master/beast_master_effect_4.tres)
