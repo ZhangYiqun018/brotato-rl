@@ -796,6 +796,14 @@ BT_HD static float bt_xp_needed_pct(unsigned short character, int level) {
 /* --- kind classification (BT_KIND_CLASS: 0 enemy, 1 elite, 2 boss) --- */
 BT_HD static int bt_kind_class(int kind) { return (int)BT_KIND_CLASS[kind]; }
 BT_HD static int bt_behavior(int kind) { return (int)BT_ATTACKS[kind].beh; }
+BT_HD static int bt_kind_is_loot_alien(BT_DEVICE BtState* s, int kind) {
+    for (int i = 0; i < (int)BT_ZONE_LOOT_GROUPS_N[s->zone]; i++) {
+        BT_CONST_PTR(BtSpawnGroup) g = &BT_GROUPS[BT_ZONE_LOOT_GROUPS[s->zone][i]];
+        for (int u = 0; u < (int)g->unit_count; u++)
+            if ((int)BT_ZONE_UNIT(g->zone, g->unit_first + u)->index == kind) return 1;
+    }
+    return 0;
+}
 
 /* A non-stat effect row identifies its mechanic by either its key or its
  * custom_key -- extract_items.py stores the source hash in whichever field the
@@ -897,6 +905,15 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     float dmg = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1, 0.0f);
     float dmg_pct = 0.0f;
     int cls = neutral ? 0 : bt_kind_class(kind);
+    if (cls != 0) {
+        float bonus = s->scalar_effect[BT_ISTR_STRONGER_ELITES_ON_KILL] *
+            (float)(s->elites_killed_this_run + s->bosses_killed_this_run);
+        hp += bonus;
+        dmg += bonus * 0.5f;
+    }
+    if (bt_kind_is_loot_alien(s, kind))
+        hp += s->scalar_effect[BT_ISTR_STRONGER_LOOT_ALIENS_ON_KILL] *
+              (float)s->loot_aliens_killed_this_run;
     if (cls != 0) {
         /* boss.gd:38-49 hp factors, in source order:
          *   if current_wave <= 8:                                       *0.5
@@ -2040,7 +2057,7 @@ BT_HD static void bt_build_endless_groups(BT_DEVICE BtState* s, int nb, int dura
  * wave_manager.gd:init builds current_wave_data.groups_data as:
  *   (1) the wave resource's own groups_data
  *   (2) zone_data.groups_data_in_all_waves
- *   (3) extra_loot_aliens item effects (not modelled here)
+ *   (3) extra_loot_aliens item effects
  *   (4) extra_enemies_at_wave / extra_enemies_next_wave item effects
  *       (ExtraEnemyEffect, i.e. the bait item -> groups_to_add)
  *   (5) wave_data.conditional_groups_data (BT_NCOND == 0 for every shipped wave)
@@ -2097,7 +2114,8 @@ BT_HD static void bt_build_live_groups(BT_DEVICE BtState* s) {
      * elite / DLC blocks, and a duplicate keeps every template field (repeating
      * -1, area -1, spawn_dist 200, is_loot 1) except the timing. */
     {
-        int n_loot = (int)s->scalar_effect[BT_ISTR_EXTRA_LOOT_ALIENS_NEXT_WAVE];
+        int n_loot = (int)(s->scalar_effect[BT_ISTR_EXTRA_LOOT_ALIENS_NEXT_WAVE] +
+                           s->scalar_effect[BT_ISTR_EXTRA_LOOT_ALIENS]);
         if (n_loot > 0) {
             s->scalar_effect[BT_ISTR_EXTRA_LOOT_ALIENS_NEXT_WAVE] = 0.0f;
             for (int i = 0; i < n_loot; i++) {
@@ -2252,6 +2270,29 @@ BT_HD static int bt_zone_elite_camp_of(BT_DEVICE BtState* s, int kind) {
     return 0;
 }
 
+BT_HD static void bt_add_more_horde_waves(BT_DEVICE BtState* s, int from_wave,
+                                          int to_wave, int count, int* at) {
+    int free_waves[BT_ELITE_EVENTS];
+    int nfree = 0;
+    for (int wave = from_wave; wave <= to_wave; wave++) {
+        if (wave % 10 == 0) continue;
+        int used = 0;
+        for (int i = 0; i < BT_ELITE_EVENTS; i++)
+            if ((int)s->elite_wave[i] == wave) { used = 1; break; }
+        if (!used && nfree < BT_ELITE_EVENTS) free_waves[nfree++] = wave;
+    }
+    for (int i = nfree - 1; i > 0; i--) {
+        int j = (int)bt_rng_bounded(&s->utils_rng, (unsigned int)(i + 1));
+        int tmp = free_waves[i]; free_waves[i] = free_waves[j]; free_waves[j] = tmp;
+    }
+    int add = count < nfree ? count : nfree;
+    for (int i = 0; i < add && *at < BT_ELITE_EVENTS; i++, (*at)++) {
+        s->elite_wave[*at] = (unsigned char)free_waves[i];
+        s->elite_type[*at] = 1;
+        s->elite_kind[*at] = 0;
+    }
+}
+
 /* --- elite/horde schedule (run_data.gd:1126-1163, D5): elites from the zone's
  * NEUTRAL camp list --- */
 BT_HD static void bt_schedule_elites(BT_DEVICE BtState* s) {
@@ -2282,6 +2323,13 @@ BT_HD static void bt_schedule_elites(BT_DEVICE BtState* s) {
             for (int j = pick + 1; j < remaining; j++) available[j - 1] = available[j];
             remaining--;
         }
+    }
+    if (s->scalar_effect[BT_ISTR_MORE_HORDE] != 0.0f) {
+        int at = nb;
+        if (BT_ELITE_BASE_WAVE == 10)
+            bt_add_more_horde_waves(s, 9, 10, 1, &at);
+        bt_add_more_horde_waves(s, BT_ELITE_BASE_WAVE + 1,
+                                BT_ELITE_BASE_WAVE + 9, 2, &at);
     }
 }
 
@@ -3405,6 +3453,9 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->py = BT_ARENA_H * 0.5f;
     s->p_cmd_vx = 0.0f; s->p_cmd_vy = 0.0f;
     s->ticks = 0; s->kills = 0; s->waves_cleared = 0;
+    s->elites_killed_this_run = 0;
+    s->bosses_killed_this_run = 0;
+    s->loot_aliens_killed_this_run = 0;
     s->done = 0; s->won = 0; s->cleared_game = 0;
     s->episode_return = 0.0f; s->dmg_taken = 0.0f;
     s->iframe = 0.0f; s->phase = 0; s->dmg_stat = 0.0f;
@@ -4003,6 +4054,12 @@ BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot
     s->epend_die[j] = 0;
     s->ecount--;
     s->kills++;
+    if (allow_loot && !s->eneutral[j]) {
+        int cls = bt_kind_class(kind);
+        if (cls == 1) s->elites_killed_this_run++;
+        else if (cls == 2) s->bosses_killed_this_run++;
+        if (bt_kind_is_loot_alien(s, kind)) s->loot_aliens_killed_this_run++;
+    }
     if (!allow_loot) {
         if (!s->eneutral[j])
             bt_spawn_death_children(s, x, y, kind, j, bt_enemy_lifecycle_charmed_by(s, j));

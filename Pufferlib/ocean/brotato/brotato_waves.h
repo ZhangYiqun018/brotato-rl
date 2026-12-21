@@ -3345,7 +3345,7 @@ BT_TABLE unsigned char BT_ZONE_NBOSSES[BT_ZONES] = { 2, 2, 2 };
  * Count per difficulty: <2 -> 0, 2-3 -> 1, >=4 -> 3. */
 #define BT_ELITE_BASE_WAVE 10
 #define BT_ELITE_HORDE_CHANCE 0.4f
-#define BT_ELITE_EVENTS 3
+#define BT_ELITE_EVENTS 6
 #define BT_NDIFFICULTIES 7
 BT_TABLE unsigned char BT_ELITE_NB_BY_DIFFICULTY[BT_NDIFFICULTIES] = { 0, 0, 1, 1, 3, 3, 3 };
 
