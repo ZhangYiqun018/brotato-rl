@@ -221,6 +221,12 @@ IMPLEMENTED_EFFECT_KEYS = {
     "item_box_recycling_gains": ("bt_progress_crate_recycle", "test_brotato_progression"),
     "lock": ("bt_apply_effect_row", "test_brotato_weapon_shop"),
     "structure": ("bt_apply_effect_row", "test_brotato_weapon_shop"),
+    "mutant_only": ("bt_evo_mutant_only", "test_brotato_evolution"),
+    "mutation_fruit_chance": ("bt_evo_loot", "test_brotato_evolution"),
+    "mutate_item_on_equip_chance": ("bt_mut_on_equip", "test_brotato_mutation"),
+    "effect_mutate_end_of_wave": ("bt_mut_wave_end", "test_brotato_mutation"),
+    "dual_evolution": ("bt_evo_dual", "test_brotato_evolution"),
+    "stat_evolution": ("bt_core_stat_add", "test_brotato_evolution"),
 }
 DESCRIPTIVE_EFFECT_KEYS = {
     "burn_weapon": (
