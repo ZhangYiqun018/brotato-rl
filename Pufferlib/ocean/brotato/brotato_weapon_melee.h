@@ -766,6 +766,7 @@ BT_HD static int bt_melee_hit_enemy(BT_DEVICE BtState* s, int slot, unsigned sho
         ctx.current_health_damage = cur_hp_dmg;
         ctx.owner_uid = uid;
         ctx.attack_id = attack_id;
+        ctx.weapon_id = wid;
         ctx.was_crit = 0;
         ctx.crit_chance = st->crit_chance;
 

@@ -56,6 +56,7 @@
  * is defined (the core's own forward-declaration pattern). */
 BT_HD static float bt_core_stat_read(BT_DEVICE BtState* s, int id);
 BT_HD static void bt_core_stat_add(BT_DEVICE BtState* s, int id, float v);
+BT_HD static void bt_core_stat_add_temp(BT_DEVICE BtState* s, int id, float v);
 BT_HD static void bt_core_stat_sync(BT_DEVICE BtState* s);
 BT_HD static void bt_apply_item(BT_DEVICE BtState* s, unsigned short it);
 BT_HD static void bt_wstats_class_bonus_add(BT_DEVICE BtState* s, unsigned short set_id,
@@ -386,33 +387,46 @@ BT_HD static void bt_character_currency_remove(BT_DEVICE BtState* s, float value
  * ALWAYS gold here even under hp_shop; the conversion is what turns it into Max
  * HP (gold pickups/harvesting never do). The `remove_gold` clamp to >= 0 only
  * matters if the amount were fractional; get_player_gold is an int. */
-BT_HD static void bt_character_convert_end_of_wave(BT_DEVICE BtState* s) {
+BT_HD static void bt_character_convert(BT_DEVICE BtState* s, int half_wave) {
     BT_CONST_PTR(BtCharacterDef) d = &BT_CHARACTERS[bt_character_index(s->character)];
-    if (d->convert_value <= 0 || d->convert_pct == 0) return;
-    int from = (int)d->convert_from;
+    int from = half_wave ? (int)d->half_convert_from : (int)d->convert_from;
+    int to = half_wave ? (int)d->half_convert_to : (int)d->convert_to;
+    int pct = half_wave ? (int)d->half_convert_pct : (int)d->convert_pct;
+    int value = half_wave ? (int)d->half_convert_value : (int)d->convert_value;
+    int to_value = half_wave ? (int)d->half_convert_to_value : (int)d->convert_to_value;
+    if (value <= 0 || pct == 0) return;
     float src = (from == BT_CHARACTER_STAT_NONE) ? s->materials : bt_core_stat_read(s, from);
-    float chunks_f = bt_floorf((src * ((float)d->convert_pct * 0.01f)) / (float)d->convert_value);
+    float chunks_f = bt_floorf((src * ((float)pct * 0.01f)) / (float)value);
     int chunks = (int)chunks_f;
     if (chunks < 0) chunks = 0;
     if (chunks == 0) return;
     float removed_gain = (from == BT_CHARACTER_STAT_NONE) ? 1.0f : s->stat_gain[from];
-    int to = (int)d->convert_to;
     float added_gain = (to == BT_CHARACTER_STAT_NONE) ? 1.0f : s->stat_gain[to];
-    float base_remove = (float)chunks * (float)d->convert_value;
-    float base_add = (float)d->convert_to_value * (float)chunks;
+    float base_remove = (float)chunks * (float)value;
+    float base_add = (float)to_value * (float)chunks;
     float actual_remove = removed_gain > 0.0f ? bt_roundf(base_remove / removed_gain) : base_remove;
     float actual_add = added_gain > 0.0f ? bt_roundf(base_add / added_gain) : base_add;
     if (from == BT_CHARACTER_STAT_NONE) {
         s->materials -= actual_remove;                 /* remove_gold (clamped) */
         if (s->materials < 0.0f) s->materials = 0.0f;
     } else {
-        bt_core_stat_add(s, from, -actual_remove);
+        if (half_wave) bt_core_stat_add_temp(s, from, -actual_remove);
+        else bt_core_stat_add(s, from, -actual_remove);
     }
     if (to == BT_CHARACTER_STAT_NONE) {
         s->materials += actual_add;
     } else {
-        bt_core_stat_add(s, to, actual_add);
+        if (half_wave) bt_core_stat_add_temp(s, to, actual_add);
+        else bt_core_stat_add(s, to, actual_add);
     }
+}
+
+BT_HD static void bt_character_convert_end_of_wave(BT_DEVICE BtState* s) {
+    bt_character_convert(s, 0);
+}
+
+BT_HD static void bt_character_convert_half_wave(BT_DEVICE BtState* s) {
+    bt_character_convert(s, 1);
 }
 
 /* Bull explode_on_hit (player.gd:443-485, bull_effect_4 ItemExplodingEffect):

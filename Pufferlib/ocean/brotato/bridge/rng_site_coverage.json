@@ -174,13 +174,13 @@
     },
     {
       "id": "position-helpers",
-      "mechanism": "ZoneService position sampling (get_rand_pos_in_area / get_spawn_pos_in_area / EDGE_MAP_DIST limits)",
+      "mechanism": "ZoneService position sampling and time shifter wave swaps",
       "status": "MODELLED",
       "sites": [
         "singletons/zone_service.gd"
       ],
-      "core": "brotato_core.h bt_pos_in_area / bt_rand_range",
-      "evidence": "verified term-by-term against zone_service.gd:117-125 (edge argument, area/2 clamp, two rand_range), including the loot call that passes edge=0; spawn placement matched the engine for 659 ticks"
+      "core": "brotato_core.h bt_pos_in_area / bt_rand_range / bt_init_time_shifter_wave_mapping",
+      "evidence": "zone_service.gd:105,117 via utils.gd:438-441 uses Array.pick_random on the global stream for the available wave and its distance-limited partner. bt_nm_take and bt_rng_bounded use s->rng and preserve erase order. Position sampling matches zone_service.gd:264-276 (edge argument, area/2 clamp, two rand_range), including the loot call that passes edge=0; spawn placement matched the engine for 659 ticks."
     },
     {
       "id": "map-and-geometry",

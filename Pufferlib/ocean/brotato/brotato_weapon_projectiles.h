@@ -946,6 +946,7 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
         ctx.current_health_damage = chd;
         ctx.owner_uid = p->owner_uid;
         ctx.attack_id = p->attack_id;
+        ctx.weapon_id = p->src_weapon_id;
         ctx.was_crit = 0;
         ctx.crit_chance = p->crit_chance;
         int k = 0;

@@ -530,6 +530,8 @@ BT_HD static void bt_loot_spawn_gold(BT_DEVICE BtState* s, float value, float x,
  * factors). Forward-declared here so brotato_pet_motion.h -- included BEFORE
  * that header -- can apply the G1 multiplier in its own melee/hurt handlers. */
 BT_HD static float bt_enemy_incoming_damage(BT_DEVICE BtState* s, int slot, float value);
+BT_HD static int bt_weapon_class_bonus_cursed(BT_DEVICE BtState* s, int enemy_slot,
+                                               unsigned short weapon_id);
 /* brotato_enemy_hit_effects.h (EnemyHitEffects): the enemy_percent_damage_taken
  * lifecycle helpers bt_spawn_kind_at / bt_core_reset call before that header is
  * included (brotato_core.h pulls it in beside brotato_enemy_modifiers.h). */
@@ -672,6 +674,15 @@ BT_HD static void bt_temporal_reset(BT_DEVICE BtState* s);
  * and reachable in a lower-difficulty DLC run. */
 #define BT_RUN_DIFFICULTY 5
 
+/* zone_service.gd:126-159 only redirects the resource. Difficulty and events
+ * still follow RunData.current_wave. */
+BT_HD static int bt_wave_resource_index(BT_DEVICE BtState* s) {
+    if (s->wave > BT_WAVES) return bt_endless_base_wave_index(s->wave);
+    if (s->wave <= 0) return 0;
+    int mapped = s->time_shifter_wave_mapping[s->wave - 1];
+    return (mapped ? mapped : s->wave) - 1;
+}
+
 /* wave duration, seconds (BT_ZONE_WAVE_DUR[zone][wave-1]).
  * zone_service.gd:41-49: every wave past the zone's authored 20 is generated
  * with `wave.wave_duration = 60` (BT_ENDLESS_DURATION). */
@@ -705,9 +716,14 @@ BT_HD static float bt_item_price(int wave, int base, float base_inflation) {
  * with a floor of 1.  get_value's own `wave` argument drives BOTH the wave term
  * and get_endless_factor(wave), so a shop offer priced at its creation wave is
  * reproduced exactly by passing that wave (shop_item.gd:129-140). */
+BT_HD static float bt_specific_items_price_pct(BT_DEVICE BtState* s, unsigned short key) {
+    for (int i = 0; i < s->n_sip; i++)
+        if (s->sip_key[i] == key) return (float)s->sip_val[i];
+    return 0.0f;
+}
 BT_HD static float bt_shop_price_at(BT_DEVICE BtState* s, int wave, unsigned short item) {
     float base = (float)BT_ITEMS[item].price;
-    float specific = item == BT_ITEM_IDX_BAIT ? (float)s->specific_bait_price_pct : 0.0f;
+    float specific = item == BT_ITEM_IDX_BAIT ? bt_specific_items_price_pct(s, BT_ISTR_ITEM_BAIT) : 0.0f;
     float price = (base + (float)wave + base * (float)wave * s->base_inflation) *
         (1.0f + (s->scalar_effect[BT_ISTR_ITEMS_PRICE] + specific) * 0.01f) *
         (1.0f + bt_loot_endless_factor(wave) / 5.0f);
@@ -796,6 +812,14 @@ BT_HD static float bt_xp_needed_pct(unsigned short character, int level) {
 /* --- kind classification (BT_KIND_CLASS: 0 enemy, 1 elite, 2 boss) --- */
 BT_HD static int bt_kind_class(int kind) { return (int)BT_KIND_CLASS[kind]; }
 BT_HD static int bt_behavior(int kind) { return (int)BT_ATTACKS[kind].beh; }
+BT_HD static int bt_kind_is_loot_alien(BT_DEVICE BtState* s, int kind) {
+    for (int i = 0; i < (int)BT_ZONE_LOOT_GROUPS_N[s->zone]; i++) {
+        BT_CONST_PTR(BtSpawnGroup) g = &BT_GROUPS[BT_ZONE_LOOT_GROUPS[s->zone][i]];
+        for (int u = 0; u < (int)g->unit_count; u++)
+            if ((int)BT_ZONE_UNIT(g->zone, g->unit_first + u)->index == kind) return 1;
+    }
+    return 0;
+}
 
 /* A non-stat effect row identifies its mechanic by either its key or its
  * custom_key -- extract_items.py stores the source hash in whichever field the
@@ -897,6 +921,15 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     float dmg = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1, 0.0f);
     float dmg_pct = 0.0f;
     int cls = neutral ? 0 : bt_kind_class(kind);
+    if (cls != 0) {
+        float bonus = s->scalar_effect[BT_ISTR_STRONGER_ELITES_ON_KILL] *
+            (float)(s->elites_killed_this_run + s->bosses_killed_this_run);
+        hp += bonus;
+        dmg += bonus * 0.5f;
+    }
+    if (bt_kind_is_loot_alien(s, kind))
+        hp += s->scalar_effect[BT_ISTR_STRONGER_LOOT_ALIENS_ON_KILL] *
+              (float)s->loot_aliens_killed_this_run;
     if (cls != 0) {
         /* boss.gd:38-49 hp factors, in source order:
          *   if current_wave <= 8:                                       *0.5
@@ -2051,7 +2084,7 @@ BT_HD static void bt_build_endless_groups(BT_DEVICE BtState* s, int nb, int dura
  * wave_manager.gd:init builds current_wave_data.groups_data as:
  *   (1) the wave resource's own groups_data
  *   (2) zone_data.groups_data_in_all_waves
- *   (3) extra_loot_aliens item effects (not modelled here)
+ *   (3) extra_loot_aliens item effects
  *   (4) extra_enemies_at_wave / extra_enemies_next_wave item effects
  *       (ExtraEnemyEffect, i.e. the bait item -> groups_to_add)
  *   (5) wave_data.conditional_groups_data (BT_NCOND == 0 for every shipped wave)
@@ -2060,17 +2093,8 @@ BT_HD static void bt_build_endless_groups(BT_DEVICE BtState* s, int nb, int dura
  * and `_physics_process` visits that array in order, so the order decides which
  * group consumes its draws first when two groups fire on the same frame. */
 BT_HD static void bt_build_live_groups(BT_DEVICE BtState* s) {
-    int wi = s->wave - 1;
-    int endless = 0;
-    /* zone_service.gd:41-47: past the authored waves the wave is built from a
-     * BASE wave (indices 10..19, i.e. the zone's 11th..20th) and the base's
-     * max_enemies is scaled by zone_service.gd:48. */
-    if (wi >= BT_WAVES_MAX) {
-        wi = (s->wave - 1) % BT_WAVES_MAX;
-        if (wi < 10) wi += 10;
-        endless = 1;
-    }
-    if (wi < 0) wi = 0;
+    int wi = bt_wave_resource_index(s);
+    int endless = s->wave > BT_WAVES_MAX;
     int n = 0;
     BT_CONST_PTR(BtWave) w = &BT_ZONE_WAVES[s->zone][wi];
     /* entity_spawner.gd:152: max_enemies = int(wave.max_enemies + (players-1) *
@@ -2108,7 +2132,8 @@ BT_HD static void bt_build_live_groups(BT_DEVICE BtState* s) {
      * elite / DLC blocks, and a duplicate keeps every template field (repeating
      * -1, area -1, spawn_dist 200, is_loot 1) except the timing. */
     {
-        int n_loot = (int)s->scalar_effect[BT_ISTR_EXTRA_LOOT_ALIENS_NEXT_WAVE];
+        int n_loot = (int)(s->scalar_effect[BT_ISTR_EXTRA_LOOT_ALIENS_NEXT_WAVE] +
+                           s->scalar_effect[BT_ISTR_EXTRA_LOOT_ALIENS]);
         if (n_loot > 0) {
             s->scalar_effect[BT_ISTR_EXTRA_LOOT_ALIENS_NEXT_WAVE] = 0.0f;
             for (int i = 0; i < n_loot; i++) {
@@ -2263,6 +2288,29 @@ BT_HD static int bt_zone_elite_camp_of(BT_DEVICE BtState* s, int kind) {
     return 0;
 }
 
+BT_HD static void bt_add_more_horde_waves(BT_DEVICE BtState* s, int from_wave,
+                                          int to_wave, int count, int* at) {
+    int free_waves[BT_ELITE_EVENTS];
+    int nfree = 0;
+    for (int wave = from_wave; wave <= to_wave; wave++) {
+        if (wave % 10 == 0) continue;
+        int used = 0;
+        for (int i = 0; i < BT_ELITE_EVENTS; i++)
+            if ((int)s->elite_wave[i] == wave) { used = 1; break; }
+        if (!used && nfree < BT_ELITE_EVENTS) free_waves[nfree++] = wave;
+    }
+    for (int i = nfree - 1; i > 0; i--) {
+        int j = (int)bt_rng_bounded(&s->utils_rng, (unsigned int)(i + 1));
+        int tmp = free_waves[i]; free_waves[i] = free_waves[j]; free_waves[j] = tmp;
+    }
+    int add = count < nfree ? count : nfree;
+    for (int i = 0; i < add && *at < BT_ELITE_EVENTS; i++, (*at)++) {
+        s->elite_wave[*at] = (unsigned char)free_waves[i];
+        s->elite_type[*at] = 1;
+        s->elite_kind[*at] = 0;
+    }
+}
+
 /* --- elite/horde schedule (run_data.gd:1126-1163, D5): elites from the zone's
  * NEUTRAL camp list --- */
 BT_HD static void bt_schedule_elites(BT_DEVICE BtState* s) {
@@ -2293,6 +2341,13 @@ BT_HD static void bt_schedule_elites(BT_DEVICE BtState* s) {
             for (int j = pick + 1; j < remaining; j++) available[j - 1] = available[j];
             remaining--;
         }
+    }
+    if (s->scalar_effect[BT_ISTR_MORE_HORDE] != 0.0f) {
+        int at = nb;
+        if (BT_ELITE_BASE_WAVE == 10)
+            bt_add_more_horde_waves(s, 9, 10, 1, &at);
+        bt_add_more_horde_waves(s, BT_ELITE_BASE_WAVE + 1,
+                                BT_ELITE_BASE_WAVE + 9, 2, &at);
     }
 }
 
@@ -2475,6 +2530,31 @@ BT_HD static int bt_nm_take(BT_DEVICE BtState* s, BT_THREAD int* list, BT_THREAD
     return w;
 }
 
+BT_HD static void bt_init_time_shifter_wave_mapping(BT_DEVICE BtState* s) {
+    int available[BT_WAVES], candidates[BT_WAVES], n = 0;
+    for (int w = 1; w <= BT_WAVES; w++) {
+        s->time_shifter_wave_mapping[w - 1] = (unsigned char)w;
+        if (w > 1 && w < BT_WAVES) available[n++] = w;
+    }
+    /* zone_service.gd:99-122 erases the first pick even without a partner. */
+    for (int swaps = 0; swaps < 4 && n >= 2;) {
+        int a = bt_nm_take(s, available, &n);
+        int count = 0;
+        for (int i = 0; i < n; i++)
+            if (available[i] >= a - 3 && available[i] <= a + 3)
+                candidates[count++] = available[i];
+        if (!count) continue;
+        int b = candidates[bt_rng_bounded(&s->rng, (unsigned int)count)];
+        int keep = 0;
+        for (int i = 0; i < n; i++)
+            if (available[i] != b) available[keep++] = available[i];
+        n = keep;
+        s->time_shifter_wave_mapping[a - 1] = (unsigned char)b;
+        s->time_shifter_wave_mapping[b - 1] = (unsigned char)a;
+        swaps++;
+    }
+}
+
 /* run_data.gd:1067-1123 init_events_nightmare(base_wave).  Runs right after the
  * elite schedule of the same base (run start: base 10; main.gd:1243-1245: the end
  * of every wave % 10 == 0), because the candidate waves exclude every
@@ -2572,21 +2652,16 @@ BT_HD static float bt_player_move_speed(BT_DEVICE BtState* s) {
     return bt_maxf(0.0f, BT_PLAYER_SPEED * (1.0f + s->p_speed_pct * 0.01f) / (1.0f + s->petrol_malus));
 }
 
-/* main.gd:246-311: the fog flag and the bullet-hell decision of a new wave.
- * fog_of_war_permanent (caveman) is a character effect the core does not model
- * yet, so only the scheduled fog applies. */
+/* main.gd:295-311 resolves permanent fog before starting any bullet hell. */
 BT_HD static void bt_nightmare_wave_start(BT_DEVICE BtState* s) {
     BT_CONST_PTR(BtDifficulty) D = &BT_DIFFICULTIES[s->difficulty];
     int could_bh = D->bullet_hell_event && s->constant_projectile != 0;
-    s->wave_fog = (unsigned char)(D->fog_of_war_event &&
-                                  bt_nm_has(s->nm_fog_mask, s->nm_origin, s->wave));
-    int wi = s->wave - 1;
-    if (wi >= BT_WAVES_MAX) {
-        /* zone_service.gd:41-47: an endless wave reuses base index 10..19 */
-        wi = wi % BT_WAVES_MAX;
-        if (wi < 10) wi += 10;
-    }
-    if (wi < 0) wi = 0;
+    int permanent = s->scalar_effect[BT_ISTR_FOG_OF_WAR_PERMANENT] > 0.0f;
+    s->wave_fog = (unsigned char)(permanent || (D->fog_of_war_event &&
+                                  bt_nm_has(s->nm_fog_mask, s->nm_origin, s->wave)));
+    if (permanent && !s->burned_weapon)
+        s->scalar_effect[BT_ISTR_FOG_VISIBILITY] -= bt_minf(15.0f + 1.5f * s->wave, 45.0f);
+    int wi = bt_wave_resource_index(s);
     if (s->constant_projectile != 2 && BT_ZONE_WAVES[s->zone][wi].spawn_holes) could_bh = 0;
     s->wave_bullet_hell = (unsigned char)(
         (s->constant_projectile == 2 || bt_nm_has(s->nm_bh_mask, s->nm_origin, s->wave)) &&
@@ -2734,9 +2809,7 @@ BT_HD static void bt_orbit_step(BT_DEVICE BtState* s) {
  * (gpe_spawner.gd:151-163, one pick_random) whose Holes register their circles. */
 BT_HD static void bt_wave_holes(BT_DEVICE BtState* s) {
     s->hole_n = 0;
-    int wi = s->wave - 1;
-    if (wi >= BT_WAVES_MAX) { wi = wi % BT_WAVES_MAX; if (wi < 10) wi += 10; }
-    if (wi < 0) wi = 0;
+    int wi = bt_wave_resource_index(s);
     if (BT_ZONE_WAVES[s->zone][wi].spawn_holes) {
         int set = s->generation.map_size == 33 ? 2 : (s->generation.map_size != 0 ? 1 : 0);
         int lay = (int)BT_HOLE_SET_FIRST[set] +
@@ -3217,11 +3290,17 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
         s->hit_prot = (unsigned char)hp_n;
     }
     s->items_spawned_this_wave = 0;
-    s->wave_duration = bt_wave_duration(s->zone, w);
+    /* main.gd:154,164 draws the background before the first wave mapping. */
+    (void)bt_rng_next(&s->rng);
+    if (s->scalar_effect[BT_ISTR_EFFECT_MIXING_UP_WAVE] > 0.0f &&
+        !s->time_shifter_wave_mapping[0])
+        bt_init_time_shifter_wave_mapping(s);
+    s->wave_duration = bt_wave_duration(s->zone, w > BT_WAVES ? w : bt_wave_resource_index(s) + 1);
     if (s->wave_ovr > 0.0f) s->wave_duration = s->wave_ovr;   /* instant_waves trace */
     if (s->wave_duration <= 0.0f) s->wave_duration = 90.0f;
     s->time_left = s->wave_duration;
     s->tick_in_wave = 0;
+    s->half_wave_converted = 0;
     s->group_last_second = -1;
     /* A fresh arena scene builds a fresh WaveTimer/TickTimer pair; the clock
      * starts it on its first sub-6 s frame (see bt_wave_tick_sound). */
@@ -3239,10 +3318,6 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
     for (int d = 0; d < s->n_dt; d++) {
         s->dt_val[d] = 0.0f; s->dt_remain[d] = 0.0f;
     }
-    /* Main._ready chooses the background gradient before creating the player
-     * (main.gd:139 -> ItemService.get_background_gradient_color -> pick_random).
-     * The visual-only choice still advances the shared global stream. */
-    (void)bt_rng_next(&s->rng);
     /* A fresh Main creates the player: Unit.init rolls speed jitter even
      * though player.tscn's speed_randomization is zero (unit.gd:77). */
     (void)bt_rand_range(s, 0.0f, 0.0f);
@@ -3398,7 +3473,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     bt_weapon_reset(s);
     bt_melee_reset(s);
     bt_ranged_reset(s);
-    s->n_wtb = s->n_wcb = s->n_soh = s->n_wss = 0;
+    s->n_wtb = s->n_wcb = s->n_soh = s->n_wss = s->n_sip = 0;
     s->n_min_wcd = s->n_max_wcd = s->n_mxp = 0;
     /* item-related weapon bonuses are dropped WITHOUT unapply: the stat layers
      * are zeroed below, so the next refresh re-derives from an empty inventory
@@ -3426,6 +3501,9 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->py = BT_ARENA_H * 0.5f;
     s->p_cmd_vx = 0.0f; s->p_cmd_vy = 0.0f;
     s->ticks = 0; s->kills = 0; s->waves_cleared = 0;
+    s->elites_killed_this_run = 0;
+    s->bosses_killed_this_run = 0;
+    s->loot_aliens_killed_this_run = 0;
     s->done = 0; s->won = 0; s->cleared_game = 0;
     s->episode_return = 0.0f; s->dmg_taken = 0.0f;
     s->iframe = 0.0f; s->phase = 0; s->dmg_stat = 0.0f;
@@ -3514,7 +3592,6 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->n_pend_pet = 0;
     s->structure_attack_speed = 0.0f;
     s->guaranteed_bait_count = 0;
-    s->specific_bait_price_pct = 0;
     s->bonus_gold_total = 0;
     s->bonus_gold_convert_row = BT_ITEM_EFF_NONE;
     s->gold_step_value = 0;
@@ -3677,6 +3754,8 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->oe_n = 0; s->oe_overflow = 0;
     s->oe_last_base = 0;   /* bases are >= 20, so 0 never matches a real base */
     s->nm_fog_mask = s->nm_bh_mask = 0u;
+    s->burned_weapon = 0;
+    for (int i = 0; i < BT_WAVES; i++) s->time_shifter_wave_mapping[i] = 0;
     s->nm_origin = 0; s->nm_last_base = 0;
     bt_schedule_nightmare(s, BT_ELITE_BASE_WAVE);   /* run_data.gd:955-956 */
     s->endless_max_wave = 0;
@@ -4028,6 +4107,12 @@ BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot
     bt_burn_sources_clear(s, j);
     s->ecount--;
     s->kills++;
+    if (allow_loot && !s->eneutral[j]) {
+        int cls = bt_kind_class(kind);
+        if (cls == 1) s->elites_killed_this_run++;
+        else if (cls == 2) s->bosses_killed_this_run++;
+        if (bt_kind_is_loot_alien(s, kind)) s->loot_aliens_killed_this_run++;
+    }
     if (!allow_loot) {
         if (!s->eneutral[j])
             bt_spawn_death_children(s, x, y, kind, j, bt_enemy_lifecycle_charmed_by(s, j));
@@ -5941,6 +6026,23 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
             if (found >= 0) s->scdr_pct[found] += (float)nv;
             break;
         }
+        if (E->storage == 1 && E->custom_key == BT_ISTR_SPECIFIC_ITEMS_PRICE) {
+            int found = -1;
+            for (int i = 0; i < s->n_sip; i++)
+                if (s->sip_key[i] == E->key) { found = i; break; }
+            if (found < 0 && s->n_sip < 8) {
+                found = s->n_sip++;
+                s->sip_key[found] = E->key;
+                s->sip_val[found] = 0;
+            }
+            if (found >= 0) s->sip_val[found] += nv;
+            break;
+        }
+        if (E->storage == 1 &&
+                E->custom_key == BT_ISTR_BONUS_WEAPON_CLASS_DAMAGE_AGAINST_CURSED_ENEMIES) {
+            bt_wstats_class_bonus_add(s, BT_ISTR_SET_NAVAL, E->key, nv);
+            break;
+        }
         if (E->key == BT_ISTR_STRUCTURE_ATTACK_SPEED) {
             s->structure_attack_speed += (float)nv;    /* SUM storage */
             break;
@@ -5990,10 +6092,6 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
                 int count = E->ca_count > 0 ? BT_ITEM_CUSTOMARGS[E->ca_first].arg_value : 1;
                 s->guaranteed_bait_count = (unsigned short)(s->guaranteed_bait_count + count);
             }
-            break;
-        }
-        if (E->storage == 1 && E->custom_key == BT_ISTR_SPECIFIC_ITEMS_PRICE) {
-            if (E->key == BT_ISTR_ITEM_BAIT) s->specific_bait_price_pct += (short)nv;
             break;
         }
         /* A plain Effect whose key is a *_cap stat (items/all/ghost_outfit:
@@ -9937,6 +10035,11 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         bt_progress_wave_end_step(s);
     } else {
         s->tick_in_wave++;
+        if (!s->half_wave_converted &&
+                (float)s->tick_in_wave >= s->wave_duration * 30.0f) {
+            bt_character_convert_half_wave(s);
+            s->half_wave_converted = 1;
+        }
         s->time_left -= (bt_clock_t)BT_DT;
         /* The bridge observes the game's WaveTimer AFTER this frame's decrement
          * (the observed_time convention above: "the live timer has already

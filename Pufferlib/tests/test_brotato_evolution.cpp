@@ -322,7 +322,24 @@ int main(void) {
               "mutant fruit -1, mutation fruit queues, parts +2");
     }
 
-    printf("[14] wave end: fruits stay unless instant attraction lands\n");
+    printf("[14] Droid meca-only pickup behavior\n");
+    {
+        bt_core_init(&A, 95u, 0, 1, BT_CHARACTER_DROID, BT_WEAPON_NONE);
+        /* run_data.gd:419-445 routes meca-only pickup gates by camp, and
+         * player.gd:1116-1117 suppresses mutation-fruit queueing. */
+        check(bt_evo_can_pick_up(&A, BT_CONS_MECA_FRUIT) &&
+              bt_evo_can_pick_up(&A, BT_CONS_MECA_PARTS),
+              "Droid accepts meca fruit and parts");
+        check(!bt_evo_can_pick_up(&A, BT_CONS_MUTANT_FRUIT) &&
+              !bt_evo_can_pick_up(&A, BT_CONS_MUTATION_FRUIT),
+              "Droid rejects mutant and mutation fruits");
+        bt_evo_consumable_effects(&A, BT_CONS_MUTATION_FRUIT);
+        check(A.pending_mutations == 0, "Droid mutation fruit does not queue mutation");
+        bt_evo_consumable_effects(&A, BT_CONS_MECA_PARTS);
+        check(A.meca_parts == 2, "Droid meca parts pickup adds the source value 2");
+    }
+
+    printf("[15] wave end: fruits stay unless instant attraction lands\n");
     {
         reset_arena(96u, 0);
         A.stat_raw[BT_STAT_EVOLUTION] = -1.0f;

@@ -72,7 +72,8 @@ BT_HD static int bt_mut_copyable(BT_DEVICE BtState* s, int row, float scale) {
     if (!(f & BT_MUT_COPY)) return 0;
     BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[row];
     if ((f & BT_MUT_ENTITY) && scale < BT_MUT_ENTITY_MIN_SCALE) return 0;
-    if ((f & BT_MUT_FOG) && s->difficulty <= BT_MUT_NIGHTMARE_MIN_DIFFICULTY) return 0;
+    if ((f & BT_MUT_FOG) && s->difficulty <= BT_MUT_NIGHTMARE_MIN_DIFFICULTY &&
+        s->scalar_effect[BT_ISTR_FOG_OF_WAR_PERMANENT] <= 0.0f) return 0;
     if ((f & BT_MUT_JELLYSHIELD) &&
         bt_mut_key_total(s, BT_ISTR_JELLYSHIELD_COUNT) >= (float)BT_MUT_MAX_JELLYSHIELD_COUNT) return 0;
     if (f & BT_MUT_CUMULATIVE_EXPL) {

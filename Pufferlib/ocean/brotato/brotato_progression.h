@@ -190,9 +190,11 @@ BT_HD static void bt_progress_award_levels(BT_DEVICE BtState* s) {
         /* main.gd:863 on_levelled_up: a DIRECT Resource play (no pick draw) with
          * always_play true, once per level gained. */
         bt_combat_audio_level_up(s);
-        s->pending_upgrades++;
+        if (s->scalar_effect[BT_ISTR_NO_LEVEL_UPGRADES] == 0.0f)
+            s->pending_upgrades++;
         s->xp_need = bt_xp_needed_pct(s->character, s->level);
         bt_core_stat_add(s, 0, 1.0f);   /* main.gd:874, before choosing an upgrade */
+        s->meca_parts += (int)s->scalar_effect[BT_ISTR_MECA_PARTS_ON_LEVEL_UP];
         for (int a = 0; a < s->n_bk_active; a++) {
             int row = (int)s->bk_active[a];
             BT_CONST_PTR(BtItemEff) effect = &BT_ITEM_EFF_ROWS[row];
@@ -1116,6 +1118,7 @@ BT_HD static void bt_progress_harvest_timer(BT_DEVICE BtState* s) {
 }
 
 BT_HD static void bt_progress_end_wave(BT_DEVICE BtState* s) {
+    s->burned_weapon = 0;
     /* The wave's end-of-wave upgrade UI runs in the wave's OWN main.tscn, which
      * is rebuilt every wave (base_shop.gd:346), so its _old_upgrades list starts
      * empty: the first level-up of this session may offer any upgrade. */

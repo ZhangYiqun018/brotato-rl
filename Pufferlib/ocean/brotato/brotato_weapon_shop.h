@@ -369,6 +369,10 @@ BT_HD static float bt_wshop_recycle(BT_DEVICE BtState* s, int slot) {
      * factor, is_weapon=true); WeaponInventory owns the formula. */
     int value = bt_weapon_recycle_value(s, slot);
     int parts = s->wpn_meca_parts[slot];
+    if (s->scalar_effect[BT_ISTR_FOG_OF_WAR_PERMANENT] > 0.0f) {
+        s->burned_weapon = 1;
+        s->scalar_effect[BT_ISTR_FOG_VISIBILITY] += 30.0f * (bt_weapon_tier(s->wpn_id[slot]) + 1);
+    }
     int primitive_bonus = 0;
     if (s->character_burn_primitive_bonus) {
         static const int tier_bonus[4] = { 1, 2, 4, 8 };
@@ -551,6 +555,8 @@ BT_HD static int bt_wshop_anvil_upgrade(BT_DEVICE BtState* s) {
 BT_HD static void bt_wshop_shop_entry(BT_DEVICE BtState* s) {
     if (s->shop_effects_checked) return;
     s->shop_effects_checked = 1;
+    if (s->scalar_effect[BT_ISTR_DESTROY_WEAPONS] > 0.0f)
+        bt_weapon_remove_all(s);
     for (int a = 0; a < s->n_bk_active; a++) {
         int row = (int)s->bk_active[a];
         BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[row];

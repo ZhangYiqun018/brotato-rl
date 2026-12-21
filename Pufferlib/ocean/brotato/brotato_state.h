@@ -941,6 +941,7 @@ typedef struct BtState {
     unsigned char wtb_type[16];
     unsigned short wtb_key[16]; int wtb_val[16], n_wtb;
     unsigned short wcb_set[16], wcb_key[16]; int wcb_val[16], n_wcb;
+    unsigned short sip_key[8]; int sip_val[8], n_sip;
     unsigned short soh_key[16]; int soh_val[16], n_soh;
     unsigned short wss_key[16]; float wss_pct[16]; int n_wss;
     int min_wcd[16], n_min_wcd, max_wcd[16], n_max_wcd;
@@ -1605,7 +1606,6 @@ typedef struct BtState {
      * ones overwrite; the shop/XP/harvest consumers read them from here. */
     float scalar_effect[BT_NITEM_STRS];
     unsigned short guaranteed_bait_count;
-    short specific_bait_price_pct;
     /* item_service.gd:541,620-625 remove_shop_items is an APPEND_KEY set of
      * item tags, populated by character effects and matched against each
      * candidate item's exported tag ids. */
@@ -1732,6 +1732,7 @@ typedef struct BtState {
     unsigned short fire_pud_burning[40];
     unsigned char fire_pud_count;
     unsigned char fire_pud_overflow;
+    unsigned char burned_weapon;
     float character_burning_target_bonus;
     unsigned char character_burn_primitive_bonus;
     unsigned char character_fire_puddle_chance;
@@ -1964,6 +1965,8 @@ typedef struct BtState {
     int enemy_slow_frames;
     float enemy_time_factor;
     unsigned char low_hp_slow_triggered;
+    unsigned char half_wave_converted;
+    int elites_killed_this_run, bosses_killed_this_run, loot_aliens_killed_this_run;
     int group_last_second; /* WaveManager._last_time_checked */
     bt_clock_t time_left;   /* engine Timer.time_left: binary64, advanced by the float32 delta */
     float spawn_timer, wave_duration, episode_return, dmg_taken;
@@ -2076,6 +2079,7 @@ typedef struct BtState {
     unsigned char difficulty;
 
     /* wave group scheduling (BT_GROUPS spans via BT_ZONE_WAVES) */
+    unsigned char time_shifter_wave_mapping[BT_WAVES];
     unsigned short live_group[BT_MAX_LIVE_GROUPS];  /* BT_GROUPS index per live slot */
     unsigned short live_mult[BT_MAX_LIVE_GROUPS];   /* owned multiplicity (extra groups) */
     unsigned char group_fired[BT_MAX_LIVE_GROUPS];
