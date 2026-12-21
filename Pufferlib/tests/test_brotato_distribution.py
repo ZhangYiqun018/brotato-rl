@@ -95,11 +95,12 @@ def test_game_admission():
 
 def test_script_driver_danger(tmp_path):
     path = tmp_path / "sim.json"
+    expected_obs = json.loads((BRIDGE / "state_contract.json").read_text())["observation"]["size"]
     subprocess.run([sys.executable, str(BRIDGE / "eval_game.py"), "--sim-only", "--danger", "6",
                     "--endless", "--action-source", "script", "--run-root", str(tmp_path),
                     "--seeds", "101,102", "--json", str(path), "--max-seconds", "1"], check=True)
     for row in json.loads(path.read_text())["sim"]:
         assert row["status"] == "ok"
         assert row["danger"] == 6
-        assert row["sim_obs_size"] == 484
+        assert row["sim_obs_size"] == expected_obs
         assert row["waves_reached"] == 1

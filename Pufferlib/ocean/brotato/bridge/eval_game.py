@@ -449,7 +449,8 @@ static float g_masked_logit = -1e4f;
  *   k  block_count_gte    at least d slots of the block are nonzero
  *   g  ge                 obs[a] >= obs[b] * c
  * (a = field_base, b = field_stride; unused numbers are 0.) */
-#define MASK_MAX_COND 16
+/* v7 56-action mask emits 18 conditionals (DLC2 mechanize + steal); keep headroom. */
+#define MASK_MAX_COND 64
 #define MASK_MAX_TEST 4
 typedef struct {
     char clause[32];
