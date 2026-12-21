@@ -402,7 +402,9 @@ def main():
             write_text("oracle_characters.txt", "%d\n" % oracle_chars)
         if warnings is not None:
             write_text("cuda_warnings.txt", "%d\n" % warnings)
-            write_text("cuda_sps.txt", "%d\n" % sps)
+            # A failed or skipped test_brotato_cuda reports 0, which must not become the floor.
+            if sps > 0:
+                write_text("cuda_sps.txt", "%d\n" % sps)
     print("\n=== acceptance ===")
     for name, ok, msg in report:
         print("%-9s %s  %s" % (name, {True: "PASS", False: "FAIL", None: "INFO"}[ok], msg))

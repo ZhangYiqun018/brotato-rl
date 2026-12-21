@@ -52,7 +52,10 @@ extends Reference
 #     SoA index order, so exact ties between equidistant enemies may pick a
 #     different one.
 
-const OBS_SIZE := 203
+const OBS_SIZE := 484
+const OBS_ID_LO_MASK := 127
+const OBS_ID_HI_SHIFT := 7
+const OBS_TARGET_ID_HI := 11
 const FAST_OBS_SIZE := 192
 const FAST_V44_OBS_SIZE := 448
 const V44_RAD_SIZE := 96
@@ -203,6 +206,7 @@ var unpooled := {}
 # live node/offer/character maps to the same index the core used.
 var weapons: Array = []
 var characters: Array = []
+var item_id_hashes: Array = []
 var n_items := 0
 var n_weapons := 0
 var n_characters := 0
@@ -298,6 +302,12 @@ func _index_contract() -> String:
 	n_items = tables["items"].size()
 	n_weapons = weapons.size()
 	n_characters = characters.size()
+	item_id_hashes = []
+	var item_prefix := str(tables.get("item_prefix", "item_"))
+	for i in range(n_items):
+		var item_key := str(tables["items"][i].get("id", ""))
+		var full_id := item_key if item_key.begins_with(item_prefix) else (item_prefix + item_key)
+		item_id_hashes.push_back(full_id.hash())
 	for i in range(n_weapons):
 		var weapon_row = weapons[i]
 		if typeof(weapon_row) != TYPE_DICTIONARY or not weapon_row.has("id"):
@@ -744,7 +754,7 @@ func weapon_live_features(node, slot: int) -> Array:
 	if cd > 0.0:
 		cooldown_frac = clamp(cd_left / cd, 0.0, 1.0)
 	return [
-		float(index + 1) / float(n_weapons + 1),
+		float((index & OBS_ID_LO_MASK) + 1),
 		_numeric(row.get("tier", 0), 0.0, "weapon[%d] tier" % slot) / 4.0,
 		_numeric(row.get("kind", 0), 0.0, "weapon[%d] kind" % slot),
 		cooldown_frac,
@@ -753,6 +763,28 @@ func weapon_live_features(node, slot: int) -> Array:
 		crit,
 		1.0 if _bool_field(node, "is_cursed") else 0.0
 	]
+
+
+func _weapon_live_id_hi(node) -> float:
+	if node == null or not is_instance_valid(node):
+		return 0.0
+	var stem := str(node.get("weapon_id"))
+	var tier_raw = node.get("tier")
+	if typeof(tier_raw) != TYPE_INT:
+		return 0.0
+	var index := weapon_index_by_live(stem, int(tier_raw))
+	if index < 0:
+		return 0.0
+	return float(index >> OBS_ID_HI_SHIFT)
+
+
+func _weapon_rundata_id_hi(data) -> float:
+	if data == null:
+		return 0.0
+	var index := weapon_index_by_my_id(str(data.get("my_id")))
+	if index < 0:
+		return 0.0
+	return float(index >> OBS_ID_HI_SHIFT)
 
 
 # Builds the 48 weapon floats from the live owned inventory.  Returns
@@ -774,6 +806,7 @@ func weapon_block(player, phase: int) -> Dictionary:
 			live = true
 	if live:
 		var ok := true
+		var id_hi := []
 		for slot in range(WEAPON_SLOTS):
 			var slot_features := []
 			if slot < nodes.size() and nodes[slot] != null and is_instance_valid(nodes[slot]):
@@ -781,14 +814,19 @@ func weapon_block(player, phase: int) -> Dictionary:
 				if slot_features.empty():
 					ok = false
 					slot_features = _empty_weapon_features()
+					id_hi.push_back(0.0)
+				else:
+					id_hi.push_back(_weapon_live_id_hi(nodes[slot]))
 			else:
 				slot_features = _empty_weapon_features()
+				id_hi.push_back(0.0)
 			for value in slot_features:
 				values.push_back(value)
-		return {"values": values, "live": true, "ok": ok, "source": "arena_weapon_nodes"}
+		return {"values": values, "id_hi": id_hi, "live": true, "ok": ok, "source": "arena_weapon_nodes"}
 	if phase == 1:
 		var owned: Array = RunData.get_player_weapons(0)
 		var ok := true
+		var id_hi := []
 		for slot in range(WEAPON_SLOTS):
 			var slot_features := []
 			if slot < owned.size() and owned[slot] != null:
@@ -796,16 +834,23 @@ func weapon_block(player, phase: int) -> Dictionary:
 				if slot_features.empty():
 					ok = false
 					slot_features = _empty_weapon_features()
+					id_hi.push_back(0.0)
+				else:
+					id_hi.push_back(_weapon_rundata_id_hi(owned[slot]))
 			else:
 				slot_features = _empty_weapon_features()
+				id_hi.push_back(0.0)
 			for value in slot_features:
 				values.push_back(value)
-		return {"values": values, "live": false, "ok": ok, "source": "run_data_inventory"}
+		return {"values": values, "id_hi": id_hi, "live": false, "ok": ok, "source": "run_data_inventory"}
 	_missing("weapon slots unavailable: no live Player node and phase %d has no owned-inventory source" % phase)
 	var zeros := []
 	for _i in range(WEAPON_SLOTS * WEAPON_FIELDS):
 		zeros.push_back(0.0)
-	return {"values": zeros, "live": false, "ok": false, "source": "none"}
+	var zero_hi := []
+	for _i in range(WEAPON_SLOTS):
+		zero_hi.push_back(0.0)
+	return {"values": zeros, "id_hi": zero_hi, "live": false, "ok": false, "source": "none"}
 
 
 # Resolves a durable WeaponData's effective stats through the game's own
@@ -849,7 +894,7 @@ func weapon_rundata_features(data, slot: int) -> Array:
 	var crit := _numeric(stats.get("crit_chance") if stats != null and is_instance_valid(stats) else 0.0,
 		0.0, "weapon[%d] crit_chance" % slot)
 	return [
-		float(index + 1) / float(n_weapons + 1),
+		float((index & OBS_ID_LO_MASK) + 1),
 		_numeric(row.get("tier", 0), 0.0, "weapon[%d] tier" % slot) / 4.0,
 		_numeric(row.get("kind", 0), 0.0, "weapon[%d] kind" % slot),
 		0.0,   # shop phase: no live arena Weapon node -> the source emits 0
@@ -860,16 +905,13 @@ func weapon_rundata_features(data, slot: int) -> Array:
 	]
 
 
-# Typed shop offer block [127..138]: 4 offers x (type, id, cursed).  type is 0
-# empty/unavailable, 1 item, 2 weapon; id is (canonical index+1)/(N+1) on the
-# item or weapon table; cursed is 0/1 (0 when empty).  `offers` is the live
-# ShopItem list read once by observe() (so the legacy item block and this block
-# describe the same offers).
-func offer_block(phase: int, offers: Array) -> Array:
+func offer_block_with_hi(phase: int, offers: Array) -> Dictionary:
 	var values: Array = []
+	var id_hi: Array = []
 	for i in range(SHOP_OFFERS):
 		var offer_type := SHOP_OFFER_EMPTY
 		var id_value := 0.0
+		var hi_value := 0.0
 		var cursed := 0.0
 		if phase == 1 and i < offers.size() and offers[i] != null:
 			var data = offers[i].item_data
@@ -877,14 +919,16 @@ func offer_block(phase: int, offers: Array) -> Array:
 				var widx := weapon_index_by_my_id(str(data.my_id))
 				if widx >= 0:
 					offer_type = SHOP_OFFER_WEAPON
-					id_value = float(widx + 1) / float(n_weapons + 1)
+					id_value = float((widx & OBS_ID_LO_MASK) + 1)
+					hi_value = float(widx >> OBS_ID_HI_SHIFT)
 				else:
 					_unmapped("shop_offer[%d]: %s is not in BT_WEAPONS" % [i, str(data.my_id)])
 			elif data is ItemData:
 				var iidx := item_index_by_id(str(data.my_id))
 				if iidx >= 0:
 					offer_type = SHOP_OFFER_ITEM
-					id_value = float(iidx + 1) / float(n_items + 1)
+					id_value = float((iidx & OBS_ID_LO_MASK) + 1)
+					hi_value = float(iidx >> OBS_ID_HI_SHIFT)
 				else:
 					_unmapped("shop_offer[%d]: %s is not in BT_ITEMS" % [i, str(data.my_id)])
 			else:
@@ -894,12 +938,14 @@ func offer_block(phase: int, offers: Array) -> Array:
 		values.push_back(offer_type)
 		values.push_back(id_value)
 		values.push_back(cursed)
-	return values
+		id_hi.push_back(hi_value)
+	return {"values": values, "id_hi": id_hi}
 
 
-# Profile block [139..140]: (canonical character id+1)/(N_CHARACTERS+1) from the
-# live run character, and the weapon slot limit / 6 (the limit is
-# RunData.get_player_effect(weapon_slot_hash, 0)).
+func offer_block(phase: int, offers: Array) -> Array:
+	return offer_block_with_hi(phase, offers)["values"]
+
+
 func profile_block() -> Array:
 	var values := []
 	var character = RunData.get_player_character(0)
@@ -910,7 +956,7 @@ func profile_block() -> Array:
 		_missing("profile character id unavailable (%s)" % (str(character) if character != null else "<null>"))
 		values.push_back(0.0)
 	else:
-		values.push_back(float(character_id + 1) / float(n_characters + 1))
+		values.push_back(float(character_id + 1))
 	var slot_limit := _numeric(RunData.get_player_effect(Keys.weapon_slot_hash, 0), 0.0,
 		"profile weapon slot limit")
 	values.push_back(slot_limit / WEAPON_SLOT_LIMIT_DIVISOR)
@@ -1311,8 +1357,8 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 		b += 1
 
 	# --- typed shop offers [127..138] -------------------------------------
-	var typed_offers := offer_block(phase, live_offers)
-	for value in typed_offers:
+	var typed_offers_res := offer_block_with_hi(phase, live_offers)
+	for value in typed_offers_res["values"]:
 		obs[b] = value
 		b += 1
 
@@ -1394,18 +1440,12 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 	b += 1
 	obs[b] = crate["reroll_price"]
 	b += 1
-	for i in range(OBS_TARGET_ITEMS):
-		# `=` (not `:=`): a method call on an autoload singleton has no static
-		# type, so GDScript 3 rejects inference here (parse error at load).
-		var owned = RunData.get_nb_item(GUIDE_ITEM_IDS[i].hash(), 0)
-		obs[b] = float(min(owned, 4)) / 4.0
+	for i in range(n_items):
+		var owned = RunData.get_nb_item(item_id_hashes[i], 0)
+		if owned > 0:
+			obs[b] = float(owned) / float(owned + 4)
 		b += 1
 
-	# --- v5 tail: ban budget [198] + level-up presence [199..202] ----------
-	# The ban-token budget is 0 when the ban UI is off, else remaining tokens /
-	# BAN_MAX_TOKEN (bt_core_observe's BT_OBS_T_BAN; run_data.gd:19,559-560).
-	# ban_mode folds settings.ban_mode_toggled (is_ban_mode_active) and the run's
-	# uses_ban, exactly the gates shop_item.gd's ban button reads.
 	var ban_budget := 0.0
 	if RunData.is_ban_mode_active and RunData.is_ban_active_in_current_run() and RunData.players_data.size() > 0:
 		var remaining_ban_token = RunData.players_data[0].remaining_ban_token
@@ -1415,6 +1455,14 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 	for i in range(OBS_TARGET_LEVEL_UP):
 		obs[b] = level_up_presence[i]
 		b += 1
+	for hv in weapon_block_result["id_hi"]:
+		obs[b] = hv
+		b += 1
+	for hv in typed_offers_res["id_hi"]:
+		obs[b] = hv
+		b += 1
+	obs[b] = crate["id_hi"]
+	b += 1
 
 	if fast_ext:
 		var fast_res: Dictionary = _append_fast_ext(obs, b, scene, player, phase, px, py, max_hp, materials,
@@ -1548,7 +1596,7 @@ func _crate_offer_open(scene: Node) -> bool:
 
 
 func _live_crate_offer(scene: Node) -> Dictionary:
-	var out := {"kind": 0.0, "id": 0.0, "cursed": 0.0, "ready": 0.0, "reroll_price": 0.0}
+	var out := {"kind": 0.0, "id": 0.0, "id_hi": 0.0, "cursed": 0.0, "ready": 0.0, "reroll_price": 0.0}
 	if scene == null:
 		return out
 	var ui = scene.get("_upgrades_ui")
@@ -1558,17 +1606,25 @@ func _live_crate_offer(scene: Node) -> Dictionary:
 	if container == null or not is_instance_valid(container):
 		return out
 	if _crate_container_offers(container):
-		# The box is really open: emit its offer.  A closed box falls through
-		# below, so its stale _item_data leaves the crate fields at the empty
-		# encoding and the level-up reroll price is emitted instead - a closed box
-		# must never describe the level-up UI.
 		var item_data = container.get("_item_data")
+		if item_data is WeaponData:
+			var widx := weapon_index_by_my_id(str(item_data.my_id))
+			if widx < 0:
+				_unmapped("crate weapon %s is not in BT_WEAPONS" % str(item_data.my_id))
+				return out
+			out["kind"] = SHOP_OFFER_WEAPON
+			out["id"] = float((widx & OBS_ID_LO_MASK) + 1)
+			out["id_hi"] = float(widx >> OBS_ID_HI_SHIFT)
+			out["cursed"] = 1.0 if _bool_field(item_data, "is_cursed") else 0.0
+			out["ready"] = 1.0
+			return out
 		var index := item_index_by_id(str(item_data.my_id))
 		if index < 0:
 			_unmapped("crate item %s is not in BT_ITEMS" % str(item_data.my_id))
 			return out
 		out["kind"] = SHOP_OFFER_ITEM
-		out["id"] = float(index + 1) / float(n_items + 1)
+		out["id"] = float((index & OBS_ID_LO_MASK) + 1)
+		out["id_hi"] = float(index >> OBS_ID_HI_SHIFT)
 		out["cursed"] = 1.0 if _bool_field(item_data, "is_cursed") else 0.0
 		out["ready"] = 1.0
 		return out

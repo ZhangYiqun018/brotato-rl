@@ -47,6 +47,8 @@
 // step write the trainer's per-agent mask buffer from the live phase, so the
 // policy sees the phase-legal action set instead of all-ones.
 #define PUF_HAS_ACTION_MASK_BIND 1
+#define PUF_HAS_VEC_LOG_EXTRA 1
+#define PUF_HAS_STEP_HOOK 1
 
 #include <cuda_runtime.h>
 #include <stdio.h>
@@ -140,6 +142,7 @@ static void bt_gpu_check(cudaError_t err, const char* what) {
 }
 
 #include "brotato_cuda_layout.cuh"
+#include "brotato_env_roster.h"
 
 // ---------------------------------------------------------------------------
 // Kernels. State lives entirely in the device Env array; actions/obs/rewards/
@@ -260,12 +263,15 @@ __global__ void bt_gpu_step_kernel(Env* __restrict__ envs,
 // enemy/pet contact worlds and owned effects; avoid materialising a second
 // batch on the host. Seeds/zone/shop_steps/profile match brotato.h puf_init.
 __global__ void bt_gpu_init_kernel(Env* __restrict__ envs, int num_envs,
-        int zone, int shop_steps, unsigned short character, unsigned short starting_weapon,
+        int zone, int shop_steps, BtEnvRoster roster,
         int audio_rng, int particles_rng, int invulnerable, unsigned short start_wave, struct BtReward rew_cfg, obs_t* __restrict__ observations,
         float* __restrict__ rewards, float* __restrict__ terminals,
         int endless, int unlock_all, int difficulty) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= num_envs) return;
+    int rslot = i % roster.count;
+    unsigned short character = roster.chars[rslot];
+    unsigned short starting_weapon = roster.weapons[rslot];
     Env* e = &envs[i];
     e->rng = (unsigned int)i;
     e->tag = 0;
@@ -280,32 +286,35 @@ __global__ void bt_gpu_init_kernel(Env* __restrict__ envs, int num_envs,
     if (e->rng == 0) e->rng = 1u + (unsigned int)e->tag;
     bt_core_init_rng(&e->state, (bt_u64)e->rng, zone, shop_steps, character, starting_weapon,
                  (unsigned char)(audio_rng ? 1 : 0));
-    /* Set after bt_core_init; bt_core_reset preserves it. */
     e->state.particles_rng = (unsigned char)(particles_rng ? 1 : 0);
-    /* DebugService.invulnerable, mirroring brotato.h puf_init (also set after
-     * bt_core_init; bt_core_reset leaves it).  bt_core_init itself writes 0. */
     e->state.invulnerable = (unsigned char)(invulnerable ? 1 : 0);
-    e->state.rew = rew_cfg;   // exactly the CPU env's bt_reward_cfg_init result
-    // Deep-start boot for benchmarks: the CPU host reads the same optional
-    // [env] start_wave (brotato.h puf_init, dict_find, default 1), so an SPS
-    // number can be taken at the enemy cap instead of cycling wave 1.
+    e->state.rew = rew_cfg;
     e->state.start_wave = start_wave;
-    /* Endless-mode run option, mirroring brotato.h puf_init (set after
-     * bt_core_init, which defaults it to 0). */
     e->state.endless = (unsigned char)(endless ? 1 : 0);
-    e->state.difficulty = (unsigned char)difficulty;   /* brotato.h puf_init `difficulty` */
-    /* Loot pool unlock profile, mirroring brotato.h puf_init's `unlock_all`
-     * (progress_data.gd:884-895): default 1 = fully unlocked, 0 = fresh save. */
+    e->state.difficulty = (unsigned char)difficulty;
     e->state.lock_default_items = (unsigned char)(unlock_all ? 0 : 1);
-    // Create-time contract shared with the CPU env (brotato.h puf_init ends with
-    // bt_core_observe) and with Metal (brotato_metal.mm observes on create), so
-    // a caller that reads observations before the first reset sees this env's
-    // state instead of cudaMalloc garbage. rewards/terminals are zeroed for the
-    // same reason (puf_reset zeroes them, and puf_step overwrites them).
     if (observations) bt_core_observe(&e->state, observations + (long)i * OBS_SIZE);
     if (rewards) rewards[i] = 0.0f;
     if (terminals) terminals[i] = 0.0f;
     bt_gpu_cap_latch(&e->state, i);
+}
+
+__global__ void bt_gpu_char_log_reduce_kernel(const Env* __restrict__ envs, int num_envs,
+        float* __restrict__ perf_sum, float* __restrict__ n_sum) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= num_envs) return;
+    float n = envs[i].log.n;
+    if (n <= 0.0f) return;
+    unsigned short cid = envs[i].state.character;
+    if (cid >= (unsigned short)BT_NCHARACTERS) return;
+    atomicAdd(&perf_sum[cid], envs[i].log.perf);
+    atomicAdd(&n_sum[cid], n);
+}
+
+__global__ void bt_gpu_set_train_step_kernel(Env* __restrict__ envs, int num_envs, bt_u64 step) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= num_envs) return;
+    bt_reward_set_train_step(&envs[i].state, step);
 }
 
 // ---------------------------------------------------------------------------
@@ -325,6 +334,9 @@ static struct {
     size_t warp_scratch_bytes;
     int use_warp;                 // [env] warp_step (default 0 = plain kernel)
     int armed_mode;               // -1 = none; 1 = warp tick armed; 0 = plain tick
+    float* char_perf_d;
+    float* char_n_d;
+    bt_u64 decay_steps;
     cudaStream_t stream;
     int render_open;
 } g_gpu;
@@ -352,17 +364,16 @@ Env* puf_vec_create(int n, Dict* env_kwargs,
     const int was_live = (g_gpu.envs != NULL);
 #endif
     int shop_steps = (int)dict_get(env_kwargs, "shop_steps");
-    /* Profile selector: the ini carries canonical tokens ("bull", "none"); the
-     * host resolves them to ids once, cheaply, instead of every env. */
-    unsigned short character = bt_character_id_from_name(dict_get_str(env_kwargs, "character"));
-    /* Optional deep-start boot wave, exactly like the CPU host path
-     * (brotato.h puf_init): dict_find (never dict_get: a missing key must
-     * not exit), default 1, and only a value >= 1.0 is honoured. */
+    BtEnvRoster roster;
+#if defined(__CUDA_ARCH__)
+    roster = (BtEnvRoster){};
+#else
+    bt_env_roster_resolve(env_kwargs, &roster);
+#endif
     unsigned short start_wave = 1;
     DictItem* it_start_wave = dict_find(env_kwargs, "start_wave");
     if (it_start_wave != NULL && it_start_wave->value >= 1.0)
         start_wave = (unsigned short)it_start_wave->value;
-    unsigned short starting_weapon = (unsigned short)bt_weapon_id_from_name(dict_get_str(env_kwargs, "starting_weapon"));
     /* Endless-mode run option, an OPTIONAL [env] key (dict_find, like puf_init);
      * 0 by default so a config without `endless` stays campaign. */
     int endless = 0;
@@ -456,12 +467,16 @@ Env* puf_vec_create(int n, Dict* env_kwargs,
     /* Argument order must match the kernel signature exactly:
      * (..., character, starting_weapon, audio_rng, particles_rng, invulnerable, start_wave, rew_cfg, ...). */
     bt_gpu_cap_reset();   // clean latch before the init kernels write it
-    bt_gpu_init_kernel<<<bt_gpu_grid(n), BT_GPU_BLOCK>>>(envs, n, zone, shop_steps, character,
-        starting_weapon, audio_rng, particles_rng, invulnerable, start_wave, rew_cfg, observations, rewards,
+    bt_gpu_init_kernel<<<bt_gpu_grid(n), BT_GPU_BLOCK>>>(envs, n, zone, shop_steps, roster,
+        audio_rng, particles_rng, invulnerable, start_wave, rew_cfg, observations, rewards,
         terminals, endless, unlock_all, difficulty);
     bt_gpu_check(cudaGetLastError(), "init kernel launch");
     bt_gpu_check(cudaDeviceSynchronize(), "env init");
     if (bt_gpu_cap_faulted("puf_vec_create/bt_gpu_init_kernel")) exit(1);
+
+    bt_gpu_check(cudaMalloc((void**)&g_gpu.char_perf_d, (size_t)BT_NCHARACTERS * sizeof(float)), "char_perf_d");
+    bt_gpu_check(cudaMalloc((void**)&g_gpu.char_n_d, (size_t)BT_NCHARACTERS * sizeof(float)), "char_n_d");
+    g_gpu.decay_steps = rew_cfg.decay_steps;
 
     g_gpu.envs = envs;
     g_gpu.n = n;
@@ -580,6 +595,14 @@ void puf_close(Env* env) {
         cudaFree(g_gpu.warp_scratch);
         g_gpu.warp_scratch = NULL;
     }
+    if (g_gpu.char_perf_d != NULL) {
+        cudaFree(g_gpu.char_perf_d);
+        g_gpu.char_perf_d = NULL;
+    }
+    if (g_gpu.char_n_d != NULL) {
+        cudaFree(g_gpu.char_n_d);
+        g_gpu.char_n_d = NULL;
+    }
     if (g_gpu.envs != NULL) {
         cudaFree(g_gpu.envs);
         g_gpu.envs = NULL;
@@ -607,11 +630,45 @@ void puf_log(Log* log, Dict* out) {
     /* Endless mode: the highest wave the run reached (0 for a campaign run). */
     dict_set(out, "endless_wave", log->endless_wave);
 #ifndef __CUDA_ARCH__
-    /* Potential-based shaping ledger (brotato_reward.h), exactly the CPU
-     * wrapper's puf_log: one key per Phi group plus their sum. */
     dict_set(out, "rw_total", log->rw_total);
     for (int i = 0; i < BT_RW_NTERMS; i++) dict_set(out, BT_RW_TERM_NAME[i], log->rw[i]);
 #endif
+}
+
+void puf_vec_log_extra(Env* envs, int count, Dict* out) {
+#ifndef __CUDA_ARCH__
+    if (envs == NULL || count <= 0 || g_gpu.char_perf_d == NULL || g_gpu.char_n_d == NULL) return;
+    bt_gpu_check(cudaMemsetAsync(g_gpu.char_perf_d, 0, (size_t)BT_NCHARACTERS * sizeof(float), g_gpu.stream),
+                 "char_perf_d memset");
+    bt_gpu_check(cudaMemsetAsync(g_gpu.char_n_d, 0, (size_t)BT_NCHARACTERS * sizeof(float), g_gpu.stream),
+                 "char_n_d memset");
+    bt_gpu_char_log_reduce_kernel<<<bt_gpu_grid(count), BT_GPU_BLOCK, 0, g_gpu.stream>>>(
+        envs, count, g_gpu.char_perf_d, g_gpu.char_n_d);
+    bt_gpu_check(cudaGetLastError(), "char log reduce launch");
+    float perf_h[BT_NCHARACTERS];
+    float n_h[BT_NCHARACTERS];
+    bt_gpu_check(cudaMemcpyAsync(perf_h, g_gpu.char_perf_d, sizeof(perf_h),
+                                 cudaMemcpyDeviceToHost, g_gpu.stream), "char_perf D2H");
+    bt_gpu_check(cudaMemcpyAsync(n_h, g_gpu.char_n_d, sizeof(n_h),
+                                 cudaMemcpyDeviceToHost, g_gpu.stream), "char_n D2H");
+    bt_gpu_check(cudaStreamSynchronize(g_gpu.stream), "char log sync");
+    for (int c = 0; c < BT_NCHARACTERS; c++) {
+        if (n_h[c] <= 0.0f) continue;
+        char key[96];
+        snprintf(key, sizeof(key), "perf_%s", BT_CHARACTERS[c].name);
+        dict_set(out, key, perf_h[c] / n_h[c]);
+    }
+#else
+    (void)envs; (void)count; (void)out;
+#endif
+}
+
+void puf_on_step(Env* envs, int count, long global_step) {
+    if (envs == NULL || count <= 0 || g_gpu.decay_steps == (bt_u64)0) return;
+    bt_u64 step = global_step > 0 ? (bt_u64)global_step : (bt_u64)0;
+    bt_gpu_set_train_step_kernel<<<bt_gpu_grid(count), BT_GPU_BLOCK, 0, g_gpu.stream>>>(
+        envs, count, step);
+    bt_gpu_check(cudaGetLastError(), "set train step launch");
 }
 
 // ---------------------------------------------------------------------------

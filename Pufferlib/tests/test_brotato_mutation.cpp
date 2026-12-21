@@ -27,11 +27,30 @@ static void check_near(double got, double want, double tol, const char* msg) {
     }
 }
 
+static int find_kind(const char* name) {
+    for (int i = 0; i < BT_NKINDS; i++)
+        if (BT_KIND_NAME[i] && strcmp(BT_KIND_NAME[i], name) == 0) return i;
+    return -1;
+}
+
 static BtState A;
 
 static void fresh(bt_u64 seed) {
     bt_core_init(&A, seed, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
     A.evo_active = 1;
+}
+
+static void fresh_character(bt_u64 seed, unsigned short character) {
+    bt_core_init(&A, seed, 0, 1, character, BT_WEAPON_NONE);
+    A.evo_active = 1;
+}
+
+static void advance_wave_end(void) {
+    bt_progress_end_wave(&A);
+    for (int i = 0; i < BT_END_WAVE_TICKS; i++) {
+        bt_enemy_dying_step(&A);
+        bt_progress_wave_end_step(&A);
+    }
 }
 
 static int plain_stat_row(int row) {
@@ -76,6 +95,92 @@ int main(void) {
     int ritem = find_removable_item(&rrow);
     int citem = find_copy_item(&crow);
     check(ritem >= 0 && citem >= 0, "a removable-negative item and a single-effect copy item exist");
+    int chaser = find_kind("chaser");
+
+    printf("[0] character mutation and evolution entrances\n");
+    {
+        fresh_character(700u, BT_CHARACTER_VARIANT);
+        A.stat_raw[BT_STAT_EVOLUTION] = 0.0f;
+        check(bt_evo_mutant_only(&A) && !bt_evo_can_pick_up(&A, BT_CONS_MECA_FRUIT) &&
+              bt_evo_can_pick_up(&A, BT_CONS_MUTANT_FRUIT),
+              "Variant mutant_only forces the mutant fruit pickup gate (run_data.gd:387-391, 406-441)");
+        check_near(A.scalar_effect[BT_ISTR_MUTATE_ITEM_ON_EQUIP_CHANCE], 25.0, 0.0,
+                   "Variant mutate_item_on_equip_chance is 25% (variant_effect_mutate_on_equip.tres:7-10)");
+        int on_equip_mutated = 0;
+        for (bt_u64 seed = 701u; seed < 901u && !on_equip_mutated; seed++) {
+            fresh_character(seed, BT_CHARACTER_VARIANT);
+            A.stat_raw[BT_STAT_EVOLUTION] = -20.0f;
+            A.phase = 1;
+            A.materials = 10000.0f;
+            A.shop_available = 1;
+            A.shop_kind[0] = BT_SHOP_ITEM;
+            A.shop_id[0] = (unsigned short)citem;
+            A.shop_price_wave[0] = A.wave;
+            bt_progress_shop_action(&A, 0);
+            on_equip_mutated = A.tumor_mutations == 1;
+        }
+        check(on_equip_mutated,
+              "Variant mutate_item_on_equip_chance mutates an item through the real shop purchase entrance (run_data.gd:479-486)");
+        fresh(901u);
+        A.stat_raw[BT_STAT_EVOLUTION] = 6.0f;
+        check(!bt_evo_can_pick_up(&A, BT_CONS_MUTANT_FRUIT),
+              "Bull without mutant_only rejects mutant fruit on positive evolution (run_data.gd:436-441)");
+    }
+    {
+        fresh_character(702u, BT_CHARACTER_MAD_SCIENTIST);
+        A.stat_raw[BT_STAT_EVOLUTION] = -1.0f;
+        check(bt_evo_dual(&A), "Mad Scientist dual_evolution enables both evolution camps (run_data.gd:394-398)");
+        bt_evo_consumable_effects(&A, BT_CONS_MUTANT_FRUIT);
+        check_near(A.stat_raw[BT_STAT_EVOLUTION], 0.0, 0.0,
+                   "dual_evolution applies mutant fruit as positive evolution (effect.gd:93-97)");
+        fresh(703u);
+        A.stat_raw[BT_STAT_EVOLUTION] = -1.0f;
+        bt_evo_consumable_effects(&A, BT_CONS_MUTANT_FRUIT);
+        check_near(A.stat_raw[BT_STAT_EVOLUTION], -2.0, 0.0,
+                   "ordinary evolution applies mutant fruit as negative evolution (effect.gd:93-97)");
+    }
+    {
+        fresh_character(704u, BT_CHARACTER_DROID);
+        float evo0 = A.stat_raw[BT_STAT_EVOLUTION];
+        advance_wave_end();
+        check_near(A.stat_raw[BT_STAT_EVOLUTION], evo0 + 1.0, 0.0,
+                   "Droid stat_evolution gains 1 at wave end (droid_effect_evolution_end_of_wave.tres:7-10, run_data.gd:303-320)");
+        fresh(705u);
+        evo0 = A.stat_raw[BT_STAT_EVOLUTION];
+        advance_wave_end();
+        check_near(A.stat_raw[BT_STAT_EVOLUTION], evo0, 0.0,
+                   "Bull without stat_evolution leaves evolution unchanged at wave end");
+    }
+    {
+        fresh_character(706u, BT_CHARACTER_VARIANT);
+        A.stat_raw[BT_STAT_EVOLUTION] = -20.0f;
+        advance_wave_end();
+        check(A.tumor_mutations == 1 && A.pending_mutations == 0,
+              "Variant effect_mutate_end_of_wave creates one tumor mutation at the real wave-end entrance (run_data.gd:313-320, 460-476)");
+        fresh(707u);
+        A.stat_raw[BT_STAT_EVOLUTION] = -20.0f;
+        advance_wave_end();
+        check(A.tumor_mutations == 0,
+              "Bull without effect_mutate_end_of_wave creates no automatic tumor mutation");
+    }
+    {
+        fresh_character(708u, BT_CHARACTER_MAD_SCIENTIST);
+        check_near(A.scalar_effect[BT_ISTR_MUTATION_FRUIT_CHANCE], 100.0, 0.0,
+                   "Mad Scientist mutation_fruit_chance is 100% bonus (mad_scientist_effect_mutation_fruit_chance.tres:7-10)");
+        bt_apply_item(&A, (unsigned short)citem);
+        bt_apply_item(&A, (unsigned short)citem);
+        bt_apply_item(&A, (unsigned short)citem);
+        A.wave = 20;
+        A.evo_mut_misses = 1000;
+        bt_spawn_kind_at(&A, 0, chaser, 900.0f, 500.0f, 0);
+        A.eevo[0] = BT_EVO_MUTANT;
+        bt_mark_enemy_dead(&A, 0, 1, 0);
+        int mutation_fruit = 0;
+        for (int c = 0; c < (int)A.con_used; c++)
+            mutation_fruit += A.conalive[c] && A.conkind[c] == BT_CONS_MUTATION_FRUIT;
+        check(mutation_fruit == 1,
+              "Mad Scientist mutation_fruit_chance participates in mutant kill drop at the real kill entrance (dlc_2_data.gd:347-362)");
+    }
 
     printf("[1] tables\n");
     {

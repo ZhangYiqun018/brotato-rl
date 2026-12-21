@@ -142,8 +142,8 @@ BT_HD int bt_weapon_observe_append(BT_DEVICE BtState* s, BT_DEVICE float* o, int
          * (0.0) in phase 1.  The counter itself is NOT reset. */
         if (s->phase == 1) cd = 0.0f;
 
-        o[b++] = (float)(id + 1) / (float)(BT_NWEAPONS + 1);
-        o[b++] = (float)s->wpn_tier[slot] * 0.25f;   /* /4 */
+        o[b++] = (float)((id & BT_OBS_ID_LO_MASK) + 1u);
+        o[b++] = (float)s->wpn_tier[slot] * 0.25f;
         o[b++] = (float)def->kind;
         o[b++] = cd;
         o[b++] = (float)st.damage / 10.0f;
@@ -152,22 +152,18 @@ BT_HD int bt_weapon_observe_append(BT_DEVICE BtState* s, BT_DEVICE float* o, int
         o[b++] = s->wpn_cursed[slot] ? 1.0f : 0.0f;
     }
 
-    /* --- 4 typed shop offers ---------------------------------------------- */
     for (int i = 0; i < 4; i++) {
         unsigned char kind = s->shop_kind[i];
         o[b++] = (float)kind;
-        if (kind == BT_SHOP_ITEM) {
-            o[b++] = (float)(s->shop_id[i] + 1) / (float)(BT_NITEMS + 1);
-        } else if (kind == BT_SHOP_WEAPON) {
-            o[b++] = (float)(s->shop_id[i] + 1) / (float)(BT_NWEAPONS + 1);
+        if (kind == BT_SHOP_ITEM || kind == BT_SHOP_WEAPON) {
+            o[b++] = (float)((s->shop_id[i] & BT_OBS_ID_LO_MASK) + 1u);
         } else {
             o[b++] = 0.0f;
         }
         o[b++] = s->shop_cursed[i] ? 1.0f : 0.0f;
     }
 
-    /* --- 2 profile fields -------------------------------------------------- */
-    o[b++] = (float)(s->character + 1) / (float)(BT_NCHARACTERS + 1);
+    o[b++] = (float)(s->character + 1u);
     o[b++] = (float)s->weapon_slot_limit / (float)BT_CHARACTER_SLOT_DEFAULT;
 
     /* --- actionable shop state (BT_OBS_SHOP_ACTION, base 141) --------------
