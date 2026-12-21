@@ -345,7 +345,6 @@ BT_HD static unsigned int bt_rngcount_enemy_fire(BT_CONST_PTR(BtAttack) A, int e
     c += BT_RNG_JUMP_RANGE_DRAWS;                                    /* rand_rot */
     if (A->constant_spread_rand_base_pos > 0.0f) c += BT_RNG_JUMP_RANGE_DRAWS;
     int nproj = A->nproj ? (int)A->nproj : 1;
-    if (nproj > 24) nproj = 24;
     for (int k = 0; k < nproj; k++) {
         if (A->spawn_only_borders) c += BT_RNG_JUMP_RANGE_DRAWS;      /* a = rand_range */
         else if (!A->atleast_one_on_target || k != 0) c += 9u;        /* posx, posy, angle */

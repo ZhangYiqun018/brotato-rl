@@ -511,15 +511,21 @@ def _raw_animation_times(props_text, where):
 
 
 def _anim_frames(seconds, speed, where):
-    """Godot frame index of an animation time at ``playback_speed`` ``speed``.
-
-    The player advances by the frame delta (1/60) * speed and fires a key on
-    the first frame whose position reaches it, so the index is
-    ``ceil(t * 60 / speed)``; the epsilon removes the float error when that is
-    an exact integer (24 frames for the 0.4 s charge prep, 48 for 0.8 s)."""
     if not speed > 0.0:
         raise ExtractError("%s: attack_anim_speed must be positive" % where)
-    return int(math.ceil(seconds * 60.0 / speed - 1e-9))
+
+    def f32(x):
+        return struct.unpack("<f", struct.pack("<f", x))[0]
+
+    # AnimationPlayer 在 play() 当帧已推进一次，位置按 real_t 逐次累加。
+    step = f32(f32(1 / 60) * f32(speed))
+    key = f32(seconds)
+    pos = 0.0
+    for frame in range(65536):
+        pos = f32(pos + step)
+        if pos >= key:
+            return frame
+    raise ExtractError("%s: animation time exceeds u16 frames" % where)
 
 
 def _shoot_animation_frames(resolver, kind_scene, speed, where):
@@ -1851,10 +1857,7 @@ def extract_brachio(resolver, table, scene, kind_index):
                          ("disappear_distance", 800.0), ("disappear_duration", 0.75)):
         edge[key] = get_float(mov, key, default)
     for key in ("appear_duration", "disappear_duration"):
-        frames = edge[key] * 60.0
-        if frames != int(frames):
-            raise ExtractError("%s: %s %s is not whole frames" % (scene, key, edge[key]))
-        edge[key + "_f"] = int(frames)
+        edge[key + "_f"] = _anim_frames(edge[key], 1.0, scene) + 1
     laser = extract_attack(resolver, table.get("LaserPhaseBehavior/AttackBehaviorNormal", {}), scene,
                            "%s LaserPhaseBehavior/AttackBehaviorNormal" % scene)
     if laser is None or laser["beh"] != BEH_SHOOT:
@@ -5131,8 +5134,10 @@ def emit_attacks(data, out_path):
         L.append("#define BT_EDGE_BORDER_OFFSET (%sf)" % fmt_float(e["border_offset"]))
         L.append("#define BT_EDGE_APPEAR_DIST %sf" % fmt_float(e["appear_distance"]))
         L.append("#define BT_EDGE_APPEAR_FRAMES %d" % e["appear_duration_f"])
+        L.append("#define BT_EDGE_APPEAR_DURATION %sf" % fmt_float(e["appear_duration"]))
         L.append("#define BT_EDGE_DISAPPEAR_DIST %sf" % fmt_float(e["disappear_distance"]))
         L.append("#define BT_EDGE_DISAPPEAR_FRAMES %d" % e["disappear_duration_f"])
+        L.append("#define BT_EDGE_DISAPPEAR_DURATION %sf" % fmt_float(e["disappear_duration"]))
     L.append("/* [0] laser Normal, [1] charging spawner, [2] laser Meca, [3] laser Mutant */")
     L.append("BT_TABLE BtAttack BT_BRACHIO_ROWS[BT_NBRACHIO][4] = {")
     for scene in brachio:
