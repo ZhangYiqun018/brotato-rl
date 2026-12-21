@@ -412,6 +412,21 @@ __global__ void bt_gpu_snap_load_kernel(Env* __restrict__ envs, const BtState* _
     }
 }
 
+static int bt_gpu_step_block(int n) {
+    int device, sms, blocks;
+    bt_gpu_check(cudaGetDevice(&device), "step device");
+    bt_gpu_check(cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, device), "step SM count");
+    bt_gpu_check(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, bt_gpu_step_kernel, 32, 0),
+                 "step occupancy");
+    // Each block uses one warp. Smaller groups shorten divergent enemy loops
+    // while the whole batch fits in one wave of resident blocks.
+    int capacity = sms * blocks;
+    if (n <= 4 * capacity) return 4;
+    if (n <= 8 * capacity) return 8;
+    if (n <= 16 * capacity) return 16;
+    return 32;
+}
+
 // One-time per-env setup, run in place on the device. State embeds persistent
 // enemy/pet contact worlds and owned effects; avoid materialising a second
 // batch on the host. Seeds/zone/shop_steps/profile match brotato.h puf_init.
@@ -486,6 +501,7 @@ __global__ void bt_gpu_set_train_step_kernel(Env* __restrict__ envs, int num_env
 static struct {
     Env* envs;
     int n;
+    int step_block;
     obs_t* observations;
     float* actions;
     float* rewards;
@@ -703,6 +719,7 @@ Env* puf_vec_create(int n, Dict* env_kwargs,
 
     g_gpu.envs = envs;
     g_gpu.n = n;
+    g_gpu.step_block = bt_gpu_step_block(n);
     g_gpu.observations = observations;
     g_gpu.actions = actions;
     g_gpu.rewards = rewards;
@@ -823,7 +840,8 @@ void puf_step(Env* env) {
     } else
 #endif  /* BTFW_EXPERIMENTAL_LANE_SCHED */
     {
-        bt_gpu_step_kernel<<<bt_gpu_grid(g_gpu.n), BT_GPU_BLOCK, 0, g_gpu.stream>>>(
+        int block = g_gpu.step_block;
+        bt_gpu_step_kernel<<<(g_gpu.n + block - 1) / block, block, 0, g_gpu.stream>>>(
             g_gpu.envs, g_gpu.actions, g_gpu.observations,
             g_gpu.rewards, g_gpu.terminals, g_gpu.action_mask, g_gpu.mask_size, 0, g_gpu.n,
             snap_on ? g_gpu.snap_want_save_d : NULL,

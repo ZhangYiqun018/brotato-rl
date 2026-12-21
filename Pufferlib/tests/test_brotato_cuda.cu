@@ -734,6 +734,37 @@ static float u2f(unsigned int b) {
 }
 
 // ---------------------------------------------------------------------------
+static double dense_batch(int n, int offset, int warmup, int steps) {
+    Batch b(n, 0, 1, "demon", "weapon_ghost_scepter_1", 1, 1, 20, 1, 0, 0.0f, 1, 1);
+    b.reset();
+    std::vector<int> actions(n);
+    for (int i = 0; i < n; i++) actions[i] = action_for(0, offset + i);
+    b.set_actions(actions.data());
+    for (int t = 0; t < warmup; t++) puf_step(b.envs_d);
+    ck(cudaDeviceSynchronize(), "dense warmup");
+    auto start = std::chrono::steady_clock::now();
+    for (int t = 0; t < steps; t++) puf_step(b.envs_d);
+    ck(cudaDeviceSynchronize(), "dense timing");
+    double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    b.pull_all_envs();
+    int enemies = 0;
+    for (int i = 0; i < n; ++i) {
+        const BtState &s = b.env(i)->state;
+        require(s.wave == 20 && s.phase == 0, "dense benchmark wave", i);
+        enemies += s.ecount;
+    }
+    Ref r(n < 32 ? n : 32, 0, 1, BT_CHARACTER_DEMON, bt_weapon_id_from_name("weapon_ghost_scepter_1"),
+          1, 1, 20, 1, "demon", "weapon_ghost_scepter_1", 0.0f, 1, 1);
+    r.reset(true);
+    for (int i = 0; i < r.n; ++i) {
+        for (int t = 0; t < warmup + steps; ++t) r.step(i, actions[i]);
+        require_state_equal(b, r, i, nullptr, warmup + steps, "dense benchmark");
+    }
+    std::printf("dense offset=%d n=%d enemies/env=%.2f %.0f env-steps/s wall, first %d states bit-exact vs the host\n",
+                offset, n, (double)enemies / n, (double)n * steps / wall, r.n);
+    return wall;
+}
+
 int main(int argc, char **argv) {
     (void)argc;
     (void)argv;
@@ -753,6 +784,23 @@ int main(int argc, char **argv) {
                 free_mem / 1073741824.0, total_mem / 1073741824.0);
     std::printf("BT_OBS_SIZE=%d BT_ACTIONS=%d sizeof(BtState)=%zu sizeof(Env)=%zu (%.2f MiB/env)\n",
                 BT_OBS_SIZE, BT_ACTIONS, sizeof(BtState), sizeof(Env), sizeof(Env) / 1048576.0);
+
+    if (getenv("BT_DENSE_BENCH")) {
+        const int total = getenv("BT_DENSE_ENVS") ? atoi(getenv("BT_DENSE_ENVS")) : 1536;
+        const int batch = getenv("BT_DENSE_BATCH") ? atoi(getenv("BT_DENSE_BATCH")) : total;
+        const int warmup = 1200, steps = 200;
+        require(total > 0 && batch > 0, "positive dense benchmark dimensions");
+        init_coverage();
+        double seconds = 0;
+        for (int offset = 0; offset < total; ) {
+            int n = total - offset < batch ? total - offset : batch;
+            seconds += dense_batch(n, offset, warmup, steps);
+            offset += n;
+        }
+        std::printf("dense wave=20 total=%d batch_limit=%d warmup=%d steps=%d %.0f env-steps/s wall\n",
+                    total, batch, warmup, steps, (double)total * steps / seconds);
+        return 0;
+    }
 
     /* Focused real-wrapper kernel microbenchmark. Both layout modes execute
      * exactly the same Demon/endless states and action schedule; only puf_step
@@ -1538,15 +1586,17 @@ int main(int argc, char **argv) {
     if (BENCH) {
         cudaFuncAttributes attr;
         ck(cudaFuncGetAttributes(&attr, (const void *)bt_gpu_step_kernel), "step kernel attributes");
+        const int block = bt_gpu_step_block(1536);
         int blocks_per_sm = 0;
         ck(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks_per_sm, (const void *)bt_gpu_step_kernel,
-                                                        BT_GPU_BLOCK, 0),
+                                                        block, 0),
            "occupancy");
         std::printf("F. step kernel: %d registers/thread, %zu local bytes, %d max threads/block, "
-                    "%d blocks/SM (%d threads/SM, %d warps/SM), %d SMs -> %d resident envs\n",
-                    attr.numRegs, attr.localSizeBytes, attr.maxThreadsPerBlock, blocks_per_sm,
-                    blocks_per_sm * BT_GPU_BLOCK, blocks_per_sm * BT_GPU_BLOCK / 32,
-                    prop.multiProcessorCount, blocks_per_sm * BT_GPU_BLOCK * prop.multiProcessorCount);
+                    "%d threads/block at n=1536, %d blocks/SM (%d threads/SM, %d warps/SM), "
+                    "%d SMs -> %d resident envs\n",
+                    attr.numRegs, attr.localSizeBytes, attr.maxThreadsPerBlock, block, blocks_per_sm,
+                    blocks_per_sm * block, blocks_per_sm * ((block + 31) / 32),
+                    prop.multiProcessorCount, blocks_per_sm * block * prop.multiProcessorCount);
         cudaFuncAttributes attr_r;
         ck(cudaFuncGetAttributes(&attr_r, (const void *)bt_gpu_reset_kernel), "reset kernel attributes");
 
