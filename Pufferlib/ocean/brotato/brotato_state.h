@@ -1691,6 +1691,7 @@ typedef struct BtState {
     unsigned char character_fire_puddle_chance;
     unsigned short character_fire_puddle_burning;
     int ecount;
+    int enemies_removed_for_perf;
 
     float px, py, hp, max_hp, regen, armor;
     /* The player's get_move_input_without_bonus_speed() this frame

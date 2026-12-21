@@ -678,7 +678,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 122, 2,
       0x0200u, 79, 0, 73, 3, 1041, 3,
       0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 189, 2, 11, 1, 11, 1, 2, 0, 0, 1 },  /* res://items/characters/pacifist/pacifist_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 189, 2, 11, 1, 11, 1, 2, 0, 1, 1 },  /* res://items/characters/pacifist/pacifist_data.tres */
     { BT_HOST_ONLY("character_poacher", "poacher",)
       6, 0, 0, 0, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 124, 0,
