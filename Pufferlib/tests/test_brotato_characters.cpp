@@ -211,16 +211,11 @@ static void burning_character_effects(void) {
     check_near(1000.0f - A.ehp[0], 10.0f, 0.0f,
                "Chef bonus excludes elemental scaling hits");
 
-    /* caveman_effect_5.tres:7-9 and weapon_service.gd:296-333: every otherwise
-     * unburning weapon receives the synthetic burning payload on resolution. */
+    /* run_data.gd:2063-2065 and :2078-2088: tier I burns without refund and
+     * adds +1 Primitive damage. */
     init_weapon(BT_CHARACTER_CAVEMAN, bt_weapon_id_from_name("weapon_hatchet_1"));
-    BtPlayerWeaponStats ws = {};
-    check(A.character_burn_weapon == 1, "Caveman registers burn_weapon");
-    check(bt_weapon_stats(&A, 0, &ws) && ws.burn_chance > 0.0f && ws.burn_dmg > 0.0f,
-          "Caveman weapon stats carry burning data");
-
-    /* run_data.gd:2063-2088: recycling tier I grants +1 Primitive damage. */
     int ncb = A.n_wcb;
+    float materials_before = A.materials;
     A.phase = 1;
     bt_wshop_recycle(&A, 0);
     check(A.character_burn_primitive_bonus == 1,
@@ -228,6 +223,19 @@ static void burning_character_effects(void) {
     check(A.n_wcb == ncb + 1 && A.wcb_set[A.n_wcb - 1] == BT_ISTR_SET_PRIMITIVE &&
           A.wcb_key[A.n_wcb - 1] == BT_ISTR_DAMAGE && A.wcb_val[A.n_wcb - 1] == 1,
           "recycling tier I adds +1 damage to the Primitive class");
+    check_near(A.materials, materials_before, 0.0f,
+               "burning a tier I weapon gives no recycling materials");
+
+    init_weapon(BT_CHARACTER_CAVEMAN, bt_weapon_id_from_name("weapon_hatchet_3"));
+    ncb = A.n_wcb;
+    materials_before = A.materials;
+    A.phase = 1;
+    bt_wshop_recycle(&A, 0);
+    check(A.n_wcb == ncb + 1 && A.wcb_set[A.n_wcb - 1] == BT_ISTR_SET_PRIMITIVE &&
+          A.wcb_key[A.n_wcb - 1] == BT_ISTR_DAMAGE && A.wcb_val[A.n_wcb - 1] == 4,
+          "recycling tier III adds +4 damage to the Primitive class");
+    check_near(A.materials, materials_before, 0.0f,
+               "burning a tier III weapon gives no recycling materials");
 
     /* main.gd:603-616 and :801-816: burning death rolls 50%, creates a fire
      * puddle, and the fire puddle applies its BurningData on area entry. */

@@ -1686,7 +1686,7 @@ typedef struct BtState {
     unsigned char fire_pud_count;
     unsigned char fire_pud_overflow;
     float character_burning_target_bonus;
-    unsigned char character_burn_weapon, character_burn_primitive_bonus;
+    unsigned char character_burn_primitive_bonus;
     unsigned char character_fire_puddle_chance;
     unsigned short character_fire_puddle_burning;
     int ecount;

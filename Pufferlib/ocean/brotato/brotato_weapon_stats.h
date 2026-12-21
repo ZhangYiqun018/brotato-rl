@@ -675,13 +675,6 @@ BT_HD static void bt_ws_burning(BT_DEVICE BtState* s, BT_THREAD BtPlayerWeaponSt
             bdur = bt_ceilf(bdur * (1.0f + cmod));
         }
     }
-    int character_burn = 0;
-    if (s->character_burn_weapon && !has_base) {
-        bchance = 1.0f;
-        bdmg = 1.0f;
-        bdur = 3.0f;
-        character_burn = 1;
-    }
     int base_none = (bchance == 0.0f && bdmg == 0.0f && bdur == 0.0f && bspread == 0.0f);
     int global_none = (gchance == 0.0f && graw == 0.0f && gdur == 0.0f && gspread == 0.0f);
     if (base_none && global_none) return;
@@ -708,7 +701,6 @@ BT_HD static void bt_ws_burning(BT_DEVICE BtState* s, BT_THREAD BtPlayerWeaponSt
         if (id == 255) continue;
         dmg += bt_core_stat_read(s, id) * row.ratio;
     }
-    if (character_burn) dmg += bt_core_stat_read(s, 8);
     if (base_none && !b_global) dmg += bt_core_stat_read(s, 8) * 1.0f;   /* elemental, global scaling */
     /* apply_damage_bonus (:489-495 + :534-537): max(1, round(max(1,v)*(1+pct/100))) */
     float v = dmg < 1.0f ? 1.0f : dmg;

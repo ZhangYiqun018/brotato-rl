@@ -178,7 +178,6 @@ IMPLEMENTED_EFFECT_KEYS = {
     "enemy_speed": ("bt_enemy_speed_effects_factor", "test_brotato_characters"),
     "explosion_damage": ("bt_explosion_damage", "test_brotato_characters"),
     "bonus_non_elemental_damage_against_burning_targets": ("bt_character_burning_target_bonus", "test_brotato_characters"),
-    "burn_weapon": ("bt_character_burn_weapon", "test_brotato_characters"),
     "burn_weapon_give_primitive_bonus": ("bt_character_burn_primitive_bonus", "test_brotato_characters"),
     "fire_puddle_on_burning_death": ("bt_character_fire_puddle_on_burning_death", "test_brotato_characters"),
     "explosion_size": ("bt_character_apply", "test_brotato_characters"),
@@ -204,6 +203,14 @@ IMPLEMENTED_EFFECT_KEYS = {
     "trees": ("bt_neutral_tree_count_modifier", "test_brotato_characters"),
     "trees_start_wave": ("bt_generation_set_trees_start_wave", "test_brotato_generation"),
     "weapons_price": ("bt_weapon_price", "test_brotato_characters"),
+}
+DESCRIPTIVE_EFFECT_KEYS = {
+    "burn_weapon": (
+        "player_run_data.gd:568; keys.gd:362; dlc_2_data.gd:77; "
+        "caveman_effect_5.tres:7-13; translations.csv:551; "
+        "run_data.gd:2044-2048; item_popup.gd:213-217",
+        "test_brotato_characters",
+    ),
 }
 IMPLEMENTED_CUSTOM_KEYS = {
     "starting_item": ("bt_character_starting_apply", "test_brotato_characters"),
@@ -468,6 +475,8 @@ def read_character(resolver, class_by_path, res_path):
             elif custom_key in IMPLEMENTED_CUSTOM_KEYS:
                 pass
             elif key in IMPLEMENTED_EFFECT_KEYS:
+                pass
+            elif key in DESCRIPTIVE_EFFECT_KEYS:
                 pass
             elif cls not in DISPATCHER_CLASSES:
                 gap("character_effect", "%s key=%s" % (cls, key), epath)

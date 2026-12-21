@@ -382,8 +382,8 @@ BT_HD static float bt_wshop_recycle(BT_DEVICE BtState* s, int slot) {
     }
     /* run_data.gd:2063-2066 refund_weapon_meca_parts */
     s->meca_parts += parts;
-    /* base_shop.gd:735 RunData.add_gold -- GOLD, never hp, even for Demon. */
-    s->materials += (float)value;
+    /* run_data.gd:2063-2065: Caveman burns the weapon and receives no refund. */
+    if (!s->character_burn_primitive_bonus) s->materials += (float)value;
     bt_wshop_sound_draw(s);   /* base_shop.gd:744 */
     return 0.0f;
 }

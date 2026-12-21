@@ -117,10 +117,6 @@ BT_HD static void bt_character_burning_target_bonus(BT_DEVICE BtState* s) {
     s->character_burning_target_bonus += 200.0f;
 }
 
-BT_HD static void bt_character_burn_weapon(BT_DEVICE BtState* s) {
-    s->character_burn_weapon = 1;
-}
-
 BT_HD static void bt_character_burn_primitive_bonus(BT_DEVICE BtState* s) {
     s->character_burn_primitive_bonus = 1;
 }
@@ -176,10 +172,6 @@ BT_HD static void bt_character_apply(BT_DEVICE BtState* s) {
         }
         if (effect->key == BT_ISTR_BONUS_NON_ELEMENTAL_DAMAGE_AGAINST_BURNING_TARGETS) {
             bt_character_burning_target_bonus(s);
-            continue;
-        }
-        if (effect->key == BT_ISTR_BURN_WEAPON) {
-            bt_character_burn_weapon(s);
             continue;
         }
         if (effect->key == BT_ISTR_BURN_WEAPON_GIVE_PRIMITIVE_BONUS) {
