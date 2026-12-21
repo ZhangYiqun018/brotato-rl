@@ -234,7 +234,7 @@ typedef struct { int value, value2; unsigned short count; } BtRowVariant;
 #define BT_RVAR_POOL 1024
 #endif
 #define BT_RVAR_MIN_CAP 4
-/* Acquisition-order values for the three consumable shop items. */
+/* Acquisition-order values for the consumable shop items. */
 typedef struct { int price, curse, hp_start, modifier; } BtShopItemCopy;
 
 /* Core stat ids: 0..12 unchanged, 13 = DLC curse, 14..18 the five stats the
@@ -1789,8 +1789,8 @@ typedef struct BtState {
     int free_rerolls_remaining;
     int initial_free_rerolls;
     unsigned char has_bonus_free_reroll;
-    BtShopItemCopy shop_copies[3][BT_MAX_PENDING];
-    unsigned short shop_copy_head[3], shop_copy_count[3];
+    BtShopItemCopy shop_copies[4][BT_MAX_PENDING];
+    unsigned short shop_copy_head[4], shop_copy_count[4];
     int pending_items;      /* item boxes deferred to wave end      */
     unsigned char pending_item_kind[BT_MAX_PENDING]; /* FIFO; legendary boxes retain tier */
     int items_spawned_this_wave;
@@ -1803,7 +1803,8 @@ typedef struct BtState {
      * fill_shop_items keeps player_locked_items and fills only the rest), so
      * locked[i] == 1 means slot i still holds its original offer. Gated by the
      * disable_item_locking effect (no producer on any reached profile). */
-    unsigned char shop_locked[4];
+    unsigned char shop_locked[4], shop_carried[4], shop_carried_kind[4];
+    int curse_locked_shop_items_pity;
     /* Crate (item box) offer held during the level-up phase instead of being
      * auto-taken: upgrades_ui_player_container.gd:88-95 show_consumable_data ->
      * ItemService.process_item_box, taken by :183-190 or recycled by :192-199
@@ -1938,6 +1939,10 @@ typedef struct BtState {
     float xp_need;
 
     int wave, ticks, kills, waves_cleared, done, won, tick_in_wave, cleared_game;
+    int last_damage_second;
+    int enemy_slow_frames;
+    float enemy_time_factor;
+    unsigned char low_hp_slow_triggered;
     int group_last_second; /* WaveManager._last_time_checked */
     bt_clock_t time_left;   /* engine Timer.time_left: binary64, advanced by the float32 delta */
     float spawn_timer, wave_duration, episode_return, dmg_taken;

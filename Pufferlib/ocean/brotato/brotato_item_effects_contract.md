@@ -99,7 +99,7 @@ structured graph with its interned key for exact handling.
 | `ca_first` | `unsigned short` | first index into BT_ITEM_CUSTOMARGS |
 | `ca_count` | `unsigned short` | number of custom args |
 | `value` | `int` | Effect.value |
-| `value2` | `int` | DoubleValueEffect/DoubleKeyValueEffect.value2 |
+| `value2` | `int` | DoubleValueEffect/DoubleKeyValueEffect.value2 or SlowAreaOnHitEffect.radius |
 | `value3` | `int` | GainStatForKilledEnemiesWhileBurning.value3 |
 | `nb_stat_scaled` | `int` | GainStatForEveryStatEffect.nb_stat_scaled |
 | `spawn_cooldown` | `int` | StructureEffect.spawn_cooldown (ticks; -1 = stats.cooldown) |
@@ -112,8 +112,8 @@ structured graph with its interned key for exact handling.
 | `pct_chance` | `int` | PercentDamageEffect.chance (percent, 100 = no roll) |
 | `hp_threshold` | `int` | ItemExplodingWhenBelowHPEffect.hp_threshold |
 | `sound_db_mod` | `int` | ExplodingEffect.sound_db_mod |
-| `interval` | `float` | TempStatsPerIntervalEffect.interval (seconds) |
-| `boost_zone_scale` | `float` | DocMothEffect.boost_zone_scale |
+| `interval` | `float` | effect interval, slow duration or puddle lifetime (seconds) |
+| `boost_zone_scale` | `float` | DocMothEffect.boost_zone_scale or FirePuddleOnHitEffect.puddle_scale |
 | `double_chance` | `float` | LootwormEffect.double_chance |
 | `explode_chance` | `float` | ExplodingEffect.chance (0..1) |
 | `explode_scale` | `float` | ExplodingEffect.scale |

@@ -2146,7 +2146,7 @@ typedef struct {
     unsigned short   ca_first;          /* first index into BT_ITEM_CUSTOMARGS */
     unsigned short   ca_count;          /* number of custom args */
     int              value;             /* Effect.value */
-    int              value2;            /* DoubleValueEffect/DoubleKeyValueEffect.value2 */
+    int              value2;            /* DoubleValueEffect/DoubleKeyValueEffect.value2 or SlowAreaOnHitEffect.radius */
     int              value3;            /* GainStatForKilledEnemiesWhileBurning.value3 */
     int              nb_stat_scaled;    /* GainStatForEveryStatEffect.nb_stat_scaled */
     int              spawn_cooldown;    /* StructureEffect.spawn_cooldown (ticks; -1 = stats.cooldown) */
@@ -2159,8 +2159,8 @@ typedef struct {
     int              pct_chance;        /* PercentDamageEffect.chance (percent, 100 = no roll) */
     int              hp_threshold;      /* ItemExplodingWhenBelowHPEffect.hp_threshold */
     int              sound_db_mod;      /* ExplodingEffect.sound_db_mod */
-    float            interval;          /* TempStatsPerIntervalEffect.interval (seconds) */
-    float            boost_zone_scale;  /* DocMothEffect.boost_zone_scale */
+    float            interval;          /* effect interval, slow duration or puddle lifetime (seconds) */
+    float            boost_zone_scale;  /* DocMothEffect.boost_zone_scale or FirePuddleOnHitEffect.puddle_scale */
     float            double_chance;     /* LootwormEffect.double_chance */
     float            explode_chance;    /* ExplodingEffect.chance (0..1) */
     float            explode_scale;     /* ExplodingEffect.scale */
@@ -9407,7 +9407,7 @@ BT_TABLE BtItemEff BT_ITEM_EFF_ROWS[1493] = {
     { 50, 0, 0, 0, 0x00000020u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       801, 0, 802, 0, 0, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 25,
       65535, 65535, 246, 0, 0, 0, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
-      0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+      0, 3.0f, 2.8f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [1422] BurningEffect  <- res://weapons/ranged/molotov/1/molotov_1_effect_1.tres */
     { 7, 0, 0, 0, 0x00000020u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       187, 0, 0, 0, 0, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 25,
@@ -9417,7 +9417,7 @@ BT_TABLE BtItemEff BT_ITEM_EFF_ROWS[1493] = {
     { 50, 0, 0, 0, 0x00000020u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       801, 0, 802, 0, 0, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 26,
       65535, 65535, 246, 0, 0, 0, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
-      0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+      0, 3.5f, 3.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [1424] BurningEffect  <- res://weapons/ranged/molotov/2/molotov_2_effect_1.tres */
     { 7, 0, 0, 0, 0x00000020u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       187, 0, 0, 0, 0, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 26,
@@ -9427,7 +9427,7 @@ BT_TABLE BtItemEff BT_ITEM_EFF_ROWS[1493] = {
     { 50, 0, 0, 0, 0x00000020u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       801, 0, 802, 0, 0, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 27,
       65535, 65535, 246, 0, 0, 0, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
-      0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+      0, 4.0f, 3.2f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [1426] BurningEffect  <- res://weapons/ranged/molotov/3/molotov_3_effect_1.tres */
     { 7, 0, 0, 0, 0x00000020u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       187, 0, 0, 0, 0, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 27,
@@ -9437,7 +9437,7 @@ BT_TABLE BtItemEff BT_ITEM_EFF_ROWS[1493] = {
     { 50, 0, 0, 0, 0x00000020u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       801, 0, 802, 0, 0, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 28,
       65535, 65535, 246, 0, 0, 0, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
-      0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+      0, 4.5f, 3.6f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [1428] BurningEffect  <- res://weapons/ranged/molotov/4/molotov_4_effect_1.tres */
     { 7, 0, 0, 0, 0x00000020u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       187, 0, 0, 0, 0, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 28,
@@ -9466,23 +9466,23 @@ BT_TABLE BtItemEff BT_ITEM_EFF_ROWS[1493] = {
     /* [1433] SlowAreaOnHitEffect  <- res://weapons/ranged/tranq_rifle/2/tranq_rifle_2_effect_0.tres */
     { 58, 3, 0, 0, 0x00000000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       809, 0, 810, 0, 0, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
-      65535, 65535, 246, 0, 50, 0, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
-      0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+      65535, 65535, 246, 0, 50, 150, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
+      0, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [1434] SlowAreaOnHitEffect  <- res://weapons/ranged/tranq_rifle/3/tranq_rifle_3_effect_0.tres */
     { 58, 3, 0, 0, 0x00000000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       809, 0, 810, 0, 0, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
-      65535, 65535, 246, 0, 50, 0, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
-      0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+      65535, 65535, 246, 0, 50, 175, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
+      0, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [1435] SlowAreaOnHitEffect  <- res://weapons/ranged/tranq_rifle/4/tranq_rifle_4_effect_0.tres */
     { 58, 3, 0, 0, 0x00000000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       809, 0, 810, 0, 0, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
-      65535, 65535, 246, 0, 50, 0, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
-      0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+      65535, 65535, 246, 0, 50, 200, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
+      0, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [1436] WeaponTimedSlowOnHitEffect  <- res://weapons/melee/whip/1/whip_1_effect_slow.tres */
     { 67, 3, 0, 0, 0x00000000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       814, 0, 815, 0, 0, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
       65535, 65535, 246, 0, 50, 0, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
-      0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+      0, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [1437] WeaponDamageMultiplierIfStatEffect  <- res://weapons/melee/cestus/2/cestus_2_effect_0.tres */
     { 62, 3, 0, 0, 0x00000000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       0, 0, 817, 0, 3, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
@@ -9502,17 +9502,17 @@ BT_TABLE BtItemEff BT_ITEM_EFF_ROWS[1493] = {
     { 67, 3, 0, 0, 0x00000000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       814, 0, 815, 0, 0, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
       65535, 65535, 246, 0, 50, 0, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
-      0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+      0, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [1441] WeaponTimedSlowOnHitEffect  <- res://weapons/melee/whip/3/whip_3_effect_slow.tres */
     { 67, 3, 0, 0, 0x00000000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       814, 0, 815, 0, 0, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
       65535, 65535, 246, 0, 50, 0, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
-      0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+      0, 1.5f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [1442] WeaponTimedSlowOnHitEffect  <- res://weapons/melee/whip/4/whip_4_effect_slow.tres */
     { 67, 3, 0, 0, 0x00000000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       814, 0, 815, 0, 0, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,
       65535, 65535, 246, 0, 50, 0, 0, 0, -1, -1, -1, -1, 0, 0, -1, 100, 0,
-      0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+      0, 2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
     /* [1443] SpawnStructureEveryKilledEnemiesEffect  <- res://weapons/melee/crowbar/1/crowbar_effect_0.tres */
     { 60, 3, 0, 0, 0x00000000u, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
       819, 0, 820, 0, 0, 0, 0, 0, 0, 65535, 0, 65535, 65535, 65535, 65535,

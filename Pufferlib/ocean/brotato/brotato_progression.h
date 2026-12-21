@@ -33,7 +33,7 @@
 /* Core APIs this slice calls but does not define.
  *   bt_item_remove: run_data.gd:857-882 remove_item -- reverse ONE owned copy
  *     (exact inverse of bt_apply_item) and then apply BT_ITEMS[it].replaced_by.
- *     Parent-owned; called only for mirror / goldfish / hourglass.
+ *     Parent-owned; called only for mirror / goldfish / hourglass / lifeform scanner.
  *   bt_loot_*: brotato_loot.h selection helpers (that header is included before
  *     this one by brotato_core.h; declared here so this file compiles against
  *     the documented contract even if include order shifts).
@@ -284,7 +284,7 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
      * remaining 4 - locked slots are regenerated at the tail. nb_locked_weapons
      * (item_service.gd:227-231) counts the locked WEAPON offers. */
     unsigned char lk_kind[4], lk_cursed[4], lk_avail[4], lk_meca[4], lk_mstat[4][2];
-    unsigned short lk_id[4];
+    unsigned short lk_id[4], lk_wave[4];
     int lk_mval[4][2];
     int nl = 0, nb_locked_weapons = 0;
     /* Walk the DESTINATION slots and pick the offer that belongs in each: the
@@ -320,6 +320,7 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
         if (src < 0) break;                  /* fewer than k + 1 locked slots */
         lk_kind[k] = s->shop_kind[src];
         lk_id[k] = s->shop_id[src];
+        lk_wave[k] = s->shop_price_wave[src];
         lk_cursed[k] = s->shop_cursed[src];
         lk_meca[k] = s->shop_meca[src];
         for (int o = 0; o < 2; o++) {
@@ -339,6 +340,7 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
     for (int k = 0; k < nl; k++) {
         s->shop_kind[k] = lk_kind[k];
         s->shop_id[k] = lk_id[k];
+        s->shop_price_wave[k] = lk_wave[k];
         s->shop_cursed[k] = lk_cursed[k];
         s->shop_meca[k] = lk_meca[k];
         for (int o = 0; o < 2; o++) {
@@ -431,13 +433,8 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
      * -- RunData.current_wave for a fresh offer, the lock entry's own stored
      * wave_value for a carried one (shop_item.gd:244 lock_player_shop_item
      * stores [item, wave_value]; base_shop.gd:439 re-runs set_shop_items).
-     * keep_lock is off in the RL configuration (bt_progress_open_shop clears
-     * shop_locked on entry), so a carried lock can only have been taken inside
-     * THIS shop, i.e. its wave_value is s->wave -- which is why every slot is
-     * stamped with it here.  The stamp is what keeps the price correct on the
-     * GO frame, where current_wave has already advanced but the open shop's
-     * prices are still its own (shop_reroll_price models the same freeze). */
-    for (int i = 0; i < 4; i++) s->shop_price_wave[i] = s->wave;
+     * Freshly generated offers alone receive the new wave stamp. */
+    for (int i = nl; i < 4; i++) s->shop_price_wave[i] = s->wave;
     s->shop_available |= (unsigned char)(15u & (unsigned char)~((1u << nl) - 1u));
     /* A weapon tier with no weapon at all is an explicit empty offer (never a
      * silent wrong slot): its buy bit is cleared. */
@@ -457,19 +454,25 @@ BT_HD static void bt_progress_open_shop(BT_DEVICE BtState* s) {
     s->initial_free_rerolls = s->free_rerolls_remaining;
     s->has_bonus_free_reroll = 0;   /* shop is freshly filled, never empty */
     bt_wshop_refresh_reroll_price(s);   /* base_shop.gd:132 _ready */
-    /* base_shop.gd:110-120 _ready: without settings.keep_lock the per-shop lock
-     * lists are cleared on entry, so each fresh shop starts fully unlocked. */
-    for (int i = 0; i < 4; i++) s->shop_locked[i] = 0;
+    s->shop_available = 0;
+    for (int i = 0; i < 4; i++) {
+        s->shop_locked[i] = s->shop_carried[i];
+        s->shop_carried[i] = 0;
+        if (s->shop_locked[i]) {
+            s->shop_kind[i] = s->shop_carried_kind[i];
+            s->shop_available |= (unsigned char)(1u << i);
+        } else bt_wshop_clear_offer(s, i);
+        s->shop_carried_kind[i] = BT_SHOP_NONE;
+    }
     s->crate_kind = BT_SHOP_NONE; s->crate_id = 0; s->crate_cursed = 0;
     s->crate_extra_count = 0;
     s->lvl_reroll_count = 0;
     s->lvl_reroll_price = 0;
     /* base_shop.gd:53-82 once-per-run shop entry (anvil upgrade_random_weapon). */
     bt_wshop_shop_entry(s);
-    /* Fresh shop: no previous offer survives into the fill (the source's
-     * prev_items is player_locked_items, empty without locking). */
-    for (int i = 0; i < 4; i++) bt_wshop_clear_offer(s, i);
     bt_progress_roll_shop(s, 0);
+    /* base_shop.gd:110-120 clears locks AFTER fill when keep_lock is off. */
+    for (int i = 0; i < 4; i++) s->shop_locked[i] = 0;
     for (int i = 0; i < 4; i++) s->lvl_offers[i] = 0;
     /* a fresh shop scene: every ItemPopup's preview cache starts empty */
     for (int k = 0; k < BT_SLOTS; k++) s->wpn_mopt_ok[k] = 0;
@@ -809,6 +812,37 @@ BT_HD static float bt_progress_crate_recycle(BT_DEVICE BtState* s) {
     return 0.0f;
 }
 
+BT_HD static void bt_progress_curse_locks(BT_DEVICE BtState* s) {
+    int order[4], n = 0;
+    for (int i = 0; i < 4; i++) {
+        if (!s->shop_locked[i] || s->shop_kind[i] == BT_SHOP_NONE) continue;
+        int j = n++;
+        while (j > 0 && s->shop_locked[order[j - 1]] > s->shop_locked[i]) {
+            order[j] = order[j - 1];
+            j--;
+        }
+        order[j] = i;
+    }
+    for (int j = n - 1; j > 0; j--) {
+        int k = (int)bt_rng_bounded(&s->rng, (unsigned int)(j + 1));
+        int tmp = order[j]; order[j] = order[k]; order[k] = tmp;
+    }
+    int chance = (int)s->scalar_effect[BT_ISTR_CURSE_LOCKED_ITEMS];
+    int misses = 0, successes = 0;
+    for (int j = 0; j < n; j++) {
+        int i = order[j];
+        if (s->shop_cursed[i] || s->shop_meca[i]) continue;
+        if (!bt_chance_pct(s, s->curse_locked_shop_items_pity + chance)) {
+            misses++;
+            continue;
+        }
+        successes++;
+        s->shop_cursed[i] = 1;
+        s->curse_locked_shop_items_pity = 0;
+    }
+    if (chance > 0 && !successes) s->curse_locked_shop_items_pity += misses * chance / 4;
+}
+
 /* The deferred half of base_shop.gd:339-349 _on_GoButton_pressed: the frame
  * that pressed GO ran the hourglass/extra-elite rolls and then asked the tree
  * for a scene change, which change_scene_to defers with call_deferred -- so the
@@ -823,7 +857,14 @@ BT_HD static void bt_progress_shop_go(BT_DEVICE BtState* s) {
     s->shop_go_pending = 0;
     s->phase = 0;
     s->shop_available = 0;
-    for (int i = 0; i < 4; i++) bt_wshop_clear_offer(s, i);
+    bt_progress_curse_locks(s);
+    for (int i = 0; i < 4; i++) {
+        s->shop_carried[i] = s->shop_locked[i];
+        s->shop_locked[i] = 0;
+        if (!s->shop_carried[i]) bt_wshop_clear_offer(s, i);
+        s->shop_carried_kind[i] = s->shop_kind[i];
+        s->shop_kind[i] = BT_SHOP_NONE;
+    }
     bt_enter_wave(s, s->wave);   /* the GO frame already advanced it */
     s->shop_go_wave_reset = 0;
     /* A fresh Main scene recreates the single player at the zone centre
@@ -849,6 +890,24 @@ BT_HD static void bt_progress_shop_go(BT_DEVICE BtState* s) {
     bt_progress_piggy_bank(s);
     s->iframe = 0.0f;
     s->regen_timer = bt_regen_period(s->regen);
+}
+
+BT_HD static void bt_progress_use_scanners(BT_DEVICE BtState* s) {
+    for (int i = 0; i < BT_ELITE_EVENTS + (int)s->oe_n; i++) {
+        if (!s->item_owned[BT_ITEM_IDX_LIFEFORM_SCANNER] ||
+            s->scalar_effect[BT_ISTR_ITEM_LIFEFORM_SCANNER] <= 0.0f) return;
+        if (i < BT_ELITE_EVENTS) {
+            if (s->elite_wave[i] < s->wave || s->elite_type[i] != 0) continue;
+            s->elite_type[i] = 1;
+            s->elite_kind[i] = 0;
+        } else {
+            int j = i - BT_ELITE_EVENTS;
+            if (s->oe_wave[j] < s->wave || s->oe_type[j] != 0) continue;
+            s->oe_type[j] = 1;
+            s->oe_kind[j] = 0;
+        }
+        bt_item_remove(s, BT_ITEM_IDX_LIFEFORM_SCANNER);
+    }
 }
 
 BT_HD static float bt_progress_shop_action_core(BT_DEVICE BtState* s, int action) {
@@ -892,6 +951,7 @@ BT_HD static float bt_progress_shop_action_core(BT_DEVICE BtState* s, int action
         /* RunData.current_wave advances in the GO frame itself (the v5 row for
          * this action already reads wave 2 while the Shop scene is still up). */
         s->wave = s->wave + 1 - wave_reset;
+        bt_progress_use_scanners(s);
         s->shop_go_pending = 1;
         s->shop_go_wave_reset = (unsigned char)(wave_reset > 255 ? 255 : wave_reset);
         return 0.0f;

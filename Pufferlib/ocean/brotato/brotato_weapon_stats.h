@@ -943,6 +943,30 @@ BT_HD static void bt_ws_resolve_core(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemWe
             if (f != BT_WSTAT_F_NONE && bonus != 0) bt_ws_apply_field(o, f, (float)bonus, 0);
             break;
         }
+        case BT_ITEMEFF_PLAYER_NO_HIT: {
+            int seconds = s->tick_in_wave / 60 - s->last_damage_second;
+            int interval = (int)E->interval;
+            int gain = (int)((float)E->value * (1.0f + em));
+            if (interval > 0 && seconds > 0) o->damage += gain * (seconds / interval);
+            break;
+        }
+        case BT_ITEMEFF_WEAPON_DAMAGE_MULTIPLIER_IF_STAT: {
+            int threshold = E->value;
+            if (cursed) {
+                float low = (BT_DLC1_CURSE_CURSED_ITEM_BASE_PERCENT_MODIFIER -
+                             BT_DLC1_CURSE_CURSED_ITEM_RANDOM_PERCENT_MODIFIER) * 0.01f;
+                float width = (BT_DLC1_CURSE_CURSED_ITEM_RANDOM_PERCENT_MODIFIER * 2.0f +
+                               BT_DLC1_CURSE_CURSED_ITEM_PERCENT_MODIFIER_INCREASE_EACH_WAVE * 20.0f) * 0.01f;
+                float progress = bt_ws_clampf((em - low) / width, 0.0f, 1.0f);
+                float factor = BT_DLC1_CURSE_CURSED_STAT_THRESHOLD_WORST_FACTOR * (1.0f - progress)
+                             + BT_DLC1_CURSE_CURSED_STAT_THRESHOLD_BEST_FACTOR * progress;
+                threshold = (int)bt_roundf((float)threshold * factor);
+                if (threshold < 1) threshold = 1;
+            }
+            /* cestus_2/3/4_effect_0.tres:14-15 */
+            if (s->scalar_effect[BT_ISTR_KNOCKBACK] >= (float)threshold) o->damage *= 2;
+            break;
+        }
         case BT_ITEMEFF_WEAPON_GAIN_STAT_FOR_EVERY_STAT: {
             /* get_scaling_bonus(value, stat_scaled, nb_stat_scaled, true) */
             /* get_scaling_bonus(value, stat_scaled, nb_stat_scaled, true, pi):
@@ -1016,6 +1040,7 @@ BT_HD static void bt_ws_resolve_core(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemWe
 
     /* --- 10. crit (:251-253) --- */
     o->crit_chance += bt_core_stat_capped(s, 9) * 0.01f;
+    o->crit_damage += s->scalar_effect[BT_ISTR_BONUS_CRIT_DAMAGE] * 0.01f;
 
     /* --- 11. accuracy (:255): RunData.get_player_effect(Keys.accuracy_hash) is
      * the permanent RAW layer (core id 14; stat_raw == get_player_effect). --- */

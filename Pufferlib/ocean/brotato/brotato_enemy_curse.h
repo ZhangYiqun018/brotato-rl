@@ -440,7 +440,7 @@ BT_HD static void bt_enemy_curse_apply(BT_DEVICE BtState* s, int slot, int kind)
     s->e_dmg_pct[slot] = (float)BT_CURSE_DAMAGE_BOOST;
     s->emax[slot] = hp; s->ehp[slot] = hp;
     s->edmg[slot] = dmg;
-    s->espd[slot] = bt_enemy_final_speed(s, (float)K->speed + s->espeed_rand[slot],
+    s->espd[slot] = bt_enemy_slot_speed(s, slot, (float)K->speed + s->espeed_rand[slot],
                                          (float)BT_CURSE_SPEED_BOOST);
     /* Entity.boost sets is_boosted = true and stores the args; gd:33-34 then set
      * can_be_boosted = false.  Recording the percentages as the boost in force

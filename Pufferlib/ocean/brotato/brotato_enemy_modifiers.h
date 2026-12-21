@@ -137,13 +137,25 @@ BT_HD static float bt_enemy_final_health(BT_DEVICE BtState* s, float from_value,
     return bt_roundf(from_value * factor * boost);
 }
 
-BT_HD static float bt_enemy_final_speed(BT_DEVICE BtState* s, float from_value, float percent_modifier) {
+BT_HD static float bt_enemy_speed_with_effects(BT_DEVICE BtState* s, float from_value,
+                                                float percent_modifier, float effects) {
     /* entity_service.gd:60 endless term = 1 + min(1.75, E/13.33). */
-    float factor = bt_enemy_speed_effects_factor(s) *
+    float factor = effects *
                    bt_endless_enemy_speed_mult(s->wave) *   /* * accessibility */
                    s->danger_speed;
     float boost = 1.0f + percent_modifier * 0.01f;     /* get_final_enemy_speed: no clamp */
     return bt_roundf(from_value * factor * boost);
+}
+
+BT_HD static float bt_enemy_final_speed(BT_DEVICE BtState* s, float from_value, float percent_modifier) {
+    return bt_enemy_speed_with_effects(s, from_value, percent_modifier, bt_enemy_speed_effects_factor(s));
+}
+
+BT_HD static float bt_enemy_slot_speed(BT_DEVICE BtState* s, int slot, float base, float modifier) {
+    float effects = bt_enemy_speed_effects_factor(s);
+    if (!s->eneutral[slot] && BT_KIND_IS_LOOT[s->ekind[slot]])
+        effects += s->scalar_effect[BT_ISTR_LOOT_ALIEN_SPEED] * 0.01f;
+    return bt_enemy_speed_with_effects(s, base, modifier, effects);
 }
 
 /* ---------------------------------------------------------------------------

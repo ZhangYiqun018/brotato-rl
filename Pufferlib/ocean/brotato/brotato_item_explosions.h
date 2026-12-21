@@ -498,6 +498,27 @@ BT_HD static int bt_enemy_evo_charm_on_lethal(BT_DEVICE BtState* s, int j, int f
     return 1;
 }
 
+BT_HD static void bt_weapon_slow_on_hit(BT_DEVICE BtState* s, int target, BT_CONST_PTR(unsigned short) rows,
+                                        int count, BT_DEVICE const float* modifiers) {
+    if (s->eneutral[target] || BT_KIND_SKIP_ON_HURT[s->ekind[target]]) return;
+    for (int i = 0; i < count; i++) {
+        BT_CONST_PTR(BtItemEff) e = &BT_ITEM_EFF_ROWS[rows[i]];
+        int area = e->opcode == BT_ITEMEFF_SLOW_AREA_ON_HIT;
+        if (!area && e->opcode != BT_ITEMEFF_WEAPON_TIMED_SLOW_ON_HIT) continue;
+        float modifier = modifiers && i < BT_WEAPON_FX_CURSE_MAX ? modifiers[i] : 0.0f;
+        int percent = bt_curse_stat((float)e->value, modifier);
+        for (int j = area ? 0 : target; j < (area ? (int)s->e_used : target + 1); j++) {
+            if (!s->ealive[j] || s->eneutral[j] || s->ehp[j] <= 0.0f) continue;
+            if (area && s->e_charmed[j]) continue;
+            float dx = s->ex[j] - s->ex[target], dy = s->ey[j] - s->ey[target];
+            if (dx * dx + dy * dy > (float)(e->value2 * e->value2)) continue;
+            int slow = -(int)(s->espd[j] * (float)percent / 100.0f);
+            if (slow < 0 && e->interval > s->e_slow_hold[j]) s->e_slow_hold[j] = e->interval;
+            s->edecay[j] = bt_add_decaying_speed(slow, s->espd[j], s->edecay[j]);
+        }
+    }
+}
+
 BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, float base, int is_crit,
                                      float crit_dmg,
                                      float burn_chance, float burn_dmg, float burn_dur,
@@ -1156,6 +1177,7 @@ BT_HD static int bt_item_expl_on_key(BT_DEVICE BtState* s, unsigned short key, f
         crit_dmg = bt_roundf(cd * 10.0f) / 10.0f;
     }
     crit_chance += bt_core_stat_capped(s, 9) * 0.01f;
+    crit_dmg += s->scalar_effect[BT_ISTR_BONUS_CRIT_DAMAGE] * 0.01f;
     float burn_chance = 0.0f, burn_dmg = 0.0f, burn_dur = 0.0f;
     (void)bt_item_expl_burning(s, F, &burn_chance, &burn_dmg, &burn_dur);
     return bt_item_expl_spawn(s, (unsigned short)first, x + ox, y + oy, (float)dmg,
@@ -1286,7 +1308,7 @@ BT_HD static int bt_item_expl_char_explode(BT_DEVICE BtState* s) {
     if (dmg < 1.0f) dmg = 1.0f;
     float crit_chance = C->explode_crit_chance + bt_core_stat_capped(s, 9) * 0.01f;
     return bt_item_expl_spawn_geom(s, g, C->explode_scale, s->px + ox, s->py + oy, dmg,
-                                   crit_chance, C->explode_crit_damage,
+                                   crit_chance, C->explode_crit_damage + s->scalar_effect[BT_ISTR_BONUS_CRIT_DAMAGE] * 0.01f,
                                    0.0f, 0.0f, 0.0f,   /* bull_explosion_stats: no burning_data */
                                    BT_ITEM_EXPL_CHAR_SOUND_DB);
 }
@@ -1319,6 +1341,7 @@ BT_HD static int bt_item_expl_player_copy(BT_DEVICE BtState* s, int row, BT_CONS
         crit_dmg = bt_roundf(cd * 10.0f) / 10.0f;
     }
     crit_chance += bt_core_stat_capped(s, 9) * 0.01f;
+    crit_dmg += s->scalar_effect[BT_ISTR_BONUS_CRIT_DAMAGE] * 0.01f;
     float dmg = (float)bt_item_expl_wstats_damage(s, E->stats, mod);
     /* ItemExplodingEffect.get_additional_scaling_damage: while
      * scale_with_missing_health the resource damage is REPLACED by
@@ -1396,33 +1419,41 @@ BT_HD static void bt_item_fire_puddle_reset(BT_DEVICE BtState* s) {
     }
 }
 
-BT_HD static void bt_item_fire_puddle_spawn(BT_DEVICE BtState* s, float x, float y,
-                                            unsigned short burning_row,
-                                            float scale_x, float scale_y) {
+BT_HD static void bt_spawn_fire_puddle(BT_DEVICE BtState* s, float x, float y,
+                                        unsigned short burning_row, float scale_x, float scale_y,
+                                        float lifetime, float damage, float duration) {
     int slot = -1;
     for (int i = 0; i < 40; i++) {
         if (!s->fire_pud_alive[i]) { slot = i; break; }
     }
     if (slot < 0) { s->fire_pud_overflow = 1; return; }
     if (burning_row >= BT_NITEM_BURNING) return;
-    BT_CONST_PTR(BtItemBurning) B = &BT_ITEM_BURNING[burning_row];
     s->fire_pud_alive[slot] = 1;
     s->fire_pud_x[slot] = x;
     s->fire_pud_y[slot] = y;
-    s->fire_pud_t[slot] = 0.0f;
-    s->fire_pud_dmg[slot] = (float)B->damage + bt_core_stat_read(s, 8);
-    s->fire_pud_dur[slot] = (float)B->duration;
+    s->fire_pud_t[slot] = lifetime * 60.0f;
+    s->fire_pud_dmg[slot] = damage;
+    s->fire_pud_dur[slot] = duration;
     s->fire_pud_scale_x[slot] = scale_x;
     s->fire_pud_scale_y[slot] = scale_y;
     s->fire_pud_burning[slot] = burning_row;
     s->fire_pud_count++;
 }
 
+BT_HD static void bt_item_fire_puddle_spawn(BT_DEVICE BtState* s, float x, float y,
+                                            unsigned short burning_row,
+                                            float scale_x, float scale_y) {
+    if (burning_row >= BT_NITEM_BURNING) return;
+    BT_CONST_PTR(BtItemBurning) b = &BT_ITEM_BURNING[burning_row];
+    bt_spawn_fire_puddle(s, x, y, burning_row, scale_x, scale_y, 2.0f,
+                         (float)b->damage + bt_core_stat_read(s, 8), (float)b->duration);
+}
+
 BT_HD static void bt_item_fire_puddle_step(BT_DEVICE BtState* s) {
     for (int p = 0; p < 40; p++) {
         if (!s->fire_pud_alive[p]) continue;
-        s->fire_pud_t[p] += 1.0f;
-        if (s->fire_pud_t[p] >= 120.0f) {
+        s->fire_pud_t[p] -= 1.0f;
+        if (s->fire_pud_t[p] <= 0.0f) {
             s->fire_pud_alive[p] = 0;
             if (s->fire_pud_count > 0) s->fire_pud_count--;
             continue;

@@ -88,7 +88,7 @@ BT_HD static void bt_enemy_lifecycle_angry(BT_DEVICE BtState* s, int slot) {
     s->ehp[slot] = s->emax[slot];
     s->edmg[slot] = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1, dmg_pct);
     s->e_dmg_pct[slot] = dmg_pct;
-    s->espd[slot] = bt_enemy_final_speed(s, (float)K->speed + s->espeed_rand[slot], spd_pct);
+    s->espd[slot] = bt_enemy_slot_speed(s, slot, (float)K->speed + s->espeed_rand[slot], spd_pct);
 }
 
 /* --- charm: collision layers, hurtbox and friendliness -------------------

@@ -771,6 +771,7 @@ BT_HD static int bt_melee_hit_enemy(BT_DEVICE BtState* s, int slot, unsigned sho
 
         killing_blow = bt_melee_primitive_hit(s, enemy, base + hp_bonus, crit_roll, crit_dmg,
                                               &ctx, &killed);
+        bt_weapon_slow_on_hit(s, enemy, rows, n_rows, row_curse);
         was_crit = ctx.was_crit;
     }
 
@@ -833,7 +834,7 @@ BT_HD static int bt_melee_hit_enemy(BT_DEVICE BtState* s, int slot, unsigned sho
              * is in the tree before this frame's step and moves with the next
              * projectile phase. */
             bt_wproj_spawn_onhit_n(s, ex, ey, enemy, 0, (int)onhit.count, (int)onhit.auto_target,
-                                   wrow, &ch, uid, wid,
+                                   0, wrow, &ch, uid, wid,
                                    s->wpn_cursed[slot] ? s->wpn_curse[slot] : 0.0f,
                                    (float)st->lifesteal);
         }
