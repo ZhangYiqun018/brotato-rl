@@ -177,14 +177,9 @@ IMPLEMENTED_CUSTOM_KEYS = {
     "starting_weapon": ("bt_character_starting_apply", "test_brotato_characters"),
     "convert_stats_end_of_wave": ("bt_character_convert_end_of_wave", "test_brotato_characters"),
 }
-ORACLE_UNSUPPORTED_CHARACTERS = {
-    "character_chunky", "character_lucky", "character_farmer", "character_speedy",
-    "character_hunter", "character_artificer", "character_streamer", "character_cyborg",
-    "character_glutton", "character_cryptid", "character_golem", "character_king",
-    "character_renegade", "character_one_arm", "character_technomage", "character_sailor",
-    "character_curious", "character_captain", "character_creature", "character_diver",
-    "character_variant",
-}
+# Characters whose run start still differs from the pinned engine (none since
+# lane/b-characters 2817828; tests/test_brotato_character_oracle.py checks all).
+ORACLE_UNSUPPORTED_CHARACTERS = set()
 
 # Effect.StorageMethod (items/global/effect.gd)
 STORAGE_SUM = 0
