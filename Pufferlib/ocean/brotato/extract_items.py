@@ -1575,7 +1575,7 @@ def _append_mutation(lines, data):
                 f |= bit["BURN"]
             if "FireTrailEffect" in chain:
                 f |= bit["FIRE_TRAIL"]
-            if key == "stat_fog_visibility":
+            if key == "fog_visibility":
                 f |= bit["FOG"]
             if key == "stat_jellyshield_count":
                 f |= bit["JELLYSHIELD"]

@@ -444,7 +444,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 30, 0,
       0x0000u, 14, 0, 14, 0, 213, 8,
       0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x80u, 54, 4, 4, 0, 4, 0, 0, 0, 0, 1 },  /* res://items/characters/caveman/caveman_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x80u, 54, 4, 4, 0, 4, 0, 0, 0, 1, 1 },  /* res://items/characters/caveman/caveman_data.tres */
     { BT_HOST_ONLY("character_chef", "chef",)
       6, 0, 0, 0, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 30, 2,

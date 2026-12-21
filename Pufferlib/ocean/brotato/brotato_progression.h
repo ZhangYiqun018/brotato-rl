@@ -1058,6 +1058,7 @@ BT_HD static void bt_progress_harvest_timer(BT_DEVICE BtState* s) {
 }
 
 BT_HD static void bt_progress_end_wave(BT_DEVICE BtState* s) {
+    s->burned_weapon = 0;
     /* The wave's end-of-wave upgrade UI runs in the wave's OWN main.tscn, which
      * is rebuilt every wave (base_shop.gd:346), so its _old_upgrades list starts
      * empty: the first level-up of this session may offer any upgrade. */

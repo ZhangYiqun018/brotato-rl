@@ -1,6 +1,4 @@
 # extractor gap lines (tests/accept/accept.py)
-extract_characters: gap: unmodeled character_effect unregistered key=effect_mixing_up_wave (res://items/characters/time_shifter/time_shifter_effect_7.tres)
-extract_characters: gap: unmodeled character_effect unregistered key=fog_of_war_permanent (res://items/characters/caveman/caveman_effect_1.tres)
 extract_characters: gap: unmodeled character_effect unregistered key=item_steals (res://dlcs/dlc_1/characters/gangster/effects/gangster_effect_0.tres)
 extract_characters: gap: unmodeled character_effect unregistered key=item_steals_spawns_random_elite (res://dlcs/dlc_1/characters/gangster/effects/gangster_effect_0b.tres)
 extract_characters: gap: unmodeled character_effect unregistered key=time_shift_on_hit (res://items/characters/time_shifter/time_shifter_effect_5.tres)

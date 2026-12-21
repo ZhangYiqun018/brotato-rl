@@ -1715,6 +1715,7 @@ typedef struct BtState {
     unsigned short fire_pud_burning[40];
     unsigned char fire_pud_count;
     unsigned char fire_pud_overflow;
+    unsigned char burned_weapon;
     float character_burning_target_bonus;
     unsigned char character_burn_primitive_bonus;
     unsigned char character_fire_puddle_chance;
@@ -2055,6 +2056,7 @@ typedef struct BtState {
     unsigned char difficulty;
 
     /* wave group scheduling (BT_GROUPS spans via BT_ZONE_WAVES) */
+    unsigned char time_shifter_wave_mapping[BT_WAVES];
     unsigned short live_group[BT_MAX_LIVE_GROUPS];  /* BT_GROUPS index per live slot */
     unsigned short live_mult[BT_MAX_LIVE_GROUPS];   /* owned multiplicity (extra groups) */
     unsigned char group_fired[BT_MAX_LIVE_GROUPS];

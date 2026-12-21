@@ -191,6 +191,8 @@ IMPLEMENTED_EFFECT_KEYS = {
     "explosion_damage": ("bt_explosion_damage", "test_brotato_characters"),
     "bonus_non_elemental_damage_against_burning_targets": ("bt_character_burning_target_bonus", "test_brotato_characters"),
     "burn_weapon_give_primitive_bonus": ("bt_character_burn_primitive_bonus", "test_brotato_characters"),
+    "fog_of_war_permanent": ("bt_nightmare_wave_start", "test_brotato_character_waves"),
+    "effect_mixing_up_wave": ("bt_init_time_shifter_wave_mapping", "test_brotato_character_waves"),
     "fire_puddle_on_burning_death": ("bt_character_fire_puddle_on_burning_death", "test_brotato_characters"),
     "explosion_size": ("bt_character_apply", "test_brotato_characters"),
     "structure_attack_speed": ("bt_character_apply", "test_brotato_characters"),
