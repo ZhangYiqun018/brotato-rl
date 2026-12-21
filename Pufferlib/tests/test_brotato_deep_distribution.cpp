@@ -80,7 +80,7 @@ static void tree_drops() {
         int crates = 0, fruit = 0;
         state.wave = row[0];
         const auto* stats = &BT_NEUTRALS[tree];
-        float chance = bt_loot_item_chance(&state, stats, row[1], state.wave);
+        double chance = bt_loot_item_chance(&state, stats, row[1], state.wave);
         for (int i = 0; i < 16384; ++i) {
             int seed = state.wave * 100000 + row[1] * 20000 + i;
             bt_rng_seed(&state.rng, seed);

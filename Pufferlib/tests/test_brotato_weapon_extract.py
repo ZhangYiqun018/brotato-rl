@@ -572,7 +572,10 @@ def test_real_spawns_structure_and_geometry(tmp_path):
     data = items.emit_all(_real_args(tmp_path))
     weapons = data["weapons"]["weapons"]
     spawn = {w["id"] for w in weapons if w["spawns_structure"]}
-    assert spawn == {"weapon_screwdriver", "weapon_wrench", "weapon_pruner"}
+    source = (Path(GAME_ROOT) / "singletons/entity_service.gd").read_text()
+    predicate = source.split("func is_weapon_spawning_structure(", 1)[1].split("\nfunc ", 1)[0]
+    expected = set(re.findall(r"Keys\.(weapon_\w+)_hash", predicate))
+    assert expected and spawn == expected
     for g in data["weapons"]["geom_rows"]:
         assert g["shape"] in (0, 1, 2)
 

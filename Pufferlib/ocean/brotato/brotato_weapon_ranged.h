@@ -496,6 +496,14 @@ BT_HD static void bt_ranged_shoot(BT_DEVICE BtState* s, int slot, int count,
         a.bounce_reduce = cur->bounce_dmg_reduction;
         a.rad = p_rad; a.offx = p_offx; a.offy = p_offy;
         a.shape = BT_SHAPE_CIRCLE;
+        if (spec->hit_hx > 0.0f) {
+            // particle_accelerator_projectile.gd:14-23 scales the hitbox at shoot time.
+            float scale = spec->beam_width > 0.0f ?
+                bt_maxf(1.0f, (a.max_range + 2.0f * spec->beam_width) / spec->beam_width) : 1.0f;
+            a.shape = BT_WPROJ_RECT;
+            a.rad = spec->hit_hx * scale;
+            a.offx = spec->hit_x * scale;
+        }
         /* pierce_on_crit / bounce_on_crit player charges (weapon_service.gd:366-435
          * + player_projectile.gd:132-154): the resolved player-effect total rides
          * each shot and is spent one per crit. */

@@ -103,7 +103,7 @@ def test_unknown_recorded_profile_is_rejected_not_defaulted_to_bull():
     assert ghost == 34
     with pytest.raises(REPLAY.TraceError):
         REPLAY.resolve_profile(
-            tables, {"config": {"character_id": "character_does_not_exist"}}, "", "")
+            tables, {"config": {"character_id": "character_unknown_for_replay_test"}}, "", "")
 
 
 @needs_tables

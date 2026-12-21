@@ -584,6 +584,18 @@ BT_HD static void bt_ws_scaling_add_row(BT_THREAD BtPlayerWeaponStats* o, unsign
     o->sc_ratio[o->n_scaling] = pct / 100.0f;
     o->n_scaling++;
 }
+BT_HD static int bt_ws_scaled_damage(int damage, double scaling) {
+    double v = (double)damage + scaling;
+    return v < 1.0 ? 1 : (int)v;
+}
+
+BT_HD static int bt_ws_damage_bonus(BT_DEVICE BtState* s, int damage, double set_bonus, int exploding) {
+    double pct = 1.0 + (double)bt_core_stat_read(s, 5) / 100.0;
+    double extra = exploding ? (double)bt_explosion_damage(s) / 100.0 : 0.0;
+    double v = bt_ws_floor_d((double)(damage < 1 ? 1 : damage) * (set_bonus + pct + extra) + 0.5);
+    return v < 1.0 ? 1 : (int)v;
+}
+
 /* sum_scaling_stat_values (:489-495) over the EFFECTIVE rows. `stat_levels`
  * (no producer on a weapon row) would use the player level; every shipped
  * weapon scaling row is a core stat, mapped through bt_core_id_from_istr. */
@@ -676,7 +688,7 @@ BT_HD static void bt_ws_burning(BT_DEVICE BtState* s, BT_THREAD BtPlayerWeaponSt
         }
     }
     int base_none = (bchance == 0.0f && bdmg == 0.0f && bdur == 0.0f && bspread == 0.0f);
-    int global_none = (gchance == 0.0f && graw == 0.0f && gdur == 0.0f && gspread == 0.0f);
+    int global_none = (gchance == 0.0f && graw == 0.0f && gdur == 0.0f);
     if (base_none && global_none) return;
 
     float chance, dur, spread, raw;
@@ -703,9 +715,7 @@ BT_HD static void bt_ws_burning(BT_DEVICE BtState* s, BT_THREAD BtPlayerWeaponSt
     }
     if (base_none && !b_global) dmg += bt_core_stat_read(s, 8) * 1.0f;   /* elemental, global scaling */
     /* apply_damage_bonus (:489-495 + :534-537): max(1, round(max(1,v)*(1+pct/100))) */
-    float v = dmg < 1.0f ? 1.0f : dmg;
-    dmg = bt_roundf(v * (1.0f + bt_core_stat_read(s, 5) * 0.01f));
-    if (dmg < 1.0f) dmg = 1.0f;
+    dmg = (float)bt_ws_damage_bonus(s, bt_ws_scaled_damage(0, dmg), 0.0, 0);
     if (b_global) spread = bspread;              /* :305-308 returns before the spread add */
     else if (base_none) spread = gspread;        /* global.spread (unmodelled) + burning_spread */
     else spread = bspread + gspread;             /* :335 spread += get_player_effect(burning_spread) */
@@ -912,6 +922,7 @@ BT_HD static void bt_ws_resolve_core(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemWe
             base_burn_row = (E->burning != BT_ITEM_EFF_NONE) ? (int)E->burning : -1;
             base_burn_mod = em;
             break;
+        case BT_ITEMEFF_DELAYED_EXPLODING:
         case BT_ITEMEFF_EXPLODING:
             o->is_exploding = 1;
             break;
@@ -941,6 +952,30 @@ BT_HD static void bt_ws_resolve_core(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemWe
             int f = bt_ws_field_of(E->key);
             if (f == BT_WSTAT_F_NONE) f = bt_ws_field_of(E->aux2_key);
             if (f != BT_WSTAT_F_NONE && bonus != 0) bt_ws_apply_field(o, f, (float)bonus, 0);
+            break;
+        }
+        case BT_ITEMEFF_PLAYER_NO_HIT: {
+            int seconds = s->tick_in_wave / 60 - s->last_damage_second;
+            int interval = (int)E->interval;
+            int gain = (int)((float)E->value * (1.0f + em));
+            if (interval > 0 && seconds > 0) o->damage += gain * (seconds / interval);
+            break;
+        }
+        case BT_ITEMEFF_WEAPON_DAMAGE_MULTIPLIER_IF_STAT: {
+            int threshold = E->value;
+            if (cursed) {
+                float low = (BT_DLC1_CURSE_CURSED_ITEM_BASE_PERCENT_MODIFIER -
+                             BT_DLC1_CURSE_CURSED_ITEM_RANDOM_PERCENT_MODIFIER) * 0.01f;
+                float width = (BT_DLC1_CURSE_CURSED_ITEM_RANDOM_PERCENT_MODIFIER * 2.0f +
+                               BT_DLC1_CURSE_CURSED_ITEM_PERCENT_MODIFIER_INCREASE_EACH_WAVE * 20.0f) * 0.01f;
+                float progress = bt_ws_clampf((em - low) / width, 0.0f, 1.0f);
+                float factor = BT_DLC1_CURSE_CURSED_STAT_THRESHOLD_WORST_FACTOR * (1.0f - progress)
+                             + BT_DLC1_CURSE_CURSED_STAT_THRESHOLD_BEST_FACTOR * progress;
+                threshold = (int)bt_roundf((float)threshold * factor);
+                if (threshold < 1) threshold = 1;
+            }
+            /* cestus_2/3/4_effect_0.tres:14-15 */
+            if (s->scalar_effect[BT_ISTR_KNOCKBACK] >= (float)threshold) o->damage *= 2;
             break;
         }
         case BT_ITEMEFF_WEAPON_GAIN_STAT_FOR_EVERY_STAT: {
@@ -985,6 +1020,9 @@ BT_HD static void bt_ws_resolve_core(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemWe
     /* --- 8. attack speed + cooldown (:211-234) --- */
     float atk_spd = (bt_core_stat_read(s, 15) + o->attack_speed_mod) / 100.0f;
     o->atk_spd = atk_spd;
+    // weapon_service.gd:236-247 rounds the long reload before adjusting either cooldown.
+    int reload = o->additional_cd_every == -1 ? 0 :
+        (int)bt_roundf((float)o->cooldown * o->additional_cd_multiplier);
     if (o->cooldown < BT_WEAPON_MIN_COOLDOWN) o->cooldown = BT_WEAPON_MIN_COOLDOWN;
     o->cooldown = bt_apply_atk_spd_mod_cd(o->cooldown, atk_spd);
     if (atk_spd > 0.0f) {
@@ -992,6 +1030,9 @@ BT_HD static void bt_ws_resolve_core(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemWe
         o->recoil = (int)((float)o->recoil / (1.0f + atk_spd));
         o->recoil_duration /= (1.0f + atk_spd);
     }
+    if (reload > 0)
+        o->additional_cd_multiplier = bt_ws_maxf(1.0f,
+            (float)bt_apply_atk_spd_mod_cd(reload, atk_spd) / (float)o->cooldown);
     bt_ws_apply_min_cd(s, o, atk_spd);
     bt_ws_apply_max_cd(s, o, atk_spd);
 
@@ -1004,18 +1045,13 @@ BT_HD static void bt_ws_resolve_core(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemWe
          * (floor(x+0.5)) in double.  Float arithmetic here loses the decisive bit
          * (e.g. anchor_3: 85 * 1.3 double = 110.500000000000014 -> 111, while
          * 85f * 1.3000001f = 110.49999 -> 110). */
-        double base_d = (double)o->damage + (double)bt_ws_scaling_sum(s, o);
-        long long sd = (long long)base_d;
-        if (sd < 1) sd = 1;
-        double pct = 1.0 + (double)bt_core_stat_read(s, 5) / 100.0;
-        double exploding = o->is_exploding ? (double)bt_explosion_damage(s) / 100.0 : 0.0;
-        double dm = bt_ws_floor_d((double)sd * (set_bonus_dmg + pct + exploding) + 0.5);
-        if (dm < 1.0) dm = 1.0;
-        o->damage = (int)dm;
+        int scaled = bt_ws_scaled_damage(o->damage, bt_ws_scaling_sum(s, o));
+        o->damage = bt_ws_damage_bonus(s, scaled, set_bonus_dmg, o->is_exploding);
     }
 
     /* --- 10. crit (:251-253) --- */
     o->crit_chance += bt_core_stat_capped(s, 9) * 0.01f;
+    o->crit_damage += s->scalar_effect[BT_ISTR_BONUS_CRIT_DAMAGE] * 0.01f;
 
     /* --- 11. accuracy (:255): RunData.get_player_effect(Keys.accuracy_hash) is
      * the permanent RAW layer (core id 14; stat_raw == get_player_effect). --- */

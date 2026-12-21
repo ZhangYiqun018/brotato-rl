@@ -88,62 +88,69 @@
  * + this wave's stats_next_wave temp); a single player is summed directly.
  * ------------------------------------------------------------------------- */
 
-/* get_final_enemy_damage's effects_factor: max(0.01, 1 + enemy_damage/100). */
-BT_HD static float bt_enemy_damage_effects_factor(BT_DEVICE BtState* s) {
-    float f = 1.0f + bt_temporal_scalar_effective(s, BT_ISTR_ENEMY_DAMAGE) * 0.01f;
-    return f > 0.01f ? f : 0.01f;
+BT_HD static double bt_enemy_percent_factor(double percent) {
+    double factor = 1.0 + percent / 100.0;
+    return factor < 0.01 ? 0.01 : factor;
 }
 
-/* get_final_enemy_health's effects_factor: max(0.01, 1 + enemy_health/100). */
-BT_HD static float bt_enemy_health_effects_factor(BT_DEVICE BtState* s) {
-    float f = 1.0f + bt_temporal_scalar_effective(s, BT_ISTR_ENEMY_HEALTH) * 0.01f;
-    return f > 0.01f ? f : 0.01f;
+BT_HD static double bt_enemy_damage_effects_factor(BT_DEVICE BtState* s) {
+    return bt_enemy_percent_factor(bt_temporal_scalar_effective(s, BT_ISTR_ENEMY_DAMAGE));
 }
 
-/* unit.gd get_speed_effect_mods: 1 + enemy_speed/100 (NO lower clamp -- a snail
- * makes enemies slower). Single player => one factor, not a product. */
+BT_HD static double bt_enemy_health_effects_factor(BT_DEVICE BtState* s) {
+    return bt_enemy_percent_factor(bt_temporal_scalar_effective(s, BT_ISTR_ENEMY_HEALTH));
+}
+
 BT_HD static float bt_enemy_speed_effects_factor(BT_DEVICE BtState* s) {
-    return 1.0f + bt_temporal_scalar_effective(s, BT_ISTR_ENEMY_SPEED) * 0.01f;
+    return 1.0f + bt_maxf(-75.0f, bt_temporal_scalar_effective(s, BT_ISTR_ENEMY_SPEED)) * 0.01f;
 }
 
-/* ---------------------------------------------------------------------------
- * G7 final enemy stats -- the entity_service.gd functions the unit reset paths
- * call. `from_value` is the source's base value:
- *   damage : stats.get_base_damage(wave)     = damage + damage_grow*(wave-1)   (float)
- *   health : stats.get_base_health(wave)     = int(health + hp_grow*(wave-1))  (int!)
- *   speed  : stats.speed + _speed_rand_value (both int)
- * `percent_modifier` is the source's int percent (buffer hp/damage/speed boost;
- * 0 at spawn). danger_hp/danger_dmg already hold the evaluated danger_factor
- * (D5: 1.40); accessibility / coop / endless are the single-player campaign
- * defaults (1.0), so factor == danger * effects exactly as the source evaluates
- * it (x1.0 is exact in fp32).
- * ------------------------------------------------------------------------- */
+/* entity_service.gd:48-98 keeps the product in binary64 through round(). */
+BT_HD static double bt_enemy_damage_factor(BT_DEVICE BtState* s) {
+    double danger = bt_enemy_percent_factor(BT_DIFFICULTIES[s->difficulty].enemy_damage);
+    double curse = s->curse > 0.0f ? bt_sqrtf(s->curse) / 25.0 : 0.0;
+    return danger * bt_enemy_damage_effects_factor(s) *
+           (1.0 + bt_endless_factor_precise(s->wave) * (1.0 + curse));
+}
+
+BT_HD static double bt_enemy_health_factor(BT_DEVICE BtState* s) {
+    double danger = bt_enemy_percent_factor(BT_DIFFICULTIES[s->difficulty].enemy_health);
+    double curse = s->curse > 0.0f ? bt_sqrtf(s->curse) / 10.0 : 0.0;
+    return danger * bt_enemy_health_effects_factor(s) *
+           (1.0 + bt_endless_factor_precise(s->wave) * 2.25 * (1.0 + curse));
+}
+
 BT_HD static float bt_enemy_final_damage(BT_DEVICE BtState* s, float from_value, float percent_modifier) {
-    /* entity_service.gd:24 endless term = max(0.01, 1 + E*(1+curse)); single
-     * player, no curse.  1.0 exactly for waves <= 20. */
-    float factor = s->danger_dmg * bt_enemy_damage_effects_factor(s) *
-                   bt_endless_enemy_damage_mult(s->wave);
-    float boost = 1.0f + percent_modifier * 0.01f;
-    if (boost < 0.01f) boost = 0.01f;                  /* get_final_enemy_damage */
-    return bt_roundf(from_value * factor * boost);
+    double v = from_value * bt_enemy_damage_factor(s) * bt_enemy_percent_factor(percent_modifier);
+    return (float)(long long)(v + 0.5);
 }
 
 BT_HD static float bt_enemy_final_health(BT_DEVICE BtState* s, float from_value, float percent_modifier) {
-    /* entity_service.gd:46 endless term = max(0.01, 1 + E*2.25*(1+curse)). */
-    float factor = s->danger_hp * bt_enemy_health_effects_factor(s) *
-                   bt_endless_enemy_health_mult(s->wave);
-    float boost = 1.0f + percent_modifier * 0.01f;
-    if (boost < 0.01f) boost = 0.01f;                  /* get_final_enemy_health */
-    return bt_roundf(from_value * factor * boost);
+    double v = from_value * bt_enemy_health_factor(s) * bt_enemy_percent_factor(percent_modifier);
+    return (float)(long long)(v + 0.5);
 }
 
-BT_HD static float bt_enemy_final_speed(BT_DEVICE BtState* s, float from_value, float percent_modifier) {
+BT_HD static float bt_enemy_speed_with_effects(BT_DEVICE BtState* s, float from_value,
+                                                float percent_modifier, float effects) {
     /* entity_service.gd:60 endless term = 1 + min(1.75, E/13.33). */
-    float factor = bt_enemy_speed_effects_factor(s) *
+    float factor = effects *
                    bt_endless_enemy_speed_mult(s->wave) *   /* * accessibility */
                    s->danger_speed;
     float boost = 1.0f + percent_modifier * 0.01f;     /* get_final_enemy_speed: no clamp */
     return bt_roundf(from_value * factor * boost);
+}
+
+BT_HD static float bt_enemy_final_speed(BT_DEVICE BtState* s, float from_value, float percent_modifier) {
+    return bt_enemy_speed_with_effects(s, from_value, percent_modifier, bt_enemy_speed_effects_factor(s));
+}
+
+BT_HD static float bt_enemy_slot_speed(BT_DEVICE BtState* s, int slot, float base, float modifier) {
+    if (!s->eneutral[slot] && (BT_KIND_MOVK[s->ekind[slot]] & BT_MOVK_EVIL_MOB))
+        return BT_KINDS[s->ekind[slot]].speed;
+    float effects = bt_enemy_speed_effects_factor(s);
+    if (!s->eneutral[slot] && BT_KIND_IS_LOOT[s->ekind[slot]])
+        effects += s->scalar_effect[BT_ISTR_LOOT_ALIEN_SPEED] * 0.01f;
+    return bt_enemy_speed_with_effects(s, base, modifier, effects);
 }
 
 /* ---------------------------------------------------------------------------
@@ -163,9 +170,31 @@ BT_HD static float bt_enemy_final_speed(BT_DEVICE BtState* s, float from_value, 
 BT_HD static float bt_enemy_incoming_damage(BT_DEVICE BtState* s, int slot, float value) {
     if (slot < 0 || slot >= BT_MAX) return value;
     if (s->eelite[slot] == 0) return value;            /* enemy(0) / neutral(0) */
-    float mult = bt_temporal_target_damage_mult(s, BT_ISTR_DAMAGE_AGAINST_BOSSES);
-    if (mult == 1.0f) return value;                    /* effect not owned: value unchanged */
-    return (float)(int)(value * mult);                 /* boss.gd:57 int(value * mult) */
+    double mult = bt_temporal_target_damage_mult(s, BT_ISTR_DAMAGE_AGAINST_BOSSES);
+    if (mult == 1.0) return value;
+    return (float)(int)(value * mult);
+}
+
+BT_HD static int bt_weapon_class_bonus_cursed(BT_DEVICE BtState* s, int enemy_slot,
+                                               unsigned short weapon_id) {
+    if (enemy_slot < 0 || enemy_slot >= BT_MAX || !bt_weapon_valid(weapon_id)) return 0;
+    int behavior_count = (s->ecurse[enemy_slot] ? 1 : 0) +
+                         (s->eevo[enemy_slot] == 2u ? 1 : 0); /* BT_EVO_MUTANT */
+    if (behavior_count == 0) return 0;
+    BT_CONST_PTR(BtWeaponDef) W = &BT_WEAPONS[weapon_id];
+    int bonus = 0;
+    for (int i = 0; i < s->n_wcb; i++) {
+        if (s->wcb_key[i] != BT_ISTR_WEAPON_CLASS_NAVAL) continue;
+        for (int q = 0; q < (int)W->set_count; q++) {
+            int idx = (int)W->set_first + q;
+            if (idx >= BT_NWEAPON_SET_IDS) break;
+            if (BT_WEAPON_SETS[BT_WEAPON_SET_IDS[idx]].my_id == s->wcb_set[i]) {
+                bonus += s->wcb_val[i] * behavior_count;
+                break;
+            }
+        }
+    }
+    return bonus;
 }
 
 /* ===========================================================================

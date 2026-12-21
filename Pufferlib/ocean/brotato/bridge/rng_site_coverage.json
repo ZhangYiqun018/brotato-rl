@@ -111,8 +111,8 @@
       "sites": [
         "singletons/run_data.gd"
       ],
-      "core": "brotato_combat_audio.h bt_combat_audio_clip / bt_combat_audio_player_hurt, brotato_birth_audio.h, brotato_progression.h, brotato_character_runtime.h",
-      "evidence": "player hurt/dodge sound picks are one bounded draw each and are covered by the draw parity; level-up/shop progression paths are exercised by the 6500-tick invulnerable reference (waves 1-4)"
+      "core": "brotato_combat_audio.h bt_combat_audio_clip / bt_combat_audio_player_hurt, brotato_birth_audio.h, brotato_progression.h, brotato_character_runtime.h, brotato_core.h bt_add_more_horde_waves",
+      "evidence": "player hurt/dodge sound picks are one bounded draw each and are covered by the draw parity; level-up/shop progression paths are exercised by the 6500-tick invulnerable reference (waves 1-4). run_data.gd:1219-1225 shuffles free waves with n-1 global randi draws. test_veteran_horde_shuffle_matches_engine checks the resulting wave sequence and next draw."
     },
     {
       "id": "shop-and-items",
@@ -141,8 +141,8 @@
         "entities/units/pet/bonk_dog/bonk_dog.gd",
         "entities/units/pet/bot_o_mine/bot_o_mine.gd"
       ],
-      "core": "brotato_structures.h bt_structure_spawning_tick, brotato_pet_motion.h",
-      "evidence": "pet/structure slots are part of the state dump and the movement/targeting draws appear in the per-step parity window"
+      "core": "brotato_structures.h bt_structure_spawning_tick, brotato_pet_motion.h, brotato_pet_attacks.h",
+      "evidence": "pet/structure slots are part of the state dump and the movement/targeting draws appear in the per-step parity window. bonk_dog.gd:38,136 and blazemander.gd:31,142 use global draws for secondary cooldowns, jump sound and ring spread. test_summons_match_engine compares seeded initial cooldowns."
     },
     {
       "id": "projectiles",
@@ -174,13 +174,13 @@
     },
     {
       "id": "position-helpers",
-      "mechanism": "ZoneService position sampling (get_rand_pos_in_area / get_spawn_pos_in_area / EDGE_MAP_DIST limits)",
+      "mechanism": "ZoneService position sampling and time shifter wave swaps",
       "status": "MODELLED",
       "sites": [
         "singletons/zone_service.gd"
       ],
-      "core": "brotato_core.h bt_pos_in_area / bt_rand_range",
-      "evidence": "verified term-by-term against zone_service.gd:117-125 (edge argument, area/2 clamp, two rand_range), including the loot call that passes edge=0; spawn placement matched the engine for 659 ticks"
+      "core": "brotato_core.h bt_pos_in_area / bt_rand_range / bt_init_time_shifter_wave_mapping",
+      "evidence": "zone_service.gd:105,117 via utils.gd:438-441 uses Array.pick_random on the global stream for the available wave and its distance-limited partner. bt_nm_take and bt_rng_bounded use s->rng and preserve erase order. Position sampling matches zone_service.gd:264-276 (edge argument, area/2 clamp, two rand_range), including the loot call that passes edge=0; spawn placement matched the engine for 659 ticks."
     },
     {
       "id": "map-and-geometry",
@@ -288,15 +288,26 @@
       "evidence": "init() draws int(rand_range(0, puddle_sprites.size() - 1)) and rand_range(0, 360) on the global stream for every puddle taken from the pool, including a pooled node; the puddle's CPUParticles2D emission belongs to the particles_rng model"
     },
     {
+      "id": "shovel-and-grenade",
+      "mechanism": "shovel crate roll and sticky grenade explosion",
+      "status": "MODELLED",
+      "sites": ["main.gd:720,757-760", "projectiles/grenade_mine/grenade_mine_projectile.gd:216"],
+      "core": "brotato_core.h bt_mark_enemy_dead( brotato_sticky_grenade.h bt_grenade_explode(",
+      "evidence": "main.gd:757-760 checks the dig chance before ordinary consumable selection except for guaranteed drops. grenade_mine_projectile.gd:216 rolls the explosion once when the fuse expires. Both use the global chance stream.",
+      "tests": ["tests/test_brotato_effect_consumers_v2.cpp::shovel", "tests/test_brotato_effect_consumers_v2.cpp::grenade"]
+    },
+    {
       "id": "item-mutation",
       "mechanism": "the mutated copy pick, the remove-or-copy coin, the removed row and the copied effect",
       "status": "MODELLED",
       "sites": [
-        "singletons/run_data.gd:473",
+        "singletons/run_data.gd:343,473",
+        "singletons/item_service.gd:501,597,666-673",
         "dlcs/dlc_2/dlc_2_data.gd:630,637,665"
       ],
-      "core": "brotato_mutation.h bt_mut_random_item( bt_mut_mutate_item(",
-      "evidence": "mutate_random_item picks among the uncursed mutable copies with one Array.pick_random; mutant_item draws randf() < 0.5 only when a negative row is removable AND a copy candidate exists, then one pick_random among the removable rows or among every owned copy's copyable effect; try_mutate_item_on_equip's chance roll is a get_chance_success (no draw at 0); the better-tier roll (run_data.gd:343) is not modelled"
+      "core": "brotato_mutation.h bt_mut_random_item( bt_mut_mutate_copy( bt_mut_replacement( brotato_loot.h bt_loot_pick_item(",
+      "evidence": "mutate_random_item picks among the uncursed mutable copies with one Array.pick_random; mutant_item draws randf() < 0.5 only when a negative row is removable AND a copy candidate exists, then one pick_random among the removable rows or among every owned copy's copyable effect; try_mutate_item_on_equip's chance roll is a get_chance_success (no draw at 0); run_data.gd:337-374 rolls better tier only for eligible copies, copies the original row into the tumor and uses the fixed-tier tag pool then the ordinary fallback on the global stream",
+      "tests": ["tests/test_brotato_effect_consumers_v2.cpp::wildfire"]
     },
     {
       "id": "background-generation",

@@ -772,7 +772,11 @@ def scene_states(resolver, scene_res, table):
         st = table.get("States/" + name, {})
         hp_start = get_float(st, "hp_start", 0.5)
         timer_start = get_float(st, "timer_start", 45.0)
-        atk = extract_attack(resolver, attack_node(table, "States/%s/AttackBehavior" % name),
+        node = attack_node(table, "States/%s/AttackBehavior" % name)
+        # boss_state.tscn:15-16 keeps shared exports when the shooting script is replaced.
+        if behavior_code(node.get("script")) == BEH_CHARGE and "max_range" not in node:
+            node = dict(node, max_range=str(_SHOOT_DEFAULTS["max_range"]))
+        atk = extract_attack(resolver, node,
                              scene_res, "%s States/%s" % (scene_res, name))
         states.append({"hp_start": hp_start, "timer_start": timer_start,
                        "attack": atk, "path": "States/%s/AttackBehavior" % name})
@@ -3706,6 +3710,10 @@ def build(args):
         "neutral_kinds": neutral_kinds,
         "kind_index": kind_index,
         "neutral_index": {s: i for i, s in enumerate(neutral_kinds)},
+        "single_boss": [next((scene for _, scene, ref in bosses[z]
+                              if get_bool(resolver.parse(ref).root_props, "force_single_boss", False)), None)
+                        for z in zone_ids],
+        "elite_group": parse_group(resolver, "res://zones/common/elite/group_elite.tres"),
         "endless_group": endless_group,
         "endless_unit": endless_unit,
         "kind_class": kind_class,
@@ -3889,7 +3897,7 @@ def emit_waves(data, out_path):
     L.append("    unsigned short value;          /* material value per kill */")
     L.append("    unsigned short gold_spread;    /* extra material spread */")
     L.append("    float knockback_res;           /* knockback_resistance (0..1 factor) */")
-    L.append("    float base_drop_chance, item_drop_chance;")
+    L.append("    double base_drop_chance, item_drop_chance;")
     L.append("    float armor, armor_grow;       /* armor, armor_increase_each_wave */")
     L.append("    unsigned char can_drop_consumables, always_drop_consumables;")
     L.append("    unsigned char min_tier, max_tier; /* consumable tier bounds */")
@@ -3899,13 +3907,13 @@ def emit_waves(data, out_path):
     L.append("BT_TABLE BtUnitKind BT_KINDS[BT_NKINDS] = {")
     for scene in kinds:
         s = data["kind_stats"][scene]
-        L.append("    { %sf, %sf, %sf, %d, %sf, %sf, %sf, %d, %d, %sf, %sf, %sf, %sf, %sf, %d, %d, %d, %d },  /* %s */"
+        L.append("    { %sf, %sf, %sf, %d, %sf, %sf, %sf, %d, %d, %sf, %s, %s, %sf, %sf, %d, %d, %d, %d },  /* %s */"
                  % (fmt_float(s["health"]), fmt_float(s["health_increase_each_wave"]),
                     fmt_float(s["speed"]), s["speed_randomization"],
                     fmt_float(s["damage"]), fmt_float(s["damage_increase_each_wave"]),
                     fmt_float(s["attack_cd"]), s["value"], s["gold_spread"],
                     fmt_float(s["knockback_resistance"]),
-                    fmt_float(s["base_drop_chance"]), fmt_float(s["item_drop_chance"]),
+                    repr(float(s["base_drop_chance"])), repr(float(s["item_drop_chance"])),
                     fmt_float(s["armor"]), fmt_float(s["armor_increase_each_wave"]),
                     1 if s["can_drop_consumables"] else 0,
                     1 if s["always_drop_consumables"] else 0,
@@ -4446,13 +4454,13 @@ def emit_waves(data, out_path):
         L.append("BT_TABLE BtUnitKind BT_NEUTRALS[BT_NNEUTRALS] = {")
         for scene in neutrals:
             s = data["kind_stats"][scene]
-            L.append("    { %sf, %sf, %sf, %d, %sf, %sf, %sf, %d, %d, %sf, %sf, %sf, %sf, %sf, %d, %d, %d, %d },  /* %s */"
+            L.append("    { %sf, %sf, %sf, %d, %sf, %sf, %sf, %d, %d, %sf, %s, %s, %sf, %sf, %d, %d, %d, %d },  /* %s */"
                      % (fmt_float(s["health"]), fmt_float(s["health_increase_each_wave"]),
                         fmt_float(s["speed"]), s["speed_randomization"],
                         fmt_float(s["damage"]), fmt_float(s["damage_increase_each_wave"]),
                         fmt_float(s["attack_cd"]), s["value"], s["gold_spread"],
                         fmt_float(s["knockback_resistance"]),
-                        fmt_float(s["base_drop_chance"]), fmt_float(s["item_drop_chance"]),
+                        repr(float(s["base_drop_chance"])), repr(float(s["item_drop_chance"])),
                         fmt_float(s["armor"]), fmt_float(s["armor_increase_each_wave"]),
                         1 if s["can_drop_consumables"] else 0,
                         1 if s["always_drop_consumables"] else 0,
@@ -4504,13 +4512,15 @@ def emit_waves(data, out_path):
     L.append("BT_TABLE unsigned char BT_ZONE_NBOSSES[BT_ZONES] = { %s };"
              % ", ".join(str(len(idx_list(data["bosses"], z))) for z in zone_ids))
     L.append("")
+    L.append("BT_TABLE short BT_ZONE_SINGLE_BOSS[BT_ZONES] = { %s };"
+             % ", ".join(str(data["kind_index"].get(scene, -1)) for scene in data["single_boss"]))
     L.append("/* Elite/horde schedule (run_data.gd:init_elites_spawn, base_wave=10).")
     L.append(" * Elite i spawns at wave base_wave + [lo..hi]; events 0/1 are HORDES")
     L.append(" * with probability BT_ELITE_HORDE_CHANCE, event 2 is always an elite.")
     L.append(" * Count per difficulty: <2 -> 0, 2-3 -> 1, >=4 -> 3. */")
     L.append("#define BT_ELITE_BASE_WAVE 10")
     L.append("#define BT_ELITE_HORDE_CHANCE 0.4f")
-    L.append("#define BT_ELITE_EVENTS 3")
+    L.append("#define BT_ELITE_EVENTS 6")
     diffs = data["difficulties"]
     L.append("#define BT_NDIFFICULTIES %d" % len(diffs))
     # run_data.gd get_nb_elites_per_batch: < 2 -> 0, < 4 -> 1, else 3.
@@ -4760,7 +4770,6 @@ def emit_waves(data, out_path):
     # so only the templates' constant fields and the per-zone scene roster are
     # data.  main.gd:484-491 uses the same generator with wave_duration 90 for
     # the wave-20 boss-kill transition groups.
-    eg = data["endless_group"]
     eu = data["endless_unit"]
     L.append("/* Endless wave resources (zone_service.tscn: endless_groups =")
     L.append(" * [zones/common/endless/group_endless.tres], endless_unit_groups =")
@@ -4768,20 +4777,22 @@ def emit_waves(data, out_path):
     L.append(" * endless_enemy_scenes).  ZoneService.get_additional_groups builds every")
     L.append(" * extra group from these two templates; the per-copy fields are overwritten")
     L.append(" * at runtime, so only these constants and the roster are data. */")
-    L.append("BT_TABLE BtSpawnGroup BT_ENDLESS_GROUP_TMPL[1] = {")
-    L.append("    { 0, %d, %sf, %d, %sf, %sf, %sf, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d },  /* %s */"
-             % (eg["timing"], fmt_float(eg["chance"]), eg["repeat"],
-                fmt_float(eg["repeat_interval"]), fmt_float(eg["reduce_interval"]),
-                fmt_float(eg["min_interval"]), eg["area"],
-                1 if eg["spawn_edge"] else 0,
-                1 if eg["spawn_together"] else 0, 1 if eg["spawn_at_player_v"] else 0,
-                eg["spawn_dist"],
-                1 if eg["is_neutral"] else 0, 1 if eg["is_boss"] else 0,
-                1 if eg["is_horde"] else 0, 1 if eg["is_loot"] else 0,
-                1 if eg["prevent_if_elite"] else 0, 1 if eg["prevent_if_horde"] else 0,
-                eg["min_difficulty"], eg["max_difficulty"], eg["min_wave"], eg["max_wave"],
-                0, 0, 0, eg["src"].split("/")[-1]))
-    L.append("};")
+    for name, eg in (("BT_ELITE_GROUP_TMPL", data["elite_group"]),
+                     ("BT_ENDLESS_GROUP_TMPL", data["endless_group"])):
+        L.append("BT_TABLE BtSpawnGroup %s[1] = {" % name)
+        L.append("    { 0, %d, %sf, %d, %sf, %sf, %sf, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d },  /* %s */"
+                 % (eg["timing"], fmt_float(eg["chance"]), eg["repeat"],
+                    fmt_float(eg["repeat_interval"]), fmt_float(eg["reduce_interval"]),
+                    fmt_float(eg["min_interval"]), eg["area"],
+                    1 if eg["spawn_edge"] else 0,
+                    1 if eg["spawn_together"] else 0, 1 if eg["spawn_at_player_v"] else 0,
+                    eg["spawn_dist"],
+                    1 if eg["is_neutral"] else 0, 1 if eg["is_boss"] else 0,
+                    1 if eg["is_horde"] else 0, 1 if eg["is_loot"] else 0,
+                    1 if eg["prevent_if_elite"] else 0, 1 if eg["prevent_if_horde"] else 0,
+                    eg["min_difficulty"], eg["max_difficulty"], eg["min_wave"], eg["max_wave"],
+                    0, 0, 0, eg["src"].split("/")[-1]))
+        L.append("};")
     L.append("/* unit_endless.tres: the runtime assigns unit_scene (-> BT_ZONE_ENDLESS_KINDS)")
     L.append(" * and min_number/max_number per copy (zone_service.gd:84-89). */")
     L.append("BT_TABLE BtSpawnUnit BT_ENDLESS_UNIT_TMPL[1] = {")

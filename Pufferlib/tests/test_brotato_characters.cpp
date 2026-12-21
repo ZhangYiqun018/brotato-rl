@@ -213,7 +213,8 @@ static void demon_episode(void) {
 
     for (int w = 0; w < 6; w++) {
         s->materials += 30.0f * (float)s->wave;      /* the wave's gold income */
-        float m0 = s->materials, hp0 = s->max_hp;
+        /* run_data.gd:2262-2264: Demon can spend the stat down to zero. */
+        float m0 = s->materials, hp0 = bt_wshop_currency(s);
         bt_progress_end_wave(s);
         /* the shop/level-up transition fires at the 2.0 s EndWaveTimer; each
          * window frame also runs the killed nodes' death animation, which
@@ -227,7 +228,7 @@ static void demon_episode(void) {
          * offers appear depends on the run's RNG.  So measure the conversion on
          * its own: `hp_conv` is taken right after the wave-end window and before
          * the end-of-wave UI drain. */
-        float hp_conv = s->max_hp;
+        float hp_conv = bt_wshop_currency(s);
         /* drain the end-of-wave UI: an open crate offer (upgrades_ui.gd:88-115)
          * is taken first, otherwise a level-up choice */
         while (s->phase == 2) {
@@ -237,10 +238,10 @@ static void demon_episode(void) {
         check(s->phase == 1, "driver: the wave end opened the shop");
         int removed = (int)(m0 - s->materials);
         int converted = (int)(hp_conv - hp0);
-        int added = (int)(s->max_hp - hp0);
+        int added = (int)(bt_wshop_currency(s) - hp0);
         int chunks = (int)bt_floorf((m0 * 0.5f) / 13.0f);
         printf("  wave %d end: gold %.0f -> %.0f (removed %d), max_hp %.0f -> %.0f (+%d conv, +%d with level-ups)\n",
-               s->wave, m0, s->materials, removed, hp0, s->max_hp, converted, added);
+               s->wave, m0, s->materials, removed, hp0, bt_wshop_currency(s), converted, added);
         check(removed >= 0, "driver: conversion never adds gold");
         /* Coarse invariant: the driver converts 50% of the gold in 13-gold
          * chunks.  Which gold the conversion sees is the wave-end balance, and
@@ -959,6 +960,25 @@ int main(void) {
         init(BT_CHARACTER_RENEGADE);
         check_near(A.accuracy, -50.0f, 0.0f,
                    "Renegade applies accuracy=-50 through the stat dispatcher");
+
+        /* cyborg_effect_1b.tres:7-16 and utils.gd:647-680.  The half-wave
+         * conversion uses temporary layers, so the permanent ranged stat stays
+         * intact while the effective engineering stat gains 2 per chunk. */
+        init(BT_CHARACTER_CYBORG);
+        bt_core_stat_add(&A, 7, 5.0f);
+        float converted = bt_core_stat_read(&A, 7);
+        float engineering_temp_before = A.temp_stat[16];
+        bt_character_convert_half_wave(&A);
+        check_near(A.stat_raw[7], 5.0f, 0.0f,
+                   "Cyborg half-wave conversion preserves permanent ranged damage");
+        /* cyborg_effect_1a.tres:9, effect_increase_stat_gains=200 -> gain=3. */
+        float ranged_removed = bt_roundf(converted / 3.0f);
+        check_near(A.temp_stat[7], -ranged_removed, 0.0f,
+                   "Cyborg removes the gain-adjusted ranged damage in temporary stats");
+        /* cyborg_effect_2.tres:9, effect_reduce_stat_gains=-75 -> gain=0.25. */
+        float engineering_added = bt_roundf(converted * 2.0f / 0.25f);
+        check_near(A.temp_stat[16], engineering_temp_before + engineering_added, 0.0f,
+                   "Cyborg adds the source gain-adjusted engineering chunk");
     }
 
     printf("[17] dynamic character links and stat-gain modifiers\n");
@@ -1019,7 +1039,8 @@ int main(void) {
                    "Droid receives triangle_of_power temp_stats_on_hit (player.gd:487-490)");
         A.materials = 2.0f; A.hp = droid_hp; A.done = 0; A.iframe = 0.0f;
         float droid_reward_lethal = 0.0f;
-        bt_player_damage(&A, 3.0f, 1, -1, &droid_reward_lethal);
+        check_near(bt_player_damage(&A, 3.0f, 1, -1, &droid_reward_lethal), 2.0f, 0.0f,
+                   "Droid dmg_taken is clamped to remaining materials (player.gd:531-535)");
         check_near(A.materials, 0.0f, 0.0f,
                    "Droid removes all remaining materials on lethal overflow");
         check_near(A.hp, droid_hp, 0.0f,
@@ -1035,8 +1056,8 @@ int main(void) {
                    "Droid lethal state reaches zero materials before reset");
         check_near(dead_hp, droid_hp, 0.0f,
                    "Droid lethal state leaves health unchanged before reset");
-        check_near(dead_iframe, bt_iframe_frames(bt_iframes(&A, 2.0f, A.p_max_hp)), 0.0f,
-                   "Droid iframe duration uses truncated dmg_taken=2");
+        check_near(dead_iframe, 0.0f, 0.0f,
+                   "Droid death stops the invincibility timer (player.gd:744-766,970-986)");
         init(BT_CHARACTER_DROID);
         A.materials = 0.0f; A.time_left = 1000.0;
         float zero_obs[BT_OBS_SIZE] = {0.0f};
@@ -1081,6 +1102,53 @@ int main(void) {
         bt_recompute_links(&A);
         check_near(A.harvest - fisherman_harvest, 6.0f, 0.0f,
                    "Fisherman gains 2 harvesting per bait");
+
+        check(A.guaranteed_bait_count == 2,
+              "Fisherman starts with two guaranteed bait shop entries (fisherman_effect_1.tres:7-19; item_service.gd:371,408-410)");
+        check_near(bt_shop_price_at(&A, 5, BT_ITEM_IDX_BAIT), 1.0f, 0.0f,
+                   "Fisherman bait price applies -100 percent specific item price (fisherman_effect_2.tres:7-10; item_service.gd:1083-1089)");
+        A.wave = 5;
+        bt_progress_roll_shop(&A, 0);
+        check(A.shop_kind[0] == BT_SHOP_ITEM && A.shop_id[0] == BT_ITEM_IDX_BAIT &&
+                  A.shop_kind[1] == BT_SHOP_ITEM && A.shop_id[1] == BT_ITEM_IDX_BAIT,
+              "Fisherman shop consumes two bait guarantees before random item selection (item_service.gd:393-410)");
+
+        init(BT_CHARACTER_BULL);
+        A.item_owned[BT_ITEM_IDX_BAIT] = 10;
+        A.wave = 5;
+        bt_build_live_groups(&A);
+        int bull_dynamic_groups = 0;
+        for (int i = 0; i < A.n_live_groups; i++) if (A.lg_dynamic[i]) bull_dynamic_groups++;
+        check(bull_dynamic_groups == 0,
+              "Bait without upgraded_baits adds no generated wave group");
+
+        init(BT_CHARACTER_FISHERMAN);
+        A.item_owned[BT_ITEM_IDX_BAIT] = 10;
+        A.wave = 5;
+        bt_build_live_groups(&A);
+        int fisherman_dynamic_groups = 0;
+        for (int i = 0; i < A.n_live_groups; i++) if (A.lg_dynamic[i]) fisherman_dynamic_groups++;
+        check(fisherman_dynamic_groups == 1,
+              "Upgraded baits add max(1, bait_count/10) generated wave group with min timing 15 (zone_service.gd:161-170)");
+        int upgraded_timing = 0;
+        for (int i = 0; i < A.n_live_groups; i++) if (A.lg_dynamic[i]) upgraded_timing = A.lg_timing[i];
+        check(upgraded_timing >= 15,
+              "Upgraded bait group timing applies min_spawn_timing=15 (zone_service.gd:168-169)");
+
+        init(BT_CHARACTER_CREATURE);
+        check(A.item_owned[BT_ITEM_IDX_FISH_HOOK] == 1 &&
+                  A.item_cursed_owned[BT_ITEM_IDX_FISH_HOOK] == 1,
+              "Creature receives one cursed fish hook at run start (creature_effect_2a.tres:7-12; run_data.gd:2397-2405)");
+
+        BtPlayerWeaponStats bull_weapon, romantic_weapon;
+        init_weapon(BT_CHARACTER_BULL, 0);
+        check(bt_weapon_stats(&A, 0, &bull_weapon) == 1,
+              "Bull starting melee weapon resolves through the real weapon entry");
+        init_weapon(BT_CHARACTER_ROMANTIC, 0);
+        check(bt_weapon_stats(&A, 0, &romantic_weapon) == 1,
+              "Romantic starting melee weapon resolves through the real weapon entry");
+        check_near(romantic_weapon.max_range - bull_weapon.max_range, 50.0f, 0.0f,
+                   "Romantic melee weapon type bonus adds 50 max range (romantic_effect_0a.tres:7-14; weapon_service.gd:160-169)");
 
         init(BT_CHARACTER_RENEGADE);
         float renegade_damage = A.dmg_pct;

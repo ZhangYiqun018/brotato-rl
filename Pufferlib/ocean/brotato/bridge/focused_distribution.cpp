@@ -272,7 +272,7 @@ static int drop_cases(const char* path, int n) {
                     bt_garden_emit_fruit(&s, 1324, 768);
                 }
                 if (s.conalive[0]) drop = s.conkind[0];
-            } else if (!neutral && bt_kind_class(k) && wave <= BT_WAVES && stats->always_drop_consumables) {
+            } else if (!neutral && bt_loot_is_boss(k) && wave <= BT_WAVES && stats->always_drop_consumables) {
                 // 精英和首领共用 Boss 脚本，必须经过真实死亡分支才能验证调用点的类型判断。
                 start(wave, 600000+i);
                 int j = bt_reserve_slot(&s);
@@ -282,8 +282,8 @@ static int drop_cases(const char* path, int n) {
                 assert(s.conalive[0]);
                 drop = s.conkind[0];
             } else {
-                float chance = bt_loot_item_chance(&s, stats, prior, wave);
-                drop = bt_loot_roll_consumable(&s, stats, chance, !neutral && bt_kind_class(k) != 0, wave);
+                double chance = bt_loot_item_chance(&s, stats, prior, wave);
+                drop = bt_loot_roll_consumable(&s, stats, chance, !neutral && bt_loot_is_boss(k), wave);
             }
             if (drop != BT_CONS_NONE) ++counts[ids[drop]];
         }

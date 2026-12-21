@@ -110,10 +110,7 @@ BT_HD static void bt_structure_spawning_tick_cand(BT_DEVICE BtState* s,
         /* turret.gd:155-157 animation_finished -> turret.gd:121-128
          * _get_next_cooldown: rand_range(max(1, mc * 0.7), mc * 1.3),
          * mc = apply_structure_attack_speed_effects(stats.cooldown). */
-        int base = (E->stats != BT_ITEM_EFF_NONE && E->stats < BT_NITEM_WSTATS)
-                       ? (int)BT_ITEM_WSTATS[E->stats].cooldown
-                       : 0;
-        float mc = (float)bt_apply_structure_attack_speed(s, base);
+        float mc = (float)bt_turret_cooldown(s, p);
         float lo = mc * 0.7f;
         if (lo < 1.0f) lo = 1.0f;
         float hi = mc * 1.3f;

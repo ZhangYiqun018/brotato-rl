@@ -344,7 +344,7 @@ int main(void) {
         check(st.ban_tokens == 7, "a ban spends one token");
         check(st.shop_kind[0] == BT_SHOP_NONE && !(st.shop_available & 1u),
               "the banned offer is removed from the shop");
-        check(st.ban_count == 1 && (int)st.ban_kind[0] == BT_SHOP_ITEM && st.ban_id[0] == id0,
+        check(st.ban_count == 1 && bt_wshop_offer_banned(&st, BT_SHOP_ITEM, id0) && st.ban_id[0] == id0,
               "the banned item is remembered by id");
         int seen = 0;
         for (bt_u64 s2 = 1; s2 <= 300; s2++) {
@@ -352,7 +352,7 @@ int main(void) {
             st2.wave = 6; st2.phase = 1;
             st2.ban_count = st.ban_count;
             for (int b = 0; b < (int)st.ban_count; b++) {
-                st2.ban_kind[b] = st.ban_kind[b]; st2.ban_id[b] = st.ban_id[b];
+                st2.ban_id[b] = st.ban_id[b];
             }
             bt_progress_roll_shop(&st2, 0);
             for (int i = 0; i < 4; i++)

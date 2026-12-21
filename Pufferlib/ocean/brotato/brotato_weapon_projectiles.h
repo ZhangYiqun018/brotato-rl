@@ -236,7 +236,7 @@ BT_HD static void bt_wproj_return(BT_DEVICE BtState* s, int i) {
 /* Projectile.stop (projectile.gd:56-67): hitbox off, ignored_objects cleared;
  * with stop_delay > 0 it drifts stop_delay frames before returning to the pool,
  * otherwise it returns immediately. */
-BT_HD static void bt_wproj_stop(BT_DEVICE BtState* s, int i) {
+BT_HD static void bt_wproj_finish(BT_DEVICE BtState* s, int i) {
     BT_DEVICE BtWProj* p = &s->wproj.p[i];
     if (p->flags & BT_WPROJ_F_STOPPING) return;
     if (p->stop_delay > 0.0f) {
@@ -246,6 +246,34 @@ BT_HD static void bt_wproj_stop(BT_DEVICE BtState* s, int i) {
         return;
     }
     bt_wproj_return(s, i);
+}
+
+BT_HD static void bt_wproj_fire_puddle(BT_DEVICE BtState* s, int i) {
+    BT_DEVICE BtWProj* p = &s->wproj.p[i];
+    for (int k = 0; k < p->fx_count; k++) {
+        if ((int)p->fx_first + k >= BT_NWEAPON_EFF_INDEX) break;
+        int row = BT_WEAPON_EFF_INDEX[p->fx_first + k];
+        BT_CONST_PTR(BtItemEff) e = &BT_ITEM_EFF_ROWS[row];
+        if (e->opcode != BT_ITEMEFF_FIRE_PUDDLE_ON_HIT || e->burning >= BT_NITEM_BURNING) continue;
+        BtPlayerWeaponStats st;
+        bt_ws_clear(&st);
+        bt_ws_burning(s, &st, 1, e->burning, 0.0f, BT_ITEM_SCALING, BT_NITEM_SCALING);
+        bt_spawn_fire_puddle(s, p->x, p->y, e->burning, e->boost_zone_scale, e->boost_zone_scale,
+                             e->interval, st.burn_dmg, (float)st.burn_dur, p->owner_uid);
+        return;
+    }
+}
+
+BT_HD static void bt_grenade_start_fuse(BT_DEVICE BtState* s, BT_DEVICE BtWProj* p, int target);
+
+BT_HD static void bt_wproj_stop(BT_DEVICE BtState* s, int i) {
+    if (s->wproj.p[i].alive && (s->wproj.p[i].flags & BT_WPROJ_F_GRENADE)) {
+        if (!(s->wproj.p[i].flags & BT_WPROJ_F_FUSING)) bt_grenade_start_fuse(s, &s->wproj.p[i], -1);
+        return;
+    }
+    if (!s->wproj.p[i].alive || (s->wproj.p[i].flags & BT_WPROJ_F_STOPPING)) return;
+    bt_wproj_fire_puddle(s, i);
+    bt_wproj_finish(s, i);
 }
 
 /* _set_time_until_max_range (player_projectile.gd:74-79).  Auto-aim uses the
@@ -410,6 +438,17 @@ BT_HD static int bt_wproj_spawn_impl(BT_DEVICE BtState* s, BtWProjArgs a,
     /* This frame's step already tests the fresh hitbox at the SPAWN position
      * (see the header comment), so pair it here with the full scan: the enqueue
      * is what the camera-side `area_entered` would have reported. */
+    p->wall_bounces = 0;
+    p->grenade_target = -1;
+    p->grenade_uid = 0u;
+    for (int k = 0; k < p->fx_count; k++) {
+        if ((int)p->fx_first + k >= BT_NWEAPON_EFF_INDEX) break;
+        int row = BT_WEAPON_EFF_INDEX[p->fx_first + k];
+        if (BT_ITEM_EFF_ROWS[row].opcode != BT_ITEMEFF_DELAYED_EXPLODING) continue;
+        p->flags = BT_WPROJ_F_GRENADE;
+        p->delay = bt_roundf(BT_ITEM_EFF_ROWS[row].interval * 60.0f);
+        return i;
+    }
     bt_wproj_detect(s, i, 0);
     return i;
 }
@@ -616,7 +655,7 @@ BT_HD static int bt_wproj_scene_is_delayed(unsigned short scene) {
  * hitbox's children (the melee phase runs after it) -- see bt_wproj_spawn_impl. */
 BT_HD static void bt_wproj_spawn_onhit_n(BT_DEVICE BtState* s, float x, float y, int ignore,
                                          int in_phase,
-                                         int count, int auto_target, unsigned short wrow,
+                                         int count, int auto_target, int radial, unsigned short wrow,
                                          BT_THREAD const BtWProjChild* ch,
                                          unsigned int owner_uid, unsigned short src_weapon_id,
                                          float src_curse, float lifesteal) {
@@ -631,7 +670,7 @@ BT_HD static void bt_wproj_spawn_onhit_n(BT_DEVICE BtState* s, float x, float y,
     unsigned char cflags = (unsigned char)(BT_WPROJ_F_LEAVE | BT_WPROJ_F_SKEY |
                           (bt_wproj_scene_is_delayed(cscene) ? BT_WPROJ_F_DELAYED : 0u));
     for (int k = 0; k < count; k++) {
-        float dir = bt_rand_range(s, -BT_PI, BT_PI);
+        float dir = radial ? (2.0f * BT_PI / (float)count) * (float)k : bt_rand_range(s, -BT_PI, BT_PI);
         bt_combat_audio_special_projectile(s, (int)wrow);
         if (auto_target) {
             int t = bt_wproj_rand_enemy(s, ignore);
@@ -683,6 +722,41 @@ BT_HD static void bt_wproj_spawn_onhit_n(BT_DEVICE BtState* s, float x, float y,
     }
 }
 
+BT_HD static void bt_release_spines(BT_DEVICE BtState* s) {
+    int first = -1;
+    float chance = 0.0f;
+    for (int a = 0; a < s->n_bk_active; a++) {
+        int row = s->bk_active[a];
+        BT_CONST_PTR(BtItemEff) e = &BT_ITEM_EFF_ROWS[row];
+        if (e->opcode != BT_ITEMEFF_SPINES_ON_HIT || !s->bk_count[row]) continue;
+        if (first < 0) first = row;
+        chance += e->explode_chance * (float)s->bk_count[row];
+    }
+    if (first < 0 || !bt_chance(s, chance)) return;
+    BT_CONST_PTR(BtItemEff) e = &BT_ITEM_EFF_ROWS[first];
+    int count, modifier;
+    if (e->stats >= BT_NITEM_WSTATS || !bt_row_get(s, first, e, 0, &count, &modifier)) return;
+    BtPlayerWeaponStats st;
+    bt_ws_resolve_core(s, &BT_ITEM_WSTATS[e->stats], 1, modifier > 0, modifier * 0.01f, 0, 0,
+                       BT_ITEM_SCALING, BT_NITEM_SCALING, BT_ITEM_SCALING, BT_NITEM_SCALING,
+                       BT_WSFLAG_SPECIAL_SPAWN, 0, &st);
+    BtWProjChild ch = {};
+    ch.dmg = (float)st.damage;
+    ch.crit_chance = st.crit_chance;
+    ch.crit_dmg = st.crit_damage;
+    ch.burn_chance = st.burn_chance;
+    ch.burn_dmg = st.burn_dmg;
+    ch.burn_dur = (float)st.burn_dur;
+    ch.max_range = (float)st.max_range;
+    ch.speed = (float)st.projectile_speed;
+    ch.piercing = st.piercing;
+    ch.pierce_reduce = st.piercing_dmg_reduction;
+    ch.bounce = st.bounce;
+    ch.bounce_reduce = st.bounce_dmg_reduction;
+    bt_wproj_spawn_onhit_n(s, s->px, s->py, -1, 0, count, 0, 1, e->stats, &ch,
+                           0, BT_WEAPON_NONE, 0.0f, st.lifesteal);
+}
+
 /* unit.gd:586-604 for a live projectile hit: spawn the shot's captured
  * ProjectilesOnHitEffect children.  The nested stats row is a pure function of
  * the shot's IMMUTABLE carried fx span, so a recycled owning slot cannot change
@@ -702,7 +776,7 @@ BT_HD static void bt_wproj_spawn_onhit(BT_DEVICE BtState* s, int pi, float x, fl
     ch.shape = BT_SHAPE_CIRCLE;
     unsigned short wrow = bt_wproj_onhit_wrow(p->fx_first, p->fx_count);
     /* 1: this runs from the projectile phase's deferred-hurt flush. */
-    bt_wproj_spawn_onhit_n(s, x, y, ignore, 1, (int)p->onhit_n, (int)p->onhit_auto, wrow, &ch,
+    bt_wproj_spawn_onhit_n(s, x, y, ignore, 1, (int)p->onhit_n, (int)p->onhit_auto, 0, wrow, &ch,
                            p->owner_uid, p->src_weapon_id, p->src_curse, p->lifesteal);
 }
 
@@ -731,6 +805,20 @@ BT_HD static void bt_wproj_slow(BT_DEVICE BtState* s, int i) {
  * player/weapon fire and BEFORE the explosion tick).  Returns the number of
  * kills; *reward gains R_KILL for each.
  * ------------------------------------------------------------------------- */
+/* Oriented-rect / circle overlap (the clamp kernel bt_proj_hits_enemy uses). */
+BT_HD static int bt_weapon_rect_hits_circle(float cx, float cy, float ang,
+                                           float hx, float hy,
+                                           float px, float py, float pr) {
+    float sc = bt_cosf(ang), ss = bt_sinf(ang);
+    float dx = px - cx, dy = py - cy;
+    float lx = sc * dx + ss * dy;
+    float ly = -ss * dx + sc * dy;
+    float qx = lx < -hx ? -hx : (lx > hx ? hx : lx);
+    float qy = ly < -hy ? -hy : (ly > hy ? hy : ly);
+    float ex = lx - qx, ey = ly - qy;
+    return (ex * ex + ey * ey) <= pr * pr ? 1 : 0;
+}
+
 /* Projectile-vs-enemy Hurtbox overlap at an explicit projectile centre (cx,cy).
  * Shared by the serial scan below and the parallel candidate pre-scan
  * (btf_combat_phase_wproj), so both evaluate the identical predicate -- the
@@ -739,7 +827,13 @@ BT_HD static int bt_wproj_overlaps(BT_DEVICE BtState* s, int i, int j, float cx,
     BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, j);
     float dx = cx - (s->ex[j] + G->hurt_x);
     float dy = cy - (s->ey[j] + G->hurt_y);
-    float rr = s->wproj.p[i].rad + G->hurt_radius;
+    BT_DEVICE const BtWProj* p = &s->wproj.p[i];
+    if (p->shape == BT_WPROJ_RECT) {
+        BT_CONST_PTR(BtWeaponProjSpec) spec = bt_weapon_proj_spec(s->wproj.cache_scene[i]);
+        return bt_weapon_rect_hits_circle(cx, cy, p->rot, p->rad, spec->hit_hy,
+            s->ex[j] + G->hurt_x, s->ey[j] + G->hurt_y, G->hurt_radius);
+    }
+    float rr = p->rad + G->hurt_radius;
     return (dx * dx + dy * dy <= rr * rr) ? 1 : 0;
 }
 
@@ -839,7 +933,7 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
          * can_burn_enemies is seeded > 0 for every player
          * (player_run_data.gd:501), so the source gate never blocks it; the
          * primitive is then called with burn = 0 so it cannot roll twice. */
-        (void)bt_wfx_weapon_burn_apply(s, j,
+        (void)bt_wfx_weapon_burn_from(s, j, p->owner_uid,
                 bt_wfx_scalar_keyed(s, BT_ISTR_CAN_BURN_ENEMIES),
                 p->burn_chance, p->burn_dmg, p->burn_dur);
         /* unit.gd:280 `Utils.get_chance_success(crit_chance)` ==
@@ -864,6 +958,7 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
         ctx.current_health_damage = chd;
         ctx.owner_uid = p->owner_uid;
         ctx.attack_id = p->attack_id;
+        ctx.weapon_id = p->src_weapon_id;
         ctx.was_crit = 0;
         ctx.crit_chance = p->crit_chance;
         int k = 0;
@@ -882,6 +977,7 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
 #ifdef BT_WPROJ_HIT_OBSERVER
         if (taken > 0) BT_WPROJ_HIT_OBSERVER(s, j, hp_before, k);
 #endif
+        bt_weapon_slow_on_hit(s, j, rows, n_rows, p->src_fxcurse);
         is_crit = ctx.was_crit;
         if (k) { (*killed_total)++; *reward += R_KILL; }
         if (is_crit) {
@@ -964,6 +1060,7 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
         }
     }
 
+    bt_wproj_fire_puddle(s, i);
     /* player_projectile.gd:105 lifesteal on hit */
     bt_wproj_lifesteal(s, i);
 
@@ -973,7 +1070,7 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
     } else if (p->bounce > 0) {
         bt_wproj_bounce(s, i, j);
     } else if (p->piercing <= 0) {
-        bt_wproj_stop(s, i);
+        bt_wproj_finish(s, i);
         /* no `break`: the engine's queued handlers of this frame all resolve */
     } else {
         p->piercing--;
@@ -1198,6 +1295,8 @@ BT_HD static int bt_wproj_flush_hits(BT_DEVICE BtState* s, BT_THREAD float* rewa
     return killed_total;
 }
 
+#include "brotato_sticky_grenade.h"
+
 BT_HD static int bt_wproj_step_hint(BT_DEVICE BtState* s, BT_THREAD float* reward,
                                     const int* first_hit) {
     /* Area handlers are deferred until after the node movement/AI walk.
@@ -1227,6 +1326,10 @@ BT_HD static int bt_wproj_step_hint(BT_DEVICE BtState* s, BT_THREAD float* rewar
         if (!p->armed) {
             p->armed = 1;
             if (p->flags & BT_WPROJ_F_SLOW) bt_wproj_slow(s, i);
+            continue;
+        }
+        if ((p->flags & BT_WPROJ_F_GRENADE) && !(p->flags & BT_WPROJ_F_STOPPING)) {
+            bt_grenade_step(s, i);
             continue;
         }
         if (p->flags & BT_WPROJ_F_BOOMERANG) {

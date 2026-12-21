@@ -22,7 +22,7 @@
  *   entities/structures/structure.gd:69-76 deferred_die(): `_pending_die = true`
  *   and `died` emitted AT ONCE (so the node leaves the spawner's `structures`
  *   array and the MAX_STRUCTURES count) while the node itself stays alive for
- *   PENDING_DIE_DURATION = 3.0 s before die() runs -- it reaches the pool
+ *   PENDING_DIE_DURATION = 5.0 s before die() runs -- it reaches the pool
  *   BT_POOL_PENDING_FRAMES + BT_POOL_DEATH_FRAMES ticks after the eviction.
  *   main.gd:1304 + ui/menus/shop/base_shop.gd:346: Main is rebuilt every wave
  *   and Main._exit_tree (main.gd:1727-1737) queue_frees the whole pool, so the
@@ -175,7 +175,7 @@ BT_HD static void bt_struct_pool_release(BT_DEVICE BtState* s, int p, int deferr
     s->pet_pool_avail[p] = (unsigned int)s->ticks + BT_POOL_DEATH_FRAMES;
 }
 
-/* One combat tick: a deferred_die node's 3.0 s timer fires, i.e. it plays the
+/* One combat tick: a deferred_die node's 5.0 s timer fires, i.e. it plays the
  * usual 1.0 s death animation from now on and is pooled BT_POOL_DEATH_FRAMES
  * ticks later.  Runs beside bt_enemy_pool_step so CPU/GPU schedules agree. */
 BT_HD static void bt_struct_pool_tick(BT_DEVICE BtState* s) {

@@ -163,9 +163,12 @@ int main(int argc, char** argv) {
     state.rng_ready = 0;
     bt_core_reset(&state);
     std::printf("{\"events\":[");
+    bool first_event = true;
     for (int i = 0; i < BT_ELITE_EVENTS; ++i) {
+        if (!state.elite_wave[i]) continue;
         const char* id = state.elite_type[i] ? "" : BT_KIND_ID[state.elite_kind[i]];
-        std::printf("%s[%d,%d,\"%s\"]", i ? "," : "", state.elite_wave[i], state.elite_type[i], id);
+        std::printf("%s[%d,%d,\"%s\"]", first_event ? "" : ",", state.elite_wave[i], state.elite_type[i], id);
+        first_event = false;
     }
     std::printf("],");
     float obs[BT_OBS_SIZE], reward, terminal = 0;

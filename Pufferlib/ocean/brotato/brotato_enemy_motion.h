@@ -2396,7 +2396,7 @@ BT_HD static void bt_enemy_check_stuck(BT_DEVICE BtState* s, int slot, int free)
         s->e_stuck_t[slot] = 0.0; s->e_stuck_ax[slot] = x; s->e_stuck_ay[slot] = y;
         return;
     }
-    s->e_stuck_t[slot] += (double)BT_DT;
+    s->e_stuck_t[slot] += (double)BT_DT * bt_enemy_time_factor(s, slot);
     if (s->e_stuck_t[slot] < BT_STUCK_TIME) return;
     float mx = x - s->e_stuck_ax[slot], my = y - s->e_stuck_ay[slot];
     s->e_stuck_t[slot] = 0.0; s->e_stuck_ax[slot] = x; s->e_stuck_ay[slot] = y;

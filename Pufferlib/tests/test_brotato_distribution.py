@@ -73,22 +73,33 @@ def test_real_core_against_recording(tmp_path):
     # Godot 3.7-dev1，第 11 波直接开局，种子 103 的实际 enemy_id 为 butcher。
     assert simulate(exe, 103, 240, True)["waves"]["11"]["elite_butcher"] == 1
     assert not any(k.startswith("elite_") for k in simulate(exe, 102, 240, True)["waves"]["11"])
-    episode = json.loads(subprocess.check_output([str(exe), "101", "126000", "1", "30", "1"]))
-    waves = wave_data(episode, 30)
-    assert all(w["invulnerable"] == 1 for w in waves)
-    # zone_1_crash/012/group_3.tres:9–11 与 d2_group_1.tres:8–15,21–23,31。
-    assert waves[11]["composition"]["bruiser"] == 9 * 2 + 6
-    # boss.gd:44–54，invoker_stats.tres:9–14，run_data.gd:1396–1403。
-    assert [waves[w-1]["bosses"] for w in (10, 20, 30)] == [0, 2, 2]
-    assert waves[19]["stats"]["boss_wizard"][3:] == [35100, 47]
-    assert waves[29]["stats"]["boss_wizard"][3:] == [204330, 150]
-    assert waves[20]["factor"] == pytest.approx(0.02)
-    assert waves[29]["factor"] == pytest.approx(1.1)
-    assert [waves[w-1]["duration"] for w in (1, 20, 21, 30)] == [20, 90, 60, 60]
-    assert all(w["ticks"] == w["duration"]*60-1 for w in waves)
-    assert waves[15]["projectiles"] > 0
-    with pytest.raises(ValueError, match="未完整覆盖"):
-        wave_data(episode, 31)
+    completed = 0
+    for seed in (101, 102):
+        episode = json.loads(subprocess.check_output([str(exe), str(seed), "126000", "1", "30", "1"]))
+        waves = wave_data(episode, 30)
+        assert all(w["invulnerable"] == 1 for w in waves)
+        assert all(w["ticks"] == w["duration"]*60-1 for w in waves)
+        # zone_1_crash/012/group_3.tres:9–11 与 d2_group_1.tres:8–15,21–23,31。
+        assert waves[11]["composition"]["bruiser"] == 9 * 2 + 6
+        assert waves[15]["projectiles"] > 0
+        assert [waves[w-1]["duration"] for w in (1, 20, 21)] == [20, 90, 60]
+        assert [waves[w-1]["bosses"] for w in (10, 20)] == [0, 2]
+        assert waves[19]["stats"]["boss_wizard"][3:] == [35100, 47]
+        assert waves[20]["factor"] == pytest.approx(0.02)
+        # player.gd:1368–1388，酸液仍可致死，逐波统计应排除死亡当波。
+        if episode["dead"]:
+            assert episode["damage"] > 0
+            assert len(waves) == len(episode["by_wave"]) - 1
+            continue
+        completed += 1
+        # boss.gd:44–54，invoker_stats.tres:9–14，run_data.gd:1396–1403。
+        assert len(waves) == 30
+        assert waves[29]["duration"] == 60 and waves[29]["bosses"] == 2
+        assert waves[29]["stats"]["boss_wizard"][3:] == [204330, 150]
+        assert waves[29]["factor"] == pytest.approx(1.1)
+        with pytest.raises(ValueError, match="未完整覆盖"):
+            wave_data(episode, 31)
+    assert completed >= 1
 
 
 def test_focused_distribution(tmp_path):
@@ -128,6 +139,7 @@ def test_focused_distribution(tmp_path):
     assert sources["garden 6 6 1 15 0 0 4 33"] == {"consumable_poisoned_fruit": 10784, "consumable_fruit": 21984}
     assert sources["evolution 30 6 1 0 0 0 0 0"] == {"meca_consumable_fruit": 338, "mutant_consumable_fruit": 290}
     assert sources["invoker 20 6 1 0 1 0 0 0"] == {"consumable_legendary_item_box": 32768}
+    assert sources["mom 12 6 1 0 1 0 0 0"] == {"consumable_legendary_item_box": 32768}
     env = dict(os.environ, BROTATO_ORACLE_WAVE="20")
     wave20 = [json.loads(line) for line in subprocess.check_output([str(exe), "1"], env=env).splitlines()]
     assert {x["id"] for x in wave20} == {"invoker", "predator", "mad_slasher", "dire_junkie"}

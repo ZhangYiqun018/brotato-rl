@@ -201,8 +201,7 @@ BT_HD static void bt_bullet_hell_fire(BT_DEVICE BtState* s, int e) {
     s->pr_sint_y[pj] = 0.0f;
 }
 
-/* BulletSpawner._physics_process: tick += delta * enemy_time_factor (1.0 in the
- * core), and every whole interval strictly exceeded fires a shot.  Runs after
+/* BulletSpawner._physics_process: tick += delta * enemy_time_factor, and every whole interval strictly exceeded fires a shot.  Runs after
  * the enemy projectile pass: a shot spawned this frame moves from the next one. */
 BT_HD static void bt_bullet_hell_step(BT_DEVICE BtState* s) {
     if (!s->bh_active) return;
@@ -212,7 +211,7 @@ BT_HD static void bt_bullet_hell_step(BT_DEVICE BtState* s) {
     }
     for (int e = 0; e < (int)s->bh_n; e++) {
         double interval = bt_bh_interval(s, (int)s->bh_gen[e]);
-        s->bh_tick[e] += (double)BT_DT;
+        s->bh_tick[e] += (double)BT_DT * s->enemy_time_factor;
         while (s->bh_tick[e] > interval) {
             s->bh_tick[e] -= interval;
             bt_bullet_hell_fire(s, e);
@@ -235,15 +234,16 @@ BT_HD static int bt_bh_projectile_out(BT_DEVICE BtState* s, int p) {
  * t advanced by delta * sinusoidal_motion_speed, added to the velocity. */
 BT_HD static void bt_bh_projectile_move(BT_DEVICE BtState* s, int p) {
     BT_CONST_PTR(BtBulletGen) G = &BT_BULLET_GENS[s->pr_bhgen[p]];
+    float dt = BT_DT * s->enemy_time_factor;
     float offx = 0.0f, offy = 0.0f;
     if (G->sin_ax != 0.0f || G->sin_ay != 0.0f) {
-        s->pr_sint_x[p] += BT_DT * G->sin_sx;
-        s->pr_sint_y[p] += BT_DT * G->sin_sy;
+        s->pr_sint_x[p] += dt * G->sin_sx;
+        s->pr_sint_y[p] += dt * G->sin_sy;
         offx = bt_sinf(s->pr_sint_x[p]) * G->sin_ax * 0.5f;
         offy = bt_sinf(s->pr_sint_y[p]) * G->sin_ay * 0.5f;
     }
-    s->prx[p] += (s->prvx[p] + offx) * BT_DT;
-    s->pry[p] += (s->prvy[p] + offy) * BT_DT;
+    s->prx[p] += (s->prvx[p] + offx) * dt;
+    s->pry[p] += (s->prvy[p] + offy) * dt;
 }
 
 #endif /* BROTATO_BULLET_HELL_H */
