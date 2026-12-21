@@ -1285,27 +1285,31 @@ BT_HD static void bt_valid_cell(BT_DEVICE BtState* s, int k, BT_THREAD float* cx
  * rejected cells fall back to a uniform point pushed out of the circles.  With
  * no circles the result is uniform over the bounds; a call draws randi +
  * randf + 2 randf at least.  `edge` is the int parameter. */
-BT_HD static void bt_rand_pos(BT_DEVICE BtState* s, float edge, BT_THREAD float* ox, BT_THREAD float* oy) {
+BT_HD static unsigned int bt_rand_pos(BT_DEVICE BtState* s, float edge, BT_THREAD float* ox, BT_THREAD float* oy) {
     float d = bt_limit_edge((float)(int)edge);
     float bx0 = d, by0 = d;
     float bx1 = d + (BT_ARENA_W - 2.0f * d), by1 = d + (BT_ARENA_H - 2.0f * d);
     int n = bt_valid_cells_n(s);
-    if (n == 0) { *ox = BT_ARENA_W / 2.0f; *oy = BT_ARENA_H / 2.0f; return; }
+    if (n == 0) { *ox = BT_ARENA_W / 2.0f; *oy = BT_ARENA_H / 2.0f; return 0; }
+    unsigned int draws = 0;
     for (int t = 0; t < BT_MAX_CELL_TRIES; t++) {
         float cx, cy;
         bt_valid_cell(s, (int)(bt_rng_next(&s->rng) % (unsigned int)n), &cx, &cy);
+        draws++;
         /* Rect2.clip: an empty Rect2 unless the cell intersects the bounds */
         if (cx >= bx1 || cx + BT_SAMPLING_CELL <= bx0 || cy >= by1 || cy + BT_SAMPLING_CELL <= by0) continue;
         float x0 = bt_maxf(bx0, cx), y0 = bt_maxf(by0, cy);
         float w = bt_minf(bx1, cx + BT_SAMPLING_CELL) - x0;
         float h = bt_minf(by1, cy + BT_SAMPLING_CELL) - y0;
         if (w <= 0.0f || h <= 0.0f) continue;
+        draws++;
 #if BT_HAS_F64
         if ((double)bt_math_randf(&s->rng) * 64.0 * 64.0 > (double)w * (double)h) continue;
 #else
         if (bt_math_randf(&s->rng) * 64.0f * 64.0f > w * h) continue;
 #endif
         for (int r = 0; r < 3; r++) {   /* _resample_in_cell(cell, 3) */
+            draws += 2;
 #if BT_HAS_F64
             float px = (float)((double)x0 + (double)bt_math_randf(&s->rng) * (double)w);
             float py = (float)((double)y0 + (double)bt_math_randf(&s->rng) * (double)h);
@@ -1313,15 +1317,20 @@ BT_HD static void bt_rand_pos(BT_DEVICE BtState* s, float edge, BT_THREAD float*
             float px = x0 + bt_math_randf(&s->rng) * w;
             float py = y0 + bt_math_randf(&s->rng) * h;
 #endif
-            if (!bt_in_forbidden(s, px, py)) { *ox = px; *oy = py; return; }
+            if (!bt_in_forbidden(s, px, py)) { *ox = px; *oy = py; return draws; }
         }
         *ox = x0 + w * 0.5f; *oy = y0 + h * 0.5f;
-        return;
+        return draws;
     }
+    bt_u64 initial = s->rng.state;
     float x = bt_rand_range(s, bx0, bx1);
+    bt_u64 middle = s->rng.state;
     float y = bt_rand_range(s, by0, by1);
     bt_push_out_forbidden(s, &x, &y);
     *ox = x; *oy = y;
+    /* RandomPCG::randd 的首个输出为零时只消耗一次。 */
+    draws += middle == initial * BT_RNG_MULT + s->rng.inc ? 1u : 3u;
+    return draws + (s->rng.state == middle * BT_RNG_MULT + s->rng.inc ? 1u : 3u);
 }
 
 BT_HD static void bt_pos_in_area(BT_DEVICE BtState* s, float bx, float by, float area,
@@ -1676,44 +1685,37 @@ BT_HD static void bt_spawn_poll(BT_DEVICE BtState* s) {
     for (int i = 0; i < nb; i++) bt_pop_to_birth(s, s->pend_enemy, &s->n_pend_enemy, 0);
 }
 
-/* entity_birth.gd:83-106: decrement every active birth by one frame; a finished
- * birth that still overlaps the player's body is relocated and restarted when it
- * is an ENEMY (`_colliding_with_player and type == EntityType.ENEMY`); every
- * other finished birth is marked ready (active == 2). Newly attached births
- * are absent from SceneTree's copied process group (scene_tree.cpp:1162-1167),
- * so active == 3 skips their creation walk. The deferred birth callback runs
- * after node callbacks and before the ensuing Physics2DServer::step. */
-BT_HD static void bt_birth_advance(BT_DEVICE BtState* s) {
-    for (int i = 0; i < s->n_births; i++) {
-        if (s->births[i].active == 4) {
-            /* Deferred relocation (verified: the engine performs this draw one frame after it
-             * notices the player overlap).  Arming state 4 leaves `timer -= 1.0f`, the `> 0.0f`
-             * trigger and the `active = 2` advance untouched, so spawn timings do not move. */
-            float nx, ny;
-            bt_rand_pos(s, BT_EDGE_MAP_DIST, &nx, &ny);
-            s->draw_site[2] += 6u;
-            s->births[i].x = nx; s->births[i].y = ny;
-            s->births[i].timer = (float)(s->births[i].group_count > 0 ? BT_GROUP_BIRTH_FRAMES
-                                                                       : BT_BIRTH_FRAMES);
-            s->births[i].active = 1;
-            continue;
-        }
-        if (s->births[i].active == 3) { s->births[i].active = 1; continue; }
-        if (s->births[i].active != 1) continue;
-        s->births[i].timer -= 1.0f;      /* _current_time_before_spawn -= 60 * delta */
-        if (s->births[i].timer > 0.0f) continue;
-        /* birth Area2D circle (r 72, mask = player layer) vs player body (r 24 @ (0,-12)) */
-        float dx = s->births[i].x - s->px;
-        float dy = s->births[i].y - (s->py + BT_PLAYER_BODY_Y);
-        float rr = BT_BIRTH_RADIUS + BT_PLAYER_BODY_R;
-        if (s->births[i].bclass == 0 && !s->births[i].neutral && !s->births[i].is_boss &&
-            dx * dx + dy * dy < rr * rr) {
-            s->births[i].active = 4;   /* defer the get_rand_pos() relocation one frame */
-        } else {
-            s->births[i].active = 2; /* ready for this walk's deferred boundary */
-            bt_birth_audio_enqueue(s, 1);
-        }
+BT_HD static void bt_birth_expire(BT_DEVICE BtState* s, int i) {
+    BT_DEVICE BtBirth* birth = &s->births[i];
+    float dx = birth->x - s->px;
+    float dy = birth->y - (s->py + BT_PLAYER_BODY_Y);
+    float rr = BT_BIRTH_RADIUS + BT_PLAYER_BODY_R;
+    if (birth->bclass == 0 && !birth->neutral && !birth->is_boss && dx*dx + dy*dy < rr*rr) {
+        /* entity_birth.gd:91–98 只有成功出生走延迟回调，重定位在计时器到期当帧完成。 */
+        float x, y;
+        s->draw_site[2] += bt_rand_pos(s, BT_EDGE_MAP_DIST, &x, &y);
+        birth->x = x;
+        birth->y = y;
+        birth->timer = (float)(birth->group_count ? BT_GROUP_BIRTH_FRAMES : BT_BIRTH_FRAMES);
+        return;
     }
+    birth->active = 2;
+    bt_birth_audio_enqueue(s, 1);
+}
+
+BT_HD static int bt_birth_elapsed(BT_DEVICE BtBirth* birth) {
+    if (birth->active == 3) {
+        birth->active = 1;
+        return 0;
+    }
+    if (birth->active != 1) return 0;
+    birth->timer -= 1.0f;
+    return birth->timer <= 0.0f;
+}
+
+BT_HD static void bt_birth_advance(BT_DEVICE BtState* s) {
+    for (int i = 0; i < s->n_births; i++)
+        if (bt_birth_elapsed(&s->births[i])) bt_birth_expire(s, i);
 }
 
 /* Deferred boundary: entity_spawner.on_entity_birth_timeout -> spawn_entity for
@@ -2237,8 +2239,19 @@ BT_HD static int bt_zone_elite_camp_of(BT_DEVICE BtState* s, int kind) {
     return 0;
 }
 
-/* --- elite/horde schedule (run_data.gd:1126-1163, D5): elites from the zone's
- * NEUTRAL camp list --- */
+BT_HD static int bt_roll_horde(BT_DEVICE BtState* s, int event, float chance) {
+    if (s->character == BT_CHARACTER_JACK || s->character == BT_CHARACTER_GANGSTER) chance = 0.0f;
+    if (s->character == BT_CHARACTER_OGRE) chance = 1.0f;
+    int horde = chance == BT_ELITE_HORDE_CHANCE ? bt_chance_pct(s, 40) : bt_chance(s, chance);
+    return horde && !BT_ELITE_FORCED_ELITE[event];
+}
+
+/* run_data.gd:1157–1174 在类型判定后调用 Array.pick_random，使用全局随机数。 */
+BT_HD static int bt_roll_elite_wave(BT_DEVICE BtState* s, int base, int event) {
+    int lo = BT_ELITE_WAVE_LO[event], hi = BT_ELITE_WAVE_HI[event];
+    return base + lo + (int)bt_rng_bounded(&s->rng, (unsigned int)(hi - lo + 1));
+}
+
 BT_HD static void bt_schedule_elites(BT_DEVICE BtState* s) {
     for (int i = 0; i < BT_ELITE_EVENTS; i++) {
         s->elite_wave[i] = 0; s->elite_type[i] = 0; s->elite_kind[i] = 0; s->elite_fired[i] = 0;
@@ -2247,18 +2260,9 @@ BT_HD static void bt_schedule_elites(BT_DEVICE BtState* s) {
     int nb = (int)BT_ELITE_NB_BY_DIFFICULTY[s->difficulty];
     unsigned short available[BT_MAX_ELITES];
     int remaining = bt_zone_elites_by_camp(s, 0, 1, available);
-    /* run_data.gd:651-670: wave numbers use Utils._rng; horde chances and
-     * Array.pick_random use the global stream. Even the forced final elite
-     * first consumes its horde roll, and selected elites are erased. */
-    int wave = bt_rng_randi_range(&s->utils_rng,
-        BT_ELITE_BASE_WAVE + BT_ELITE_WAVE_LO[0],
-        BT_ELITE_BASE_WAVE + BT_ELITE_WAVE_HI[0]);
     for (int i = 0; i < nb && i < BT_ELITE_EVENTS; i++) {
-        int horde = bt_chance(s, BT_ELITE_HORDE_CHANCE);
-        if (i > 0) wave = bt_rng_randi_range(&s->utils_rng,
-            BT_ELITE_BASE_WAVE + BT_ELITE_WAVE_LO[i],
-            BT_ELITE_BASE_WAVE + BT_ELITE_WAVE_HI[i]);
-        if (BT_ELITE_FORCED_ELITE[i]) horde = 0;
+        int horde = bt_roll_horde(s, i, BT_ELITE_HORDE_CHANCE);
+        int wave = bt_roll_elite_wave(s, BT_ELITE_BASE_WAVE, i);
         s->elite_wave[i] = (unsigned char)wave;
         s->elite_type[i] = (unsigned char)horde;
         if (!horde) {
@@ -2367,9 +2371,7 @@ BT_HD static void bt_elite_evo_apply(BT_DEVICE BtState* s);
  * 0.0) every 10th wave at wave >= 10).  Appends up to BT_ELITE_EVENTS events into
  * the rolling oe_* buffer, compacting already-fired entries first (the source
  * list only grows; dropping fired events is equivalent and keeps the buffer
- * bounded to the two live decades).  D5 => 3 events; event 2 is always an ELITE;
- * wave numbers use Utils._rng and the elite pick uses the global stream, exactly
- * like bt_schedule_elites. */
+ * bounded to the two live decades). */
 BT_HD static void bt_schedule_nightmare(BT_DEVICE BtState* s, int base_wave);
 
 BT_HD static void bt_schedule_elites_endless(BT_DEVICE BtState* s, int base_wave, float horde_chance) {
@@ -2403,15 +2405,9 @@ BT_HD static void bt_schedule_elites_endless(BT_DEVICE BtState* s, int base_wave
     int nb = (int)BT_ELITE_NB_BY_DIFFICULTY[s->difficulty];
     unsigned short available[BT_MAX_ELITES];
     int remaining = bt_zone_elites_by_camp(s, 0, 1, available);
-    int wave = bt_rng_randi_range(&s->utils_rng,
-        base_wave + BT_ELITE_WAVE_LO[0], base_wave + BT_ELITE_WAVE_HI[0]);
     for (int i = 0; i < nb && i < BT_ELITE_EVENTS; i++) {
-        /* the horde roll is evaluated for every event, then overridden to ELITE
-         * for event 2 (run_data.gd:658-666). */
-        int horde = bt_chance(s, horde_chance);
-        if (i > 0) wave = bt_rng_randi_range(&s->utils_rng,
-            base_wave + BT_ELITE_WAVE_LO[i], base_wave + BT_ELITE_WAVE_HI[i]);
-        if (BT_ELITE_FORCED_ELITE[i]) horde = 0;
+        int horde = bt_roll_horde(s, i, horde_chance);
+        int wave = bt_roll_elite_wave(s, base_wave, i);
         if ((int)s->oe_n >= BT_ENDLESS_ELITE_SLOTS) { s->oe_overflow = 1; break; }
         int k = (int)s->oe_n;
         s->oe_wave[k] = (unsigned char)(wave > 255 ? 255 : (wave < 0 ? 0 : wave));

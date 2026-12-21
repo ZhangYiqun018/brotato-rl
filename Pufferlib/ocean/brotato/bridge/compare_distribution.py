@@ -11,6 +11,12 @@ import numpy as np
 from distribution_stats import Comparison
 
 HERE = Path(__file__).resolve().parent
+# crash_zone/elites/* 的场景使用 enemy_id，精英计划使用对应数据资源的 my_id。
+ELITE_IDS = {
+    "butcher": "elite_butcher", "colossus": "elite_colossus", "croc": "elite_croco",
+    "gargoyle": "elite_demon", "mantis": "elite_insect", "mom": "elite_mom",
+    "monk": "elite_monk", "rhino": "elite_rhino",
+}
 PROFILE = {
     "character_id": "character_demon", "starting_weapon": "weapon_ghost_scepter_1",
     "danger": 6, "endless": True, "zone": 0, "wave": 0, "invulnerable": False,
@@ -21,7 +27,7 @@ PROFILE = {
 }
 
 
-def run_game(root, seeds, parallel, seconds):
+def run_game(root, seeds, parallel, seconds, elite_probe):
     path = root / "game.json"
     env = {k: v for k, v in os.environ.items() if not k.startswith("BROTATO_RL_")}
     env.update(BROTATO_RL_DISTRIBUTION="1", BROTATO_RL_SCRIPT_ACTIONS=PROFILE["script_actions"],
@@ -32,17 +38,21 @@ def run_game(root, seeds, parallel, seconds):
                     "--run-root", str(root), "--seeds", ",".join(map(str, seeds)),
                     "--parallel", str(parallel), "--max-seconds", str(seconds),
                     "--watchdog", str(max(240, seconds * 4)), "--sample-every", "60",
+                    "--start-wave", "11" if elite_probe else "0",
                     "--json", str(path)], env=env, check=True)
     return path
 
 
-def read_game(row):
+def read_game(row, elite_probe):
     seed = row["seed"]
     if row["status"] != "ok" or not row["check_ok"]:
         raise ValueError(f"种子 {seed} 真机运行异常，{row['status']} {row['failure']}")
     summary = json.loads(Path(row["summary"]).read_text())
     config = summary["config"]
-    for key, value in (PROFILE | {"seed": str(seed)}).items():
+    expected = PROFILE | {"seed": str(seed)}
+    if elite_probe:
+        expected.update(wave=11, max_ticks=240)
+    for key, value in expected.items():
         if config[key] != value:
             raise ValueError(f"种子 {seed} 配置不符，{key}={config[key]}")
     facts = summary["run_boot"]["facts"]
@@ -52,9 +62,13 @@ def read_game(row):
             or facts["character_found"] != PROFILE["character_id"]
             or facts["starting_weapon"] != PROFILE["starting_weapon"] or not facts["is_endless_run"]):
         raise ValueError(f"种子 {seed} 桥接校验失败，见 {row['summary']}")
-    if summary["reason"] != "death" or not summary["distribution"]["dead"]:
+    result = summary["distribution"]
+    complete = summary["reason"] == "death" and result["dead"]
+    if not complete and not (elite_probe and summary["reason"] == "tick_budget" and summary["ticks"] == 240):
         raise ValueError(f"种子 {seed} 未死亡，需增加 --max-seconds")
-    return summary["distribution"], config["max_ticks"]
+    for wave, counts in result["waves"].items():
+        result["waves"][wave] = {ELITE_IDS.get(k, k): v for k, v in counts.items()}
+    return result, config["max_ticks"]
 
 
 def compile_sim(root):
@@ -64,14 +78,14 @@ def compile_sim(root):
     return exe
 
 
-def simulate(exe, seed, ticks):
-    result = json.loads(subprocess.check_output([str(exe), str(seed), str(ticks)]))
-    if not result["dead"]:
+def simulate(exe, seed, ticks, elite_probe):
+    result = json.loads(subprocess.check_output([str(exe), str(seed), str(ticks), "11" if elite_probe else "1"]))
+    if not result["dead"] and not elite_probe:
         raise ValueError(f"种子 {seed} 仿真未死亡，需增加 --max-seconds")
     return result
 
 
-def collect(root, path):
+def collect(root, path, elite_probe):
     run = json.loads(path.read_text())
     seeds = run["seeds"]
     if sorted(seeds) != sorted({r["seed"] for r in run["game"]}) or len(seeds) != len(run["game"]):
@@ -79,17 +93,67 @@ def collect(root, path):
     exe = compile_sim(root)
     records = []
     for row in run["game"]:
-        game, ticks = read_game(row)
+        game, ticks = read_game(row, elite_probe)
         start = time.perf_counter()
-        sim = simulate(exe, row["seed"], ticks)
+        sim = simulate(exe, row["seed"], ticks, elite_probe)
         records.append(dict(seed=row["seed"], game=game, sim=sim, game_s=row["wall_s"],
                             sim_s=time.perf_counter()-start))
     return records
 
 
+def add_schedule(records, path):
+    schedules = {}
+    for line in path.read_text().splitlines():
+        row = json.loads(line)
+        key = row["seed"]
+        if row["bosses"] or key in schedules or len(row["events"]) != 3:
+            raise ValueError(f"精英计划重复或不完整，种子 {key}")
+        schedules[key] = row["events"]
+    for record in records:
+        if len(record["sim"]["events"]) != 3:
+            raise ValueError("仿真精英计划不完整")
+        record["game"]["events"] = schedules[record["seed"]]
+
+
+def method_lines(comparison):
+    lines = ["", "## 出现率", "",
+             "按至少出现一次的局数计算。分波统计只含进入该波的局。精英实际入场按战斗记录统计，若附精英计划则另列 Godot 开局测量。",
+             "", "|事件|真机|仿真|相对差距|χ²|p 值|", "|---|---:|---:|---:|---:|"]
+    for row in comparison.rates:
+        if not min(row.sizes):
+            lines.append(f"|{row.name}|—|—|—|—|—|")
+            continue
+        x, y = row.sizes
+        gap = f"{row.gap:+.2%}" if row.game else "—"
+        lines.append(f"|{row.name}|{round(row.game*x)}/{x} ({row.game:.2%})|"
+                     f"{round(row.sim*y)}/{y} ({row.sim:.2%})|{gap}|{row.statistic:.4f}|{row.p:.4f}|")
+    lines += ["", "## 样本量与统计功效", "",
+              "每个种子是一对独立实验单位。按双侧 α=0.05、目标功效 80% 估算均值或占比的相对差异。"
+              "以真机均值或占比为基数 B，配对差标准差为 s，N 为总局数。"
+              "最小可检出相对差距为 (z₀.₉₇₅ + z₀.₈) × s / (B√N)，"
+              "检测 15% 差距所需每侧总局数为 [(z₀.₉₇₅ + z₀.₈) × s / (0.15B)]² 向上取整。"
+              "功效为在差异达到 15% 时，正态近似下越过双侧临界值的概率。",
+              "",
+              "按波或类别的比例用每局（分子 − 总体比例 × 分母）/ 平均分母计算线性化偏差，保留未进入该波的种子。"
+              "总变差按 15 个百分点计算。K 类中必有一类差距至少为总变差除以 ⌊K/2⌋，故按最大标准差和这一保守下界估算，K>2 时按 K 次比较作 Bonferroni 校正。"
+              "配对差恰为常数时，若两端有变异，改用两侧方差之和估算独立重采样功效。"
+              "结构性零、单一类别、样本过少均列为缺值。罕见事件的估算对少数观测敏感。"
+              "这些估算针对指定的均值或占比效应，分布检验的功效另取决于分布形状。",
+              "", "|指标|每侧所需总局数|当前最小可检出差距|15% 差距的功效|估算方法|",
+              "|---|---:|---:|---:|---|"]
+    for row in comparison.power:
+        numbers = f"{row.required}|{row.mde:.2%}|{row.power:.1%}" if row.required else "—|—|—"
+        lines.append(f"|{row.name}|{numbers}|{row.method}|")
+    return lines
+
+
 def report(records, permutations):
     pairs = [(r["game"], r["sim"]) for r in records]
     comparison = Comparison(pairs, permutations, 609)
+    if all(set(r["waves"]) == {"11"} for pair in pairs for r in pair):
+        comparison.rate("精英实际入场", lambda r: any(k.startswith("elite_") for k in r["waves"]["11"]))
+        lines = ["# 第 11 波精英入场核验", "", "直接从第 11 波开局，每局观察前 4 秒或至角色死亡，单独统计。"]
+        return "\n".join(lines + method_lines(comparison)) + "\n"
     rows = comparison.compute()
     x, y = comparison.values(lambda r: len(r["waves"]))
     n = len(records)
@@ -127,6 +191,7 @@ def report(records, permutations):
         lines.append(f"|{r.name}|{r.sizes[0]} / {r.sizes[1]}|{means}|{gap}|{r.test}|{scores}|{flag}|")
     lines.append("")
     lines.extend(f"- {r.name}　{r.detail}" for r in rows if r.detail)
+    lines.extend(method_lines(comparison))
     lines += ["", "## 逐局结果", "", "|种子|真机波次|仿真波次|真机存活秒数|仿真存活秒数|",
               "|---:|---:|---:|---:|---:|"]
     for r in records:
@@ -143,6 +208,8 @@ def main():
     p.add_argument("--parallel", type=int, default=8)
     p.add_argument("--max-seconds", type=int, default=240)
     p.add_argument("--permutations", type=int, default=9999)
+    p.add_argument("--elite-probe", action="store_true", help="从第 11 波开始，单独核验前 4 秒精英入场率")
+    p.add_argument("--schedule-oracle", type=Path, help="由 elite_schedule.gd 生成的开局精英计划 JSONL")
     source = p.add_mutually_exclusive_group()
     source.add_argument("--game-json", type=Path, help="读取带分布统计的 eval_game.py 结果，重跑仿真")
     source.add_argument("--pairs", type=Path, help="从保存的 pairs.json 重算检验")
@@ -155,11 +222,15 @@ def main():
         records = json.loads(args.pairs.read_text())
     else:
         seeds = range(args.first_seed, args.first_seed + args.episodes)
-        path = args.game_json or run_game(root, seeds, args.parallel, args.max_seconds)
-        records = collect(root, path)
-        (root / "pairs.json").write_text(json.dumps(records, indent=2) + "\n")
+        seconds = 4 if args.elite_probe else args.max_seconds
+        path = args.game_json or run_game(root, seeds, args.parallel, seconds, args.elite_probe)
+        records = collect(root, path, args.elite_probe)
+    if args.schedule_oracle:
+        add_schedule(records, args.schedule_oracle)
     if len(records) < 2 or len({r["seed"] for r in records}) != len(records):
         p.error("至少需要两对不同种子的记录")
+    if not args.pairs:
+        (root / "pairs.json").write_text(json.dumps(records, indent=2) + "\n")
     (root / "report.md").write_text(report(records, args.permutations), encoding="utf-8")
 
 

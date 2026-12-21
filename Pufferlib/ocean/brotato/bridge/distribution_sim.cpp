@@ -86,15 +86,24 @@ static void emit(const Counts& counts) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 3) return 2;
+    if (argc != 4) return 2;
     const auto seed = std::strtoull(argv[1], nullptr, 10);
     const int limit = std::atoi(argv[2]);
+    const int wave_start = std::atoi(argv[3]);
+    if (wave_start != 1 && wave_start != 11) return 2;
     bt_core_init_rng(&state, seed, 0, 1, BT_CHARACTER_DEMON, BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1, 0);
     state.endless = 1;
+    state.start_wave = wave_start;
     state.difficulty = 6;
     state.particles_rng = 0;
     state.rng_ready = 0;
     bt_core_reset(&state);
+    std::printf("{\"events\":[");
+    for (int i = 0; i < BT_ELITE_EVENTS; ++i) {
+        const char* id = state.elite_type[i] ? "" : BT_KIND_ID[state.elite_kind[i]];
+        std::printf("%s[%d,%d,\"%s\"]", i ? "," : "", state.elite_wave[i], state.elite_type[i], id);
+    }
+    std::printf("],");
     enemies = state.e_act_next;
     float obs[BT_OBS_SIZE], reward, terminal = 0;
     bool rerolled = false;
@@ -104,7 +113,7 @@ int main(int argc, char** argv) {
         if (terminal) break;
         capture(state);
     }
-    std::printf("{\"dead\":%s,\"ticks\":%d,\"damage\":%d,\"materials\":%d,"
+    std::printf("\"dead\":%s,\"ticks\":%d,\"damage\":%d,\"materials\":%d,"
                 "\"consumables\":%d,\"crates\":%d,\"items\":",
                 terminal ? "true" : "false", ticks, damage, materials, consumables, crates);
     emit(items);
@@ -112,7 +121,7 @@ int main(int argc, char** argv) {
     emit(weapons);
     std::printf(",\"waves\":{");
     for (const auto& [wave, kinds] : waves) {
-        std::printf("%s\"%d\":", wave == 1 ? "" : ",", wave);
+        std::printf("%s\"%d\":", wave == wave_start ? "" : ",", wave);
         emit(kinds);
     }
     std::puts("}}");

@@ -48,10 +48,16 @@ int main() {
     BtState trees;
     bt_core_init(&trees, 19u, 2, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
     trees.wave = 4;
+    // zone_3_jungle/0000_all/unit_1.tres:11–13，entity_spawner.gd:192–197。
+    // (1..2 + 3) × 0.33 的整数部分为 1，排除概率落空对触发时机的干扰。
+    trees.scalar_effect[BT_ISTR_TREES] = 3.0f;
+    bt_build_live_groups(&trees);
+    bt_fire_groups(&trees, 0.0f);
+    check(trees.n_pend_tree == 0, "普通树木组在第 10 秒之前不触发");
     trees.generation.trees_start_wave = 1;
     bt_build_live_groups(&trees);
     bt_fire_groups(&trees, 0.0f);
-    check(trees.n_pend_tree > 0, "trees_start_wave starts neutral groups at wave timer start");
+    check(trees.n_pend_tree == 1 || trees.n_pend_tree == 2, "开局树木组按整数部分加余数抽样");
 
     s.wave = 5;
     bt_wave_holes(&s);

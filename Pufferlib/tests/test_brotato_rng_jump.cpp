@@ -448,15 +448,11 @@ static void test_counts_vs_core(void) {
         S.births[0].active = 1; S.births[0].timer = 1.0f;
         S.births[0].bclass = 0; S.births[0].neutral = 0; S.births[0].is_boss = 0;
         S.births[0].x = S.px; S.births[0].y = S.py + BT_PLAYER_BODY_Y;
-        /* The engine performs the ZoneService.get_rand_pos() relocation one frame AFTER it
-         * notices the player overlap (verified against the pinned engine: the same six
-         * relocations land one tick later there than they used to here).  So the detection
-         * advance arms the deferral with no draw, and the NEXT advance performs the draw. */
+        /* entity_birth.gd:91–98，zone_service.gd:202–220 的首次成功消耗 4 个全局随机数。 */
+        check_eq_u64(measure(&S, 0, call_birth_advance), 4ULL,
+                     "计时器归零当帧执行重定位");
         check_eq_u64(measure(&S, 0, call_birth_advance), 0ULL,
-                     "birth advance arms the deferred relocation (no draw on detection)");
-        check_eq_u64(measure(&S, 0, call_birth_advance),
-                     (unsigned long long)bt_rngcount_birth_advance_finished(1),
-                     "birth advance relocation draws on the following advance");
+                     "重定位后下一帧只减少倒计时");
     }
     {
         memset(&S, 0, sizeof(S));
