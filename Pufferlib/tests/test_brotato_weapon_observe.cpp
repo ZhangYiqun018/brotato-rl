@@ -86,7 +86,8 @@ int main(void) {
         check(o[165] == 0.0f && o[166] == 1.0f && o[167] == 0.0f && o[168] == 1.0f,
               "obs 165..168 = per-offer lock flag");
         check(o[169] == (float)BT_SHOP_ITEM, "obs 169 = crate offer kind");
-        check(o[170] > 0.0f && o[170] < 1.0f, "obs 170 = crate id normalised");
+        check_near(o[170], 6.0f, 1e-6f, "obs 170 = crate id lo ((5 & 127) + 1)");
+        check_near(o[483], 0.0f, 1e-6f, "obs 483 = crate id hi (5 >> 7)");
         check(o[171] == 1.0f, "obs 171 = crate cursed");
         check(o[172] == 1.0f, "obs 172 = crate ready");
         check(o[173] == 7.0f, "obs 173 = level-up reroll price");
@@ -95,18 +96,18 @@ int main(void) {
         for (int i = 0; i < 4; i++) S.shop_locked[i] = 0;
         for (int i = 0; i < BT_OBS_SIZE; i++) o[i] = SENT;
         bt_core_observe(&S, o);
-        check(o[169] == 0.0f && o[170] == 0.0f && o[171] == 0.0f && o[172] == 0.0f,
-              "no crate offer -> all four crate slots are zero");
+        check(o[169] == 0.0f && o[170] == 0.0f && o[171] == 0.0f && o[172] == 0.0f && o[483] == 0.0f,
+              "no crate offer -> all crate slots and id_hi are zero");
     }
 
-    check(BT_OBS_SIZE == 203,
-          "observation width is 203 (161 v3 + 4 stats + 4 locks + 4 crate + 1 level-up reroll + 24 guide items + 1 ban budget + 4 level-up presence)");
-    check(BT_OBS_TARGET == 42 && BT_OBS_T_STATS == 4 && BT_OBS_T_LOCKS == 4 &&
-          BT_OBS_T_CRATE == 4 && BT_OBS_T_LVLRR == 1 && BT_OBS_T_ITEMS == 24 &&
-          BT_OBS_T_BAN == 1 && BT_OBS_T_LVLOFF == 4,
-          "the appended target block is 4 + 4 + 4 + 1 + 24 + 1 + 4");
+    check(BT_OBS_SIZE == 484,
+          "observation width is 484 (161 v3 + 4 stats + 4 locks + 4 crate + 1 level-up reroll + 294 all items + 1 ban budget + 4 level-up presence + 11 id_hi)");
+    check(BT_OBS_TARGET == 323 && BT_OBS_T_STATS == 4 && BT_OBS_T_LOCKS == 4 &&
+          BT_OBS_T_CRATE == 4 && BT_OBS_T_LVLRR == 1 && BT_OBS_T_ITEMS == BT_NITEMS &&
+          BT_OBS_T_BAN == 1 && BT_OBS_T_LVLOFF == 4 && BT_OBS_T_ID_HI == 11,
+          "the appended v6 target block is 4 + 4 + 4 + 1 + 294 + 1 + 4 + 11");
     check(BT_ACTIONS == 52, "action space is 52 (21 v3 + lock 21..24, ban 25..28, crate 29/30, DLC 2 meca 31..51)");
-    check(BT_OBS_SIZE_PINNED == 203 && BT_OBS_SIZE == BT_OBS_SIZE_PINNED,
+    check(BT_OBS_SIZE_PINNED == 484 && BT_OBS_SIZE == BT_OBS_SIZE_PINNED,
           "the literal pin gen_obs_tables.py emits equals the composed BT_OBS_SIZE");
     check(BT_OBS_WEAPONS == 48 && BT_OBS_SHOP_EXT == 12 && BT_OBS_PROFILE == 2 &&
           BT_OBS_SHOP_ACTION == 20,
@@ -132,8 +133,8 @@ int main(void) {
     check(!any_nonzero(o, 79, 127), "six empty weapon slots emit eight 0.0 each");
     check(!any_nonzero(o, 127, 139), "empty shop offers emit 0.0 / 0.0 / 0.0");
     check(!any_nonzero(o, 141, 161), "an empty shop-action block emits all 0.0");
-    check_near(o[139], 1.0f / (float)(BT_NCHARACTERS + 1), 1e-6f,
-               "profile character: Bull (id 0) -> 1/(BT_NCHARACTERS+1)");
+    check_near(o[139], 1.0f, 1e-6f,
+               "profile character: Bull (id 0) -> integer code 1");
     check_near(o[140], 0.0f, 1e-6f, "profile slot limit: Bull 0 / 6 = 0.0");
 
     printf("[3] occupied slot, typed offers, Knight profile\n");
@@ -166,8 +167,8 @@ int main(void) {
     check(bt_weapon_observe_append(&S, o, 79) == 161,
           "bt_weapon_observe_append returns 161");
 
-    check_near(o[79], (float)(wid + 1) / (float)(BT_NWEAPONS + 1), 1e-6f,
-               "weapon id -> (index+1)/(BT_NWEAPONS+1)");
+    check_near(o[79], (float)((wid & BT_OBS_ID_LO_MASK) + 1u), 1e-6f,
+               "weapon id lo -> (index & 127) + 1");
     check_near(o[80], 0.5f, 1e-6f, "tier 2 -> 2/4");
     check_near(o[81], (float)BT_WEAPONS[wid].kind, 1e-6f, "kind comes from the table");
     {
@@ -185,16 +186,16 @@ int main(void) {
     check(!any_nonzero(o, 87, 127), "the other five weapon slots emit 0.0");
 
     check_near(o[127], (float)BT_SHOP_ITEM, 1e-6f, "item offer type 1.0");
-    check_near(o[128], 6.0f / (float)(BT_NITEMS + 1), 1e-6f, "item id -> (index+1)/(BT_NITEMS+1)");
+    check_near(o[128], 6.0f, 1e-6f, "item id lo -> (5 & 127) + 1 = 6");
     check_near(o[129], 1.0f, 1e-6f, "item offer cursed");
     check_near(o[130], (float)BT_SHOP_WEAPON, 1e-6f, "weapon offer type 2.0");
-    check_near(o[131], 4.0f / (float)(BT_NWEAPONS + 1), 1e-6f,
-               "weapon id -> (index+1)/(BT_NWEAPONS+1)");
+    check_near(o[131], 4.0f, 1e-6f,
+               "weapon id lo -> (3 & 127) + 1 = 4");
     check_near(o[132], 0.0f, 1e-6f, "weapon offer not cursed");
     check(!any_nonzero(o, 133, 139), "empty offers 3 and 4 emit 0.0 / 0.0 / 0.0");
 
-    check_near(o[139], (float)(BT_CHARACTER_KNIGHT + 1) / (float)(BT_NCHARACTERS + 1), 1e-6f,
-               "profile character: Knight");
+    check_near(o[139], (float)(BT_CHARACTER_KNIGHT + 1), 1e-6f,
+               "profile character: Knight -> integer code 2");
     check_near(o[140], 1.0f, 1e-6f, "profile slot limit: 6 / 6 = 1.0");
 
     printf("[4] empty sentinel never collides with a real weapon\n");
@@ -215,7 +216,7 @@ int main(void) {
     check_near(o[80], 0.5f, 1e-6f, "tier is unchanged in the shop");
     check_near(o[83], (float)st5.damage * 0.1f, 1e-6f, "damage is unchanged in the shop");
     check_near(o[86], 1.0f, 1e-6f, "cursed is unchanged in the shop");
-    check_near(o[139], (float)(BT_CHARACTER_KNIGHT + 1) / (float)(BT_NCHARACTERS + 1), 1e-6f,
+    check_near(o[139], (float)(BT_CHARACTER_KNIGHT + 1), 1e-6f,
                "profile is unchanged in the shop");
 
     S.phase = 0;
@@ -389,13 +390,14 @@ int main(void) {
     bt_core_observe(&S, o);
     check(!any_nonzero(o, 68, 77), "a friendly pet/turret shot is not an enemy projectile");
 
-    printf("[9] v4 target block: Demon/endless stats, item counts, action mask\n");
+    printf("[9] v6 target block: all-item counts, high ID buckets, action mask\n");
     bt_core_init(&S, 4242u, 0, 1, (unsigned short)BT_CHARACTER_DEMON, (unsigned short)BT_WEAPON_NONE);
     S.harvest = 7.5f;
     S.luck = 12.0f;
     for (int i = 0; i < BT_NITEMS; i++) S.item_owned[i] = 0;
-    S.item_owned[BT_OBS_GUIDE_ITEMS[0]] = 2;    /* bag x2  */
-    S.item_owned[BT_OBS_GUIDE_ITEMS[5]] = 9;    /* recycling machine, clamped to 4 */
+    S.item_owned[BT_ITEM_IDX_BAG] = 2;
+    S.item_owned[BT_ITEM_IDX_RECYCLING_MACHINE] = 9;
+    S.item_owned[BT_NITEMS - 1] = 4;
     for (int i = 0; i < BT_OBS_SIZE; i++) o[i] = SENT;
     bt_core_observe(&S, o);
     check_near(o[161], 0.075f, 1e-6f, "harvesting / 100");
@@ -403,9 +405,10 @@ int main(void) {
     check_near(o[163], 0.0f, 1e-6f, "endless factor is 0 through wave 20");
     check_near(o[164], (float)S.wave / 50.0f, 1e-6f, "wave / 50");
     check(!any_nonzero(o, 165, 174), "locks / crate offer / level-up reroll are absent (all 0.0) in a fresh state");
-    check_near(o[174], 2.0f / 4.0f, 1e-6f, "guide item 0 owned x2 -> 0.5");
-    check_near(o[179], 1.0f, 1e-6f, "guide item 5 owned x9 clamps to 4/4");
-    check_near(o[197], 0.0f, 1e-6f, "an unowned guide item -> 0.0");
+    check_near(o[174 + BT_ITEM_IDX_BAG], 2.0f / 6.0f, 1e-6f, "item bag owned x2 -> 2/(2+4)");
+    check_near(o[174 + BT_ITEM_IDX_RECYCLING_MACHINE], 9.0f / 13.0f, 1e-6f, "item recycling_machine owned x9 -> 9/(9+4)");
+    check_near(o[174 + BT_NITEMS - 1], 4.0f / 8.0f, 1e-6f, "last item owned x4 -> 4/(4+4)");
+    check_near(o[174 + BT_ITEM_IDX_ACID], 0.0f, 1e-6f, "an unowned item -> 0.0");
 
     /* RunData.get_endless_factor() is 0 at wave 20 and grows past it; the slot
      * is the squashed factor, so a wave-30 run reports a nonzero value. */
@@ -515,7 +518,8 @@ int main(void) {
     check_near(o[167], 1.0f, 1e-6f, "locked slot 2 (rank 2) -> 1.0");
     check_near(o[168], 0.0f, 1e-6f, "unlocked slot 3 -> 0.0");
     check_near(o[169], (float)BT_SHOP_ITEM, 1e-6f, "crate kind");
-    check_near(o[170], 43.0f / (float)(BT_NITEMS + 1), 1e-6f, "crate id (idx+1)/(N+1)");
+    check_near(o[170], 43.0f, 1e-6f, "crate id lo ((42 & 127) + 1)");
+    check_near(o[483], 0.0f, 1e-6f, "crate id hi (42 >> 7)");
     check_near(o[171], 1.0f, 1e-6f, "crate cursed");
     check_near(o[172], 1.0f, 1e-6f, "crate ready");
     check_near(o[173], 37.0f, 1e-6f, "level-up reroll price (raw gold units)");
@@ -539,35 +543,44 @@ int main(void) {
         S.phase = 0;
     }
 
-    printf("[11] v5 tail: ban budget + level-up offer presence\n");
-    /* bt_core_init leaves ban_mode on with BT_BAN_MAX_TOKEN tokens, so a fresh
-     * run observes 1.0; ban_mode off forces 0.0 (the artifact's ban condition
-     * reads this field as a nonzero gate). */
+    printf("[11] v6 tail: ban budget + level-up offer presence + high ID buckets\n");
     bt_core_init(&S, 4242u, 0, 1, (unsigned short)BT_CHARACTER_DEMON, (unsigned short)BT_WEAPON_NONE);
     check(S.ban_mode == 1 && S.ban_tokens == BT_BAN_MAX_TOKEN,
           "a fresh run starts with ban_mode on and BT_BAN_MAX_TOKEN tokens");
     for (int i = 0; i < BT_OBS_SIZE; i++) o[i] = SENT;
     bt_core_observe(&S, o);
-    check_near(o[198], 1.0f, 1e-6f, "obs[198] = ban_tokens / BT_BAN_MAX_TOKEN (8/8)");
-    check(!any_nonzero(o, 199, 203), "no level-up offer -> all four presence flags are 0.0");
+    check_near(o[468], 1.0f, 1e-6f, "obs[468] = ban_tokens / BT_BAN_MAX_TOKEN (8/8)");
+    check(!any_nonzero(o, 469, 473), "no level-up offer -> all four presence flags are 0.0");
     S.ban_tokens = 3;
     bt_core_observe(&S, o);
-    check_near(o[198], 3.0f / (float)BT_BAN_MAX_TOKEN, 1e-6f, "ban budget is normalised by BT_BAN_MAX_TOKEN");
+    check_near(o[468], 3.0f / (float)BT_BAN_MAX_TOKEN, 1e-6f, "ban budget is normalised by BT_BAN_MAX_TOKEN");
     S.ban_mode = 0;
     bt_core_observe(&S, o);
-    check_near(o[198], 0.0f, 1e-6f, "ban mode off -> the ban budget field is 0.0");
+    check_near(o[468], 0.0f, 1e-6f, "ban mode off -> the ban budget field is 0.0");
     S.ban_mode = 1;
-    /* presence mirrors bt_lvl_offer_present in every phase, and slot 0's row 0
-     * (stored as 1) is a real offer, not the absent marker. */
     S.lvl_offers[0] = 1;
     S.lvl_offers[1] = (unsigned short)BT_UPGRADE_SLOT_OFFER;
     S.lvl_offers[2] = 0;
     S.lvl_offers[3] = (unsigned short)(BT_NUPGRADES + 5);
     bt_core_observe(&S, o);
-    check(o[199] == 1.0f && o[200] == 1.0f && o[201] == 0.0f && o[202] == 0.0f,
+    check(o[469] == 1.0f && o[470] == 1.0f && o[471] == 0.0f && o[472] == 0.0f,
           "presence is 1.0 for a row-0 offer and the sentinel, 0.0 for absent/out-of-range");
     check_near(o[27], 0.0f, 1e-6f, "slot 0 row 0 (max_hp) emits stat 0");
     check_near(o[28], 0.3f, 1e-6f, "slot 0 row 0 emits the raw value 3.0 -> 0.3");
+    /* Verify ID >= 256 splits cleanly across lo (1..128) and hi (2). */
+    S.wpn_id[0] = (unsigned short)(BT_NWEAPONS - 1);
+    S.wpn_count = 1;
+    S.shop_kind[0] = BT_SHOP_ITEM;
+    S.shop_id[0] = (unsigned short)(BT_NITEMS - 1);
+    S.crate_kind = BT_SHOP_WEAPON;
+    S.crate_id = 257;
+    bt_core_observe(&S, o);
+    check_near(o[79], (float)(((BT_NWEAPONS - 1) & 127) + 1), 1e-6f, "weapon id 319 lo");
+    check_near(o[473], (float)((BT_NWEAPONS - 1) >> 7), 1e-6f, "weapon id 319 hi");
+    check_near(o[128], (float)(((BT_NITEMS - 1) & 127) + 1), 1e-6f, "shop item id 293 lo");
+    check_near(o[479], (float)((BT_NITEMS - 1) >> 7), 1e-6f, "shop item id 293 hi");
+    check_near(o[170], (float)((257 & 127) + 1), 1e-6f, "crate weapon id 257 lo");
+    check_near(o[483], (float)(257 >> 7), 1e-6f, "crate weapon id 257 hi");
 
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

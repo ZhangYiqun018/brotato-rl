@@ -233,6 +233,7 @@ BT_HD static int bt_progress_item_candidate(BT_DEVICE BtState* s, int item, int 
      * pass. */
     if (!bt_loot_item_pool_ok(s, (unsigned short)item)) return 0;
     if (pass < 2) {
+        if (bt_loot_item_removed_from_shop(s, item)) return 0;
         /* players_data[].banned_items is removed from BOTH pools at the TOP of
          * _get_rand_item_for_wave (item_service.gd:316-330), so it filters every
          * pass level; only the ban action (shop_item.gd:204-210) fills it. */
@@ -374,7 +375,9 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
             int tier = bt_progress_item_tier(s, s->wave) + increase_tier;
             if (tier < BT_LOOT_TIER_COMMON) tier = BT_LOOT_TIER_COMMON;
             if (tier > BT_LOOT_TIER_LEGENDARY) tier = BT_LOOT_TIER_LEGENDARY;
-            int wanted = bt_chance(s, 0.05f);
+            float wanted_chance = s->scalar_effect[BT_ISTR_BOOSTED_WANTED_ITEM_TAG] > 0.0f
+                    ? BT_WSHOP_BOOSTED_WANTED_ITEM_TAG : BT_WSHOP_CHANCE_WANTED_ITEM_TAG;
+            int wanted = bt_chance(s, wanted_chance);
             int count = 0, pass = 0;
             for (; pass < 3; pass++) {
                 count = 0;
@@ -796,6 +799,10 @@ BT_HD static float bt_progress_crate_recycle(BT_DEVICE BtState* s) {
                     ? bt_weapon_recycle_value_from(s, s->crate_id,
                                                    (int)BT_WEAPONS[s->crate_id].value)
                     : bt_wshop_item_recycle_value(s, s->crate_id);
+    if (s->crate_kind == BT_SHOP_ITEM) {
+        float bonus = s->scalar_effect[BT_ISTR_ITEM_BOX_RECYCLING_GAINS] * 0.01f;
+        value = (int)((float)value * (1.0f + bonus));
+    }
     s->materials += (float)value;
     bt_progress_next_crate_offer(s);
     if (s->crate_kind == BT_SHOP_NONE) bt_progress_after_crates(s);
@@ -1136,6 +1143,8 @@ BT_HD static void bt_progress_end_wave(BT_DEVICE BtState* s) {
     /* TempStats.reset() also clears the movement flags and the stats_next_wave
      * temp scalars (TemporalStatEvents); must pair with the wipe above. */
     bt_temporal_reset(s);
+    s->gold_step_count = 0;
+    s->gold_stat_timer = 0.0f;
     bt_recompute_links(s);
     /* _wave_cleared_label.start(): text "WAVE_COMPLETED" (14 characters), one
      * character revealed every 0.1 s with one sound draw each

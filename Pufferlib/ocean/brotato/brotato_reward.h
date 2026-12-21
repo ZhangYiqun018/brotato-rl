@@ -1,69 +1,21 @@
-/* Potential-based reward shaping for the Demon / endless objective.
+/* Potential-based reward shaping with three layers:
+ *   1. Universal layer: max HP, early harvesting, luck, wave bonus, and the
+ *      damage stat matching the character's starting weapon kind.
+ *   2. Character layer: auto-generated per-character weights from CharacterData
+ *      wanted_tags, stat bonuses/penalties, and weapon_class_bonus
+ *      (ocean/brotato/brotato_character_rewards.h).
+ *   3. Manual layer: existing Demon guide items and pivot weapons, gated by
+ *      rw_guide_character so non-Demon runs are never steered toward Demon builds.
  *
- * WHY THIS FILE EXISTS
- *   The primary objective is how deep a run gets: the game records a run as
- *   ProgressData's DifficultyScore (difficulty + wave) and, past wave 20, as
- *   `max_endless_wave_beaten.set_info(..., RunData.current_wave, ...)`
- *   (singletons/run_data.gd:1819, main.gd:944-953).  Log.perf now reports that
- *   wave directly (brotato_core.h bt_core_add_log), so the metric and the task
- *   agree.  The *reward* still has to carry credit back to the decisions that
- *   make deep waves possible - max HP, harvesting/luck, a banked-material
- *   buffer, the guide's item core and the weapon pivot - which are many
- *   thousands of ticks away from the wave bonus.  Rather than invent new
- *   incentives (which WOULD change the task), this file adds the standard
- *   potential-based shaping term
- *
- *       F(s, s') = gamma * Phi(s') - Phi(s)                (Ng et al. 1999)
- *
- *   for a hand-built Phi.  The Ng/Harada/Russell theorem is the whole point:
- *   for ANY Phi and gamma in [0,1] the optimal policy of the shaped MDP is
- *   identical to that of the original one, so this is pure credit assignment
- *   (variance/bias reduction along a known-good guide path), never a new
- *   objective.  Episodic convention: Phi(terminal) = 0, so the transition that
- *   ends the episode contributes -Phi(s).
- *
- * PHI GROUPS (term index == Log.rw[] index)
- *   0 hp        sqrt(max_hp)        Demon's whole defence is max HP, and its
- *                                   shop currency IS max_hp (run_data.gd:
- *                                   1428-1439).  sqrt, not log: both are
- *                                   concave, but sqrt is IEEE-correctly-rounded
- *                                   on host and device (bt_sqrtf == __fsqrt_rn)
- *                                   while device `logf` is not bit-identical to
- *                                   glibc's, which would break the CPU/CUDA/
- *                                   Metal reward parity the rest of the core
- *                                   maintains (see brotato_math_cuda.h).
- *   1 harvest   stat_harvesting     guide's early economy engine
- *   2 luck      stat_luck           guide's loot/box engine
- *   3 materials banked s->materials, only from `rw_late_wave` on (the guide's
- *                                   "lock the shop, bank materials late")
- *   4 items     the BT_RW_ITEM_IDX table below (Padding, Spicy Sauce, Garden,
- *               Improved Tools, Explosive Shells, Plastic Explosive, Alien
- *               Tongue, Hunting Trophy, Tardigrade, Anvil, Alien Eyes,
- *               Vigilante Ring, Grind's Magical Leaf, Silver Bullet, Bag,
- *               Recycling Machine), each with its own weight
- *   5 pivot     owned Pruner / Potato Thrower / Excalibur weapons, credit
- *               (tier + 1) per owned copy, so upgrading the pivot pays
- *
- * CONFIG
- *   Weights come from the [env] ini section via bt_reward_cfg_init() (all
- *   default 0 => `rew.on == 0` => F is exactly 0.0f and the reward stream is
- *   bit-identical to the unshaped one, so existing traces/tests are untouched).
- *   `rw_gamma` MUST equal [train] gamma: the theorem holds for the gamma the
- *   learner actually optimises.  The backend must call bt_reward_cfg_init()
- *   once per env after bt_core_init(); bt_core_reset() never touches `rew`.
- *
- * STAT IDS: core stat ids are the BT_STAT_NAMES order of brotato_upgrades.h:50
- * (id 0 is stat_max_hp -- it is also the hp_shop currency), so the three ids
- * below are spelled out here instead of depending on a name table that only
- * exists host-side.
+ * All potential terms share F(s, s') = gamma * Phi(s') - Phi(s) (Ng et al. 1999)
+ * scaled by rw_scale * decay_mult, preserving policy invariance and rw_gamma == gamma.
  */
 #pragma once
 
-/* Fallback definitions: brotato_state.h owns these (struct Log is sized by
- * BT_RW_NTERMS), so a translation unit that somehow includes only this header
- * still compiles. */
+#include "brotato_character_rewards.h"
+
 #ifndef BT_RW_NTERMS
-#define BT_RW_NTERMS 6
+#define BT_RW_NTERMS 8
 #endif
 #ifndef BT_RW_NITEMS
 #define BT_RW_NITEMS 16
@@ -71,39 +23,69 @@
 #ifndef BT_RW_NPIVOT
 #define BT_RW_NPIVOT 3
 #endif
+#ifndef BT_RW_GUIDE_ALL
+#define BT_RW_GUIDE_ALL 0xFFFFu
+#endif
+#ifndef BT_RW_GUIDE_NONE
+#define BT_RW_GUIDE_NONE 0xFFFEu
+#endif
 
-#define BT_RW_STAT_MAX_HP 0     /* BT_STAT_NAMES[0]  = "stat_max_hp" */
-#define BT_RW_STAT_LUCK 10      /* BT_STAT_NAMES[10] = "stat_luck" */
-#define BT_RW_STAT_HARVESTING 12 /* BT_STAT_NAMES[12] = "stat_harvesting" */
+#define BT_RW_STAT_MAX_HP 0
+#define BT_RW_STAT_MELEE_DAMAGE 6
+#define BT_RW_STAT_RANGED_DAMAGE 7
+#define BT_RW_STAT_LUCK 10
+#define BT_RW_STAT_HARVESTING 12
 
-/* Phi group names, in term-index order (Log.rw[] and the harness export).
- * Host-only: the export in puf_log walks this array by index. */
+/* Default shaping scale keeps shaping clearly below base game rewards
+ * (R_KILL 1.0, R_WAVE 8.0, R_WIN 50.0) when configured via INI. */
+#define BT_RW_DEFAULT_SCALE 0.1f
+
 BT_HOST_ONLY(static const char* const BT_RW_TERM_NAME[BT_RW_NTERMS] = {
-    "rw_hp", "rw_harvest", "rw_luck", "rw_materials", "rw_items", "rw_pivot"
+    "rw_hp", "rw_harvest", "rw_luck", "rw_materials",
+    "rw_items", "rw_pivot", "rw_damage", "rw_role"
 };)
 
-/* Key items of the guide's Demon/endless build (High Endless + Spicy Sauce),
- * one row per counted item, with the matching ini key stem in
- * BT_RW_ITEM_KEY ("rw_" + stem is what bt_reward_cfg_init reads).  Both tables
- * are written out literally: an X-macro here would put a #define inside
- * BT_HOST_ONLY's argument list, which the preprocessor does not accept. */
+/* Per-stat inverse natural scale so large-range stats (e.g. range +50) do not
+ * drown small-unit stats (e.g. armor +3) inside the auto-generated role layer. */
+BT_TABLE float BT_RW_STAT_SCALE[BT_CHAR_RW_NSTATS] = {
+    0.05f,  /* 0  stat_max_hp */
+    0.10f,  /* 1  stat_hp_regeneration */
+    0.20f,  /* 2  stat_armor */
+    0.0667f,/* 3  stat_speed */
+    0.0667f,/* 4  stat_dodge */
+    0.05f,  /* 5  stat_percent_damage */
+    0.10f,  /* 6  stat_melee_damage */
+    0.10f,  /* 7  stat_ranged_damage */
+    0.10f,  /* 8  stat_elemental_damage */
+    0.0667f,/* 9  stat_crit_chance */
+    0.05f,  /* 10 stat_luck */
+    0.05f,  /* 11 stat_crit_damage */
+    0.05f,  /* 12 stat_harvesting */
+    0.10f,  /* 13 stat_curse */
+    0.10f,  /* 14 stat_accuracy */
+    0.05f,  /* 15 stat_attack_speed */
+    0.10f,  /* 16 stat_engineering */
+    0.10f,  /* 17 stat_lifesteal */
+    0.02f,  /* 18 stat_range */
+};
+
 BT_TABLE unsigned short BT_RW_ITEM_IDX[BT_RW_NITEMS] = {
-    BT_ITEM_IDX_PADDING,            /* Padding               */
-    BT_ITEM_IDX_SPICY_SAUCE,        /* Spicy Sauce           */
-    BT_ITEM_IDX_GARDEN,             /* Garden                */
-    BT_ITEM_IDX_IMPROVED_TOOLS,     /* Improved Tools        */
-    BT_ITEM_IDX_EXPLOSIVE_SHELLS,   /* Explosive Shells      */
-    BT_ITEM_IDX_PLASTIC_EXPLOSIVE,  /* Plastic Explosive     */
-    BT_ITEM_IDX_ALIEN_TONGUE,       /* Alien Tongue          */
-    BT_ITEM_IDX_HUNTING_TROPHY,     /* Hunting Trophy        */
-    BT_ITEM_IDX_TARDIGRADE,         /* Tardigrade            */
-    BT_ITEM_IDX_ANVIL,              /* Anvil                 */
-    BT_ITEM_IDX_ALIEN_EYES,         /* Alien Eyes            */
-    BT_ITEM_IDX_VIGILANTE_RING,     /* Vigilante Ring        */
-    BT_ITEM_IDX_GRINDS_MAGICAL_LEAF,/* Grind's Magical Leaf  */
-    BT_ITEM_IDX_SILVER_BULLET,      /* Silver Bullet         */
-    BT_ITEM_IDX_BAG,                /* Bag                   */
-    BT_ITEM_IDX_RECYCLING_MACHINE,  /* Recycling Machine     */
+    BT_ITEM_IDX_PADDING,
+    BT_ITEM_IDX_SPICY_SAUCE,
+    BT_ITEM_IDX_GARDEN,
+    BT_ITEM_IDX_IMPROVED_TOOLS,
+    BT_ITEM_IDX_EXPLOSIVE_SHELLS,
+    BT_ITEM_IDX_PLASTIC_EXPLOSIVE,
+    BT_ITEM_IDX_ALIEN_TONGUE,
+    BT_ITEM_IDX_HUNTING_TROPHY,
+    BT_ITEM_IDX_TARDIGRADE,
+    BT_ITEM_IDX_ANVIL,
+    BT_ITEM_IDX_ALIEN_EYES,
+    BT_ITEM_IDX_VIGILANTE_RING,
+    BT_ITEM_IDX_GRINDS_MAGICAL_LEAF,
+    BT_ITEM_IDX_SILVER_BULLET,
+    BT_ITEM_IDX_BAG,
+    BT_ITEM_IDX_RECYCLING_MACHINE,
 };
 
 BT_HOST_ONLY(static const char* const BT_RW_ITEM_KEY[BT_RW_NITEMS] = {
@@ -114,63 +96,126 @@ BT_HOST_ONLY(static const char* const BT_RW_ITEM_KEY[BT_RW_NITEMS] = {
     "item_bag", "item_recycling_machine"
 };)
 
-/* BT_RW_NITEMS (brotato_state.h) must cover exactly these rows. */
 #if defined(__cplusplus)
 static_assert(BT_RW_NITEMS == 16, "BT_RW_NITEMS must match the BT_RW_ITEM tables");
+static_assert(BT_RW_NTERMS == 8, "BT_RW_NTERMS must match BT_RW_TERM_NAME");
 #else
 _Static_assert(BT_RW_NITEMS == 16, "BT_RW_NITEMS must match the BT_RW_ITEM tables");
+_Static_assert(BT_RW_NTERMS == 8, "BT_RW_NTERMS must match BT_RW_TERM_NAME");
 #endif
 
-/* ---------------------------------------------------------------------------
- * Phi.  Writes the per-group signed contribution of state `s` into `part`
- * (BT_RW_NTERMS floats) and returns their sum.  Pure function of the state:
- * no RNG, no draws, no writes to the simulation state.
- * ------------------------------------------------------------------------- */
+BT_HD static inline float bt_reward_decay_factor(bt_u64 step, bt_u64 decay_steps) {
+    if (decay_steps == (bt_u64)0) return 1.0f;
+    if (step >= decay_steps) return 0.0f;
+    return 1.0f - (float)step / (float)decay_steps;
+}
+
+BT_HD static inline void bt_reward_set_train_step(BT_DEVICE BtState* s, bt_u64 step) {
+    s->rew.decay_mult = bt_reward_decay_factor(step, s->rew.decay_steps);
+}
+
 BT_HD static float bt_reward_phi(BT_DEVICE BtState* s, BT_THREAD float* part) {
     for (int i = 0; i < BT_RW_NTERMS; i++) part[i] = 0.0f;
     if (!s->rew.on) return 0.0f;
+    float mult = s->rew.scale * s->rew.decay_mult;
+    if (mult <= 0.0f) return 0.0f;
 
+    unsigned int penalized = 0u;
+    if (s->character < (unsigned short)BT_NCHARACTERS) {
+        penalized = BT_CHAR_REWARDS[s->character].penalized_stat_mask;
+    }
+
+    /* Layer 1: universal shaping terms. */
     part[0] = s->rew.hp * bt_sqrtf(bt_maxf(0.0f, bt_core_stat_read(s, BT_RW_STAT_MAX_HP)));
-    part[1] = s->rew.harvest * bt_core_stat_read(s, BT_RW_STAT_HARVESTING);
+    if ((s->rew.harvest_max_wave <= 0 || s->wave <= s->rew.harvest_max_wave) &&
+        !(s->rew.auto_role > 0.0f && (penalized & (1u << BT_RW_STAT_HARVESTING)))) {
+        part[1] = s->rew.harvest * bt_core_stat_read(s, BT_RW_STAT_HARVESTING);
+    }
     part[2] = s->rew.luck * bt_core_stat_read(s, BT_RW_STAT_LUCK);
     if (s->wave >= s->rew.late_wave) part[3] = s->rew.materials * s->materials;
 
-    float items = 0.0f;
-    for (int k = 0; k < BT_RW_NITEMS; k++) {
-        unsigned short idx = BT_RW_ITEM_IDX[k];
-        if (idx >= BT_NITEMS || s->item_owned[idx] == 0) continue;
-        float w = s->rew.item_w[k] != 0.0f ? s->rew.item_w[k] : s->rew.items;
-        if (w != 0.0f) items += w * (float)s->item_owned[idx];
-    }
-    part[4] = items;
-
-    /* Weapon pivot: an owned weapon whose FAMILY (lowest-tier row of its
-     * BT_WEAPONS id group) is one of the configured pivot families.  Credit
-     * (tier + 1) per copy so climbing the tiers is progress. */
-    float pivot = 0.0f;
-    for (int w = 0; w < BT_SLOTS; w++) {
-        unsigned short id = s->wpn_id[w];
-        if (id == BT_WEAPON_NONE || id >= BT_NWEAPONS) continue;
-        unsigned short fam = BT_WEAPONS[id].family;
-        for (int k = 0; k < BT_RW_NPIVOT; k++) {
-            if (s->rew.pivot_family[k] == 0xFFFFu) continue;
-            if (s->rew.pivot_family[k] == fam)
-                pivot += (float)(BT_WEAPONS[id].tier + 1);
+    if (s->rew.damage != 0.0f &&
+        s->starting_weapon != BT_WEAPON_NONE &&
+        s->starting_weapon < (unsigned short)BT_NWEAPONS) {
+        int dmg_stat = BT_WEAPONS[s->starting_weapon].kind == BT_WEAPON_KIND_RANGED
+            ? BT_RW_STAT_RANGED_DAMAGE : BT_RW_STAT_MELEE_DAMAGE;
+        if (!(s->rew.auto_role > 0.0f && (penalized & (1u << dmg_stat)))) {
+            part[6] = s->rew.damage * bt_core_stat_read(s, dmg_stat);
         }
     }
-    part[5] = s->rew.pivot * pivot;
+
+    /* Layer 3: manual Demon guide items & pivot weapons (per-character gated). */
+    int guide_on = (s->rew.guide_char == (unsigned short)BT_RW_GUIDE_ALL) ||
+                   (s->rew.guide_char == s->character);
+    if (guide_on) {
+        float items = 0.0f;
+        for (int k = 0; k < BT_RW_NITEMS; k++) {
+            unsigned short idx = BT_RW_ITEM_IDX[k];
+            if (idx >= BT_NITEMS || s->item_owned[idx] == 0) continue;
+            float w = s->rew.item_w[k] != 0.0f ? s->rew.item_w[k] : s->rew.items;
+            if (w != 0.0f) items += w * (float)s->item_owned[idx];
+        }
+        part[4] = items;
+
+        float pivot = 0.0f;
+        for (int w = 0; w < BT_SLOTS; w++) {
+            unsigned short id = s->wpn_id[w];
+            if (id == BT_WEAPON_NONE || id >= BT_NWEAPONS) continue;
+            unsigned short fam = BT_WEAPONS[id].family;
+            for (int k = 0; k < BT_RW_NPIVOT; k++) {
+                if (s->rew.pivot_family[k] == 0xFFFFu) continue;
+                if (s->rew.pivot_family[k] == fam)
+                    pivot += (float)(BT_WEAPONS[id].tier + 1);
+            }
+        }
+        part[5] = s->rew.pivot * pivot;
+    }
+
+    /* Layer 2: auto-generated character layer (wanted_tags, stat bonuses, weapon_class_bonus). */
+    if (s->rew.auto_role != 0.0f && s->character < (unsigned short)BT_NCHARACTERS) {
+        BT_CONST_PTR(BtCharRewardDef) cr = &BT_CHAR_REWARDS[s->character];
+        float role_phi = 0.0f;
+        for (int sid = 0; sid < BT_CHAR_RW_NSTATS; sid++) {
+            float sw = cr->stat_w[sid];
+            if (sw > 0.0f) {
+                role_phi += sw * bt_core_stat_read(s, sid) * BT_RW_STAT_SCALE[sid];
+            }
+        }
+        for (int k = 0; k < (int)cr->item_count; k++) {
+            BT_CONST_PTR(BtCharRwItem) entry = &BT_CHAR_RW_ITEMS[cr->item_first + k];
+            unsigned short owned = s->item_owned[entry->item];
+            if (owned > 0) role_phi += entry->weight * (float)owned;
+        }
+        if (cr->weapon_class_w > 0.0f) {
+            for (int w = 0; w < BT_SLOTS; w++) {
+                unsigned short wid = s->wpn_id[w];
+                if (wid == BT_WEAPON_NONE || wid >= BT_NWEAPONS) continue;
+                BT_CONST_PTR(BtWeaponDef) def = &BT_WEAPONS[wid];
+                int match = 0;
+                if (cr->wanted_weapon_type_mask & (1u << def->kind)) match = 1;
+                if (!match && cr->wanted_set_mask != 0u) {
+                    for (int j = 0; j < (int)def->set_count; j++) {
+                        unsigned char sid = BT_WEAPON_SET_IDS[def->set_first + j];
+                        if (sid < 32 && (cr->wanted_set_mask & (1u << sid))) {
+                            match = 1;
+                            break;
+                        }
+                    }
+                }
+                if (match) role_phi += cr->weapon_class_w * (float)(def->tier + 1);
+            }
+        }
+        part[7] = s->rew.auto_role * role_phi;
+    }
 
     float phi = 0.0f;
-    for (int i = 0; i < BT_RW_NTERMS; i++) phi += part[i];
+    for (int i = 0; i < BT_RW_NTERMS; i++) {
+        part[i] *= mult;
+        phi += part[i];
+    }
     return phi;
 }
 
-/* ---------------------------------------------------------------------------
- * F = gamma*Phi(s') - Phi(s) for one transition, plus the per-group ledger.
- * `p0` is the Phi decomposition captured at the START of the transition
- * (bt_core_step's first statement) and `terminal` says whether this transition
- * ends the episode (then Phi(s') = 0).  Returns the reward to add.
- * ------------------------------------------------------------------------- */
 BT_HD static float bt_reward_shaping(BT_DEVICE BtState* s, const BT_THREAD float* p0,
                                      int terminal) {
     if (!s->rew.on) return 0.0f;
@@ -180,54 +225,40 @@ BT_HD static float bt_reward_shaping(BT_DEVICE BtState* s, const BT_THREAD float
     float f = 0.0f;
     for (int i = 0; i < BT_RW_NTERMS; i++) {
         float d = s->rew.gamma * p1[i] - p0[i];
-        s->log.rw[i] += d;                 /* episode ledger, harness-averaged */
+        s->log.rw[i] += d;
         f += d;
     }
     s->log.rw_total += f;
     return f;
 }
 
-/* Optional per-wave escalation of the existing R_WAVE bonus.  Off (weight 0)
- * by default and NOT potential-based: it deliberately pays deeper waves more,
- * which is aligned with the primary objective (endless depth) but does change
- * the incentive, so it must be switched on explicitly in the ini.
- *   bonus = R_WAVE * (1 + wave_scale * max(0, wave - 20) / 10) */
 BT_HD static float bt_reward_wave_bonus(BT_DEVICE BtState* s) {
     float w = (float)s->wave;
     float extra = s->rew.wave_scale;
-    /* rw_wave: the flat reward for completing a wave.  0 keeps the historical
-     * R_WAVE base, so profiles that do not set it are unaffected. */
     float base = s->rew.wave > 0.0f ? s->rew.wave : R_WAVE;
     if (extra <= 0.0f || s->wave <= BT_WAVES) return base;
-    /* Past the campaign the bonus escalates with depth, which is what the
-     * guide's "snowball into high endless" objective asks for; rw_wave_scale
-     * is the explicit opt-in. */
     return base * (1.0f + extra * (w - (float)BT_WAVES) * 0.1f);
 }
 
-/* ---------------------------------------------------------------------------
- * Host configuration.  Zeroes every weight (shaping off, the default).
- * ------------------------------------------------------------------------- */
-BT_HOST_ONLY(static void bt_reward_cfg_off(BT_DEVICE BtState* s) {
+BT_HD static void bt_reward_cfg_off(BT_DEVICE BtState* s) {
     s->rew.gamma = 0.99f;
     s->rew.hp = s->rew.harvest = s->rew.luck = 0.0f;
     s->rew.materials = s->rew.items = s->rew.pivot = 0.0f;
     s->rew.wave_scale = 0.0f;
+    s->rew.wave = 0.0f;
+    s->rew.damage = 0.0f;
+    s->rew.auto_role = 0.0f;
+    s->rew.scale = 1.0f;
+    s->rew.decay_mult = 1.0f;
+    s->rew.decay_steps = (bt_u64)0;
     for (int k = 0; k < BT_RW_NITEMS; k++) s->rew.item_w[k] = 0.0f;
     for (int k = 0; k < BT_RW_NPIVOT; k++) s->rew.pivot_family[k] = 0xFFFFu;
+    s->rew.guide_char = (unsigned short)BT_RW_GUIDE_ALL;
+    s->rew.harvest_max_wave = 0;
     s->rew.late_wave = BT_WAVES;
     s->rew.on = 0;
-})
+}
 
-/* Read the [env] section into s->rew.  Missing keys keep their default, so an
- * ini that sets nothing leaves the reward stream bit-identical to the base
- * game.  dict_get/dict_get_str exit(1) on a miss, so this uses dict_find.
- * The two build variants are separate definitions (no directive inside a macro
- * argument).  Harness builds (brotato.h / brotato.cu / puffercpu) include
- * src/pufferenv.h -> src/ini.h, where Dict is `typedef struct {...} Dict;` --
- * an anonymous struct, so `struct Dict` would be a DIFFERENT type under C++:
- * never forward-declare it, use the typedef.  Bare-core builds (tests) have no
- * Dict at all, so their stub takes void*. */
 #ifdef PUF_BACKEND
 #define BT_RW_NUM(field, key, def) \
     s->rew.field = ((it = dict_find(kv, key)) != NULL) ? (float)it->value : (def)
@@ -242,15 +273,34 @@ BT_HOST_ONLY(static inline void bt_reward_cfg_init(BT_DEVICE BtState* s, Dict* k
     BT_RW_NUM(items, "rw_items", 0.0f);
     BT_RW_NUM(pivot, "rw_pivot", 0.0f);
     BT_RW_NUM(wave_scale, "rw_wave_scale", 0.0f);
-    /* Flat reward for COMPLETING a wave (the guide-driven "+1 per wave").
-     * 0 keeps the historical R_WAVE base so other profiles are unaffected. */
     BT_RW_NUM(wave, "rw_wave", 0.0f);
+    BT_RW_NUM(damage, "rw_damage", 0.0f);
+    BT_RW_NUM(auto_role, "rw_auto_role", 0.0f);
+    BT_RW_NUM(scale, "rw_scale", BT_RW_DEFAULT_SCALE);
+    it = dict_find(kv, "rw_decay_steps");
+    s->rew.decay_steps = (it != NULL && it->value > 0.0) ? (bt_u64)it->value : (bt_u64)0;
+    s->rew.decay_mult = 1.0f;
+    it = dict_find(kv, "rw_harvest_max_wave");
+    s->rew.harvest_max_wave = (it != NULL && it->value > 0.0) ? (int)it->value : 0;
     it = dict_find(kv, "rw_late_wave");
     s->rew.late_wave = it ? (int)it->value : BT_WAVES;
+
+    it = dict_find(kv, "rw_guide_character");
+    if (it != NULL && it->str != NULL && it->str[0] != '\0') {
+        if (strcmp(it->str, "none") == 0 || strcmp(it->str, "off") == 0) {
+            s->rew.guide_char = (unsigned short)BT_RW_GUIDE_NONE;
+        } else if (strcmp(it->str, "all") == 0) {
+            s->rew.guide_char = (unsigned short)BT_RW_GUIDE_ALL;
+        } else {
+            s->rew.guide_char = bt_character_id_from_name(it->str);
+        }
+    } else {
+        s->rew.guide_char = (unsigned short)BT_RW_GUIDE_ALL;
+    }
+
     for (int k = 0; k < BT_RW_NITEMS; k++)
         s->rew.item_w[k] = ((it = dict_find(kv, BT_RW_ITEM_KEY[k])) != NULL)
             ? (float)it->value : 0.0f;
-    /* Pivot weapon tokens -> the family row of that weapon id group. */
     for (int k = 0; k < BT_RW_NPIVOT; k++) {
         char key[16];
         snprintf(key, sizeof(key), "rw_pivot_%d", k + 1);
@@ -260,9 +310,9 @@ BT_HOST_ONLY(static inline void bt_reward_cfg_init(BT_DEVICE BtState* s, Dict* k
         if (row == (int)BT_WEAPON_NONE || row < 0 || row >= BT_NWEAPONS) continue;
         s->rew.pivot_family[k] = BT_WEAPONS[row].family;
     }
-    /* Any non-zero weight turns shaping on; everything zero => exactly 0.0f. */
     int on = s->rew.hp != 0.0f || s->rew.harvest != 0.0f || s->rew.luck != 0.0f ||
-             s->rew.materials != 0.0f || s->rew.items != 0.0f || s->rew.pivot != 0.0f;
+             s->rew.materials != 0.0f || s->rew.items != 0.0f || s->rew.pivot != 0.0f ||
+             s->rew.damage != 0.0f || s->rew.auto_role != 0.0f;
     for (int k = 0; k < BT_RW_NITEMS; k++) if (s->rew.item_w[k] != 0.0f) on = 1;
     s->rew.on = on;
 })

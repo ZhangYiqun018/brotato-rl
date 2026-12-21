@@ -18,6 +18,10 @@ static int item(const char *name) {
     std::fprintf(stderr,"Missing item: %s\n",name); failures++; return -1;
 }
 static void reset() { bt_core_init(&state, 1234, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE); state.n_live_groups=0; }
+static int first_recyclable_item() {
+    for (int i = 0; i < BT_NITEMS; i++) if (BT_ITEMS[i].price > 1) return i;
+    return -1;
+}
 /* main.tscn: EndWaveTimer 2.0 s = 120 ticks, HarvestingTimer 0.66 s = 40 ticks,
  * WaveClearedLabel/Timer 0.1 s = 6 ticks x 14 characters.  The shop/level-up
  * transition (RunData.on_wave_end) fires only at the EndWaveTimer timeout, so
@@ -39,6 +43,28 @@ static void end_wave_full() {
     advance_window(120);
 }
 int main() {
+    reset();
+    int recyclable = first_recyclable_item();
+    check(recyclable >= 0, "an item box item has a source price above one");
+    if (recyclable >= 0) {
+        bt_core_init(&state, 1300, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+        state.crate_kind = BT_SHOP_ITEM;
+        state.crate_id = (unsigned short)recyclable;
+        float base0 = state.materials;
+        bt_progress_crate_recycle(&state);
+        int base_value = (int)(state.materials - base0);
+        bt_core_init(&state, 1301, 0, 1, BT_CHARACTER_ARCHAEOLOGIST, BT_WEAPON_NONE);
+        check(state.scalar_effect[BT_ISTR_ITEM_BOX_RECYCLING_GAINS] == 75.0f,
+              "Archaeologist applies item_box_recycling_gains value 75 (archaeologist_effect_crate_recycling.tres:7-10)");
+        state.crate_kind = BT_SHOP_ITEM;
+        state.crate_id = (unsigned short)recyclable;
+        float boosted0 = state.materials;
+        bt_progress_crate_recycle(&state);
+        int boosted_value = (int)(state.materials - boosted0);
+        check(boosted_value == (int)((float)base_value * 1.75f),
+              "item box recycling multiplies the real recycle payout by 1.75 (item_service.gd:1123-1127)");
+    }
+
     reset();
     bt_progress_add_xp(&state,15);
     check(state.level==0 && state.pending_upgrades==0 && near(state.xp,15),"XP below threshold does not grant a level");
@@ -322,26 +348,26 @@ int main() {
         for (int i = 0; i < 4; i++) {
             check(state.lvl_offers[i] >= 1 && state.lvl_offers[i] <= BT_NUPGRADES,
                   "a rolled offer stores (BT_UPGRADES row + 1)");
-            check(obs[199 + i] == 1.0f, "a present level-up slot observes presence 1.0");
+            check(obs[469 + i] == 1.0f, "a present level-up slot observes presence 1.0");
         }
         state.lvl_offers[3] = 0;                    /* absent slot */
         bt_core_observe(&state, obs);
-        check(obs[202] == 0.0f, "an absent level-up slot observes presence 0.0");
+        check(obs[472] == 0.0f, "an absent level-up slot observes presence 0.0");
         check(near(obs[33], 0.0f) && near(obs[34], 0.3f),
               "an absent slot keeps the core's empty-slot encoding (BT_UPGRADES[0])");
         /* The row-0 offer (max_hp tier 1 stat 0 value 3) must not read as absent. */
         state.lvl_offers[3] = 1;
         bt_core_observe(&state, obs);
-        check(obs[202] == 1.0f, "BT_UPGRADES row 0 (stored as 1) is a present offer");
+        check(obs[472] == 1.0f, "BT_UPGRADES row 0 (stored as 1) is a present offer");
     }
     {
         float obs[BT_OBS_SIZE];
         state.ban_mode = 1; state.ban_tokens = 4;
         bt_core_observe(&state, obs);
-        check(near(obs[198], 0.5f), "obs[198] = ban_tokens / BT_BAN_MAX_TOKEN");
+        check(near(obs[468], 0.5f), "obs[468] = ban_tokens / BT_BAN_MAX_TOKEN");
         state.ban_mode = 0;
         bt_core_observe(&state, obs);
-        check(obs[198] == 0.0f, "ban mode off -> obs[198] is 0.0");
+        check(obs[468] == 0.0f, "ban mode off -> obs[468] is 0.0");
     }
     /* An absent slot has no choice node and the reroll button is hidden with a
      * single offer: both are no-ops, matching bt_action_legal. */

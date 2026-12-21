@@ -57,14 +57,78 @@ REPO = HERE.parents[2]                      # .../Pufferlib
 RUN_GAME = HERE / "run_game.sh"
 POLICY_DIR = REPO / "ocean" / "brotato" / "policy"
 
-# Game character ids (brotato_characters.h:25-28) / core sentinel.
-CHARACTERS = {
-    "character_bull": 0,
-    "character_knight": 1,
-    "character_demon": 2,
-}
+def _load_characters() -> dict[str, int]:
+    # Parse all BT_CHARACTER_* ids from brotato_characters.h so eval covers the full roster.
+    out = {
+        "character_bull": 0,
+        "character_knight": 1,
+        "character_demon": 2,
+    }
+    hdr = REPO / "ocean" / "brotato" / "brotato_characters.h"
+    if not hdr.is_file():
+        return out
+    pat = re.compile(r"^#define\s+BT_CHARACTER_([A-Z0-9_]+)\s+(\d+)\b")
+    for line in hdr.read_text(encoding="utf-8", errors="ignore").splitlines():
+        m = pat.match(line.strip())
+        if not m:
+            continue
+        name = m.group(1)
+        if name in ("NONE", "SLOT_DEFAULT"):
+            continue
+        out["character_" + name.lower()] = int(m.group(2))
+    return out
+
+
+CHARACTERS = _load_characters()
 BT_CHARACTER_NONE = 0xFFFF
 BT_WEAPON_NONE = 0xFFFF
+
+
+def normalize_character_id(raw: str) -> str:
+    tok = raw.strip().lower()
+    if tok in CHARACTERS:
+        return tok
+    prefixed = "character_" + tok
+    if prefixed in CHARACTERS:
+        return prefixed
+    raise EvalError("unknown character %r (known: %d characters)" % (raw, len(CHARACTERS)))
+
+
+def resolve_eval_roster(args) -> list[tuple[str, int, str, int]]:
+    # Resolve (char_id, char_idx, weapon_id, sim_weapon_idx) per roster entry.
+    if not getattr(args, "characters", ""):
+        char_id = normalize_character_id(args.game_char)
+        weapon_id = args.game_weapon
+        sim_weapon = args.sim_weapon
+        if weapon_id and sim_weapon == BT_WEAPON_NONE:
+            sim_weapon, canonical = resolve_sim_weapon(args.run_root, weapon_id)
+            if canonical != weapon_id:
+                weapon_id = canonical
+        return [(char_id, CHARACTERS[char_id], weapon_id, sim_weapon)]
+
+    raw_chars = args.characters.strip()
+    if raw_chars.lower() == "all":
+        char_ids = [k for k, _ in sorted(CHARACTERS.items(), key=lambda kv: kv[1])]
+    else:
+        char_ids = [normalize_character_id(tok) for tok in raw_chars.split(",") if tok.strip()]
+    if not char_ids:
+        raise EvalError("--characters produced an empty list")
+
+    raw_weapons = [tok.strip() for tok in (args.weapons or "").split(",")] if getattr(args, "weapons", "") else []
+    roster: list[tuple[str, int, str, int]] = []
+    for i, char_id in enumerate(char_ids):
+        w_tok = ""
+        if raw_weapons:
+            w_tok = raw_weapons[i % len(raw_weapons)]
+        elif args.game_weapon:
+            w_tok = args.game_weapon
+        low = w_tok.lower()
+        if not low or low in ("none", "auto", "-"):
+            roster.append((char_id, CHARACTERS[char_id], "", BT_WEAPON_NONE))
+        else:
+            sim_w, canonical = resolve_sim_weapon(args.run_root, w_tok)
+            roster.append((char_id, CHARACTERS[char_id], canonical, sim_w))
+    return roster
 
 # Wave durations, zone 0 (brotato_waves.h BT_ZONE_WAVE_DUR[0]); the 20-wave
 # campaign is 1050 simulated seconds before shop/level-up ticks.
@@ -2480,8 +2544,14 @@ def prepare_run_dir(run_root: Path, tag: str, stage: Path) -> tuple[Path, Path]:
 
 
 def run_game_episode(args, tag: str, seed: int, stage: Path,
-                     launcher: Path) -> dict:
+                     launcher: Path, char_id: str | None = None,
+                     weapon_id: str | None = None,
+                     env_index: int = 0) -> dict:
+    eff_char = char_id if char_id is not None else args.game_char
+    eff_weapon = weapon_id if weapon_id is not None else args.game_weapon
     metrics = new_metrics(seed, "game")
+    metrics["character"] = eff_char
+    metrics["weapon"] = eff_weapon
     metrics["endless"] = bool(args.endless)
     metrics["invulnerable"] = bool(args.invulnerable)
     metrics["start_wave"] = int(args.start_wave)
@@ -2508,19 +2578,24 @@ def run_game_episode(args, tag: str, seed: int, stage: Path,
         "BROTATO_WATCHDOG": str(args.watchdog),
         "BROTATO_RL_MAX_TICKS": str(args.max_seconds * 60),
         "BROTATO_RL_SAMPLE_EVERY": str(args.sample_every),
-        "BROTATO_CHAR": args.game_char,
-        "BROTATO_RL_CHAR": args.game_char,
+        "BROTATO_CHAR": eff_char,
+        "BROTATO_RL_CHAR": eff_char,
         "BROTATO_RL_DANGER": str(args.danger),
         "BROTATO_RL_SEED": str(seed),
         "BROTATO_RL_NO_SAVE": "0",     # let the game save its own run stats
         "BROTATO_ACTION_SOURCE": args.action_source,
         "BROTATO_RL_ACTION_MODE": args.action_mode,
     })
+    if getattr(args, "characters", ""):
+        env["BROTATO_RL_CHARS"] = args.characters
+        env["BROTATO_RL_ENV_INDEX"] = str(env_index)
+        if getattr(args, "weapons", ""):
+            env["BROTATO_RL_WEAPONS"] = args.weapons
     if args.start_wave:
         env["BROTATO_RL_WAVE"] = str(args.start_wave)
-    if args.game_weapon:
-        env["BROTATO_WEAPON"] = args.game_weapon
-        env["BROTATO_RL_WEAPON"] = args.game_weapon
+    if eff_weapon:
+        env["BROTATO_WEAPON"] = eff_weapon
+        env["BROTATO_RL_WEAPON"] = eff_weapon
     if args.endless:
         env["BROTATO_ENDLESS"] = "1"
     if args.invulnerable:
@@ -3221,6 +3296,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--weapon", "--game-weapon", dest="game_weapon", default="",
                    help="starting weapon id for both sides (default: none; "
                         "weapon_ghost_scepter_1 with --endless)")
+    p.add_argument("--characters", default="",
+                   help="comma-separated character roster (or 'all'); seed i uses entry i %% K")
+    p.add_argument("--weapons", default="",
+                   help="comma-separated starting weapons aligned with --characters (none/auto for default)")
     p.add_argument("--danger", type=int, default=5)
     p.add_argument("--endless", action="store_true",
                    help="endless run on both sides (game BROTATO_ENDLESS=1, core "
@@ -3316,24 +3395,13 @@ def main(argv=None) -> int:
     args.run_root = args.run_root or (Path.home() / "brotato_eval")
     args.run_root.mkdir(parents=True, exist_ok=True)
     if args.endless or args.sim_forward == "bot":
-        # High-Endless Demon baseline (and the scripted Demon bot's own profile):
-        # Demon starts weapon_ghost_scepter_1.  An explicit --character/--weapon
-        # still wins; --sim-forward bot on Bull would be a different policy than
-        # dgb was written for.
-        if args.game_char == "character_bull":
-            args.game_char = ENDLESS_CHARACTER
-        if not args.game_weapon:
-            args.game_weapon = ENDLESS_WEAPON
-    if args.game_char not in CHARACTERS:
-        raise EvalError("unknown character %r (known: %s)"
-                        % (args.game_char, ", ".join(CHARACTERS)))
-    sim_weapon = args.sim_weapon
-    if args.game_weapon and sim_weapon == BT_WEAPON_NONE:
-        # Both sides must start from the same loadout, so resolve the same id
-        # string to the core's BT_WEAPONS index through the canonical tables.
-        sim_weapon, canonical = resolve_sim_weapon(args.run_root, args.game_weapon)
-        if canonical != args.game_weapon:
-            args.game_weapon = canonical
+        if not args.characters:
+            if args.game_char == "character_bull":
+                args.game_char = ENDLESS_CHARACTER
+            if not args.game_weapon:
+                args.game_weapon = ENDLESS_WEAPON
+    roster = resolve_eval_roster(args)
+    args.game_char, _, args.game_weapon, sim_weapon = roster[0]
     if args.watchdog is None:
         args.watchdog = max(300, args.max_seconds * 4)
     init_action_gate()
@@ -3444,23 +3512,31 @@ def main(argv=None) -> int:
         if not args.quiet:
             print("eval: launcher  %s (%s)" % (launcher, launcher_hash[:12]))
 
-        def job(seed_tag):
-            seed, tag = seed_tag
+        def job(idx_seed_tag):
+            idx, seed, tag = idx_seed_tag
+            r_char, _, r_weapon, _ = roster[idx % len(roster)]
             if stage is None:
                 row = new_metrics(seed, "game")
+                row["character"] = r_char
+                row["weapon"] = r_weapon
                 row["status"] = "bridge_failure"
                 row["failure"] = "staging/build failed: %s" % stage_error[:300]
                 return row
             try:
-                return run_game_episode(args, tag, seed, stage, launcher)
+                return run_game_episode(args, tag, seed, stage, launcher,
+                                        char_id=r_char, weapon_id=r_weapon,
+                                        env_index=idx)
             except Exception as exc:      # noqa: BLE001 - reported per episode
                 row = new_metrics(seed, "game")
+                row["character"] = r_char
+                row["weapon"] = r_weapon
                 row["status"] = "bridge_failure"
                 row["failure"] = "%s: %s" % (type(exc).__name__, exc)
                 return row
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.parallel) as pool:
-            for row in pool.map(job, list(zip(seeds, tags))):
+            items = [(idx, seed, tag) for idx, (seed, tag) in enumerate(zip(seeds, tags))]
+            for row in pool.map(job, items):
                 game_rows.append(row)
                 if not args.quiet:
                     print("eval: seed %s done (%.1fs) %s"
@@ -3511,7 +3587,10 @@ def main(argv=None) -> int:
                 print("eval: sim weights %s (obs=%d hidden=%d layers=%d actions=%d) "
                       "gate=%s" % (weights.name, *dims, gate_spec()))
         for index, seed in enumerate(seeds):
+            r_char, r_char_idx, r_weapon, r_sim_weapon = roster[index % len(roster)]
             row = new_metrics(seed, "sim")
+            row["character"] = r_char
+            row["weapon"] = r_weapon
             row["endless"] = bool(args.endless)
             if binary is None:
                 row["status"] = "sim_failure"
@@ -3543,7 +3622,7 @@ def main(argv=None) -> int:
                 # action applied at every step.
                 stride, every = 1, 1
             row = run_sim_episode(
-                binary, seed, CHARACTERS[args.game_char], sim_weapon, 0, 1,
+                binary, seed, r_char_idx, r_sim_weapon, 0, 1,
                 policy, script, budget, args.watchdog, endless=args.endless,
                 weights=weights, dims=dims, gate_spec=gate_spec(),
                 print_every=stride, obs_every=every, bot=bot,
@@ -3554,6 +3633,8 @@ def main(argv=None) -> int:
                 audio_rng=args.audio_rng, start_wave=args.start_wave,
                 particles_rng=args.particles_rng, invulnerable=int(args.invulnerable),
                 action_stream=action_stream, action_mode=args.action_mode)
+            row["character"] = r_char
+            row["weapon"] = r_weapon
 
             if args.sim_include:
                 row["notes"].append("core include %s" % args.sim_include)
@@ -3653,10 +3734,20 @@ def main(argv=None) -> int:
 
     result["game"] = game_rows
     result["sim"] = sim_rows
+    if len(roster) > 1:
+        result["roster"] = [
+            {"character": c, "character_id": ci, "weapon": w, "sim_weapon": sw}
+            for c, ci, w, sw in roster
+        ]
     if game_rows:
         result["game_aggregate"] = aggregate(game_rows)
     if sim_rows:
         result["sim_aggregate"] = aggregate(sim_rows)
+        if len(roster) > 1:
+            by_char: dict[str, list[dict]] = {}
+            for r in sim_rows:
+                by_char.setdefault(r.get("character", ""), []).append(r)
+            result["sim_by_character"] = {k: aggregate(v) for k, v in by_char.items()}
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(json.dumps(result, indent=1))

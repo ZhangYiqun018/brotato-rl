@@ -439,6 +439,8 @@ BT_HD static void bt_character_generation_apply(BT_DEVICE BtState* s);
 BT_HD static void bt_character_query_links(BT_DEVICE BtState* s);
 BT_HD static void bt_character_starting_apply(BT_DEVICE BtState* s);
 BT_HD static void bt_recompute_links(BT_DEVICE BtState* s);
+BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dodgeable,
+                                    int attacker_slot, BT_THREAD float* reward);
 BT_HD static int bt_character_explode_on_hit(unsigned short character);
 BT_HD static float bt_character_explode_chance(unsigned short character);
 BT_HD static unsigned short bt_character_ban_group_mask(unsigned short character);
@@ -2784,27 +2786,6 @@ BT_HD static void bt_spawn_wave_extras(BT_DEVICE BtState* s) {
  * needs it for the armor field. */
 BT_HD static float bt_core_stat_read(BT_DEVICE BtState* s, int id);
 
-/* Curated guide items whose owned copy count the v4 observation reports
- * (obs[173..196], min(count,4)/4).  These are the ArosRising High-Endless plan
- * items: the economy core (bag, crown, hunting trophy, coupon, dangerous bunny,
- * recycling machine, lure), the pre-pivot staples (anvil, alien eyes) and the
- * Spicy Sauce build (garden, improved tools, explosive shells, plastic
- * explosive, alien tongue, sad tomato, torture, padding, tardigrade, silver
- * bullet, grind's magical leaf, vigilante ring, bloody hand, spicy sauce,
- * alien magic).  Indices are BT_ITEM_IDX_* (brotato_items.h), stable for the
- * shipped 247-item table. */
-BT_TABLE unsigned short BT_OBS_GUIDE_ITEMS[BT_OBS_T_ITEMS] = {
-    BT_ITEM_IDX_BAG, BT_ITEM_IDX_CROWN, BT_ITEM_IDX_HUNTING_TROPHY,
-    BT_ITEM_IDX_COUPON, BT_ITEM_IDX_DANGEROUS_BUNNY,
-    BT_ITEM_IDX_RECYCLING_MACHINE, BT_ITEM_IDX_LURE, BT_ITEM_IDX_ANVIL,
-    BT_ITEM_IDX_ALIEN_EYES, BT_ITEM_IDX_GARDEN, BT_ITEM_IDX_IMPROVED_TOOLS,
-    BT_ITEM_IDX_EXPLOSIVE_SHELLS, BT_ITEM_IDX_PLASTIC_EXPLOSIVE,
-    BT_ITEM_IDX_ALIEN_TONGUE, BT_ITEM_IDX_SAD_TOMATO, BT_ITEM_IDX_TORTURE,
-    BT_ITEM_IDX_PADDING, BT_ITEM_IDX_TARDIGRADE, BT_ITEM_IDX_SILVER_BULLET,
-    BT_ITEM_IDX_GRINDS_MAGICAL_LEAF, BT_ITEM_IDX_VIGILANTE_RING,
-    BT_ITEM_IDX_BLOODY_HAND, BT_ITEM_IDX_SPICY_SAUCE, BT_ITEM_IDX_ALIEN_MAGIC
-};
-
 /* item_service.gd:578-586 get_upgrade_data: when the run owns the
  * level_upgrades_modifications effect (barnacle +35, captain +100) the offer is
  * DUPLICATED and every effect value is replaced by
@@ -3016,29 +2997,29 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
      * sim has no separate purchase-delay timer for it). */
     for (int li = 0; li < BT_OBS_T_LOCKS; li++) o[tb++] = s->shop_locked[li] ? 1.0f : 0.0f;
     o[tb++] = (float)s->crate_kind;
-    o[tb++] = s->crate_kind == BT_SHOP_ITEM
-        ? (float)(s->crate_id + 1) / (float)(BT_NITEMS + 1)
-        : (s->crate_kind == BT_SHOP_WEAPON
-           ? (float)(s->crate_id + 1) / (float)(BT_NWEAPONS + 1) : 0.0f);
+    o[tb++] = (s->crate_kind == BT_SHOP_ITEM || s->crate_kind == BT_SHOP_WEAPON)
+        ? (float)((s->crate_id & BT_OBS_ID_LO_MASK) + 1u) : 0.0f;
     o[tb++] = s->crate_kind != BT_SHOP_NONE ? (float)s->crate_cursed : 0.0f;
     o[tb++] = s->crate_kind != BT_SHOP_NONE ? 1.0f : 0.0f;
     o[tb++] = (float)s->lvl_reroll_price;
+    /* Only write nonzero counts; o[] was zero-filled at entry, avoiding ~280
+     * float divisions per env step on unowned items. */
     for (int gi = 0; gi < BT_OBS_T_ITEMS; gi++) {
-        unsigned short owned = s->item_owned[BT_OBS_GUIDE_ITEMS[gi]];
-        if (owned > 4) owned = 4;
-        o[tb++] = (float)owned * 0.25f;       /* min(owned,4) / 4 */
+        unsigned short owned = s->item_owned[gi];
+        if (owned) o[tb + gi] = (float)owned / (float)(owned + 4u);
     }
-    /* ---- v5 tail (BT_OBS_T_BAN + BT_OBS_T_LVLOFF) -----------------------
-     * The two remaining bt_action_legal conditions the v4 width could not
-     * express: the ban-button budget and the per-slot level-up offer presence.
-     * ban tokens: 0 when ban_mode is off, else ban_tokens / BT_BAN_MAX_TOKEN
-     * (nonzero iff bt_action_legal's ban branch can pass its token gate).
-     * presence: 1.0 for a real offer (a BT_UPGRADES row or the weapon-slot
-     * sentinel) - exactly bt_lvl_offer_present, the same decode the observer
-     * writes above, so the empty-slot encoding never reads as present. */
+    tb += BT_OBS_T_ITEMS;
     o[tb++] = s->ban_mode ? (float)s->ban_tokens / (float)BT_BAN_MAX_TOKEN : 0.0f;
     for (int i = 0; i < BT_OBS_T_LVLOFF; i++)
         o[tb++] = bt_lvl_offer_present(s, i) ? 1.0f : 0.0f;
+    /* High 7-bit buckets for categorical IDs > 128 so bf16 casts remain lossless. */
+    for (int i = 0; i < BT_WEAPON_SLOTS; i++)
+        o[tb++] = s->wpn_id[i] != BT_WEAPON_NONE ? (float)(s->wpn_id[i] >> BT_OBS_ID_HI_SHIFT) : 0.0f;
+    for (int i = 0; i < 4; i++)
+        o[tb++] = (s->shop_kind[i] == BT_SHOP_ITEM || s->shop_kind[i] == BT_SHOP_WEAPON)
+            ? (float)(s->shop_id[i] >> BT_OBS_ID_HI_SHIFT) : 0.0f;
+    o[tb++] = (s->crate_kind == BT_SHOP_ITEM || s->crate_kind == BT_SHOP_WEAPON)
+        ? (float)(s->crate_id >> BT_OBS_ID_HI_SHIFT) : 0.0f;
 }
 
 /* Per-phase action mask for Agent.action_mask (one byte per id, 1 = legal).
@@ -3148,6 +3129,24 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
     s->log.episode_length = 0.0f; s->log.n = 0.0f;
     s->log.rw_total = 0.0f;
     for (int i = 0; i < BT_RW_NTERMS; i++) s->log.rw[i] = 0.0f;
+    /* Keep rew fields deterministic across CPU/CUDA/Metal before any host
+     * bt_reward_cfg_init runs; default scale 1.0 preserves bare-core tests. */
+    s->rew.gamma = 0.99f;
+    s->rew.hp = s->rew.harvest = s->rew.luck = 0.0f;
+    s->rew.materials = s->rew.items = s->rew.pivot = 0.0f;
+    s->rew.wave_scale = 0.0f;
+    s->rew.wave = 0.0f;
+    s->rew.damage = 0.0f;
+    s->rew.auto_role = 0.0f;
+    s->rew.scale = 1.0f;
+    s->rew.decay_mult = 1.0f;
+    s->rew.decay_steps = (bt_u64)0;
+    for (int k = 0; k < BT_RW_NITEMS; k++) s->rew.item_w[k] = 0.0f;
+    for (int k = 0; k < BT_RW_NPIVOT; k++) s->rew.pivot_family[k] = 0xFFFFu;
+    s->rew.guide_char = (unsigned short)BT_RW_GUIDE_ALL;
+    s->rew.harvest_max_wave = 0;
+    s->rew.late_wave = BT_WAVES;
+    s->rew.on = 0;
     bt_core_reset(s);
 }
 
@@ -3475,8 +3474,14 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->n_pend_struct = 0;
     s->n_pend_pet = 0;
     s->structure_attack_speed = 0.0f;
+    s->bonus_gold_total = 0;
+    s->bonus_gold_convert_row = BT_ITEM_EFF_NONE;
+    s->gold_step_value = 0;
+    s->gold_step_interval = 0;
+    s->gold_step_count = 0;
     s->n_scdr = 0;
     for (int i = 0; i < BT_NITEM_STRS; i++) s->scalar_effect[i] = 0.0f;
+    s->remove_shop_tag_count = 0;
     s->scalar_effect[BT_ISTR_CAN_ATTACK_WHILE_MOVING] = 1.0f;
     /* player_run_data.gd:501 seeds can_burn_enemies = true */
     if ((int)BT_ISTR_CAN_BURN_ENEMIES < BT_NITEM_STRS)
@@ -5796,6 +5801,10 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
         break;
     }
     case BT_ITEMEFF_EFFECT_WITH_SUB_EFFECTS: {
+        if (E->key == BT_ISTR_CONVERT_BONUS_GOLD) {
+            s->bonus_gold_convert_row = row;
+            break;
+        }
         if (E->key == (unsigned short)BT_ISTR_MODIFY_EVERY_X_PROJECTILE) {
             /* pure count of the PROJECTILES sub rows (no stat mutation here:
              * apply/unapply of the subs happen around the variant init) */
@@ -5815,6 +5824,14 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
     case BT_ITEMEFF_EFFECT:
     case BT_ITEMEFF_NULL: {
         if (cursed && E->key == BT_ISTR_STAT_CURSE) *curse_effect_present = 1;
+        if (E->storage == 3 && E->custom_key == BT_ISTR_REMOVE_SHOP_ITEMS) {
+            int found = 0;
+            for (int i = 0; i < (int)s->remove_shop_tag_count; i++)
+                if (s->remove_shop_tags[i] == E->key) found = 1;
+            if (!found && s->remove_shop_tag_count < 8)
+                s->remove_shop_tags[s->remove_shop_tag_count++] = E->key;
+            break;
+        }
         if ((E->storage == 1 || E->storage == 4) &&
                 (E->custom_key == BT_ISTR_DUPLICATE_ITEM ||
                  E->custom_key == BT_ISTR_INCREASE_TIER_ON_REROLL ||
@@ -6135,6 +6152,17 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
         break;
     case BT_ITEMEFF_DOUBLE_VALUE:
     case BT_ITEMEFF_DOUBLE_KEY_VALUE: {
+        if (E->opcode == BT_ITEMEFF_DOUBLE_VALUE && E->key == BT_ISTR_GOLD &&
+            E->custom_key == BT_ISTR_GAIN_STAT_FOR_EVERY_STEP_AFTER_EQUIP) {
+            s->gold_step_value += nv;
+            s->gold_step_interval = nv2;
+            break;
+        }
+        if (E->opcode == BT_ITEMEFF_DOUBLE_VALUE && E->key == BT_ISTR_PERCENT_MATERIALS &&
+            E->custom_key == BT_ISTR_TEMP_STATS_WHILE_NOT_MOVING) {
+            bt_scalar_bucket_register(s, row, nv, 0);
+            break;
+        }
         if (s->bk_count[row] == 0 && s->n_bk_active < BT_NITEM_EFF_ROWS)
             s->bk_active[s->n_bk_active++] = row;
         s->bk_count[row]++;
@@ -8652,6 +8680,16 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         s->px = player.pos.x; s->py = player.pos.y;
     });
 
+    BT_SERIAL({
+        if (!s->end_wave_active && s->not_moving_bonuses_applied) {
+            s->gold_stat_timer -= 1.0f;
+            if (s->gold_stat_timer <= 0.0f) {
+                s->gold_stat_timer = 60.0f;
+                bt_temporal_gold_stat_tick(s);
+            }
+        }
+    });
+
     /* player.gd:491-492, 714-715: the regeneration timer starts on damage
      * and stops at full health; it does not run throughout full-health combat.
      * player.gd:588-591 set_hp_regen_timer_value: the `torture` effect
@@ -9776,6 +9814,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
     int visual_steps = bt_player_visual_step(s,
         BT_MOVE_X[action] != 0.0f || BT_MOVE_Y[action] != 0.0f,
         bt_maxf(0.0f, 1.0f + s->p_speed_pct * 0.01f));
+    bt_character_step_gold(s, visual_steps);
     bt_player_visual_emit_steps(s, visual_steps);
     });
     /* weapon.gd:181-185 -- the Player's _physics_process runs before the

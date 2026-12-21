@@ -75,6 +75,101 @@ static void init_weapon(unsigned short character, unsigned short starting_weapon
     bt_core_init(&A, 5100u + character, 0, 1, character, starting_weapon);
 }
 
+static void material_pickup_effects(void) {
+    printf("[19] material and fruit character effects\n");
+    float obs[BT_OBS_SIZE], reward, hp;
+    float terminal;
+
+    init(BT_CHARACTER_DRUID);
+    A.scalar_effect[BT_ISTR_POISONED_FRUIT] = 100.0f;
+    check(bt_loot_consumable_for_tier(&A, BT_LOOT_TIER_COMMON) == BT_CONS_POISONED_FRUIT,
+          "poisoned_fruit replaces a fruit at its 100 percent source chance (dlc_1_data.gd:27-36)");
+    A.con_used = 1; A.conalive[0] = 1; A.conkind[0] = BT_CONS_POISONED_FRUIT;
+    A.conx[0] = A.px; A.cony[0] = A.py; A.hp -= 10.0f;
+    hp = A.hp;
+    bt_loot_consumable_take(&A, 0);
+    check_near(hp - A.hp, 3.0f, 0.0f,
+               "poisoned_fruit pickup deals consumable_damage_effect value 3 (consumable_damage_effect.gd:7-10)");
+    check(A.conalive[0] == 0, "poisoned_fruit pickup removes the consumable entity");
+
+    init(BT_CHARACTER_BULL);
+    A.con_used = 1; A.conalive[0] = 1; A.conkind[0] = BT_CONS_FRUIT;
+    A.conx[0] = A.px; A.cony[0] = A.py; A.hp -= 10.0f;
+    hp = A.hp;
+    bt_loot_consumable_take(&A, 0);
+    check_near(A.hp - hp, 3.0f, 0.0f,
+               "fruit without poisoned_fruit keeps consumable_healing_effect value 3");
+
+    init(BT_CHARACTER_HIKER);
+    float gold_before = A.materials;
+    for (int i = 0; i < 240 && !A.done; i++) {
+        reward = 0.0f; terminal = 0;
+        bt_core_step(&A, 3, obs, &reward, &terminal);
+        for (int m = 0; m < A.mat_used; m++) A.matalive[m] = 0;
+        A.matcount = 0;
+    }
+    check_near(A.materials - gold_before, 6.0f, 0.0f,
+               "gold adds 6 materials after 10 movement steps (for_every_step_effect_behavior.gd:59-69)");
+
+    init(BT_CHARACTER_BULL);
+    gold_before = A.materials;
+    for (int i = 0; i < 240 && !A.done; i++) {
+        reward = 0.0f; terminal = 0;
+        bt_core_step(&A, 3, obs, &reward, &terminal);
+        for (int m = 0; m < A.mat_used; m++) A.matalive[m] = 0;
+        A.matcount = 0;
+    }
+    check_near(A.materials - gold_before, 0.0f, 0.0f,
+               "gold control without the effect does not add step materials");
+
+    init(BT_CHARACTER_STREAMER);
+    A.materials = 30.0f;
+    for (int i = 0; i < 60; i++) {
+        reward = 0.0f; terminal = 0;
+        bt_core_step(&A, 0, obs, &reward, &terminal);
+    }
+    check_near(A.materials, 31.0f, 0.0f,
+               "percent_materials adds max(1, 3% * 30) = 1 after one second (player.gd:1229-1246)");
+
+    init(BT_CHARACTER_BULL);
+    A.materials = 30.0f;
+    for (int i = 0; i < 60; i++) {
+        reward = 0.0f; terminal = 0;
+        bt_core_step(&A, 0, obs, &reward, &terminal);
+    }
+    check_near(A.materials, 30.0f, 0.0f,
+               "percent_materials control without the effect does not change materials");
+
+    init(BT_CHARACTER_BUILDER);
+    A.mat_used = 1; A.matcount = 1; A.matalive[0] = 1; A.matval[0] = 5;
+    A.matx[0] = 120.0f; A.maty[0] = 284.0f; A.mat_arc[0][BT_LOOT_ARC_MON] = 1.0f;
+    float speed_before = A.structure_attack_speed;
+    float range_before = A.scalar_effect[BT_ISTR_STRUCTURE_RANGE];
+    bt_loot_wave_end_query(&A, 1);
+    check_near(A.bonus_gold, 0.0f, 0.0f,
+               "convert_bonus_gold consumes five bonus gold instead of banking it (run_data.gd:1337-1362)");
+    check_near(A.structure_attack_speed - speed_before, 1.0f, 0.0f,
+               "convert_bonus_gold applies structure_attack_speed sub-effect value 1");
+    check_near(A.scalar_effect[BT_ISTR_STRUCTURE_RANGE] - range_before, 1.0f, 0.0f,
+               "convert_bonus_gold applies structure_range sub-effect value 1");
+
+    init(BT_CHARACTER_BUILDER);
+    A.mat_used = 1; A.matcount = 1; A.matalive[0] = 1; A.matval[0] = 4;
+    A.matx[0] = 120.0f; A.maty[0] = 284.0f; A.mat_arc[0][BT_LOOT_ARC_MON] = 1.0f;
+    bt_loot_wave_end_query(&A, 1);
+    check_near(A.bonus_gold, 0.0f, 0.0f,
+               "convert_bonus_gold keeps sub-threshold bonus gold converted state unbanked");
+    check_near(A.structure_attack_speed, 0.0f, 0.0f,
+               "convert_bonus_gold adds no structure attack speed below five bonus gold");
+
+    init(BT_CHARACTER_BULL);
+    A.mat_used = 1; A.matcount = 1; A.matalive[0] = 1; A.matval[0] = 5;
+    A.matx[0] = 120.0f; A.maty[0] = 284.0f; A.mat_arc[0][BT_LOOT_ARC_MON] = 1.0f;
+    bt_loot_wave_end_query(&A, 1);
+    check_near(A.bonus_gold, 5.0f, 0.0f,
+               "convert_bonus_gold control banks five bonus gold without the effect");
+}
+
 static int spawn_test_enemy(float x, float y, float hp) {
     if (!bt_spawn_kind(&A, 0, x, y)) return -1;
     for (int i = 0; i < BT_MAX; i++) {
@@ -515,6 +610,13 @@ int main(void) {
     printf("[6] starting-weapon pools (host-only resolution)\n");
     {
         check(bt_character_start_count(BT_CHARACTER_BULL) == 0, "Bull has no starting weapons");
+        bt_core_init(&A, 5200, 0, 1, BT_CHARACTER_BRAWLER, BT_START_WEAPON_NONE);
+        check(bt_character_start_required_count(&A) ==
+              bt_character_start_count(BT_CHARACTER_BRAWLER) + 1,
+              "Brawler adds one starting weapon choice (weapon_selection.gd:184-185)");
+        bt_core_init(&A, 5201, 0, 1, BT_CHARACTER_BULL, BT_START_WEAPON_NONE);
+        check(bt_character_start_required_count(&A) == bt_character_start_count(BT_CHARACTER_BULL),
+              "Bull has no extra starting weapon choice control");
         /* items/characters/knight/knight_data.tres:64 and demon_data.tres:61
          * list 21 and 20 starting_weapons in v1.2. */
         check(bt_character_start_count(BT_CHARACTER_KNIGHT) == 21,
@@ -1092,6 +1194,7 @@ int main(void) {
     demon_episode();
     burning_character_effects();
     explosive_character_effects();
+    material_pickup_effects();
 
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

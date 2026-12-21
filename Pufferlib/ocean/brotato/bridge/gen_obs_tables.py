@@ -201,14 +201,9 @@ def parse_characters(path: Path) -> list[dict]:
 def parse_obs_constants(*paths: Path) -> dict:
     """Reads the observation-relevant #defines so the bridge scales exactly like this core."""
     wanted = ("BT_ARENA_W", "BT_ARENA_H", "BT_MAX", "BT_WAVES", "BT_SLOTS", "BT_MAX_PROJ",
-              "BT_MAX_CONS", "BT_ACTIONS", "BT_NWEAPONS", "BT_NCHARACTERS",
-              # The observation's projectile squared-distance cutoff the sim uses
-              # (brotato_core.h bt_core_observe); emitted so the bridge can assert
-              # its own PROJ_MAX_D2 against it instead of relying on a literal.
-              "BT_OBS_PROJ_MAX_D2",
-              # Literal pin of the composed BT_OBS_SIZE (the expression itself is
-              # not parseable here); rl_obs.gd asserts its OBS_SIZE against it.
-              "BT_OBS_SIZE_PINNED")
+              "BT_MAX_CONS", "BT_ACTIONS", "BT_NITEMS", "BT_NWEAPONS", "BT_NCHARACTERS",
+              "BT_OBS_PROJ_MAX_D2", "BT_OBS_ID_LO_MASK", "BT_OBS_ID_HI_SHIFT",
+              "BT_OBS_T_ID_HI", "BT_OBS_SIZE_PINNED")
     found = {}
     for path in paths:
         if not path.is_file():
@@ -361,7 +356,7 @@ def build(items_path: Path, upgrades_path: Path, core_header: Path | None = None
     # the constants and headers it was ported from, because the policy artifact
     # was trained against whichever revision was live at training time.
     revision = {"obs_constants": parse_obs_constants(
-        *[p for p in (state_path, core_path, weapons_path, characters_path) if p])}
+        *[p for p in (state_path, core_path, items_path, weapons_path, characters_path) if p])}
     for label, path in (("core_header", core_header), ("core", core_path), ("state", state_path)):
         if path is not None and path.is_file():
             revision[label + "_path"] = display_path(path)

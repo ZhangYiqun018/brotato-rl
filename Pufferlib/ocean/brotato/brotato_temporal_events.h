@@ -228,10 +228,12 @@ BT_HD static void bt_temporal_set_moving(BT_DEVICE BtState* s, int moving) {
     if (!s->not_moving_bonuses_applied && moving == 0 &&
         bt_temporal_has(s, BT_TEMPORAL_KEY_WHILE_NOT_MOVING)) {
         s->not_moving_bonuses_applied = 1;
+        s->gold_stat_timer = 60.0f;
         (void)bt_temporal_apply_bucket(s, BT_TEMPORAL_KEY_WHILE_NOT_MOVING, 1.0f);
         bt_recompute_links(s);
     } else if (s->not_moving_bonuses_applied && moving != 0) {
         s->not_moving_bonuses_applied = 0;
+        s->gold_stat_timer = 0.0f;
         (void)bt_temporal_apply_bucket(s, BT_TEMPORAL_KEY_WHILE_NOT_MOVING, -1.0f);
         bt_recompute_links(s);
     }
@@ -243,6 +245,25 @@ BT_HD static void bt_temporal_set_moving(BT_DEVICE BtState* s, int moving) {
     } else if (s->moving_bonuses_applied && moving == 0) {
         s->moving_bonuses_applied = 0;
         (void)bt_temporal_apply_bucket(s, BT_TEMPORAL_KEY_WHILE_MOVING, -1.0f);
+    }
+}
+
+BT_HD static void bt_temporal_gold_stat_tick(BT_DEVICE BtState* s) {
+    if (!s->not_moving_bonuses_applied) return;
+    for (int a = 0; a < s->n_bk_active; a++) {
+        int row = (int)s->bk_active[a];
+        BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[row];
+        if (E->custom_key != BT_TEMPORAL_KEY_WHILE_NOT_MOVING ||
+            E->key != BT_ISTR_PERCENT_MATERIALS) continue;
+        for (int c = 0, n = bt_row_owned(s, row); c < n; c++) {
+            int pct = 0, cap = 0;
+            if (!bt_row_get(s, row, E, c, &pct, &cap)) break;
+            float value = (float)pct * 0.01f * s->materials;
+            float actual = bt_maxf(1.0f, bt_fabsf(value));
+            if (cap > 0) actual = bt_minf(actual, (float)cap);
+            if (value < 0.0f) s->materials = bt_maxf(0.0f, s->materials - (float)(int)actual);
+            else s->materials += (float)(int)actual;
+        }
     }
 }
 
