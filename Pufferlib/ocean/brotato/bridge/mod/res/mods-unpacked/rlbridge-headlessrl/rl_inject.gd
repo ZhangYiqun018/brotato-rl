@@ -25,16 +25,21 @@ extends Reference
 
 const MOVE_X := [0.0, 0.0, 0.70710678, 1.0, 0.70710678, 0.0, -0.70710678, -1.0, -0.70710678,
 	0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-	0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+	0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+	0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+	0.0, 0.0, 0.0, 0.0]
 const MOVE_Y := [0.0, -1.0, -0.70710678, 0.0, 0.70710678, 1.0, 0.70710678, 0.0, -0.70710678,
 	0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-	0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-# Phase-factored action space (31 ids, unchanged by the v5 observation bump):
+	0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+	0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+	0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+	0.0, 0.0, 0.0, 0.0]
+# Phase-factored action space (56 ids, BT_ACTIONS = 56):
 # 0..8 movement, 9..20 shop recycle/combine,
-# 21..24 shop lock toggle, 25..28 shop ban, 29/30 crate take/recycle, level-up 4
-# reroll.  Everything past 8 is nonmovement here (the movement table is padded so a
-# masked/legal nonmovement id can never be mistaken for a direction).
-const ACTION_COUNT := 31
+# 21..24 shop lock toggle, 25..28 shop ban, 29/30 crate take/recycle,
+# 31..51 DLC 2 meca, 52..55 shop steal offer 0..3.
+const ACTION_COUNT := 56
 const MOVE_ACTIONS := 9          # 0..8 are movement; 9..30 are nonmovement
 const HOLD := 0
 

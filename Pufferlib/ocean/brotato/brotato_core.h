@@ -2734,6 +2734,11 @@ BT_HD static void bt_spawn_wave_extras(BT_DEVICE BtState* s) {
     /* main.gd:195 apply_evolution_to_current_elite runs before
      * _wave_manager.init builds the wave's elite groups */
     bt_elite_evo_apply(s);
+    for (int i = 0; i < (int)s->pending_steal_elite_count; i++) {
+        if (s->pending_steal_elites[i] >= 0)
+            bt_spawn_elite_group(s, (int)s->pending_steal_elites[i]);
+    }
+    s->pending_steal_elite_count = 0;
     if (s->pending_extra_elite >= 0) {
         bt_spawn_elite_group(s, (int)s->pending_extra_elite);
         s->pending_extra_elite = -1;
@@ -2801,6 +2806,8 @@ BT_HD static float bt_upgrade_offer_value(BT_DEVICE BtState* s, float base) {
 }
 
 /* Encode the observation vector: exactly BT_OBS_SIZE floats into `o`. */
+BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id);
+BT_HD static float bt_shop_steal_caught_chance(BT_DEVICE BtState* s, int slot);
 BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
     if (o == 0) return;
     for (int i = 0; i < BT_OBS_SIZE; i++) o[i] = 0.0f;
@@ -3020,6 +3027,12 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
             ? (float)(s->shop_id[i] >> BT_OBS_ID_HI_SHIFT) : 0.0f;
     o[tb++] = (s->crate_kind == BT_SHOP_ITEM || s->crate_kind == BT_SHOP_WEAPON)
         ? (float)(s->crate_id >> BT_OBS_ID_HI_SHIFT) : 0.0f;
+    /* Gangster steal state (base_shop.gd:57,697-730; item_service.gd:1354-1359). */
+    o[tb++] = (s->phase == 1 && s->shop_item_steals > 0) ? (float)s->shop_item_steals : 0.0f;
+    for (int i = 0; i < 4; i++) {
+        o[tb++] = (s->phase == 1 && bt_action_legal(s, BT_ACT_STEAL0 + i))
+            ? bt_shop_steal_caught_chance(s, i) : 0.0f;
+    }
 }
 
 /* Per-phase action mask for Agent.action_mask (one byte per id, 1 = legal).
@@ -3587,6 +3600,8 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
      * shop action and consumed by the next bt_spawn_wave_extras, so a fresh run
      * starts with none armed.  Set BEFORE bt_enter_wave(1) below. */
     s->pending_extra_elite = -1;
+    s->shop_item_steals = 0;
+    s->pending_steal_elite_count = 0;
     s->items_spawned_this_wave = 0;
     /* scalar-event player state (brotato_scalar_events.h) */
     s->n_death_events = 0;
@@ -9941,8 +9956,8 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
         return bt_weapon_can_combine(s, slot);     /* the game's own can_combine */
     }
     if (id >= BT_ACT_LOCK0 && id < BT_ACT_LOCK0 + 4) {
-        /* the lock button lives on the live ShopItem node, so a slot with no
-         * offer has nothing to lock; no reached profile carries disable_item_locking */
+        /* shop_item.gd:130-137,364: disable_item_locking hides and disables lock. */
+        if (s->scalar_effect[BT_ISTR_DISABLE_ITEM_LOCKING] > 0.0f) return 0;
         return s->shop_kind[id - BT_ACT_LOCK0] != BT_SHOP_NONE;
     }
     if (id >= BT_ACT_BAN0 && id < BT_ACT_BAN0 + 4) {
@@ -9959,6 +9974,17 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
         return bt_meca_can_dismantle(s, id - BT_ACT_DISMANTLE0);
     if (id >= BT_ACT_MECHANIZE0 && id < BT_ACT_MECHANIZE0 + 2 * BT_SLOTS)
         return bt_meca_can_mechanize_option(s, (id - BT_ACT_MECHANIZE0) / 2);
+    if (id >= BT_ACT_STEAL0 && id < BT_ACT_STEAL0 + 4) {
+        /* shop_items_container.gd:101-110 + base_shop.gd:698 */
+        int slot = id - BT_ACT_STEAL0;
+        if (!ready || s->shop_item_steals == 0) return 0;
+        unsigned char kind = s->shop_kind[slot];
+        unsigned short oid = s->shop_id[slot];
+        if (kind == BT_SHOP_ITEM && (int)oid < BT_NITEMS) return 1;
+        if (kind == BT_SHOP_WEAPON && bt_weapon_valid(oid))
+            return bt_wshop_slot_can_buy(s, slot);
+        return 0;
+    }
     return 0;
 }
 

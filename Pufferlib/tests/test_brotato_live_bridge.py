@@ -90,7 +90,7 @@ def test_demon_emits_current_schema_and_starting_weapon(tmp_path):
     for row in rows:
         assert row["contract"] == "full_v6"
         assert row["obs_version"] == 6
-        assert len(row["obs"]) == 484, (row["tick"], len(row["obs"]))
+        assert len(row["obs"]) == 489, (row["tick"], len(row["obs"]))
         assert row["weapon_count"] == 1, row["tick"]
         assert any(row["obs"][79:87]), row["tick"]
         assert row["obs"][87:127] == [0.0] * 40, row["tick"]

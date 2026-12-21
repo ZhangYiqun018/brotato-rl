@@ -40,6 +40,7 @@ var shop_recycles := 0
 var shop_combines := 0
 var shop_locks := 0
 var shop_bans := 0
+var shop_steals := 0
 var level_ups_chosen := 0
 var level_up_rerolls := 0
 var crate_takes := 0
@@ -47,7 +48,7 @@ var crate_recycles := 0
 var failures := 0
 var last_error := ""
 var clean_actions := false
-var action_count := 31
+var action_count := 56
 
 
 func _note(message: String) -> void:
@@ -110,6 +111,33 @@ func _buy_shop_slot(shop, slot_idx: int) -> Dictionary:
 	shop_buys += 1
 	shop_actions_done += 1
 	return {"ok": true, "kind": "buy_weapon" if data is WeaponData else "buy_item"}
+
+
+func _steal_shop_slot(shop, slot_idx: int) -> Dictionary:
+	var container = shop._get_shop_items_container(0)
+	if container == null:
+		return _fail("shop_container_missing")
+	var steals_before := int(container.get("item_steals"))
+	if steals_before <= 0:
+		return _fail("shop_no_item_steals_remaining")
+	var slots = container.get("_shop_items")
+	if typeof(slots) != TYPE_ARRAY or slot_idx >= slots.size():
+		return _fail("shop_slot_%d_empty" % slot_idx)
+	var slot = slots[slot_idx]
+	if slot == null or not slot.active or slot.item_data == null:
+		return _fail("shop_slot_%d_empty" % slot_idx)
+	var data = slot.item_data
+	if not (data is ItemData or data is WeaponData):
+		return _fail("shop_slot_%d_unsupported_type" % slot_idx)
+	if data is WeaponData:
+		if container.has_method("_can_weapon_be_bought") and not bool(container.call("_can_weapon_be_bought", slot)):
+			return _fail("shop_slot_%d_weapon_not_eligible" % slot_idx)
+	container.on_shop_item_steal_button_pressed(slot)
+	if slot.active:
+		return _fail("shop_slot_%d_steal_not_applied" % slot_idx)
+	shop_steals += 1
+	shop_actions_done += 1
+	return {"ok": true, "kind": "steal_weapon" if data is WeaponData else "steal_item", "slot": slot_idx}
 
 
 func shop_action(shop, action: int) -> Dictionary:
@@ -222,12 +250,15 @@ func shop_action(shop, action: int) -> Dictionary:
 		return _shop_lock_toggle(shop, action - 21)
 	if action >= 25 and action <= 28:
 		return _shop_ban_offer(shop, action - 25)
+	if action >= 52 and action <= 55:
+		return _steal_shop_slot(shop, action - 52)
 	return _fail("unsupported_shop_action_%d" % action)
 
 
 # Post-condition verification: a buy must move gold (or consume the slot), a
 # reroll must change the offer list, a skip must leave the shop scene.
 func verify_shop(shop, kind: String, before: Dictionary, scene_name: String) -> Dictionary:
+	var scont = shop._get_shop_items_container(0) if (shop != null and shop.has_method("_get_shop_items_container")) else null
 	var now := {
 		"gold": RunData.get_player_gold(0),
 		"currency": RunData.get_player_currency(0),
@@ -238,7 +269,8 @@ func verify_shop(shop, kind: String, before: Dictionary, scene_name: String) -> 
 		# of the comparison (shop_snapshot() already carries them for `before`).
 		"ban_tokens": ban_tokens(),
 		"banned_count": RunData.players_data[0].banned_items.size(),
-		"locked_count": RunData.locked_shop_items[0].size()
+		"locked_count": RunData.locked_shop_items[0].size(),
+		"item_steals": int(scont.get("item_steals")) if scont != null else 0
 	}
 	var applied := 0
 	var error := ""
@@ -248,6 +280,14 @@ func verify_shop(shop, kind: String, before: Dictionary, scene_name: String) -> 
 				applied = 1
 			else:
 				error = "currency unchanged (%s -> %s)" % [str(before.get("currency")), str(now["currency"])]
+		"steal_item", "steal_weapon":
+			var steals_before := int(before.get("item_steals", -1))
+			if steals_before > 0 and int(now["item_steals"]) == steals_before - 1:
+				applied = 1
+			elif now["offers"] != before["offers"]:
+				applied = 1
+			else:
+				error = "item_steals unchanged (%s -> %s)" % [str(before.get("item_steals")), str(now["item_steals"])]
 		"reroll":
 			if now["offers"] != before["offers"]:
 				applied = 1
@@ -355,6 +395,7 @@ func _shop_ban_offer(shop, slot: int) -> Dictionary:
 
 
 func shop_snapshot(shop, scene_name: String) -> Dictionary:
+	var scont = shop._get_shop_items_container(0) if (shop != null and shop.has_method("_get_shop_items_container")) else null
 	return {
 		"gold": RunData.get_player_gold(0),
 		"currency": RunData.get_player_currency(0),
@@ -363,7 +404,8 @@ func shop_snapshot(shop, scene_name: String) -> Dictionary:
 		"weapon_count": RunData.get_player_weapons(0).size(),
 		"ban_tokens": ban_tokens(),
 		"banned_count": RunData.players_data[0].banned_items.size(),
-		"locked_count": RunData.locked_shop_items[0].size()
+		"locked_count": RunData.locked_shop_items[0].size(),
+		"item_steals": int(scont.get("item_steals")) if scont != null else 0
 	}
 
 
@@ -667,6 +709,7 @@ func report() -> Dictionary:
 		"shop_skips": shop_skips,
 		"shop_locks": shop_locks,
 		"shop_bans": shop_bans,
+		"shop_steals": shop_steals,
 		"level_ups_chosen": level_ups_chosen,
 		"level_up_rerolls": level_up_rerolls,
 		"crate_takes": crate_takes,

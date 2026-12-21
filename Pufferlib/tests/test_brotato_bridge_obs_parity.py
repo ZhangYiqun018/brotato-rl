@@ -36,24 +36,44 @@ def test_gen_obs_tables_and_rl_obs_constants_match_sim(tmp_path):
     payload = json.loads(out_json.read_text(encoding="utf-8"))
 
     consts = payload["core_revision"]["obs_constants"]
-    assert int(consts["BT_OBS_SIZE_PINNED"]) == 484
+    assert int(consts["BT_OBS_SIZE_PINNED"]) == 489
+    assert int(consts["BT_ACTIONS"]) == 56
     assert int(consts["BT_NITEMS"]) == payload["counts"]["items"] == 294
     assert int(consts["BT_NWEAPONS"]) == payload["counts"]["weapons"] == 320
     assert int(consts["BT_NCHARACTERS"]) == payload["counts"]["characters"] == 74
     assert int(consts["BT_OBS_ID_LO_MASK"]) == 127
     assert int(consts["BT_OBS_ID_HI_SHIFT"]) == 7
     assert int(consts["BT_OBS_T_ID_HI"]) == 11
+    assert int(consts["BT_OBS_T_STEAL"]) == 5
 
     rl_obs_src = RL_OBS_PATH.read_text(encoding="utf-8")
     m_size = re.search(r"const\s+OBS_SIZE\s*:=\s*(\d+)", rl_obs_src)
-    assert m_size and int(m_size.group(1)) == int(consts["BT_OBS_SIZE_PINNED"]) == 484
+    assert m_size and int(m_size.group(1)) == int(consts["BT_OBS_SIZE_PINNED"]) == 489
     assert "const OBS_ID_LO_MASK := 127" in rl_obs_src
     assert "const OBS_ID_HI_SHIFT := 7" in rl_obs_src
     assert "const OBS_TARGET_ID_HI := 11" in rl_obs_src
+    assert "const OBS_TARGET_STEAL := 5" in rl_obs_src
+    assert "const ACTION_COUNT := 56" in rl_obs_src
 
     rl_cfg_src = RL_CFG_PATH.read_text(encoding="utf-8")
     assert "BROTATO_RL_CHARS" in rl_cfg_src
     assert "BROTATO_RL_ENV_INDEX" in rl_cfg_src
+
+    # Verify bridge action IDs (52..55 steal, ACTION_COUNT 56) match brotato_state.h.
+    state_h = (ROOT / "ocean" / "brotato" / "brotato_state.h").read_text(encoding="utf-8")
+    m_steal = re.search(r"#define\s+BT_ACT_STEAL0\s+(\d+)", state_h)
+    m_acts = re.search(r"#define\s+BT_ACTIONS\s+(\d+)", state_h)
+    assert m_steal and int(m_steal.group(1)) == 52
+    assert m_acts and int(m_acts.group(1)) == 56
+
+    rl_progress_src = (MOD_DIR / "rl_progress.gd").read_text(encoding="utf-8")
+    rl_inject_src = (MOD_DIR / "rl_inject.gd").read_text(encoding="utf-8")
+    mod_main_src = (MOD_DIR / "mod_main.gd").read_text(encoding="utf-8")
+    assert "if action >= 52 and action <= 55:" in rl_progress_src
+    assert "_steal_shop_slot(shop, action - 52)" in rl_progress_src
+    assert "on_shop_item_steal_button_pressed" in rl_progress_src
+    assert "const ACTION_COUNT := 56" in rl_inject_src
+    assert "(proposed >= 52 and proposed <= 55)" in mod_main_src
 
 
 def test_bridge_v6_encoding_matches_compiled_sim_bit_for_bit(tmp_path):
@@ -130,7 +150,7 @@ int main(void) {
     )
     res = subprocess.run([str(probe_bin)], check=True, capture_output=True, text=True)
     sim_obs = json.loads(res.stdout)
-    assert len(sim_obs) == 484
+    assert len(sim_obs) == 489
 
     # Reconstruct the bridge's rl_obs.gd v6 categorical/item fields directly from
     # brotato_obs_tables.json (the exact table rl_obs.gd loads at runtime).
@@ -183,9 +203,10 @@ int main(void) {
         want = float(owned) / float(owned + 4) if owned > 0 else 0.0
         assert math.isclose(sim_obs[174 + i], want, rel_tol=0.0, abs_tol=1e-7), (i, sim_obs[174 + i], want)
 
-    # Tail: ban budget [468] and level-up presence [469..472].
+    # Tail: ban budget [468], level-up presence [469..472], steal block [484..488] (Knight -> 0).
     assert math.isclose(sim_obs[468], 5.0 / 8.0, rel_tol=0.0, abs_tol=1e-7)
     assert sim_obs[469:473] == [1.0, 0.0, 1.0, 0.0]
+    assert sim_obs[484:489] == [0.0, 0.0, 0.0, 0.0, 0.0]
 
 
 def test_gdscript_syntax_check_if_godot_available():

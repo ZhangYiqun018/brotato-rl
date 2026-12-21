@@ -119,12 +119,36 @@ BT_HD static int bt_progress_item_index_from_istr(unsigned short key) {
  * (the core resolves ItemService.elites order through BT_ZONE_ELITES), or -1 for
  * an empty roster (the source would return null). */
 BT_HD static int bt_progress_random_elite(BT_DEVICE BtState* s) {
-    /* v1.2 base_shop.gd:420 get_random_neutral_elite_id_hash_from_zone */
+    /* v1.2 base_shop.gd:420,725 get_random_neutral_elite_id_hash_from_zone */
     unsigned short list[BT_MAX_ELITES];
     int nel = bt_zone_elites_by_camp(s, 0, 1, list);
     if (nel <= 0) return -1;
     int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)nel);
     return (int)list[pick];
+}
+
+/* item_service.gd:1354-1359 get_chance_getting_caught(shop_item, wave, base_chance) */
+BT_HD static float bt_shop_steal_caught_chance(BT_DEVICE BtState* s, int slot) {
+    if (slot < 0 || slot >= 4) return 0.0f;
+    unsigned char kind = s->shop_kind[slot];
+    unsigned short oid = s->shop_id[slot];
+    int tier = 0;
+    if (kind == BT_SHOP_ITEM && (int)oid < BT_NITEMS) {
+        tier = (int)BT_ITEMS[oid].tier;
+    } else if (kind == BT_SHOP_WEAPON && bt_weapon_valid(oid)) {
+        tier = bt_weapon_tier(oid);
+    } else {
+        return 0.0f;
+    }
+    float value = bt_shop_slot_price(s, slot);
+    float base_chance = s->scalar_effect[BT_ISTR_ITEM_STEALS_SPAWNS_RANDOM_ELITE];
+    float wave_factor = (float)s->wave * 10.0f / 100.0f;
+    float value_factor = value / 300.0f;
+    float tier_factor = ((float)tier + 1.0f) * 25.0f / 100.0f;
+    float chance = base_chance + wave_factor * value_factor * tier_factor;
+    if (chance > 0.95f) chance = 0.95f;
+    if (chance < 0.0f) chance = 0.0f;
+    return chance;
 }
 
 BT_HD static void bt_progress_roll_upgrade(BT_DEVICE BtState* s) {
@@ -455,6 +479,13 @@ BT_HD static void bt_progress_open_shop(BT_DEVICE BtState* s) {
      * delta is added to the current shop (on_shop_item_bought, :530-536). */
     s->free_rerolls_remaining = (int)s->scalar_effect[BT_ISTR_FREE_REROLLS];
     s->initial_free_rerolls = s->free_rerolls_remaining;
+    /* base_shop.gd:57 _item_steals[player_index] = RunData.get_player_effect(Keys.item_steals_hash) */
+    {
+        int steals = (int)s->scalar_effect[BT_ISTR_ITEM_STEALS];
+        if (steals < 0) steals = 0;
+        if (steals > 255) steals = 255;
+        s->shop_item_steals = (unsigned char)steals;
+    }
     s->has_bonus_free_reroll = 0;   /* shop is freshly filled, never empty */
     bt_wshop_refresh_reroll_price(s);   /* base_shop.gd:132 _ready */
     /* base_shop.gd:110-120 _ready: without settings.keep_lock the per-shop lock
@@ -851,6 +882,50 @@ BT_HD static void bt_progress_shop_go(BT_DEVICE BtState* s) {
     s->regen_timer = bt_regen_period(s->regen);
 }
 
+/* base_shop.gd:697-730 on_shop_item_stolen + shop_items_container.gd:101-118 */
+BT_HD static float bt_progress_steal_shop_offer(BT_DEVICE BtState* s, int slot) {
+    if (slot < 0 || slot >= 4 || s->shop_item_steals == 0) return 0.0f;
+    if (!(s->shop_available & (1u << slot))) return 0.0f;
+    int kind = s->shop_kind[slot];
+    if (kind == BT_SHOP_NONE) return 0.0f;
+    unsigned short offer = s->shop_id[slot];
+    if (kind == BT_SHOP_WEAPON && !bt_wshop_slot_can_buy(s, slot)) return 0.0f;
+    if (kind == BT_SHOP_ITEM && (int)offer >= BT_NITEMS) return 0.0f;
+    float caught_chance = bt_shop_steal_caught_chance(s, slot);
+    s->shop_item_steals--;
+    if (bt_chance(s, caught_chance)) {
+        int elite = bt_progress_random_elite(s);
+        if (elite >= 0 && s->pending_steal_elite_count < BT_STEAL_ELITE_MAX)
+            s->pending_steal_elites[s->pending_steal_elite_count++] = (short)elite;
+    }
+    if (kind == BT_SHOP_WEAPON && s->shop_meca[slot]) {
+        BtWeaponMeca m;
+        bt_meca_offer_copy(s, slot, 0, &m);
+        bt_wshop_sound_draw(s);
+        (void)bt_wshop_buy_meca(s, offer, 0, &m);
+    } else if (kind == BT_SHOP_WEAPON) {
+        (void)bt_wshop_buy(s, offer, s->shop_cursed[slot] ? 1 : 0);
+    } else {
+        s->curse_apply = s->shop_cursed[slot] ? 1 : 0;
+        s->curse_maxmod = 0.0f;
+        bt_progress_buy_item(s, offer);
+        bt_mut_on_equip(s, (int)offer, s->curse_apply);
+        s->curse_apply = 0;
+    }
+    s->shop_available &= (unsigned char)~(1u << slot);
+    bt_wshop_unlock_offer(s, slot);
+    bt_wshop_clear_offer(s, slot);
+    int total_free = (int)s->scalar_effect[BT_ISTR_FREE_REROLLS];
+    if (total_free > s->initial_free_rerolls) {
+        s->free_rerolls_remaining += total_free - s->initial_free_rerolls;
+        s->initial_free_rerolls = total_free;
+    }
+    s->has_bonus_free_reroll = (s->shop_available == 0) ? 1 : 0;
+    bt_wshop_refresh_reroll_price(s);
+    s->shop_timer = s->shop_steps - 1;
+    return 0.5f;
+}
+
 BT_HD static float bt_progress_shop_action_core(BT_DEVICE BtState* s, int action) {
     /* The container's post-purchase buy delay (shop_items_container.gd:27-28,
      * 0.05 s): it ticks down once per shop frame and refuses BUY/STEAL ids only
@@ -862,6 +937,7 @@ BT_HD static float bt_progress_shop_action_core(BT_DEVICE BtState* s, int action
         s->shop_timer--;
         if (action >= 0 && action <= 3) return 0.0f;
         if (action >= BT_ACT_BUY_OPT1_0 && action < BT_ACT_DISMANTLE0 + 4) return 0.0f;
+        if (action >= BT_ACT_STEAL0 && action < BT_ACT_STEAL0 + 4) return 0.0f;
     }
     if (action == 8) {
         /* base_shop.gd:339-349 _on_GoButton_pressed: the hourglass/extra-elite
@@ -954,6 +1030,8 @@ BT_HD static float bt_progress_shop_action_core(BT_DEVICE BtState* s, int action
         bt_meca_mechanize(s, (action - BT_ACT_MECHANIZE0) / 2, (action - BT_ACT_MECHANIZE0) % 2);
         return 0.0f;
     }
+    if (action >= BT_ACT_STEAL0 && action < BT_ACT_STEAL0 + 4)
+        return bt_progress_steal_shop_offer(s, action - BT_ACT_STEAL0);
     /* a meca offer is bought with EffectOption 0 (ids 0..3) or 1 (ids 31..34);
      * shop_items_container.gd:68-70 refuses it until one is chosen */
     int option = 0;

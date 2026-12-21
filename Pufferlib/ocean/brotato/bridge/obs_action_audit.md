@@ -504,3 +504,28 @@ STILL OPEN (other owners): endless waves (EndlessMode), the 165..173 state and
 the new action mechanics (AuditShop), the GPU action mask (CudaParity - pufferl
 gives GPU envs no host-side mask output; the CPU path is wired), the two stale
 bridge constants `rl_inject.gd:30` / `rl_trace.gd:22` (LinuxGame).
+
+# v6 Multi-character + Gangster shop steal extension (obs 489, actions 56)
+
+## Action space (`BT_ACTIONS = 56`, `brotato_state.h`)
+
+| Action | Phase | Sim (`bt_action_legal` / `bt_progress_shop_action_core`) | Bridge (`rl_progress.gd` / `mod_main.gd`) |
+|---|---|---|---|
+| 0..30 | combat/shop/level-up/crate | unchanged v4/v5 semantics | unchanged |
+| 31..34 | shop (DLC 2) | buy meca offer `id-31` with `EffectOption 1` | masked in exported artifact until meca obs lands |
+| 35..38 | shop (DLC 2) | dismantle meca offer `id-35` | masked in exported artifact until meca obs lands |
+| 39..50 | shop (DLC 2) | mechanize owned slot `(id-39)/2` with option `(id-39)%2` | masked in exported artifact until meca obs lands |
+| 51 | crate (DLC 2) | take meca crate weapon with `EffectOption 1` | masked in exported artifact until meca obs lands |
+| 52..55 | shop (DLC 1 Gangster) | `BT_ACT_STEAL0 + i`: steal shop offer `i` (`base_shop.gd:697-730`, `shop_items_container.gd:101-118`). Legal iff `phase == 1`, `shop_timer <= 0`, `shop_item_steals > 0`, and slot `i` has a live item or buy-eligible weapon (`bt_wshop_slot_can_buy`); currency is not required. Non-Gangster characters have `item_steals == 0` so 52..55 are always masked. | `rl_progress.gd:_steal_shop_slot(shop, action - 52)` -> `ShopItemsContainer.on_shop_item_steal_button_pressed(slot)`; `mod_main.gd:_progression_action` allows `52..55` in shop; `rl_inject.gd` sets `ACTION_COUNT = 56` and treats `9..55` as HOLD in combat. |
+
+## Observation tail (`BT_OBS_SIZE_PINNED = 489`, `BT_OBS_T_STEAL = 5`)
+
+Appended after the v6 484-float layout (`0..483` unchanged; `brotato_net.cu` keeps `BT_ENC_HI_BASE = 473` and folds `484..488` into continuous inputs):
+
+| Slot | Field | Sim (`bt_core_observe` / `brotato_gpu_observe.cuh`) | Bridge (`rl_obs.gd`) |
+|---|---|---|---|
+| 484 | `shop.item_steals` | `phase == 1 && shop_item_steals > 0 ? (float)shop_item_steals : 0.0f` | `phase == 1 ? float(shop_container.item_steals) : 0.0` |
+| 485..488 | `shop0..3.steal_caught_chance` | `phase == 1 && bt_action_legal(s, BT_ACT_STEAL0 + i) ? bt_shop_steal_caught_chance(s, i) : 0.0f` (`min(0.95, base + (wave*0.1)*(price/300)*((tier+1)*0.25))`) | `ItemService.get_chance_getting_caught(offer, RunData.current_wave, steal_elite_eff)` when `phase == 1`, `item_steals > 0`, not delay active, and slot `i` is live & eligible; else `0.0` |
+
+Exported artifact mask (`export_policy.py`): clause `1_shop` tests `obs[484] != 0` and `obs[485+i] != 0` for actions `52+i`, matching `bt_action_legal` across steal count, slot liveness, weapon eligibility and buy-delay timer.
+

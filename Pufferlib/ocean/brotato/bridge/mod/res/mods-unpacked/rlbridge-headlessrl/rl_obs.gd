@@ -52,10 +52,12 @@ extends Reference
 #     SoA index order, so exact ties between equidistant enemies may pick a
 #     different one.
 
-const OBS_SIZE := 484
+const OBS_SIZE := 489
 const OBS_ID_LO_MASK := 127
 const OBS_ID_HI_SHIFT := 7
 const OBS_TARGET_ID_HI := 11
+const OBS_TARGET_STEAL := 5
+const ACTION_COUNT := 56
 const FAST_OBS_SIZE := 192
 const FAST_V44_OBS_SIZE := 448
 const V44_RAD_SIZE := 96
@@ -353,9 +355,9 @@ func _apply_constants(constants) -> void:
 	var pinned_proj := float(constants.get("BT_OBS_PROJ_MAX_D2", PROJ_MAX_D2))
 	if pinned_proj != PROJ_MAX_D2:
 		table_error = "PROJ_MAX_D2 %s disagrees with the core tables (%s)" % [str(PROJ_MAX_D2), str(pinned_proj)]
-	var pinned_actions := int(constants.get("BT_ACTIONS", 31))
-	if pinned_actions != 31:
-		table_error = "BT_ACTIONS %d disagrees with this bridge's 31-action table" % pinned_actions
+	var pinned_actions := int(constants.get("BT_ACTIONS", ACTION_COUNT))
+	if pinned_actions != ACTION_COUNT:
+		table_error = "BT_ACTIONS %d disagrees with this bridge's %d-action table" % [pinned_actions, ACTION_COUNT]
 	_note("observation scale: arena %sx%s, max_enemies %d, waves %d, obs %d" % [
 		str(arena_w), str(arena_h), max_enemies, waves, OBS_SIZE])
 
@@ -1463,6 +1465,31 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 		b += 1
 	obs[b] = crate["id_hi"]
 	b += 1
+
+	var steal_remaining := 0
+	var steal_delay := false
+	var steal_elite_eff := 0.0
+	if phase == 1 and shop_container != null and is_instance_valid(shop_container):
+		steal_remaining = int(shop_container.get("item_steals"))
+		if typeof(shop_container.get("_is_delay_active")) == TYPE_BOOL:
+			steal_delay = bool(shop_container.get("_is_delay_active"))
+		steal_elite_eff = _numeric(RunData.get_player_effect(Keys.item_steals_spawns_random_elite_hash, 0), 0.0, "item_steals_spawns_random_elite")
+	obs[b] = float(steal_remaining) if (phase == 1 and steal_remaining > 0) else 0.0
+	b += 1
+	for si in range(SHOP_OFFERS):
+		var steal_chance := 0.0
+		if phase == 1 and steal_remaining > 0 and not steal_delay and si < live_offers.size() and live_offers[si] != null:
+			var sitem = live_offers[si]
+			var sdata = sitem.item_data
+			var can_steal := false
+			if sdata is ItemData:
+				can_steal = true
+			elif sdata is WeaponData and shop_container.has_method("_can_weapon_be_bought"):
+				can_steal = bool(shop_container.call("_can_weapon_be_bought", sitem))
+			if can_steal:
+				steal_chance = _numeric(ItemService.get_chance_getting_caught(sitem, RunData.current_wave, steal_elite_eff), 0.0, "steal caught chance")
+		obs[b] = steal_chance
+		b += 1
 
 	if fast_ext:
 		var fast_res: Dictionary = _append_fast_ext(obs, b, scene, player, phase, px, py, max_hp, materials,

@@ -227,6 +227,8 @@ IMPLEMENTED_EFFECT_KEYS = {
     "effect_mutate_end_of_wave": ("bt_mut_wave_end", "test_brotato_mutation"),
     "dual_evolution": ("bt_evo_dual", "test_brotato_evolution"),
     "stat_evolution": ("bt_core_stat_add", "test_brotato_evolution"),
+    "item_steals": ("bt_progress_steal_shop_offer", "test_brotato_steal"),
+    "item_steals_spawns_random_elite": ("bt_shop_steal_caught_chance", "test_brotato_steal"),
 }
 DESCRIPTIVE_EFFECT_KEYS = {
     "burn_weapon": (

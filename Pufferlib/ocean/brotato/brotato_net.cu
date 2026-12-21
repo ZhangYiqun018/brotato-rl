@@ -13,7 +13,7 @@
 #define BT_ENC_WPN_ROWS    (BT_NWEAPONS + 1)
 #define BT_ENC_ITEM_ROWS   (BT_NITEMS + 1)
 
-/* Layout constants pinned against brotato_state.h v6 (BT_OBS_SIZE == 484). */
+/* Layout constants pinned against brotato_state.h v6 (BT_OBS_SIZE == 489). */
 #define BT_ENC_WPN_BASE    79
 #define BT_ENC_WPN_STRIDE  8
 #define BT_ENC_SHOP_BASE   127
@@ -21,29 +21,30 @@
 #define BT_ENC_CHAR_IDX    139
 #define BT_ENC_CRATE_KIND  169
 #define BT_ENC_CRATE_ID    170
-#define BT_ENC_HI_BASE     (BT_OBS_SIZE - BT_OBS_T_ID_HI)
+#define BT_ENC_HI_BASE     (BT_OBS_SIZE - BT_OBS_T_ID_HI - BT_OBS_T_STEAL)
 #define BT_ENC_HI_WPN_BASE BT_ENC_HI_BASE
 #define BT_ENC_HI_SHOP_BASE (BT_ENC_HI_BASE + BT_WEAPON_SLOTS)
 #define BT_ENC_HI_CRATE_IDX (BT_ENC_HI_BASE + BT_WEAPON_SLOTS + 4)
 
 #define BT_ENC_NCAT_SLOTS  12  /* 1 char + 6 weapons + 4 shop offers + 1 crate */
 #define BT_ENC_NRAW_ID_COLS 23 /* 12 lo/char + 11 hi buckets excluded from dense copy */
-#define BT_ENC_CONT_D      (BT_OBS_SIZE - BT_ENC_NRAW_ID_COLS) /* 461 */
+#define BT_ENC_CONT_D      (BT_OBS_SIZE - BT_ENC_NRAW_ID_COLS) /* 466 */
 #define BT_ENC_EMB_TOTAL   (BT_ENC_NCAT_SLOTS * BT_ENC_EMB_D)  /* 192 */
-#define BT_ENC_PACKED_RAW  (BT_ENC_CONT_D + BT_ENC_EMB_TOTAL)  /* 653 */
-#define BT_ENC_PACKED_D    (((BT_ENC_PACKED_RAW + 7) / 8) * 8) /* 656 */
+#define BT_ENC_PACKED_RAW  (BT_ENC_CONT_D + BT_ENC_EMB_TOTAL)  /* 658 */
+#define BT_ENC_PACKED_D    (((BT_ENC_PACKED_RAW + 7) / 8) * 8) /* 664 */
 
-static_assert(BT_OBS_SIZE == 484, "brotato_net.cu expects v6 BT_OBS_SIZE == 484");
+static_assert(BT_OBS_SIZE == 489, "brotato_net.cu expects v6+steal BT_OBS_SIZE == 489");
 static_assert(BT_ENC_HI_BASE == 473, "brotato_net.cu expects v6 BT_OBS_T_ID_HI at offset 473");
 static_assert((BT_ENC_CHAR_ROWS * BT_ENC_EMB_D) % 8 == 0, "char_emb must be 8-aligned");
 static_assert((BT_ENC_WPN_ROWS * BT_ENC_EMB_D) % 8 == 0, "wpn_emb must be 8-aligned");
 static_assert((BT_ENC_ITEM_ROWS * BT_ENC_EMB_D) % 8 == 0, "item_emb must be 8-aligned");
 static_assert(BT_ENC_PACKED_D % 8 == 0, "packed dim must be 8-aligned");
 
-/* Maps dense continuous index [0..BT_ENC_CONT_D-1] -> raw obs index [0..472],
- * skipping the 12 raw categorical ID columns (79+8k, 128+3i, 139, 170). */
+/* Maps dense continuous index [0..BT_ENC_CONT_D-1] -> raw obs index [0..488],
+ * skipping the 12 raw categorical ID columns (79+8k, 128+3i, 139, 170) and
+ * the 11 high-bucket ID columns (473..483). */
 __device__ __host__ static inline int bt_enc_is_raw_id_col(int col) {
-    if (col >= BT_ENC_HI_BASE) return 1;
+    if (col >= BT_ENC_HI_BASE && col < BT_ENC_HI_BASE + BT_OBS_T_ID_HI) return 1;
     if (col == BT_ENC_CHAR_IDX || col == BT_ENC_CRATE_ID) return 1;
     if (col >= BT_ENC_WPN_BASE && col < BT_ENC_WPN_BASE + BT_WEAPON_SLOTS * BT_ENC_WPN_STRIDE) {
         if ((col - BT_ENC_WPN_BASE) % BT_ENC_WPN_STRIDE == 0) return 1;

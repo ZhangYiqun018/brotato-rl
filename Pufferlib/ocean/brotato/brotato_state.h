@@ -349,8 +349,9 @@ BT_HD static inline int bt_geom_index(int kind) {
  *                       31..34 with its second, 35..38 dismantle offer id-35,
  *                       39..50 mechanize owned slot (id-39)/2 with option (id-39)%2
  *   DLC 2 crate:        29 take a meca crate weapon with option 0, 51 option 1
+ *   DLC 1 Gangster:     52..55 steal offer (id-52) when item_steals > 0
  * Masked ids must be ignored by the core as well as by the policy. */
-#define BT_ACTIONS 52
+#define BT_ACTIONS 56
 #define BT_ACT_HOLD 0
 #define BT_ACT_MOVE_N 1
 #define BT_ACT_MOVE_COUNT 9        /* combat ids 1..8 */
@@ -367,6 +368,8 @@ BT_HD static inline int bt_geom_index(int kind) {
 #define BT_ACT_DISMANTLE0 35       /* shop ids 35..38: dismantle meca offer id-35 */
 #define BT_ACT_MECHANIZE0 39       /* shop ids 39..50: slot (id-39)/2, option (id-39)%2 */
 #define BT_ACT_CRATE_TAKE_OPT1 51
+#define BT_ACT_STEAL0 52           /* shop ids 52..55: steal offer id-52 (base_shop.gd:697-730) */
+#define BT_STEAL_ELITE_MAX 4
 #define BT_SHOP_NONE 0
 /* shop_items_container.gd:27-28 `_buy_delay_timer.wait_time = 0.05` -> the
  * number of 60 Hz frames Godot's Timer needs to reach its timeout
@@ -768,9 +771,10 @@ struct Log {
 #define BT_OBS_T_BAN 1
 #define BT_OBS_T_LVLOFF 4
 #define BT_OBS_T_ID_HI 11
+#define BT_OBS_T_STEAL 5           /* remaining steals + 4 per-slot caught chance */
 #define BT_OBS_TARGET (BT_OBS_T_STATS + BT_OBS_T_LOCKS + BT_OBS_T_CRATE + \
                        BT_OBS_T_LVLRR + BT_OBS_T_ITEMS + BT_OBS_T_BAN + \
-                       BT_OBS_T_LVLOFF + BT_OBS_T_ID_HI)
+                       BT_OBS_T_LVLOFF + BT_OBS_T_ID_HI + BT_OBS_T_STEAL)
 #define BT_OBS_SIZE (BT_OBS_PLAYER + BT_OBS_ITEMS + BT_OBS_UPGRADES + \
                      BT_OBS_ENEMIES + BT_OBS_WAVE + BT_OBS_PROJ + BT_OBS_CONS + \
                      BT_OBS_WEAPONS + BT_OBS_SHOP_EXT + BT_OBS_PROFILE + \
@@ -780,7 +784,7 @@ struct Log {
  * BT_OBS_SIZE_PINNED, rl_obs.gd asserts its own OBS_SIZE against it, and
  * tests/test_brotato_weapon_observe.cpp asserts BT_OBS_SIZE == this pin, so the
  * bridge can never drift from the sim.  Bump both together. */
-#define BT_OBS_SIZE_PINNED 484
+#define BT_OBS_SIZE_PINNED 489
 
 /* run_data.gd:19 BAN_MAX_TOKEN: the ban-button budget, and the divisor of the
  * BT_OBS_T_BAN observation field (ban_tokens / BT_BAN_MAX_TOKEN). */
@@ -1812,6 +1816,11 @@ typedef struct BtState {
     unsigned char crate_kind;
     unsigned short crate_id;
     unsigned char crate_cursed;
+    /* base_shop.gd:57,698-726: remaining steals in the current shop visit and
+     * neutral elites queued for the next wave by getting caught stealing. */
+    unsigned char shop_item_steals;
+    unsigned char pending_steal_elite_count;
+    short pending_steal_elites[BT_STEAL_ELITE_MAX];
     /* UpgradesUIPlayerContainer._reroll_count/_reroll_price
      * (upgrades_ui_player_container.gd:16,57-75): the level-up reroll is charged
      * in gold at ItemService.get_reroll_price(current_wave, _reroll_count) and

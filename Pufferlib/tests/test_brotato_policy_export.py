@@ -362,7 +362,7 @@ def test_observation_schema_is_derived_from_core_headers(tmp_path):
     assert block["stats"] == 4 and block["crate"] == 4
     assert block["level_up_reroll"] == 1
     assert block["ban_tokens"] == 1 and block["level_up_offers"] == 4
-    assert block["id_hi"] == 11
+    assert block["id_hi"] == 11 and block["steal"] == 5
     assert schema["fields"][target + 0] == "target.harvesting/100"
     assert schema["fields"][target + 1] == "target.luck/100"
     assert schema["fields"][target + 2] == "target.endless_factor_squashed"
@@ -383,7 +383,9 @@ def test_observation_schema_is_derived_from_core_headers(tmp_path):
     assert schema["fields"][473:479] == ["weapon%d.id_hi" % i for i in range(6)]
     assert schema["fields"][479:483] == ["shop%d.content_id_hi" % i for i in range(4)]
     assert schema["fields"][483] == "crate.offer_id_hi"
-    assert len(schema["fields"]) == obs == 484
+    assert schema["fields"][484] == "shop.item_steals"
+    assert schema["fields"][485:489] == ["shop%d.steal_caught_chance" % i for i in range(4)]
+    assert len(schema["fields"]) == obs == 489
 
 
 def _fmt(value):
@@ -430,7 +432,7 @@ def test_action_map_and_mask_are_derived_from_the_core_contract(tmp_path):
     assert combat["0"] == "hold" and combat["8"] == "north_west"
     # Everything past the movement block is masked off in combat, never a
     # diagonal clamp and never a shop action.
-    assert combat["9-51"] == "masked_in_combat"
+    assert combat["9-55"] == "masked_in_combat"
     assert shop == {
         "0-3": "buy_offer", "4": "reroll", "5-7": "masked_in_shop",
         "8": "skip", "9-14": "recycle_weapon_slot",
@@ -438,12 +440,13 @@ def test_action_map_and_mask_are_derived_from_the_core_contract(tmp_path):
         "25-28": "ban_offer", "29-30": "masked_in_shop",
         "31-34": "buy_offer_option_1", "35-38": "dismantle_offer",
         "39-50": "mechanize_weapon_slot_option", "51": "masked_in_shop",
+        "52-55": "steal_offer",
     }
     assert level_up == {
         "0-3": "choose_offer", "4": "reroll_offers",
         "5-28": "masked_in_level_up", "29": "take_crate_item",
         "30": "recycle_crate_item", "31-50": "masked_in_level_up",
-        "51": "take_crate_item_option_1",
+        "51": "take_crate_item_option_1", "52-55": "masked_in_level_up",
     }
     assert "mingru" in artifact["notes"]
     layout = _layout(OBS, HID, 1, ACTIONS)
@@ -455,8 +458,8 @@ def test_action_map_and_mask_are_derived_from_the_core_contract(tmp_path):
 def test_action_count_and_mask_match_the_live_core(tmp_path):
     # The exported action space must be the live core's BT_ACTIONS (the v5
     # contract: 203 obs / 52 actions with the DLC 2 ids).
-    assert OBS == 484
-    assert ACTIONS == 52
+    assert OBS == 489
+    assert ACTIONS == 56
     bounds = CORE.constants["action_bounds"]
     assert bounds == {
         "BT_ACT_MOVE_COUNT": 9, "BT_ACT_BUY0": 0, "BT_ACT_REROLL": 4,
@@ -464,7 +467,7 @@ def test_action_count_and_mask_match_the_live_core(tmp_path):
         "BT_ACT_LOCK0": 21, "BT_ACT_BAN0": 25, "BT_ACT_CRATE_TAKE": 29,
         "BT_ACT_CRATE_RECYCLE": 30, "move_count": 9,
         "BT_ACT_BUY_OPT1_0": 31, "BT_ACT_DISMANTLE0": 35, "BT_ACT_MECHANIZE0": 39,
-        "BT_ACT_CRATE_TAKE_OPT1": 51,
+        "BT_ACT_CRATE_TAKE_OPT1": 51, "BT_ACT_STEAL0": 52,
         # named by the lock/ban conditionals
         "BT_SHOP_NONE": 0, "BT_SHOP_ITEM": 1,
     }
@@ -512,6 +515,10 @@ def test_action_count_and_mask_match_the_live_core(tmp_path):
         # the DLC 2 ids stay masked until the observation reports meca state
         {"clause": "1_shop", "id_base": 31, "count": 21,
          "tests": [{"op": "equals", "value": -1, "field_base": 7, "field_stride": 0}]},
+        # Gangster steal ids 52..55: remaining steals > 0 and slot caught chance > 0
+        {"clause": "1_shop", "id_base": 52, "count": 4,
+         "tests": [{"op": "nonzero", "field_base": 484, "field_stride": 0},
+                   {"op": "nonzero", "field_base": 485, "field_stride": 1}]},
     ]
     assert artifact["observation_schema"]["constants"]["shop_offer_kind_field"] == 127
     assert artifact["observation_schema"]["constants"]["shop_offer_kind_stride"] == 3
@@ -598,8 +605,8 @@ def test_export_accepts_the_trainer_format_for_the_trained_arch(tmp_path):
 
     artifact = export.export(str(checkpoint), str(tmp_path / "policy.json"),
                              None, hidden, layers, ACTIONS)
-    assert artifact["layout"]["obs_size"] == OBS == 484
-    assert artifact["layout"]["actions"] == ACTIONS == 52
+    assert artifact["layout"]["obs_size"] == OBS == 489
+    assert artifact["layout"]["actions"] == ACTIONS == 56
     assert artifact["observation_schema"]["matches_layout"] is True
     by_name = {t["name"]: t for t in artifact["tensors"]}
     for name, _shape, numel in layout:
@@ -911,7 +918,7 @@ def test_pinned_obs_size_disagreement_is_refused(tmp_path):
     """brotato_state.h carries a literal BT_OBS_SIZE_PINNED for consumers that
     cannot evaluate the composed expression; a stale pin must refuse the export
     rather than label an artifact with a width the engine does not use."""
-    assert CORE.constants["obs_size_pinned"] == CORE.obs_size == 484
+    assert CORE.constants["obs_size_pinned"] == CORE.obs_size == 489
 
     core_dir = tmp_path / "core"
     core_dir.mkdir()
@@ -919,8 +926,8 @@ def test_pinned_obs_size_disagreement_is_refused(tmp_path):
         (core_dir / header).write_bytes(
             (export.DEFAULT_CORE_DIR / header).read_bytes())
     state = core_dir / "brotato_state.h"
-    state.write_text(state.read_text().replace("BT_OBS_SIZE_PINNED 484",
-                                               "BT_OBS_SIZE_PINNED 485"))
+    state.write_text(state.read_text().replace("BT_OBS_SIZE_PINNED 489",
+                                               "BT_OBS_SIZE_PINNED 490"))
     with pytest.raises(export.ExportError, match="BT_OBS_SIZE_PINNED"):
         export.read_core_schema(str(core_dir))
 
@@ -1115,7 +1122,7 @@ def test_demon_trace_observations_drive_the_exported_policy(tmp_path):
     assert CORE.constants["characters"] == 74
     expected_id = float(_DEMON_CHARACTER_INDEX + 1)
     for obs in obs_seq:
-        assert len(obs) == OBS == 484
+        assert len(obs) == OBS == 489
         assert obs[139] == pytest.approx(expected_id, abs=1e-6)
         assert int(obs[7]) in (0, 1, 2)
     assert any(int(obs[7]) == 0 for obs in obs_seq)     # combat rows exist

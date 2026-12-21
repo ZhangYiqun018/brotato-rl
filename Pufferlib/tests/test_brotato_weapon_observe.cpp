@@ -100,14 +100,15 @@ int main(void) {
               "no crate offer -> all crate slots and id_hi are zero");
     }
 
-    check(BT_OBS_SIZE == 484,
-          "observation width is 484 (161 v3 + 4 stats + 4 locks + 4 crate + 1 level-up reroll + 294 all items + 1 ban budget + 4 level-up presence + 11 id_hi)");
-    check(BT_OBS_TARGET == 323 && BT_OBS_T_STATS == 4 && BT_OBS_T_LOCKS == 4 &&
+    check(BT_OBS_SIZE == 489,
+          "observation width is 489 (161 v3 + 4 stats + 4 locks + 4 crate + 1 level-up reroll + 294 all items + 1 ban budget + 4 level-up presence + 11 id_hi + 5 steal)");
+    check(BT_OBS_TARGET == 328 && BT_OBS_T_STATS == 4 && BT_OBS_T_LOCKS == 4 &&
           BT_OBS_T_CRATE == 4 && BT_OBS_T_LVLRR == 1 && BT_OBS_T_ITEMS == BT_NITEMS &&
-          BT_OBS_T_BAN == 1 && BT_OBS_T_LVLOFF == 4 && BT_OBS_T_ID_HI == 11,
-          "the appended v6 target block is 4 + 4 + 4 + 1 + 294 + 1 + 4 + 11");
-    check(BT_ACTIONS == 52, "action space is 52 (21 v3 + lock 21..24, ban 25..28, crate 29/30, DLC 2 meca 31..51)");
-    check(BT_OBS_SIZE_PINNED == 484 && BT_OBS_SIZE == BT_OBS_SIZE_PINNED,
+          BT_OBS_T_BAN == 1 && BT_OBS_T_LVLOFF == 4 && BT_OBS_T_ID_HI == 11 &&
+          BT_OBS_T_STEAL == 5,
+          "the appended v6 target block is 4 + 4 + 4 + 1 + 294 + 1 + 4 + 11 + 5");
+    check(BT_ACTIONS == 56, "action space is 56 (21 v3 + lock 21..24, ban 25..28, crate 29/30, DLC 2 meca 31..51, steal 52..55)");
+    check(BT_OBS_SIZE_PINNED == 489 && BT_OBS_SIZE == BT_OBS_SIZE_PINNED,
           "the literal pin gen_obs_tables.py emits equals the composed BT_OBS_SIZE");
     check(BT_OBS_WEAPONS == 48 && BT_OBS_SHOP_EXT == 12 && BT_OBS_PROFILE == 2 &&
           BT_OBS_SHOP_ACTION == 20,

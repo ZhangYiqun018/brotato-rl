@@ -463,6 +463,18 @@ BT_HD static void btgo_observe_target(BT_DEVICE BtState* s, BT_DEVICE float* o,
         }
         o[hi_base + kh] = hv;
     }
+    int st_base = hi_base + BT_OBS_T_ID_HI;
+    for (int ks = mem; ks < BT_OBS_T_STEAL; ks += bp) {
+        float sv = 0.0f;
+        if (ks == 0) {
+            sv = (s->phase == 1 && s->shop_item_steals > 0) ? (float)s->shop_item_steals : 0.0f;
+        } else {
+            int si = ks - 1;
+            sv = (s->phase == 1 && bt_action_legal(s, BT_ACT_STEAL0 + si))
+                ? bt_shop_steal_caught_chance(s, si) : 0.0f;
+        }
+        o[st_base + ks] = sv;
+    }
 }
 
 // ---------------------------------------------------------------------------

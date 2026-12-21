@@ -154,29 +154,37 @@ _LEGAL_CLAUSES = (("id < BT_ACT_MOVE_COUNT", 1),
                   # there (shop_item.gd:106-109: weapons are never bannable)
                   ("s->shop_kind[id - BT_ACT_LOCK0] != BT_SHOP_NONE", 1),
                   ("s->shop_kind[slot] != BT_SHOP_ITEM", 1),
-                  ("s->ban_mode && s->ban_tokens > 0", 1))
+                  ("s->ban_mode && s->ban_tokens > 0", 1),
+                  ("id >= BT_ACT_STEAL0 && id < BT_ACT_STEAL0 + 4", 1))
 
 _MOVE_NAMES = ("hold", "north", "north_east", "east", "south_east", "south",
                "south_west", "west", "north_west")
 # DLC 2 mechanization ids (brotato_state.h), appended after the crate pair.
 _MECA_ACTS = ("BT_ACT_BUY_OPT1_0", "BT_ACT_DISMANTLE0", "BT_ACT_MECHANIZE0",
               "BT_ACT_CRATE_TAKE_OPT1")
+_STEAL_ACT = "BT_ACT_STEAL0"
 
 
 def _meca_span(bounds: dict, slots: int, actions: int):
     """(first, last) of the DLC 2 ids, or None when the core has none; refuses a
     layout that is not buy-option-1 x4, dismantle x4, mechanize x2*slots, crate
-    option 1, ending at the last action id."""
+    option 1 (optionally followed by steal x4)."""
     if not all(name in bounds for name in _MECA_ACTS):
         return None
     first = bounds["BT_ACT_BUY_OPT1_0"]
+    take1 = bounds["BT_ACT_CRATE_TAKE_OPT1"]
     if (first != bounds["BT_ACT_CRATE_RECYCLE"] + 1
             or bounds["BT_ACT_DISMANTLE0"] != first + 4
             or bounds["BT_ACT_MECHANIZE0"] != first + 8
-            or bounds["BT_ACT_CRATE_TAKE_OPT1"] != first + 8 + 2 * slots
-            or bounds["BT_ACT_CRATE_TAKE_OPT1"] != actions - 1):
+            or take1 != first + 8 + 2 * slots):
         raise ExportError("DLC 2 action layout bounds disagree: %r (actions=%d)" % (bounds, actions))
-    return first, actions - 1
+    if _STEAL_ACT in bounds:
+        steal0 = bounds[_STEAL_ACT]
+        if steal0 != take1 + 1 or steal0 + 3 != actions - 1:
+            raise ExportError("steal action layout bounds disagree: %r (actions=%d)" % (bounds, actions))
+    elif take1 != actions - 1:
+        raise ExportError("DLC 2 action layout bounds disagree: %r (actions=%d)" % (bounds, actions))
+    return first, take1
 
 
 def _func_body(text: str, name: str) -> str:
@@ -288,6 +296,8 @@ def parse_action_bounds(defined: dict, sources: dict, is_fast: bool = False) -> 
     for name in _MECA_ACTS:
         if name in defined:
             bounds[name] = int(defined[name])
+    if _STEAL_ACT in defined:
+        bounds[_STEAL_ACT] = int(defined[_STEAL_ACT])
     bounds["move_count"] = move
     if defined.get("BT_ACT_NON_COLLIDING"):
         bounds["non_colliding"] = 1
@@ -335,7 +345,9 @@ def build_action_mask(actions: int, bounds: dict, phase_index: int,
                       reroll_available_field: int, weapon_id_field: int,
                       weapon_id_stride: int, ban_field: int,
                       level_up_present_field: int, gold_field: int,
-                      lvl_reroll_price_field: int) -> dict:
+                      lvl_reroll_price_field: int,
+                      steals_field: int | None = None,
+                      steal_chance_field: int | None = None) -> dict:
     """Per-phase legality + the state-dependent rules, straight from the core's
     single legality function (``bt_action_legal``, brotato_core.h; the mask
     function just delegates to it).
@@ -475,15 +487,24 @@ def build_action_mask(actions: int, bounds: dict, phase_index: int,
         # previews, which the observation does not report yet: the artifact
         # keeps them masked (the phase field is never -1).
         first = bounds["BT_ACT_BUY_OPT1_0"]
+        take1 = bounds["BT_ACT_CRATE_TAKE_OPT1"]
         mask["conditionals"].append(
-            {"clause": "1_shop", "id_base": first, "count": actions - first,
+            {"clause": "1_shop", "id_base": first, "count": take1 - first + 1,
              "tests": [{"op": "equals", "value": -1, "field_base": phase_index,
                         "field_stride": 0}]})
         mask["unobservable_conditions"] += (
             " The DLC 2 ids %d..%d (buy with EffectOption 1, dismantle, "
             "mechanize, crate option 1) stay masked in this artifact until the "
             "observation reports meca offers, meca parts and the mechanize "
-            "previews." % (first, actions - 1))
+            "previews." % (first, take1))
+    if _STEAL_ACT in bounds and steals_field is not None and steal_chance_field is not None:
+        steal0 = bounds[_STEAL_ACT]
+        mask["conditionals"].append(
+            {"clause": "1_shop", "id_base": steal0, "count": 4,
+             "tests": [{"op": "nonzero", "field_base": steals_field,
+                        "field_stride": 0},
+                       {"op": "nonzero", "field_base": steal_chance_field,
+                        "field_stride": 1}]})
     return mask
 
 
@@ -589,6 +610,10 @@ def build_action_map(actions: int, slots: int, bounds: dict) -> dict:
         shop.update(span(take1, take1, "masked_in_shop"))
         level_up.update(span(buy1, take1 - 1, "masked_in_level_up"))
         level_up.update(span(take1, take1, "take_crate_item_option_1"))
+    if _STEAL_ACT in bounds:
+        steal0 = bounds[_STEAL_ACT]
+        shop.update(span(steal0, steal0 + 3, "steal_offer"))
+        level_up.update(span(steal0, steal0 + 3, "masked_in_level_up"))
     return {"head0": {"combat": combat, "shop": shop, "level_up": level_up}}
 
 
@@ -952,7 +977,8 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
                 "BT_NITEMS", "BT_NWEAPONS", "BT_NCHARACTERS", "BT_CHARACTER_SLOT_DEFAULT",
                 "BT_OBS_T_STATS", "BT_OBS_T_LOCKS", "BT_OBS_T_CRATE",
                 "BT_OBS_T_LVLRR", "BT_OBS_T_ITEMS", "BT_OBS_T_BAN",
-                "BT_OBS_T_LVLOFF", "BT_OBS_T_ID_HI", "BT_OBS_SIZE_PINNED")
+                "BT_OBS_T_LVLOFF", "BT_OBS_T_ID_HI", "BT_OBS_T_STEAL",
+                "BT_OBS_SIZE_PINNED")
     absent = [name for name in required if name not in defined]
     if absent:
         raise ExportError(
@@ -1029,11 +1055,14 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
     t_ban = int(defined["BT_OBS_T_BAN"])
     t_lvloff = int(defined["BT_OBS_T_LVLOFF"])
     t_id_hi = int(defined["BT_OBS_T_ID_HI"])
-    if t_stats != 4 or t_lvlrr != 1 or t_crate != 4 or t_ban != 1 or t_lvloff != 4 or t_id_hi != 11:
+    t_steal = int(defined["BT_OBS_T_STEAL"])
+    if (t_stats != 4 or t_lvlrr != 1 or t_crate != 4 or t_ban != 1
+            or t_lvloff != 4 or t_id_hi != 11 or t_steal != 5):
         raise ExportError(
             "the v6 target block changed shape (stats=%d, crate=%d, "
-            "level-up reroll=%d, ban=%d, level-up offers=%d, id_hi=%d); the schema mapping "
-            "needs updating" % (t_stats, t_crate, t_lvlrr, t_ban, t_lvloff, t_id_hi))
+            "level-up reroll=%d, ban=%d, level-up offers=%d, id_hi=%d, steal=%d); "
+            "the schema mapping needs updating"
+            % (t_stats, t_crate, t_lvlrr, t_ban, t_lvloff, t_id_hi, t_steal))
     fields += ["target.harvesting/100", "target.luck/100",
                "target.endless_factor_squashed", "target.wave/50"]
     for i in range(t_locks):
@@ -1056,6 +1085,9 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
     for i in range(4):
         fields += ["shop%d.content_id_hi" % i]
     fields += ["crate.offer_id_hi"]
+    fields += ["shop.item_steals"]
+    for i in range(4):
+        fields += ["shop%d.steal_caught_chance" % i]
 
     if is_fast and "BT_OBS_FAST_EXT" in defined:
         for i in range(4):
@@ -1119,6 +1151,8 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
     level_up_present_field = fields.index("level_up0.offer_present")
     gold_field = fields.index("materials/100")
     lvl_reroll_price_field = fields.index("level_up.reroll_price")
+    steals_field = fields.index("shop.item_steals")
+    steal_chance_field = fields.index("shop0.steal_caught_chance")
     build_action_mask(int(defined["BT_ACTIONS"]), action_bounds, phase_index,
                       crate_index, kind_field, kind_stride,
                       fields.index("shop0.buyable"),
@@ -1131,7 +1165,7 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
                        - next(i for i, f in enumerate(fields)
                               if f.startswith("weapon0.id"))),
                       ban_field, level_up_present_field, gold_field,
-                      lvl_reroll_price_field)
+                      lvl_reroll_price_field, steals_field, steal_chance_field)
 
     constants = {
         "arena_w": aw, "arena_h": ah, "max_enemies": max_enemies,
@@ -1146,7 +1180,7 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
         "target_block": {"stats": t_stats, "locks": t_locks, "crate": t_crate,
                          "level_up_reroll": t_lvlrr, "guide_items": t_items,
                          "ban_tokens": t_ban, "level_up_offers": t_lvloff,
-                         "id_hi": t_id_hi},
+                         "id_hi": t_id_hi, "steal": t_steal},
         "guide_items": guide_items,
         "phase_field_index": phase_index,
         "crate_field_index": crate_index,
@@ -1167,6 +1201,8 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
         "level_up_present_count": t_lvloff,
         "gold_field": gold_field,
         "lvl_reroll_price_field": lvl_reroll_price_field,
+        "shop_item_steals_field": steals_field,
+        "shop_steal_chance_field": steal_chance_field,
         "action_bounds": action_bounds,
         "is_fast_core": is_fast,
         "default_combat_frame_skip": 4 if is_fast else 1,
@@ -1497,7 +1533,9 @@ def build_artifact(checkpoint_path, tensors, obs_size, hidden, layers, actions,
                 core.constants["ban_field"],
                 core.constants["level_up_present_field"],
                 core.constants["gold_field"],
-                core.constants["lvl_reroll_price_field"])),
+                core.constants["lvl_reroll_price_field"],
+                core.constants.get("shop_item_steals_field"),
+                core.constants.get("shop_steal_chance_field"))),
         "tensors": encoded,
         "source_checkpoint": {
             "path": os.path.basename(checkpoint_path),

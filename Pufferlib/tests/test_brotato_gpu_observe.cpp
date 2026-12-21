@@ -166,6 +166,7 @@ static void randomize(BtState* s, int allow_ties) {
     s->crate_cursed = (unsigned char)rndi(2);
     s->lvl_reroll_price = rndi(200);
     s->shop_available = (unsigned char)(rnd() & 15u);
+    s->shop_item_steals = (unsigned char)rndi(3);
     s->shop_timer = (rnd() & 1u) ? rndi(120) : -rndi(5);
     s->paid_rerolls = rndi(5);
     s->free_rerolls_remaining = rndi(3);
@@ -251,7 +252,7 @@ static BtState g_live;
 static float g_live_obs[BT_OBS_SIZE];
 
 int main(void) {
-    check(BT_OBS_SIZE == 484, "BT_OBS_SIZE is 484");
+    check(BT_OBS_SIZE == 489, "BT_OBS_SIZE is 489");
 
     /* A. randomized synthetic states */
     int okA = 1;
