@@ -165,7 +165,10 @@ BT_HD static void bt_character_apply(BT_DEVICE BtState* s) {
             continue;
         }
         if (effect->opcode == BT_ITEMEFF_WEAPON_TYPE_BONUS) {
-            bt_wstats_type_bonus_add(s, effect->value2, effect->aux2_key, effect->value);
+            unsigned short stat_key = effect->aux2_key;
+            /* WeaponTypeBonusEffect stores max_range as the weapon-property ordinal 29. */
+            if (stat_key == 29) stat_key = BT_ISTR_MAX_RANGE;
+            bt_wstats_type_bonus_add(s, effect->value2, stat_key, effect->value);
             continue;
         }
         if (effect->opcode == BT_ITEMEFF_STAT_GAINS_MODIFICATION) {

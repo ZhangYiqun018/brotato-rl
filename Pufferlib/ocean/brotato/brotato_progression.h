@@ -357,6 +357,8 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
         if (s->wave <= BT_WSHOP_MAX_WAVE_TWO_WEAPONS_GUARANTEED) {
             /* Guaranteed branch: no CHANCE_WEAPON draw (item_service.gd:247-249) */
             kind = (weapons_offered < weapons_guaranteed) ? BT_SHOP_WEAPON : BT_SHOP_ITEM;
+        } else if (s->guaranteed_bait_count > 0) {
+            kind = BT_SHOP_ITEM;
         } else {
             /* else branch: get_chance_success(CHANCE_WEAPON) is evaluated first
              * (short-circuit `or`), so the draw always happens (:251-252) */
@@ -386,7 +388,11 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
                             previous_kind, previous_id, previous_mask, slot);
                 if (count) break;
             }
-            if (count <= 0) {
+            if (s->guaranteed_bait_count > 0) {
+                s->shop_kind[slot] = BT_SHOP_ITEM;
+                s->shop_id[slot] = BT_ITEM_IDX_BAIT;
+                s->guaranteed_bait_count--;
+            } else if (count <= 0) {
                 /* The source's final fallback is _tiers_data[tier][ITEMS]; every
                  * source Tier 0..3 pool is non-empty, but an empty pool must be
                  * an explicit empty offer, never a stale id in this slot. */
@@ -1068,23 +1074,15 @@ BT_HD static void bt_progress_end_wave(BT_DEVICE BtState* s) {
      * manage_harvesting: Demon converts 50% of its gold into max HP in chunks
      * of 13 (bt_character_convert_end_of_wave; a no-op for Bull/Knight). */
     bt_character_convert_end_of_wave(s);
-    /* main.gd:1246-1284 manage_harvesting (wave end, after end_of_the_wave and
-     * before clean_up_room) plus the 0.66 s HarvestingTimer callback
-     * (main.gd:1464-1492).  The per-player total is
-     *   val = harvesting_stat + pacifist_bonus + cryptid_bonus
-     *       + _elite_killed_bonus + living_enemy_bonus + charmed_enemy_bonus
-     * (cryptid/materials_per_living_enemy are character talents of other
-     * characters and _elite_killed_bonus is never assigned in the recovered
-     * build, so every term but the last is 0 here) and the WHOLE total
-     * is granted with RunData.add_gold AND RunData.add_xp when >= 0, or removed
-     * as gold when < 0 -- both take an `int` parameter, so the float total is
-     * truncated toward zero once for each.  Gold and XP are 1:1, exactly like a
-     * gold pickup (there is no "harvesting is gold-only" special case). */
+    /* main.gd:1623-1636 counts living trees before clean_up_room. Only the
+     * pacifist contribution is halved on horde waves. */
     float charmed_bonus = bt_enemy_lifecycle_charmed_bonus(s, 0);
     float pacifist_bonus = bt_roundf((float)(s->ecount + s->enemies_removed_for_perf) *
                                      s->scalar_effect[BT_ISTR_PACIFIST] * 0.01f);
     if (s->is_horde_wave) pacifist_bonus = (float)((int)pacifist_bonus / 2);
-    float harvest_val = s->harvest + pacifist_bonus + charmed_bonus;
+    float cryptid_bonus = s->scalar_effect[BT_ISTR_CRYPTID];
+    if (cryptid_bonus != 0.0f) cryptid_bonus *= (float)bt_living_tree_count(s);
+    float harvest_val = s->harvest + pacifist_bonus + cryptid_bonus + charmed_bonus;
     if (harvest_val >= 0.0f) {
         s->materials += (float)(int)harvest_val;   /* RunData.add_gold(value: int) */
         bt_progress_add_xp(s, harvest_val);        /* RunData.add_xp(value: int) */

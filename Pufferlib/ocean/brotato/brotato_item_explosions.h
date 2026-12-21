@@ -1066,7 +1066,7 @@ BT_HD static int bt_item_expl_wstats_damage(BT_DEVICE BtState* s, unsigned short
      * scaling-row ratio boost bt_scaling_damage already applies (bt_curse_stat is
      * the same ceil). */
     int base_dmg = bt_curse_stat((float)(int)W->damage, mod);
-    float d = (float)bt_scaling_damage(s, base_dmg, W->scaling_first, W->scaling_count, mod);
+    float d = (float)bt_scaling_damage(s, base_dmg, W->scaling_first, W->scaling_count, mod, 0);
     float mult = bt_summon_percent_bonus(s, 0, 0) + bt_explosion_damage(s) * 0.01f;
     float v = bt_roundf(d * mult);
     return v < 1.0f ? 1 : (int)v;
@@ -1079,7 +1079,7 @@ BT_HD static int bt_item_expl_burning(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemE
     BT_CONST_PTR(BtItemBurning) B = &BT_ITEM_BURNING[E->burning];
     float raw = (float)B->damage;
     if (BT_ISTR_BURN_CHANCE < BT_NITEM_STRS) raw += s->scalar_effect[BT_ISTR_BURN_CHANCE];
-    float scaled = bt_scaling_damage(s, (int)raw, B->scaling_first, B->scaling_count, 0.0f);
+    float scaled = bt_scaling_damage(s, (int)raw, B->scaling_first, B->scaling_count, 0.0f, 0);
     scaled = bt_roundf(scaled * (1.0f + bt_core_stat_read(s, 5) * 0.01f));
     if (scaled < 1.0f) scaled = 1.0f;
     *chance = B->chance;

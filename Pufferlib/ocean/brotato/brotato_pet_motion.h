@@ -160,7 +160,7 @@ BT_HD static float bt_pet_speed(BT_DEVICE BtState* s, int p, BT_CONST_PTR(BtPetA
 BT_HD static float bt_pet_melee_damage(BT_DEVICE BtState* s, BT_CONST_PTR(BtPetAI) A) {
     if (A->melee_wstats >= BT_NITEM_WSTATS) return 0.0f;
     BT_CONST_PTR(BtItemWeaponStats) W = &BT_ITEM_WSTATS[A->melee_wstats];
-    int scaled = bt_scaling_damage(s, (int)W->damage, W->scaling_first, W->scaling_count, 0.0f);
+    int scaled = bt_scaling_damage(s, (int)W->damage, W->scaling_first, W->scaling_count, 0.0f, 1);
     float d = bt_roundf((float)scaled * (1.0f + s->dmg_pct * 0.01f));
     return d < 1.0f ? 1.0f : d;
 }

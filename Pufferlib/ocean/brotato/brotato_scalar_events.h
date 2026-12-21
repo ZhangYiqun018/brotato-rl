@@ -647,7 +647,7 @@ BT_HD static float bt_scalar_special_proj_damage(BT_DEVICE BtState* s, unsigned 
      * before apply_scaling_stats_to_damage; bt_scaling_damage only folds the
      * ratio boost into each scaling row. */
     int base_dmg = bt_curse_stat((float)(int)W->damage, mod);
-    float d = (float)bt_scaling_damage(s, base_dmg, W->scaling_first, W->scaling_count, mod);
+    float d = (float)bt_scaling_damage(s, base_dmg, W->scaling_first, W->scaling_count, mod, 0);
     d = bt_roundf(d * bt_summon_percent_bonus(s, 0, 0));
     return d < 1.0f ? 1.0f : d;
 }
