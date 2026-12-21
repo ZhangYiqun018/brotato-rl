@@ -98,8 +98,12 @@ CHAR_STAT_KEYS = (
     ("stat_range", 18),
 )
 CHAR_STAT_ID = {key: sid for key, sid in CHAR_STAT_KEYS}
-NONCORE_GAIN_KEYS = {"explosion_damage", "piercing_damage", "bounce_damage",
-                     "damage_against_bosses"}
+NONCORE_GAIN_KEYS = {
+    "explosion_damage": ("bt_explosion_damage", "test_brotato_characters"),
+    "piercing_damage": ("bt_weapon_stats", "test_brotato_characters"),
+    "bounce_damage": ("bt_weapon_stats", "test_brotato_characters"),
+    "damage_against_bosses": ("bt_temporal_target_damage_mult", "test_brotato_characters"),
+}
 NSTATS = len(CHAR_STAT_KEYS)
 # brotato_core.h bt_core_stat_sync: 19 core stat ids 0..18, dense.
 if sorted(CHAR_STAT_ID.values()) != list(range(NSTATS)) or NSTATS != 19:
@@ -121,11 +125,16 @@ DISPATCHER_CLASSES = {
 }
 DEPENDENCY_KEYS = {"dig_sites", "poacher_zone_materials", "trees_start_wave", "map_size"}
 DYNAMIC_STAT_SOURCES = {
-    "crates_collected", "different_item", "duplicate_item", "free_weapon_slots",
-    "common_item", "legendary_item", "item_bait", "living_tree", "pet", "structure",
-    "percent_player_missing_health",
+    key: ("bt_link_special_source", "test_brotato_characters") for key in (
+        "crates_collected", "different_item", "duplicate_item", "free_weapon_slots",
+        "common_item", "legendary_item", "item_bait", "living_tree", "pet", "structure",
+        "percent_player_missing_health")
 }
-LINK_TARGET_KEYS = {"xp_gain", "explosion_size", "structure_attack_speed"}
+LINK_TARGET_KEYS = {
+    "xp_gain": ("bt_recompute_links", "test_brotato_characters"),
+    "explosion_size": ("bt_recompute_links", "test_brotato_characters"),
+    "structure_attack_speed": ("bt_recompute_links", "test_brotato_characters"),
+}
 
 # Character effects are allowed into the generated profile only when a core
 # consumer and a behavior test are named here.  A dispatcher opcode by itself
@@ -146,6 +155,13 @@ IMPLEMENTED_EFFECT_KEYS = {
     "next_level_xp_needed": ("bt_character_next_level_xp_pct", "test_brotato_characters"),
     "explode_on_hit": ("bt_character_explode_on_hit", "test_brotato_characters"),
     "effect_crate_give_weapon": ("bt_progress_next_crate_offer", "test_brotato_characters"),
+    "consumable_heal": ("bt_scalar_consumable_heal", "test_brotato_characters"),
+    "consumable_heal_percent": ("bt_scalar_consumable_heal", "test_brotato_characters"),
+    "lose_hp_per_second": ("bt_scalar_lose_hp_tick", "test_brotato_characters"),
+    "no_heal": ("bt_scalar_heal", "test_brotato_characters"),
+    "die_in_one_hit": ("bt_player_damage", "test_brotato_characters"),
+    "dodge_cap": ("bt_apply_effect_row", "test_brotato_characters"),
+    "reload_when_pickup_gold": ("bt_weapon_gold_pickup_reload", "test_brotato_characters"),
     "effect_no_weapon_in_shop": ("bt_progress_roll_shop", "test_brotato_characters"),
     "accuracy": ("bt_apply_effect_row", "test_brotato_characters"),
     "all_weapons_count_for_sets": ("bt_weapon_set_refresh", "test_brotato_characters"),
@@ -841,6 +857,26 @@ def emit_characters(data, out_path, game_root):
     return items._write("\n".join(lines), out_path)
 
 
+def validate_registrations():
+    source_root = os.path.dirname(os.path.abspath(__file__))
+    source_text = ""
+    for name in os.listdir(source_root):
+        if name.endswith(".h"):
+            with open(os.path.join(source_root, name), encoding="utf-8", errors="replace") as handle:
+                source_text += handle.read()
+    test_root = os.path.join(os.path.dirname(source_root), "..", "tests")
+    registries = (IMPLEMENTED_EFFECT_KEYS, NONCORE_GAIN_KEYS,
+                  DYNAMIC_STAT_SOURCES, LINK_TARGET_KEYS)
+    for registry in registries:
+        for function_name, test_name in registry.values():
+            if function_name not in source_text:
+                raise ExtractError("registration function %s is absent from ocean/brotato" % function_name)
+            test_cpp = os.path.join(test_root, test_name + ".cpp")
+            test_py = os.path.join(test_root, test_name + ".py")
+            if not os.path.isfile(test_cpp) and not os.path.isfile(test_py):
+                raise ExtractError("registration test %s has no test file" % test_name)
+
+
 def emit_all(args):
     data = build(args)
     emit_characters(data, args.characters_out, args.game_root)
@@ -854,6 +890,7 @@ def main(argv):
     parser.add_argument("--characters-out", default="ocean/brotato/brotato_characters.h")
     args = parser.parse_args(argv)
     try:
+        validate_registrations()
         data = emit_all(args)
     except ExtractError as exc:
         sys.stderr.write("extract_characters: error: %s\n" % exc)

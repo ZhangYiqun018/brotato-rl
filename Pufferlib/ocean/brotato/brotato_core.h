@@ -7179,6 +7179,7 @@ BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dod
         bt_combat_audio_player_hurt(s, 0);
         return 0.0f;
     }
+    if (s->scalar_effect[BT_ISTR_DIE_IN_ONE_HIT] > 0.0f) raw_dmg = s->hp;
     float taken = bt_roundf(raw_dmg * bt_armor_mult(s->p_armor));
     if (taken < 1.0f) taken = 1.0f;
     taken = bt_minf(taken, s->hp);

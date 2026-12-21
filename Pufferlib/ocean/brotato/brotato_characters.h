@@ -456,7 +456,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       5, 0, 1, 255, 255, 0, 32, 5,
       0x0130u, 14, 1, 14, 3, 240, 27,
       1, 3, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20008u, 62, 2, 5, 0, 5, 0, 0, 0, 0, 1 },  /* res://items/characters/chunky/chunky_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20008u, 62, 2, 5, 0, 5, 0, 0, 0, 1, 1 },  /* res://items/characters/chunky/chunky_data.tres */
     { BT_HOST_ONLY("character_crazy", "crazy",)
       6, 0, 0, 0, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 37, 4,
@@ -564,7 +564,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 78, 2,
       0x0800u, 65, 2, 44, 1, 590, 4,
       0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x4u, 138, 2, 9, 0, 9, 0, 2, 0, 0, 1 },  /* res://items/characters/ghost/ghost_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x4u, 138, 2, 9, 0, 9, 0, 2, 0, 1, 1 },  /* res://items/characters/ghost/ghost_data.tres */
     { BT_HOST_ONLY("character_gladiator", "gladiator",)
       6, 0, 1, 0, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 80, 3,
@@ -582,7 +582,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 84, 3,
       0x00F0u, 68, 9, 49, 2, 631, 24,
       0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20002u, 146, 3, 9, 0, 9, 0, 2, 0, 0, 1 },  /* res://items/characters/golem/golem_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20002u, 146, 3, 9, 0, 9, 0, 2, 0, 1, 1 },  /* res://items/characters/golem/golem_data.tres */
     { BT_HOST_ONLY("character_hiker", "hiker",)
       6, 0, 0, 0, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 87, 1,
@@ -720,7 +720,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 133, 3,
       0x0040u, 81, 2, 79, 1, 1160, 22,
       0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x2u, 212, 1, 13, 0, 13, 0, 2, 0, 0, 1 },  /* res://items/characters/sick/sick_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x2u, 212, 1, 13, 0, 13, 0, 2, 0, 1, 1 },  /* res://items/characters/sick/sick_data.tres */
     { BT_HOST_ONLY("character_soldier", "soldier",)
       6, 0, 0, 0, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 136, 3,
@@ -768,7 +768,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 151, 3,
       0x00C0u, 84, 0, 87, 1, 1353, 31,
       0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x2u, 242, 4, 15, 0, 15, 0, 2, 0, 0, 1 },  /* res://items/characters/vampire/vampire_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x2u, 242, 4, 15, 0, 15, 0, 2, 0, 1, 1 },  /* res://items/characters/vampire/vampire_data.tres */
     { BT_HOST_ONLY("character_variant", "variant",)
       6, 0, 0, 0, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 154, 0,
