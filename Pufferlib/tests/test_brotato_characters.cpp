@@ -235,6 +235,24 @@ int main(void) {
                    "non-perm-only link includes temp armor (15 -> 30)");
     }
 
+    printf("[2b] Saver: materials-scaled damage link\n");
+    {
+        /* saver_effect_2.tres:7, 9, 14-16: stat_percent_damage gains
+         * int(materials / 25) from the starting 30 gold. */
+        init(BT_CHARACTER_SAVER);
+        check_near(A.materials, 30.0f, 0.0f, "Saver starts with 30 gold");
+        check_near(bt_core_stat_read(&A, 5), 1.0f, 0.0f,
+                   "Saver damage link is int(30 / 25)");
+        A.materials = 24.0f;
+        bt_recompute_links(&A);
+        check_near(bt_core_stat_read(&A, 5), 0.0f, 0.0f,
+                   "Saver damage link stays zero below 25 gold");
+        A.materials = 25.0f;
+        bt_recompute_links(&A);
+        check_near(bt_core_stat_read(&A, 5), 1.0f, 0.0f,
+                   "Saver damage link reaches one at 25 gold");
+    }
+
     printf("[3] Demon: hp_shop currency and end-of-wave conversion\n");
     {
         init(BT_CHARACTER_DEMON);

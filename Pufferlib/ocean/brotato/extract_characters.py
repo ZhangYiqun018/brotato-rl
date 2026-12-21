@@ -308,7 +308,9 @@ def read_character(resolver, class_by_path, res_path):
         "effect_paths": [],
         "start_items": [],
         "start_effect_weapons": [],
-        "complete": 1,
+        # Training only uses complete characters.  A character whose opening
+        # state differs from the fixed-version Godot oracle cannot be complete.
+        "complete": 0 if my_id in ORACLE_UNSUPPORTED_CHARACTERS else 1,
         "oracle_supported": 0 if my_id in ORACLE_UNSUPPORTED_CHARACTERS else 1,
     }
 

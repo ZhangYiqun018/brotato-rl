@@ -592,7 +592,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       5, 18, 0, 255, 255, 0, 89, 4,
       0x0001u, 77, 0, 52, 2, 677, 19,
       1, 10, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x1000u, 142, 0, 8, 0, 2, 0, 1, 0 },  /* res://items/characters/hunter/hunter_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x1000u, 142, 0, 8, 0, 2, 0, 0, 0 },  /* res://items/characters/hunter/hunter_data.tres */
     { BT_HOST_ONLY("character_jack", "jack",)
       6, 0, 0, 0, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 93, 0,
@@ -730,7 +730,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       6, 3, 0, 255, 255, 0, 140, 2,
       0x0000u, 83, 0, 81, 1, 1205, 21,
       1, 2, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 199, 1, 12, 0, 2, 0, 1, 0 },  /* res://items/characters/speedy/speedy_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 199, 1, 12, 0, 2, 0, 0, 0 },  /* res://items/characters/speedy/speedy_data.tres */
     { BT_HOST_ONLY("character_streamer", "streamer",)
       6, 0, 0, 0, 99, 0, 0, 0,
       5, 255, 0, 255, 255, 0, 142, 0,

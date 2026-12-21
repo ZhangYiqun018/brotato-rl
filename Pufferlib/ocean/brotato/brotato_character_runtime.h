@@ -177,8 +177,16 @@ BT_HD static void bt_character_apply(BT_DEVICE BtState* s) {
 BT_HD static void bt_character_query_links(BT_DEVICE BtState* s) {
     unsigned short c = bt_character_index(s->character);
     BT_CONST_PTR(BtCharacterDef) d = &BT_CHARACTERS[c];
-    if (d->link_target >= BT_NSTATS || d->link_source >= BT_NSTATS ||
-        d->link_nb <= 0 || d->link_value == 0)
+    if (d->link_target >= BT_NSTATS || d->link_nb <= 0 || d->link_value == 0)
+        return;
+    if (d->link_source == BT_STAT_NONE) {
+        /* linked_stats.gd:37-42 + run_data.gd:1856-1857: materials is the
+         * integer gold source used by Saver's character link. */
+        s->link_stat[d->link_target] += bt_stat_link_gain(
+            (float)d->link_value, (float)(int)s->materials, (float)d->link_nb);
+        return;
+    }
+    if (d->link_source >= BT_NSTATS)
         return;
     float src = s->stat_raw[d->link_source];
     if (!d->link_perm_only) src += s->temp_stat[d->link_source];
