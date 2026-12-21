@@ -728,6 +728,35 @@ int main(void) {
         check_near(A.hp, 0.0f, 0.0f,
                    "Wounded die_in_one_hit consumes all HP");
 
+        init(BT_CHARACTER_BUCCANEER);
+        check_near(A.scalar_effect[BT_ISTR_INCREASE_MATERIAL_VALUE], 100.0f, 0.0f,
+                   "Buccaneer registers increase_material_value=100");
+        init(BT_CHARACTER_SURVIVOR);
+        check_near(A.scalar_effect[BT_ISTR_CRATE_CHANCE], 25.0f, 0.0f,
+                   "Survivor registers crate_chance=25");
+        init(BT_CHARACTER_DROID);
+        check_near(A.scalar_effect[BT_ISTR_MATERIALS_AS_HEALTH], 1.0f, 0.0f,
+                   "Droid registers materials_as_health=1");
+        init(BT_CHARACTER_VETERAN);
+        check_near(A.scalar_effect[BT_ISTR_NO_CURE_BETWEEN_WAVE], 1.0f, 0.0f,
+                   "Veteran registers no_cure_between_wave=1");
+        check_near(A.scalar_effect[BT_ISTR_NO_FRUIT_ATTRACTED_END_OF_WAVE], 1.0f, 0.0f,
+                   "Veteran registers no_fruit_attracted_end_of_wave=1");
+        init(BT_CHARACTER_PACIFIST);
+        check_near(A.scalar_effect[BT_ISTR_PACIFIST], 65.0f, 0.0f,
+                   "Pacifist registers pacifist=65");
+        init(BT_CHARACTER_DRUID);
+        check_near(A.scalar_effect[BT_ISTR_POISONED_FRUIT], 33.0f, 0.0f,
+                   "Druid registers poisoned_fruit value 33");
+        init(BT_CHARACTER_CHEF);
+        check_near(A.scalar_effect[BT_ISTR_BONUS_NON_ELEMENTAL_DAMAGE_AGAINST_BURNING_TARGETS], 200.0f, 0.0f,
+                   "Chef registers burning-target bonus=200");
+        init(BT_CHARACTER_CAVEMAN);
+        check_near(A.scalar_effect[BT_ISTR_BURN_WEAPON], 1.0f, 0.0f,
+                   "Caveman registers burn_weapon=1");
+        check_near(A.scalar_effect[BT_ISTR_BURN_WEAPON_GIVE_PRIMITIVE_BONUS], 1.0f, 0.0f,
+                   "Caveman registers burn_weapon_give_primitive_bonus=1");
+
         init(BT_CHARACTER_ARCHAEOLOGIST);
         A.crates_collected = 2;
         bt_recompute_links(&A);

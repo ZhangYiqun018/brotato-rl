@@ -875,3 +875,12 @@
 | `reload_when_pickup_gold` | `bt_weapon_gold_pickup_reload` | `test_brotato_characters` | `main.gd:817-834` |
 
 本批其余 gap 保留，原因包括位置爆炸、燃烧效果、宠物系统、材料转生命、果实状态和武器专属效果尚未在角色运行时完成建模。
+## 第七批剩余 18 个 key 复用道具侧实现登记
+
+| key 组 | 复用函数或分派 | 测试 |
+| --- | --- | --- |
+| `explode_on_consumable`、`explode_on_consumable_burning`、`explode_on_overkill` | `bt_apply_effect_row`、`bt_item_expl_on_key`、`BT_ITEMSFX_PHASE` | `test_brotato_characters` |
+| `fire_explosion`、`fire_puddle_on_burning_death`、`bonus_non_elemental_damage_against_burning_targets`、`burn_weapon`、`burn_weapon_give_primitive_bonus` | `bt_apply_effect_row`、`bt_set_burn_from_item` | `test_brotato_characters` |
+| `convert_bonus_gold`、`crate_chance`、`increase_material_value`、`materials_as_health`、`no_cure_between_wave`、`no_fruit_attracted_end_of_wave`、`pacifist`、`percent_materials`、`poisoned_fruit`、`gold` | `bt_apply_effect_row`、`bt_scalar_gold_pickup`、`bt_progress_end_wave` | `test_brotato_characters` |
+
+源码核对文件包括 `brotato_item_explosions.h`、`brotato_scalar_events.h`、`brotato_progression.h`、`brotato_core.h`、`weapon_service.gd`、`main.gd` 和对应角色 `.tres` 资源。
