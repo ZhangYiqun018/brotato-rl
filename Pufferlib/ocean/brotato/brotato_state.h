@@ -726,6 +726,10 @@ struct Log {
      * plain floats so the harness's (const float*)log aggregation covers them. */
     float rw_total;
     float rw[BT_RW_NTERMS];
+    /* Snapshot-pool episode grouping: plain floats so flat Log reduction covers them. */
+    float start_wave;
+    float snapshot_starts;
+    float perf_snapshot;
 };
 
 /* gain_stat_for_every_stat_effect mechanics live in brotato_item_effects.h:
@@ -2383,6 +2387,10 @@ typedef struct BtState {
     float edpos[BT_MAX];
     float edspd[BT_MAX];
     float edidl[BT_MAX];
+    /* Per-episode snapshot-pool tracking (appended at tail for layout prefix stability). */
+    unsigned short ep_start_wave;
+    unsigned short snap_last_wave;
+    unsigned char ep_from_snapshot;
 } BtState;
 
 /* Keep membership and the source-compatible byte flags together. Callers that

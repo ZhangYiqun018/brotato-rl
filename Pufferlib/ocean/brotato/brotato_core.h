@@ -3140,8 +3140,12 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
     s->difficulty = BT_RUN_DIFFICULTY;
     s->log.perf = 0.0f; s->log.score = 0.0f; s->log.episode_return = 0.0f;
     s->log.episode_length = 0.0f; s->log.n = 0.0f;
+    s->log.endless_wave = 0.0f;
     s->log.rw_total = 0.0f;
     for (int i = 0; i < BT_RW_NTERMS; i++) s->log.rw[i] = 0.0f;
+    s->log.start_wave = 0.0f;
+    s->log.snapshot_starts = 0.0f;
+    s->log.perf_snapshot = 0.0f;
     /* Keep rew fields deterministic across CPU/CUDA/Metal before any host
      * bt_reward_cfg_init runs; default scale 1.0 preserves bare-core tests. */
     s->rew.gamma = 0.99f;
@@ -3678,6 +3682,9 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
      * first LiveStats snapshot equals the stat layer (after every wave-entry
      * stat add above) at full health. */
     bt_player_stats_reset(s);
+    s->ep_start_wave = (unsigned short)(s->wave > 0 ? s->wave : 1);
+    s->snap_last_wave = 0;
+    s->ep_from_snapshot = 0;
 }
 
 BT_HD void bt_core_add_log(BT_DEVICE BtState* s) {
@@ -3697,6 +3704,11 @@ BT_HD void bt_core_add_log(BT_DEVICE BtState* s) {
     s->log.episode_return += s->episode_return;
     s->log.episode_length += (float)s->ticks;
     s->log.n += 1.0f;
+    s->log.start_wave += (float)(s->ep_start_wave > 0 ? s->ep_start_wave : 1);
+    if (s->ep_from_snapshot) {
+        s->log.snapshot_starts += 1.0f;
+        s->log.perf_snapshot += (float)s->wave;
+    }
 }
 /* spawner.gd:9-18: a spawner's death emits its child spawns (forward decl). */
 BT_HD static void bt_spawn_death_children(BT_DEVICE BtState* s, float x, float y, int kind, int src,
