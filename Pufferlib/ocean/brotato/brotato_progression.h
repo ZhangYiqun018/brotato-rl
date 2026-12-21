@@ -824,13 +824,20 @@ BT_HD static void bt_progress_shop_go(BT_DEVICE BtState* s) {
      * Player._ready runs update_player_stats(true), so the LiveStats
      * snapshot is the stat layer as of this wave's entry (after every
      * wave-entry stat add above). */
+    float old_hp = s->hp;
+    float old_max_hp = s->p_max_hp;
     bt_player_stats_reset(s);
     s->px = BT_ARENA_W * 0.5f;
     s->py = BT_ARENA_H * 0.5f;
     float percent = 100.0f + s->scalar_effect[BT_ISTR_HP_START_WAVE];
     if (s->scalar_effect[BT_ISTR_HP_START_NEXT_WAVE] != 0.0f)
         percent = 100.0f + s->scalar_effect[BT_ISTR_HP_START_NEXT_WAVE];
-    s->hp = bt_maxf(1.0f, (float)(int)(s->max_hp * percent * 0.01f));
+    if (s->scalar_effect[BT_ISTR_NO_CURE_BETWEEN_WAVE] != 0.0f && s->wave > 1) {
+        float max_health_gained = bt_maxf(0.0f, s->max_hp - old_max_hp);
+        s->hp = bt_minf(s->max_hp, old_hp + max_health_gained);
+    } else {
+        s->hp = bt_maxf(1.0f, (float)(int)(s->max_hp * percent * 0.01f));
+    }
     s->scalar_effect[BT_ISTR_HP_START_NEXT_WAVE] = 0.0f;
     bt_progress_piggy_bank(s);
     s->iframe = 0.0f;
@@ -1059,15 +1066,18 @@ BT_HD static void bt_progress_end_wave(BT_DEVICE BtState* s) {
      * (main.gd:1464-1492).  The per-player total is
      *   val = harvesting_stat + pacifist_bonus + cryptid_bonus
      *       + _elite_killed_bonus + living_enemy_bonus + charmed_enemy_bonus
-     * (pacifist/cryptid/materials_per_living_enemy are character talents of
-     * other characters and _elite_killed_bonus is never assigned in the
-     * recovered build, so every term but the last is 0 here) and the WHOLE total
+     * (cryptid/materials_per_living_enemy are character talents of other
+     * characters and _elite_killed_bonus is never assigned in the recovered
+     * build, so every term but the last is 0 here) and the WHOLE total
      * is granted with RunData.add_gold AND RunData.add_xp when >= 0, or removed
      * as gold when < 0 -- both take an `int` parameter, so the float total is
      * truncated toward zero once for each.  Gold and XP are 1:1, exactly like a
      * gold pickup (there is no "harvesting is gold-only" special case). */
     float charmed_bonus = bt_enemy_lifecycle_charmed_bonus(s, 0);
-    float harvest_val = s->harvest + charmed_bonus;
+    float pacifist_bonus = bt_roundf((float)(s->ecount + s->enemies_removed_for_perf) *
+                                     s->scalar_effect[BT_ISTR_PACIFIST] * 0.01f);
+    if (s->is_horde_wave) pacifist_bonus = (float)((int)pacifist_bonus / 2);
+    float harvest_val = s->harvest + pacifist_bonus + charmed_bonus;
     if (harvest_val >= 0.0f) {
         s->materials += (float)(int)harvest_val;   /* RunData.add_gold(value: int) */
         bt_progress_add_xp(s, harvest_val);        /* RunData.add_xp(value: int) */

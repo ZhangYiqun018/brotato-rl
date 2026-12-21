@@ -207,6 +207,10 @@ IMPLEMENTED_EFFECT_KEYS = {
     "trees": ("bt_neutral_tree_count_modifier", "test_brotato_characters"),
     "trees_start_wave": ("bt_generation_set_trees_start_wave", "test_brotato_generation"),
     "weapons_price": ("bt_weapon_price", "test_brotato_characters"),
+    "crate_chance": ("bt_loot_item_chance", "test_brotato_loot"),
+    "no_cure_between_wave": ("bt_progress_shop_go", "test_brotato_progression"),
+    "no_fruit_attracted_end_of_wave": ("bt_loot_wave_end_begin", "test_brotato_loot"),
+    "pacifist": ("bt_progress_end_wave", "test_brotato_progression"),
 }
 DESCRIPTIVE_EFFECT_KEYS = {
     "burn_weapon": (

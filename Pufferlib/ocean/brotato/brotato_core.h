@@ -1858,6 +1858,7 @@ BT_HD static void bt_group_perf_cull(BT_DEVICE BtState* s) {
         if (!s->ealive[slot]) continue;   /* a death effect already removed it */
         /* can_drop_loot = false; die() keeps the default (not cleaning_up) args */
         bt_mark_enemy_dead(s, slot, 0, 0);
+        s->enemies_removed_for_perf++;
     }
 }
 
