@@ -142,7 +142,7 @@
 			"src": "brotato_obs_tables.json",
 			"external": true,
 			"kind": "add",
-			"sha256": "86c39a5f29df545dfa12b32aa19b053ad68c05cfe77f8fd1f9720c78502b2107",
+			"sha256": "1d1b87b9ba86af0e8548ae363c7720085baf64dcbe9dd122fcf16104dfd50d7b",
 			"reason": "Item/upgrade/weapon/character observation tables generated from the core's own headers (brotato_items.h BT_ITEMS/BT_ITEM_EFFECTS, brotato_upgrades.h BT_UPGRADES, brotato_weapons.h BT_WEAPONS per-tier rows, brotato_characters.h BT_CHARACTERS order) plus the core stat display-name lists from brotato.h. Required: without them the shop/level-up slots and the 141-float weapon/profile block cannot be encoded in the core's format. Generated, never committed.",
 			"generate_with": "python3 ocean/brotato/bridge/gen_obs_tables.py",
 			"derived_from": {

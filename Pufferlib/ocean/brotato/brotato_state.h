@@ -955,11 +955,8 @@ typedef struct BtState {
      * frames of one thrust while the core held 1.37237, and the aim difference
      * is what made the core miss an enemy the game hit. */
     float wpn_melee_spread[BT_SLOTS];
-    /* Source-object uid of `wpn_melee_target` captured at the swing start: the
-     * swing keeps turning toward that NODE even after it dies (weapon.gd:256-258
-     * only checks is_instance_valid), so the uid -- not the slot -- decides
-     * whether the target is still the same object. */
-    unsigned int wpn_melee_target_uid[BT_SLOTS];
+    /* weapon.gd:185-194 两类武器在攻击期间都跟随同一节点，槽位可被回收。 */
+    unsigned int wpn_target_uid[BT_SLOTS];
     /* weapon.gd:359 `_hitbox.set_knockback(Vector2(cos(rotation), sin(rotation)),
      * ...)` runs in shoot(), so the hitbox's knockback direction is the weapon
      * rotation AT THE SHOT -- it does NOT follow the per-frame re-aim the swing
@@ -968,7 +965,7 @@ typedef struct BtState {
      * 1.37237 rad (78.6 deg); the corpse it kills at row 183 drifts at 90.53
      * deg, which is exactly 0.2*(78.6) + 0.8*(player->victim 93.48). */
     float wpn_melee_shoot_dir[BT_SLOTS];
-    unsigned short wpn_melee_target[BT_SLOTS], wpn_melee_shots[BT_SLOTS];
+    unsigned short wpn_target[BT_SLOTS], wpn_melee_shots[BT_SLOTS];
     /* Per-swing per-target gate keyed by the source-OBJECT identity
      * (bt_object_uid), not the reusable live slot: a weapon.gd ignored_objects
      * equivalent.  BT_WPROJ_OBJECT_WORDS is the shared ((BT_OBJECT_UID_MAX + 32)

@@ -2673,8 +2673,7 @@ BT_HD static void bt_spawn_wave_extras_endless(BT_DEVICE BtState* s) {
 BT_HD static void bt_bullet_hell_start(BT_DEVICE BtState* s);
 
 /* player.gd:236 get_move_speed with the core's player terms: the DEFERRED
- * LiveStats speed (p_speed_pct; bonus_speed, decaying_bonus_speed and
- * petrol_malus are not modelled for the player). */
+ * LiveStats speed and player.gd:1416-1424 petrol divisor. */
 BT_HD static float bt_player_move_speed(BT_DEVICE BtState* s) {
     return bt_maxf(0.0f, BT_PLAYER_SPEED * (1.0f + s->p_speed_pct * 0.01f) / (1.0f + s->petrol_malus));
 }
@@ -9477,6 +9476,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         /* player.gd:352 max_stats.speed / unit.gd:615 get_movement speed: the
          * player moves at the DEFERRED LiveStats speed (p_speed_pct), which
          * lags a stat_speed change by the stat-sync pipeline. */
+        bt_player_update_petrol(s);
         float spd = bt_player_move_speed(s);
         BtVec2 vel = s->end_wave_active ? bt_v2(0.0f, 0.0f)
                                         : bt_v2mul(bt_v2(BT_MOVE_X[action], BT_MOVE_Y[action]), spd);
@@ -10633,7 +10633,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
 
     int visual_steps = bt_player_visual_step(s,
         BT_MOVE_X[action] != 0.0f || BT_MOVE_Y[action] != 0.0f,
-        bt_maxf(0.0f, 1.0f + s->p_speed_pct * 0.01f));
+        bt_player_move_speed(s) / BT_PLAYER_SPEED);
     bt_character_step_gold(s, visual_steps);
     bt_player_visual_emit_steps(s, visual_steps);
     });
