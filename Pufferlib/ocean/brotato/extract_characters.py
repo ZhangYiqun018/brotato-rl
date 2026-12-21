@@ -155,6 +155,8 @@ IMPLEMENTED_EFFECT_KEYS = {
     "next_level_xp_needed": ("bt_character_next_level_xp_pct", "test_brotato_characters"),
     "explode_on_hit": ("bt_character_explode_on_hit", "test_brotato_characters"),
     "effect_crate_give_weapon": ("bt_progress_next_crate_offer", "test_brotato_characters"),
+    "increase_material_value": ("bt_scalar_gold_pickup", "test_brotato_characters"),
+    "materials_as_health": ("bt_apply_effect_row", "test_brotato_characters"),
     "consumable_heal": ("bt_scalar_consumable_heal", "test_brotato_characters"),
     "consumable_heal_percent": ("bt_scalar_consumable_heal", "test_brotato_characters"),
     "lose_hp_per_second": ("bt_scalar_lose_hp_tick", "test_brotato_characters"),

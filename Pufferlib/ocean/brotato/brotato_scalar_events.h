@@ -312,7 +312,8 @@ BT_HD static int bt_scalar_gold_pickup(BT_DEVICE BtState* s, int base_value) {
     bt_combat_audio_gold_pickup(s);
     int boost = 1;
     if (bt_chance(s, s->scalar_effect[BT_ISTR_CHANCE_DOUBLE_GOLD] * 0.01f)) boost = 2;
-    int value = base_value * boost;
+    float material_factor = 1.0f + s->scalar_effect[BT_ISTR_INCREASE_MATERIAL_VALUE] * 0.01f;
+    int value = (int)((float)base_value * material_factor * (float)boost);
     if (bt_chance(s, s->scalar_effect[BT_ISTR_HEAL_WHEN_PICKUP_GOLD] * 0.01f))
         (void)bt_scalar_heal(s, 1.0f);
     (void)bt_scalar_chance_damages(s, BT_ISTR_DMG_WHEN_PICKUP_GOLD);
