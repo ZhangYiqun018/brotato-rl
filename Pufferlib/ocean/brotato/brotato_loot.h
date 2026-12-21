@@ -238,7 +238,8 @@ BT_HD static float bt_loot_item_chance(BT_DEVICE BtState* s, BT_CONST_PTR(BtUnit
     float luck = bt_loot_luck(s);
     float item_chance =
         (K->item_drop_chance * (1.0f + luck)) / (1.0f + (float)items_spawned_this_wave);
-    /* crate_chance: no producer in the recovered sources (always 0). */
+    float crate_chance = s->scalar_effect[BT_ISTR_CRATE_CHANCE] * 0.01f;
+    item_chance += item_chance * crate_chance;
     if (K->always_drop_consumables && K->item_drop_chance >= 1.0f && wave <= BT_WAVES)
         item_chance = 1.0f;
     return item_chance;
@@ -801,6 +802,7 @@ BT_HD static void bt_loot_consumable_take(BT_DEVICE BtState* s, int i) {
     /* main.gd:693-696 on_consumable_picked_up: explode_on_consumable at
      * the consumable's own position (spicy_sauce). */
     (void)bt_item_expl_on_consumable(s, s->conx[i], s->cony[i]);
+    (void)bt_item_expl_on_key(s, BT_ISTR_EXPLODE_ON_CONSUMABLE_BURNING, s->conx[i], s->cony[i]);
     if (kind >= BT_CONS_MECA_FRUIT) bt_evo_consumable_effects(s, kind);
 }
 
@@ -899,7 +901,10 @@ BT_HD static void bt_loot_wave_end_begin(BT_DEVICE BtState* s) {
             int i = bt_loot_con_ordered_slot(s, k);
             if (i < 0) break;
             int kind = (int)s->conkind[i];
-            if (kind < BT_CONS_MECA_FRUIT || bt_evo_wave_end_attract(s, kind)) s->con_attr[i] = 1;
+            int fruit_blocked = kind == BT_CONS_FRUIT &&
+                                s->scalar_effect[BT_ISTR_NO_FRUIT_ATTRACTED_END_OF_WAVE] != 0.0f;
+            if (!fruit_blocked && (kind < BT_CONS_MECA_FRUIT || bt_evo_wave_end_attract(s, kind)))
+                s->con_attr[i] = 1;
         }
     }
 }

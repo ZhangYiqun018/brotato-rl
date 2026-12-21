@@ -282,9 +282,9 @@ run_cu() {
     done
 
     # Host-pressure guard: nvcc/ptxas are the memory hogs in this tree, so only
-    # one CUDA *build* may run at a time across every runner invocation; any
+    # one CUDA *build* may run at a time on the host, across every worktree; any
     # other .cu test that finds the lock held skips instead of piling on.
-    CUDA_LOCK=${BROTATO_CUDA_BUILD_LOCK:-"$REPO/build/.nvcc.lock"}
+    CUDA_LOCK=${BROTATO_CUDA_BUILD_LOCK:-/tmp/brotato-nvcc.lock}
     exec 8>"$CUDA_LOCK" 2>/dev/null || true
     if ! flock -n 8 2>/dev/null; then
         exec 8>&- 2>/dev/null || true

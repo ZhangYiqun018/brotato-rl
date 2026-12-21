@@ -1696,7 +1696,19 @@ typedef struct BtState {
      * duration * the unit.tscn BurningTimer period) + the damage of one tick */
     float eburn[BT_MAX], eburndmg[BT_MAX];
     float burn_chance, burn_dmg, burn_dur;   /* player's burn chance/damage/ticks */
+    unsigned char fire_pud_alive[40];
+    float fire_pud_x[40], fire_pud_y[40], fire_pud_t[40];
+    float fire_pud_dmg[40], fire_pud_dur[40];
+    float fire_pud_scale_x[40], fire_pud_scale_y[40];
+    unsigned short fire_pud_burning[40];
+    unsigned char fire_pud_count;
+    unsigned char fire_pud_overflow;
+    float character_burning_target_bonus;
+    unsigned char character_burn_primitive_bonus;
+    unsigned char character_fire_puddle_chance;
+    unsigned short character_fire_puddle_burning;
     int ecount;
+    int enemies_removed_for_perf;
 
     float px, py, hp, max_hp, regen, armor;
     /* The player's get_move_input_without_bonus_speed() this frame

@@ -75,6 +75,17 @@ static void init_weapon(unsigned short character, unsigned short starting_weapon
     bt_core_init(&A, 5100u + character, 0, 1, character, starting_weapon);
 }
 
+static int spawn_test_enemy(float x, float y, float hp) {
+    if (!bt_spawn_kind(&A, 0, x, y)) return -1;
+    for (int i = 0; i < BT_MAX; i++) {
+        if (!A.ealive[i] || A.eneutral[i] || A.ex[i] != x || A.ey[i] != y) continue;
+        A.ehp[i] = A.emax[i] = hp;
+        A.ehx[i] = x; A.ehy[i] = y;
+        return i;
+    }
+    return -1;
+}
+
 static int character_link_row(unsigned short character, unsigned short source,
                               unsigned short target) {
     BT_CONST_PTR(BtCharacterDef) d = &BT_CHARACTERS[character];
@@ -185,6 +196,163 @@ static void demon_episode(void) {
         printf("  -> wave %d: max_hp=%.0f hp=%.0f (hp_start_wave) gold=%.0f currency=%.0f HP\n",
                s->wave, s->max_hp, s->hp, s->materials, bt_wshop_currency(s));
     }
+}
+
+static void burning_character_effects(void) {
+    printf("[18] burning character effects\n");
+
+    /* unit.gd:563-575: Chef adds +200 only for non-elemental hits on a burning target. */
+    init(BT_CHARACTER_CHEF);
+    check_near(A.character_burning_target_bonus, 200.0f, 0.0f,
+               "Chef registers the burning-target non-elemental bonus");
+    A.e_used = 1; A.ealive[0] = 1; A.eneutral[0] = 0;
+    A.ekind[0] = 0; A.ehp[0] = A.emax[0] = 1000.0f; A.eburn[0] = 30.0f;
+    int killed = 0;
+    BtEnemyHitContext ctx = {};
+    ctx.rows = 0; ctx.count = 0; ctx.is_elemental = 0;
+    float before = A.ehp[0];
+    bt_enemy_take_hit(&A, 0, 10.0f, 0, 1.0f, 0.0f, 0.0f, 0.0f,
+                      0.0f, 0.0f, 0, 1, &killed, &ctx, 1);
+    check_near(before - A.ehp[0], 30.0f, 0.0f,
+               "Chef applies round(10*(1+200/100)) to a burning target");
+    A.ehp[0] = 1000.0f; A.eburn[0] = 30.0f;
+    ctx.is_elemental = 1;
+    bt_enemy_take_hit(&A, 0, 10.0f, 0, 1.0f, 0.0f, 0.0f, 0.0f,
+                      0.0f, 0.0f, 0, 1, &killed, &ctx, 1);
+    check_near(1000.0f - A.ehp[0], 10.0f, 0.0f,
+               "Chef bonus excludes elemental scaling hits");
+
+    /* run_data.gd:2063-2065 and :2078-2088: tier I burns without refund and
+     * adds +1 Primitive damage. */
+    init_weapon(BT_CHARACTER_CAVEMAN, bt_weapon_id_from_name("weapon_hatchet_1"));
+    int ncb = A.n_wcb;
+    float materials_before = A.materials;
+    A.phase = 1;
+    bt_wshop_recycle(&A, 0);
+    check(A.character_burn_primitive_bonus == 1,
+          "Caveman registers burn_weapon_give_primitive_bonus");
+    check(A.n_wcb == ncb + 1 && A.wcb_set[A.n_wcb - 1] == BT_ISTR_SET_PRIMITIVE &&
+          A.wcb_key[A.n_wcb - 1] == BT_ISTR_DAMAGE && A.wcb_val[A.n_wcb - 1] == 1,
+          "recycling tier I adds +1 damage to the Primitive class");
+    check_near(A.materials, materials_before, 0.0f,
+               "burning a tier I weapon gives no recycling materials");
+
+    init_weapon(BT_CHARACTER_CAVEMAN, bt_weapon_id_from_name("weapon_hatchet_3"));
+    ncb = A.n_wcb;
+    materials_before = A.materials;
+    A.phase = 1;
+    bt_wshop_recycle(&A, 0);
+    check(A.n_wcb == ncb + 1 && A.wcb_set[A.n_wcb - 1] == BT_ISTR_SET_PRIMITIVE &&
+          A.wcb_key[A.n_wcb - 1] == BT_ISTR_DAMAGE && A.wcb_val[A.n_wcb - 1] == 4,
+          "recycling tier III adds +4 damage to the Primitive class");
+    check_near(A.materials, materials_before, 0.0f,
+               "burning a tier III weapon gives no recycling materials");
+
+    /* main.gd:603-616 and :801-816: burning death rolls 50%, creates a fire
+     * puddle, and the fire puddle applies its BurningData on area entry. */
+    init(BT_CHARACTER_ARSONIST);
+    A.e_used = 2;
+    A.ealive[0] = 1; A.eneutral[0] = 0; A.ekind[0] = 0;
+    A.ehp[0] = A.emax[0] = 1.0f; A.eburn[0] = 20.0f;
+    A.ehx[0] = A.ex[0] = 500.0f; A.ehy[0] = A.ey[0] = 500.0f;
+    unsigned char fire_chance = A.character_fire_puddle_chance;
+    A.character_fire_puddle_chance = 100;
+    bt_mark_enemy_dead(&A, 0, 1, 0);
+    check(fire_chance == 50 && A.fire_pud_count == 1,
+          "burning death creates one fire puddle at the death position");
+    bt_enemy_set_alive(&A, 1, 1);
+    A.ealive[1] = 1; A.eneutral[1] = 0; A.ekind[1] = 0;
+    A.ehp[1] = A.emax[1] = 100.0f; A.ex[1] = 500.0f; A.ey[1] = 500.0f;
+    bt_item_fire_puddle_step(&A);
+    check(A.eburn[1] > 0.0f && A.eburndmg[1] >= 4.0f,
+          "fire puddle burns an enemy inside its area");
+}
+
+static void explosive_character_effects(void) {
+    printf("[19] explosion character effects\n");
+    static float obs[BT_OBS_SIZE];
+    float reward = 0.0f, terminal = 0.0f;
+
+    init(BT_CHARACTER_GLUTTON);
+    int enemy = spawn_test_enemy(500.0f, 500.0f, 500.0f);
+    check(enemy >= 0, "Glutton pickup fixture enemy exists");
+    A.con_used = 1; A.conalive[0] = 1; A.conkind[0] = BT_CONS_FRUIT;
+    A.conx[0] = 500.0f; A.cony[0] = 500.0f;
+    /* main.gd:968 and run_data.gd:2458-2467 use the pickup position plus two
+     * Utils.get_random_offset_position draws in [-10,10], while
+     * weapon_service.gd:281-286 settles the explosion damage in its area. */
+    bt_loot_consumable_take(&A, 0);
+    check(A.expl.n_spawned == 1, "Glutton pickup enters on_consumable and spawns one explosion");
+    check(A.expl.e[0].x >= 490.0f && A.expl.e[0].x <= 510.0f &&
+          A.expl.e[0].y >= 490.0f && A.expl.e[0].y <= 510.0f,
+          "explode_on_consumable stays within the source random offset around the pickup");
+    float hp0 = A.ehp[enemy];
+    float explosion_reward = 0.0f;
+    bt_item_expl_tick(&A, &explosion_reward);
+    bt_item_expl_tick(&A, &explosion_reward);
+    check(A.ehp[enemy] < hp0, "explode_on_consumable damages an enemy in range after frame advancement");
+
+    init(BT_CHARACTER_BULL);
+    A.con_used = 1; A.conalive[0] = 1; A.conkind[0] = BT_CONS_FRUIT;
+    A.conx[0] = 500.0f; A.cony[0] = 500.0f;
+    bt_loot_consumable_take(&A, 0);
+    check(A.expl.n_spawned == 0, "the pickup control has no consumable explosion without the effect");
+
+    init(BT_CHARACTER_OGRE);
+    enemy = spawn_test_enemy(500.0f, 500.0f, 100.0f);
+    int gold_added = 0;
+    /* enemy.gd:328 compares killing_blow with max_health * value / 100. */
+    bt_wfx_on_player_kill(&A, enemy, 0, 250.0f, 0, 0, &gold_added);
+    check(A.expl.n_spawned == 1,
+          "Ogre lethal overkill kill callback spawns one explosion");
+    check(A.expl.e[0].x >= 490.0f && A.expl.e[0].x <= 510.0f &&
+          A.expl.e[0].y >= 490.0f && A.expl.e[0].y <= 510.0f,
+          "explode_on_overkill uses the dying enemy position with the source offset");
+
+    init(BT_CHARACTER_CHEF);
+    enemy = spawn_test_enemy(500.0f, 500.0f, 500.0f);
+    A.con_used = 1; A.conalive[0] = 1; A.conkind[0] = BT_CONS_FRUIT;
+    A.conx[0] = 500.0f; A.cony[0] = 500.0f;
+    /* main.gd:969 and run_data.gd:2453-2467 attach the first burning data to
+     * the explosion. weapon_service.gd:316-351 adds global burn damage,
+     * applies scaling stats, and then applies percent damage. */
+    bt_loot_consumable_take(&A, 0);
+    check(A.expl.n_spawned == 1 && A.expl.e[0].burn_dmg > 0.0f,
+          "Chef pickup enters explode_on_consumable_burning with burning data");
+    hp0 = A.ehp[enemy];
+    bt_item_expl_tick(&A, &explosion_reward);
+    bt_item_expl_tick(&A, &explosion_reward);
+    check(A.ehp[enemy] < hp0 && A.eburn[enemy] > 0.0f,
+          "burning consumable explosion damages and applies burning to an enemy in range");
+
+    init(BT_CHARACTER_ARSONIST);
+    A.px = 500.0f; A.py = 500.0f;
+    enemy = spawn_test_enemy(500.0f, 500.0f, 500.0f);
+    int explosion_row = -1;
+    for (int i = 0; i < BT_NITEM_EFF_ROWS; i++) {
+        if (BT_ITEM_EFF_ROWS[i].opcode == BT_ITEMEFF_EXPLODING &&
+            BT_ITEM_EFF_ROWS[i].explosion_scene != BT_ITEM_EFF_NONE) {
+            explosion_row = i;
+            break;
+        }
+    }
+    check(explosion_row >= 0, "fire_explosion fixture has a position explosion row");
+    /* player_explosion.gd:42-50 starts one puddle at the explosion position,
+     * with size scale * 2 and WeaponService.get_fire_puddle_burning_data. */
+    bt_item_expl_spawn(&A, (unsigned short)explosion_row, 500.0f, 500.0f, 1.0f,
+                       0.0f, 2.0f, 0.0f, 0.0f, 0.0f);
+    bt_item_expl_tick(&A, &explosion_reward);
+    check(A.fire_pud_count == 1, "fire_explosion creates a fire puddle when the explosion starts");
+    bt_item_fire_puddle_step(&A);
+    for (int i = 0; i < 35; i++) bt_burn_tick(&A, &explosion_reward);
+    check(A.eburn[enemy] > 0.0f && A.ehp[enemy] < 500.0f,
+          "fire_explosion puddle burns and damages an enemy at the trail position");
+
+    init(BT_CHARACTER_BULL);
+    bt_item_expl_spawn(&A, (unsigned short)explosion_row, 500.0f, 500.0f, 1.0f,
+                       0.0f, 2.0f, 0.0f, 0.0f, 0.0f);
+    bt_item_expl_tick(&A, &explosion_reward);
+    check(A.fire_pud_count == 0, "an explosion has no fire puddle without fire_explosion");
 }
 
 int main(void) {
@@ -922,6 +1090,8 @@ int main(void) {
     }
 
     demon_episode();
+    burning_character_effects();
+    explosive_character_effects();
 
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

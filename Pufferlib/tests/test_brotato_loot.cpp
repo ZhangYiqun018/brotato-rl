@@ -65,6 +65,22 @@ static int item_by_name(const char *name) {
     return -1;
 }
 
+static int real_enemy_drop_is_box(bt_u64 seed, float crate_chance) {
+    bt_core_init(&st, seed, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+    st.n_live_groups = 0;
+    st.luck = 1900.0f;
+    st.scalar_effect[BT_ISTR_CRATE_CHANCE] = crate_chance;
+    if (!bt_spawn_kind(&st, 0, st.px, st.py)) return 0;
+    int slot = -1;
+    for (int i = 0; i < BT_MAX; i++)
+        if (st.ealive[i] && !st.eneutral[i] && st.ekind[i] == 0) { slot = i; break; }
+    if (slot < 0) return 0;
+    bt_mark_enemy_dead(&st, slot, 1, 0);
+    for (int i = 0; i < (int)st.con_used; i++)
+        if (st.conalive[i]) return st.conkind[i] == BT_CONS_ITEM_BOX;
+    return 0;
+}
+
 int main(void) {
     /* These fixtures hand-build a BtState and never run bt_core_init, which is
      * the only initializer for the two RNG-model gates; without this they would
@@ -715,6 +731,50 @@ int main(void) {
     }
 
     /* ---- determinism ---------------------------------------------------- */
+    /* main.gd:710-713: the real enemy death path applies crate_chance after
+     * luck and the per-wave box counter.  The source Survivor value is 25%
+     * (survivor_effect_crate_chance.tres:7-13). */
+    {
+        int plain = 0, survivor = 0;
+        for (int seed = 1; seed <= 20000; seed++) {
+            plain += real_enemy_drop_is_box((bt_u64)seed, 0.0f);
+            survivor += real_enemy_drop_is_box((bt_u64)seed, 25.0f);
+        }
+        check(plain > 2600 && plain < 3900,
+              "enemy death entry gives the baseline box frequency from item_drop_chance");
+        check(survivor > plain && survivor > 3500 && survivor < 5000,
+              "crate_chance raises enemy death box frequency by the source 25 percent");
+    }
+
+    /* main.gd:1320-1349: wave-end cleanup skips fruit attraction for the
+     * Veteran effect.  The fruit remains in the room throughout the 120-frame
+     * cleanup window while the no-effect control reaches the player. */
+    {
+        bt_core_init(&st, 901, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+        st.n_live_groups = 0;
+        st.con_used = 1; st.conalive[0] = 1; st.conkind[0] = BT_CONS_FRUIT;
+        st.conx[0] = st.px + 500.0f; st.cony[0] = st.py;
+        st.con_arc[0][BT_LOOT_ARC_PUSH] = 0.0f;
+        st.con_arc[0][BT_LOOT_ARC_IDLE] = 0.0f;
+        st.con_arc[0][BT_LOOT_ARC_MON] = 1.0f;
+        st.hp = st.max_hp;
+        st.scalar_effect[BT_ISTR_NO_FRUIT_ATTRACTED_END_OF_WAVE] = 1.0f;
+        bt_loot_wave_end_begin(&st);
+        for (int frame = 0; frame < BT_END_WAVE_TICKS; frame++) {
+            bt_loot_wave_end_query(&st, 1);
+            bt_loot_wave_end_step(&st);
+        }
+        check(st.conalive[0] && st.con_attr[0] == 0,
+              "Veteran leaves a distant fruit on the field at wave end");
+        st.scalar_effect[BT_ISTR_NO_FRUIT_ATTRACTED_END_OF_WAVE] = 0.0f;
+        bt_loot_wave_end_begin(&st);
+        for (int frame = 0; frame < BT_END_WAVE_TICKS && st.conalive[0]; frame++) {
+            bt_loot_wave_end_query(&st, 1);
+            bt_loot_wave_end_step(&st);
+        }
+        check(!st.conalive[0], "the no-effect control attracts and consumes the fruit");
+    }
+
     {
         fresh(15);
         int a = bt_loot_pick_box_item(&st, 5, -1);

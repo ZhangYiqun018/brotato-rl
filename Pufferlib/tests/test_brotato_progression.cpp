@@ -113,6 +113,35 @@ int main() {
     bt_progress_shop_action(&state,4);
     check(near(state.materials,79) && state.paid_rerolls==2,"subsequent paid reroll advances source price");
 
+    /* player.gd:392-397 and main.gd:1740-1744: Veteran keeps current health
+     * across a shop transition.  The Bull control receives a full heal. */
+    reset(); state.phase = 1; state.shop_timer = 0; state.hp = state.max_hp * 0.4f;
+    bt_progress_shop_action(&state, 8); bt_progress_shop_go(&state);
+    check(near(state.hp, state.max_hp), "the no-effect control heals to full at wave start");
+    reset(); state.phase = 1; state.shop_timer = 0; state.hp = state.max_hp * 0.4f;
+    state.scalar_effect[BT_ISTR_NO_CURE_BETWEEN_WAVE] = 1.0f;
+    bt_progress_shop_action(&state, 8); bt_progress_shop_go(&state);
+    check(near(state.hp, 12.0f), "Veteran keeps current health at wave start");
+
+    /* main.gd:1611-1633 and pacifist_effect_2.tres:16-22: the wave-end
+     * material reward is round(living_enemies * 65/100). */
+    reset(); state.scalar_effect[BT_ISTR_PACIFIST] = 65.0f; state.ecount = 5;
+    float before_pacifist = state.materials;
+    bt_progress_end_wave(&state);
+    check(near(state.materials, before_pacifist + 3.0f) && near(state.xp, 3.0f),
+          "Pacifist grants rounded materials and XP from living enemies");
+    reset(); state.scalar_effect[BT_ISTR_PACIFIST] = 65.0f; state.ecount = 5;
+    state.is_horde_wave = 1;
+    float before_horde = state.materials;
+    bt_progress_end_wave(&state);
+    check(near(state.materials, before_horde + 1.0f) && near(state.xp, 1.0f),
+          "Pacifist halves its rounded bonus on a horde wave");
+    reset(); state.ecount = 5;
+    float before_control = state.materials;
+    bt_progress_end_wave(&state);
+    check(near(state.materials, before_control) && near(state.xp, 0.0f),
+          "the no-effect control grants no pacifist materials");
+
     reset(); state.phase=1; state.shop_timer=0;
     bt_core_stat_add(&state,0,10); bt_core_stat_add(&state,2,7);
     state.hp=2; state.px=500; state.py=600; state.iframe=1;

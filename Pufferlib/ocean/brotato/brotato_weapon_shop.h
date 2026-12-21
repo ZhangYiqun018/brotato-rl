@@ -366,11 +366,24 @@ BT_HD static float bt_wshop_recycle(BT_DEVICE BtState* s, int slot) {
      * factor, is_weapon=true); WeaponInventory owns the formula. */
     int value = bt_weapon_recycle_value(s, slot);
     int parts = s->wpn_meca_parts[slot];
+    int primitive_bonus = 0;
+    if (s->character_burn_primitive_bonus) {
+        static const int tier_bonus[4] = { 1, 2, 4, 8 };
+        int tier = (int)bt_weapon_tier(s->wpn_id[slot]);
+        if (tier < 0) tier = 0;
+        if (tier > 3) tier = 3;
+        primitive_bonus = tier_bonus[tier];
+    }
     (void)bt_weapon_remove(s, slot);
+    if (primitive_bonus > 0) {
+        bt_wstats_class_bonus_add(s, BT_ISTR_SET_PRIMITIVE, BT_ISTR_DAMAGE,
+                                  primitive_bonus);
+        s->wpn_dirty = 1;
+    }
     /* run_data.gd:2063-2066 refund_weapon_meca_parts */
     s->meca_parts += parts;
-    /* base_shop.gd:735 RunData.add_gold -- GOLD, never hp, even for Demon. */
-    s->materials += (float)value;
+    /* run_data.gd:2063-2065: Caveman burns the weapon and receives no refund. */
+    if (!s->character_burn_primitive_bonus) s->materials += (float)value;
     bt_wshop_sound_draw(s);   /* base_shop.gd:744 */
     return 0.0f;
 }

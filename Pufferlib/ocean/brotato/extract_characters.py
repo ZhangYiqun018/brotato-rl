@@ -122,6 +122,7 @@ DISPATCHER_CLASSES = {
     "EffectWithSubEffects", "PercentDamageEffect",
     "GainStatForKilledEnemiesWhileBurning", "ItemExplodingEffect",
     "ClassBonusEffect", "WeaponTypeBonusEffect",
+    "FirePuddleOnBurningDeathEffect", "FireTrailEffect", "ItemExplodingAndBurnEffect",
 }
 DEPENDENCY_KEYS = {"dig_sites", "poacher_zone_materials", "trees_start_wave", "map_size"}
 DYNAMIC_STAT_SOURCES = {
@@ -154,6 +155,10 @@ IMPLEMENTED_EFFECT_KEYS = {
     "hp_shop": ("bt_character_hp_shop", "test_brotato_characters"),
     "next_level_xp_needed": ("bt_character_next_level_xp_pct", "test_brotato_characters"),
     "explode_on_hit": ("bt_character_explode_on_hit", "test_brotato_characters"),
+    "explode_on_consumable": ("bt_apply_effect_row", "test_brotato_characters"),
+    "explode_on_consumable_burning": ("bt_apply_effect_row", "test_brotato_characters"),
+    "explode_on_overkill": ("bt_wfx_on_player_kill", "test_brotato_characters"),
+    "fire_explosion": ("bt_item_fire_explosion_puddle", "test_brotato_characters"),
     "effect_crate_give_weapon": ("bt_progress_next_crate_offer", "test_brotato_characters"),
     "increase_material_value": ("bt_scalar_gold_pickup", "test_brotato_characters"),
     "materials_as_health": ("bt_apply_effect_row", "test_brotato_characters"),
@@ -176,6 +181,9 @@ IMPLEMENTED_EFFECT_KEYS = {
     "enemy_health": ("bt_enemy_health_effects_factor", "test_brotato_characters"),
     "enemy_speed": ("bt_enemy_speed_effects_factor", "test_brotato_characters"),
     "explosion_damage": ("bt_explosion_damage", "test_brotato_characters"),
+    "bonus_non_elemental_damage_against_burning_targets": ("bt_character_burning_target_bonus", "test_brotato_characters"),
+    "burn_weapon_give_primitive_bonus": ("bt_character_burn_primitive_bonus", "test_brotato_characters"),
+    "fire_puddle_on_burning_death": ("bt_character_fire_puddle_on_burning_death", "test_brotato_characters"),
     "explosion_size": ("bt_character_apply", "test_brotato_characters"),
     "structure_attack_speed": ("bt_character_apply", "test_brotato_characters"),
     "gain_pct_gold_start_wave": ("bt_progress_piggy_bank", "test_brotato_characters"),
@@ -199,6 +207,18 @@ IMPLEMENTED_EFFECT_KEYS = {
     "trees": ("bt_neutral_tree_count_modifier", "test_brotato_characters"),
     "trees_start_wave": ("bt_generation_set_trees_start_wave", "test_brotato_generation"),
     "weapons_price": ("bt_weapon_price", "test_brotato_characters"),
+    "crate_chance": ("bt_loot_item_chance", "test_brotato_loot"),
+    "no_cure_between_wave": ("bt_progress_shop_go", "test_brotato_progression"),
+    "no_fruit_attracted_end_of_wave": ("bt_loot_wave_end_begin", "test_brotato_loot"),
+    "pacifist": ("bt_progress_end_wave", "test_brotato_progression"),
+}
+DESCRIPTIVE_EFFECT_KEYS = {
+    "burn_weapon": (
+        "player_run_data.gd:568; keys.gd:362; dlc_2_data.gd:77; "
+        "caveman_effect_5.tres:7-13; translations.csv:551; "
+        "run_data.gd:2044-2048; item_popup.gd:213-217",
+        "test_brotato_characters",
+    ),
 }
 IMPLEMENTED_CUSTOM_KEYS = {
     "starting_item": ("bt_character_starting_apply", "test_brotato_characters"),
@@ -430,13 +450,15 @@ def read_character(resolver, class_by_path, res_path):
                 "to_value": get_int(eprops, "to_value", 0),
                 "custom_key": get_str(eprops, "custom_key", ""),
             }
-        elif cls == CLASS_ITEM_EXPLODING:
-            if key != "explode_on_hit":
+        elif cls in (CLASS_ITEM_EXPLODING, "ItemExplodingAndBurnEffect"):
+            if key not in ("explode_on_hit", "explode_on_consumable",
+                           "explode_on_consumable_burning", "explode_on_overkill"):
                 gap("character_effect", "unregistered key=%s" % key, epath)
-            if out["explode"] is not None:
+            if key == "explode_on_hit" and out["explode"] is not None:
                 raise ExtractError("%s: two explode-on-hit effects" % res_path)
-            ex = read_explode_effect(resolver, epf, eprops)
-            out["explode"] = ex
+            if key == "explode_on_hit":
+                ex = read_explode_effect(resolver, epf, eprops)
+                out["explode"] = ex
         else:
             if cls == "ClassBonusEffect":
                 set_id = get_str(eprops, "set_id", "")
@@ -473,6 +495,8 @@ def read_character(resolver, class_by_path, res_path):
             elif custom_key in IMPLEMENTED_CUSTOM_KEYS:
                 pass
             elif key in IMPLEMENTED_EFFECT_KEYS:
+                pass
+            elif key in DESCRIPTIVE_EFFECT_KEYS:
                 pass
             elif cls not in DISPATCHER_CLASSES:
                 gap("character_effect", "%s key=%s" % (cls, key), epath)

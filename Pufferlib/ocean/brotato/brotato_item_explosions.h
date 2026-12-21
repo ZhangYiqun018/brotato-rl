@@ -127,6 +127,8 @@ BT_HD static void bt_combat_audio_player_explosion_row(BT_DEVICE BtState* s, int
 /* brotato_combat_audio.h: the PlayerExplosion NODE's own explosion_sounds pick
  * (player_explosion.gd:28-32), addressed by its BT_ITEM_SCENES row. */
 BT_HD static void bt_combat_audio_explosion_node(BT_DEVICE BtState* s, int scene_row);
+BT_HD static void bt_item_fire_explosion_puddle(BT_DEVICE BtState* s, float x, float y,
+                                                float scale);
 
 /* Candidate-hit bitset width per explosion (bt_item_expl_scan / _tick_cand).
  * SLOT-keyed: target slot j is bit (j&31) of word (j>>5).  Slot j is unique
@@ -195,7 +197,8 @@ BT_HD static int bt_wfx_on_weapon_hit(BT_DEVICE BtState* s, BT_DEVICE BtWeaponFx
  * names the same set). */
 BT_HD static int bt_item_expl_opcode(int op) {
     return op == BT_ITEMEFF_EXPLODING || op == BT_ITEMEFF_ITEM_EXPLODING ||
-           op == BT_ITEMEFF_ITEM_EXPLODING_WHEN_BELOW_HP;
+           op == BT_ITEMEFF_ITEM_EXPLODING_WHEN_BELOW_HP ||
+           op == BT_ITEMEFF_ITEM_EXPLODING_AND_BURN;
 }
 
 /* The nested ExplodingEffect row of `E`'s effects[]/sub_effects[] array, or
@@ -541,6 +544,9 @@ BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, float base, in
     if (ctx)
         pct = bt_wfx_hit_bonus_pct(s, j, ctx->rows, ctx->count,
                                   ctx->is_elemental, s->eburn[j] > 0.0f);
+    if (ctx && s->eburn[j] > 0.0f && s->character_burning_target_bonus > 0.0f &&
+        !ctx->is_elemental)
+        pct += s->character_burning_target_bonus;
     /* unit.gd:485-486: `for effect_behavior in effect_behaviors.get_children():
      * total_bonus_damage += effect_behavior.get_bonus_damage(hitbox,
      * from_player_index)` runs for EVERY incoming damage source and the total is
@@ -730,7 +736,11 @@ BT_HD static int bt_item_expl_tick_cand(BT_DEVICE BtState* s, BT_THREAD float* r
     for (int i = 0; i < (int)s->expl.used; i++) {
         BT_DEVICE BtExplosion* e = &s->expl.e[i];
         if (!e->alive) continue;
-        if (e->age == 0) { e->age = 1; continue; }   /* collision enable deferred */
+        if (e->age == 0) {
+            bt_item_fire_explosion_puddle(s, e->x, e->y, e->scale * 2.0f);
+            e->age = 1;
+            continue;
+        }   /* collision enable deferred */
         if (e->age > BT_EXPL_FRAMES) {
             /* end_explosion: the node returns to its scene's resident cache with
              * this order, so the next spawn of that scene reuses it LIFO. */
@@ -1062,6 +1072,22 @@ BT_HD static int bt_item_expl_wstats_damage(BT_DEVICE BtState* s, unsigned short
     return v < 1.0f ? 1 : (int)v;
 }
 
+BT_HD static int bt_item_expl_burning(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemEff) E,
+                                      BT_THREAD float* chance, BT_THREAD float* dmg,
+                                      BT_THREAD float* dur) {
+    if (E->burning == BT_ITEM_EFF_NONE || E->burning >= BT_NITEM_BURNING) return 0;
+    BT_CONST_PTR(BtItemBurning) B = &BT_ITEM_BURNING[E->burning];
+    float raw = (float)B->damage;
+    if (BT_ISTR_BURN_CHANCE < BT_NITEM_STRS) raw += s->scalar_effect[BT_ISTR_BURN_CHANCE];
+    float scaled = bt_scaling_damage(s, (int)raw, B->scaling_first, B->scaling_count, 0.0f);
+    scaled = bt_roundf(scaled * (1.0f + bt_core_stat_read(s, 5) * 0.01f));
+    if (scaled < 1.0f) scaled = 1.0f;
+    *chance = B->chance;
+    *dmg = scaled;
+    *dur = (float)B->duration;
+    return 1;
+}
+
 /* Utils.get_chance_success (utils.gd:397-403):
  *   if chance == 0.0: return false        (no draw)
  *   return randf() <= chance
@@ -1130,8 +1156,10 @@ BT_HD static int bt_item_expl_on_key(BT_DEVICE BtState* s, unsigned short key, f
         crit_dmg = bt_roundf(cd * 10.0f) / 10.0f;
     }
     crit_chance += bt_core_stat_capped(s, 9) * 0.01f;
+    float burn_chance = 0.0f, burn_dmg = 0.0f, burn_dur = 0.0f;
+    (void)bt_item_expl_burning(s, F, &burn_chance, &burn_dmg, &burn_dur);
     return bt_item_expl_spawn(s, (unsigned short)first, x + ox, y + oy, (float)dmg,
-                              crit_chance, crit_dmg, 0.0f, 0.0f, 0.0f);
+                              crit_chance, crit_dmg, burn_chance, burn_dmg, burn_dur);
 }
 
 /* main.gd:693-695 on_consumable_picked_up: the consumable's position is the
@@ -1355,4 +1383,71 @@ BT_HD static int bt_item_expl_player_hit(BT_DEVICE BtState* s, int nb_explosions
         }
     }
     return spawned;
+}
+
+BT_HD static void bt_item_fire_puddle_reset(BT_DEVICE BtState* s) {
+    s->fire_pud_count = 0;
+    s->fire_pud_overflow = 0;
+    for (int i = 0; i < 40; i++) {
+        s->fire_pud_alive[i] = 0;
+        s->fire_pud_t[i] = 0.0f;
+        s->fire_pud_scale_x[i] = 0.0f;
+        s->fire_pud_scale_y[i] = 0.0f;
+    }
+}
+
+BT_HD static void bt_item_fire_puddle_spawn(BT_DEVICE BtState* s, float x, float y,
+                                            unsigned short burning_row,
+                                            float scale_x, float scale_y) {
+    int slot = -1;
+    for (int i = 0; i < 40; i++) {
+        if (!s->fire_pud_alive[i]) { slot = i; break; }
+    }
+    if (slot < 0) { s->fire_pud_overflow = 1; return; }
+    if (burning_row >= BT_NITEM_BURNING) return;
+    BT_CONST_PTR(BtItemBurning) B = &BT_ITEM_BURNING[burning_row];
+    s->fire_pud_alive[slot] = 1;
+    s->fire_pud_x[slot] = x;
+    s->fire_pud_y[slot] = y;
+    s->fire_pud_t[slot] = 0.0f;
+    s->fire_pud_dmg[slot] = (float)B->damage + bt_core_stat_read(s, 8);
+    s->fire_pud_dur[slot] = (float)B->duration;
+    s->fire_pud_scale_x[slot] = scale_x;
+    s->fire_pud_scale_y[slot] = scale_y;
+    s->fire_pud_burning[slot] = burning_row;
+    s->fire_pud_count++;
+}
+
+BT_HD static void bt_item_fire_puddle_step(BT_DEVICE BtState* s) {
+    for (int p = 0; p < 40; p++) {
+        if (!s->fire_pud_alive[p]) continue;
+        s->fire_pud_t[p] += 1.0f;
+        if (s->fire_pud_t[p] >= 120.0f) {
+            s->fire_pud_alive[p] = 0;
+            if (s->fire_pud_count > 0) s->fire_pud_count--;
+            continue;
+        }
+        for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
+            if (!s->ealive[j] || s->eburn[j] > 0.0f) continue;
+            float dx = s->ex[j] - s->fire_pud_x[p];
+            float dy = s->ey[j] - s->fire_pud_y[p];
+            float rx = 40.0f * s->fire_pud_scale_x[p];
+            float ry = 28.0f * s->fire_pud_scale_y[p];
+            if ((dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) <= 1.0f)
+                bt_apply_enemy_burn(s, j, s->fire_pud_dmg[p], s->fire_pud_dur[p]);
+        }
+    }
+}
+
+BT_HD static void bt_item_fire_explosion_puddle(BT_DEVICE BtState* s, float x, float y,
+                                                float scale) {
+    int burning = BT_ITEM_EFF_NONE;
+    for (int a = 0; a < s->n_bk_active; a++) {
+        int row = (int)s->bk_active[a];
+        BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[row];
+        if (E->key != BT_ISTR_FIRE_EXPLOSION || bt_row_owned(s, row) <= 0) continue;
+        if (burning == BT_ITEM_EFF_NONE) burning = (int)E->burning;
+    }
+    if (burning == BT_ITEM_EFF_NONE) return;
+    bt_item_fire_puddle_spawn(s, x, y, (unsigned short)burning, scale, scale);
 }
