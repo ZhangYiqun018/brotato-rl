@@ -820,20 +820,28 @@ BT_HD static float bt_progress_crate_take(BT_DEVICE BtState* s) {
     return 0.0f;
 }
 
+/* Shared crate recycle gold calculation for bt_progress_crate_recycle and
+ * v7 observation U06 (mirrors upgrades_ui_player_container.gd:142). */
+BT_HD static int bt_obs_v7_crate_recycle_value(BT_DEVICE BtState* s) {
+    if (s->crate_kind == BT_SHOP_WEAPON && bt_weapon_valid(s->crate_id)) {
+        return bt_weapon_recycle_value_from(s, s->crate_id,
+                                            (int)BT_WEAPONS[s->crate_id].value);
+    }
+    if (s->crate_kind == BT_SHOP_ITEM && (int)s->crate_id < BT_NITEMS) {
+        int value = bt_wshop_item_recycle_value(s, s->crate_id);
+        float bonus = s->scalar_effect[BT_ISTR_ITEM_BOX_RECYCLING_GAINS] * 0.01f;
+        return (int)((float)value * (1.0f + bonus));
+    }
+    return 0;
+}
+
 /* upgrades_ui_player_container.gd:192-199 _on_DiscardButton_pressed ->
  * main.gd:1145 on_item_box_discard_button_pressed: gold =
  * get_recycling_value(current_wave, item_data.value, player) with
  * is_weapon = false, and the item is NOT taken. */
 BT_HD static float bt_progress_crate_recycle(BT_DEVICE BtState* s) {
     if (s->crate_kind != BT_SHOP_ITEM && s->crate_kind != BT_SHOP_WEAPON) return 0.0f;
-    int value = s->crate_kind == BT_SHOP_WEAPON
-                    ? bt_weapon_recycle_value_from(s, s->crate_id,
-                                                   (int)BT_WEAPONS[s->crate_id].value)
-                    : bt_wshop_item_recycle_value(s, s->crate_id);
-    if (s->crate_kind == BT_SHOP_ITEM) {
-        float bonus = s->scalar_effect[BT_ISTR_ITEM_BOX_RECYCLING_GAINS] * 0.01f;
-        value = (int)((float)value * (1.0f + bonus));
-    }
+    int value = bt_obs_v7_crate_recycle_value(s);
     s->materials += (float)value;
     bt_progress_next_crate_offer(s);
     if (s->crate_kind == BT_SHOP_NONE) bt_progress_after_crates(s);

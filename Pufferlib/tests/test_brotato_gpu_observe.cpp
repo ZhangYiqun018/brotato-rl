@@ -150,6 +150,24 @@ static void randomize(BtState* s, int allow_ties) {
     }
     s->scalar_effect[BT_ISTR_ITEMS_PRICE] = rndf(-40.0f, 60.0f);
     s->scalar_effect[BT_ISTR_REROLL_PRICE] = rndf(-40.0f, 60.0f);
+    s->scalar_effect[BT_ISTR_MAX_WEAPON_TIER] = (float)(1 + rndi(5));
+    s->scalar_effect[BT_ISTR_RECYCLING_GAINS] = rndf(-20.0f, 80.0f);
+    s->scalar_effect[BT_ISTR_ITEM_BOX_RECYCLING_GAINS] = rndf(0.0f, 100.0f);
+    s->scalar_effect[BT_ISTR_PICKUP_RANGE] = rndf(-50.0f, 300.0f);
+    s->scalar_effect[BT_ISTR_EXPLOSION_DAMAGE] = rndf(-50.0f, 200.0f);
+    s->scalar_effect[BT_ISTR_EXPLOSION_SIZE] = rndf(-50.0f, 200.0f);
+    s->scalar_effect[BT_ISTR_BOUNCE] = (float)rndi(6);
+    s->scalar_effect[BT_ISTR_PIERCING] = (float)rndi(6);
+    s->scalar_effect[BT_ISTR_PIERCING_DAMAGE] = rndf(-50.0f, 150.0f);
+    s->scalar_effect[BT_ISTR_DAMAGE_AGAINST_BOSSES] = rndf(0.0f, 150.0f);
+    s->scalar_effect[BT_ISTR_CONSUMABLE_HEAL] = rndf(-5.0f, 30.0f);
+    s->scalar_effect[BT_ISTR_KNOCKBACK] = rndf(-10.0f, 30.0f);
+    s->gain_explosion_damage = rndf(0.5f, 2.0f);
+    s->gain_piercing_damage = rndf(0.5f, 2.0f);
+    s->gain_damage_against_bosses = rndf(0.5f, 2.0f);
+    s->base_inflation = 0.1f;
+    s->pending_upgrades = rndi(6);
+    s->pending_items = rndi(6);
     s->character = (unsigned short)rndi(BT_NCHARACTERS);
     s->weapon_slot_limit = (unsigned char)(1 + rndi(6));
     s->wpn_count = (unsigned char)rndi(BT_SLOTS + 1);
@@ -198,6 +216,7 @@ static void randomize(BtState* s, int allow_ties) {
         bt_enemy_set_dying(s, i, (rnd() & 1u)
             ? (unsigned char)rndi(BT_POOL_DEATH_FRAMES + 1) : 0);
         s->ekind[i] = (unsigned char)rndi(BT_NKINDS);
+        s->eneutral[i] = (unsigned char)((rnd() & 7u) == 0 ? 1 : 0);
         s->eelite[i] = (unsigned char)rndi(3);
         s->ecurse[i] = (unsigned char)rndi(2);
         s->eburn[i] = (rnd() & 3u) == 0 ? rndf(1.0f, 200.0f) : 0.0f;
@@ -337,7 +356,7 @@ static BtState g_live;
 static float g_live_obs[BT_OBS_SIZE];
 
 int main(void) {
-    check(BT_OBS_SIZE == 625, "BT_OBS_SIZE is 625");
+    check(BT_OBS_SIZE == 654, "BT_OBS_SIZE is 654");
 
     /* A. randomized synthetic states */
     int okA = 1;

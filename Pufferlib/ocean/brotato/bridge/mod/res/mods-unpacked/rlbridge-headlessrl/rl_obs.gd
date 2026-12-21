@@ -52,12 +52,12 @@ extends Reference
 #     SoA index order, so exact ties between equidistant enemies may pick a
 #     different one.
 
-const OBS_SIZE := 625
+const OBS_SIZE := 654
 const OBS_ID_LO_MASK := 127
 const OBS_ID_HI_SHIFT := 7
 const OBS_TARGET_ID_HI := 11
 const OBS_TARGET_STEAL := 5
-const OBS_TARGET_V7 := 136
+const OBS_TARGET_V7 := 165
 const ACTION_COUNT := 56
 const FAST_OBS_SIZE := 192
 const FAST_V44_OBS_SIZE := 448
@@ -978,6 +978,88 @@ func hazard_features_v7(phase: int, scene: Node, px: float, py: float) -> Array:
 			for _k in range(4):
 				out.push_back(0.0)
 	return out
+
+
+func weapon_can_combine_v7() -> Array:
+	var out := []
+	var owned = RunData.get_player_weapons(0)
+	for slot in range(WEAPON_SLOTS):
+		if typeof(owned) == TYPE_ARRAY and slot < owned.size() and owned[slot] != null:
+			out.push_back(1.0 if bool(RunData.can_combine(owned[slot], 0)) else 0.0)
+		else:
+			out.push_back(0.0)
+	return out
+
+
+func enemy_sector_density_v7(enemies: Array, px: float, py: float) -> Array:
+	var sec := [0, 0, 0, 0, 0, 0, 0, 0]
+	for i in range(enemies.size()):
+		var enemy = enemies[i]
+		if enemy == null or not is_instance_valid(enemy) or _bool_field(enemy, "dead"):
+			continue
+		var pos: Vector2 = enemy.global_position
+		if not (_finite(pos.x) and _finite(pos.y)):
+			continue
+		var dx := pos.x - px
+		var dy := pos.y - py
+		var adx := -dx if dx < 0.0 else dx
+		var ady := -dy if dy < 0.0 else dy
+		var idx := (4 if dy < 0.0 else 0) | (2 if dx < 0.0 else 0) | (1 if ady > adx else 0)
+		sec[idx] = int(sec[idx]) + 1
+	var out := []
+	for k in range(8):
+		out.push_back(float(sec[k]) / 20.0)
+	return out
+
+
+func tree_features_v7(phase: int, scene: Node, px: float, py: float) -> Array:
+	if phase == 1 or scene == null or not is_instance_valid(scene):
+		return [0.0, 0.0, 0.0]
+	var sp = scene.get_node_or_null("EntitySpawner")
+	var neutrals = sp.get("neutrals") if sp != null and is_instance_valid(sp) else null
+	if typeof(neutrals) != TYPE_ARRAY:
+		return [0.0, 0.0, 0.0]
+	var best_dx := 0.0
+	var best_dy := 0.0
+	var best_d := 0.0
+	var has_best := false
+	var cnt := 0
+	for tr in neutrals:
+		if tr == null or not is_instance_valid(tr) or _bool_field(tr, "dead"):
+			continue
+		var pos: Vector2 = tr.global_position
+		if not (_finite(pos.x) and _finite(pos.y)):
+			continue
+		cnt += 1
+		var dx := pos.x - px
+		var dy := pos.y - py
+		var d := dx * dx + dy * dy
+		if not has_best or d < best_d:
+			has_best = true
+			best_d = d
+			best_dx = dx
+			best_dy = dy
+	return [
+		(best_dx / arena_w) if has_best else 0.0,
+		(best_dy / arena_h) if has_best else 0.0,
+		float(cnt) / 20.0,
+	]
+
+
+func pending_counts_v7(phase: int, scene: Node, crate_open: bool) -> Array:
+	if phase == 1 or scene == null or not is_instance_valid(scene):
+		return [0.0, 0.0]
+	var up_n := 0
+	var cr_n := 0
+	var ups = scene.get("_upgrades_to_process")
+	if typeof(ups) == TYPE_ARRAY and ups.size() > 0 and typeof(ups[0]) == TYPE_ARRAY:
+		up_n = ups[0].size()
+	if phase == 2 and not crate_open:
+		up_n += 1
+	var cons = scene.get("_consumables_to_process")
+	if typeof(cons) == TYPE_ARRAY and cons.size() > 0 and typeof(cons[0]) == TYPE_ARRAY:
+		cr_n = cons[0].size()
+	return [float(up_n) / 5.0, float(cr_n) / 5.0]
 
 
 func wave_forecast_v7(phase: int, scene: Node) -> Array:
@@ -1944,6 +2026,30 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 	# H13: nearest 4 terrain hazards: holes / acid / petrol puddles (4 x 4)
 	for v in hazard_features_v7(phase, scene, px, py):
 		obs[b] = float(v); b += 1
+	# P1 W12: per-slot weapon combine legality (6)
+	for v in weapon_can_combine_v7():
+		obs[b] = float(v); b += 1
+	# P1 E10: 8-sector live enemy threat density (8)
+	for v in enemy_sector_density_v7(enemies, px, py):
+		obs[b] = float(v); b += 1
+	# P1 T01: nearest tree position & count (3)
+	for v in tree_features_v7(phase, scene, px, py):
+		obs[b] = float(v); b += 1
+	# P1 U05: pending level-ups & pending crates (2)
+	for v in pending_counts_v7(phase, scene, crate_offer_open):
+		obs[b] = float(v); b += 1
+	# P1 U06: open crate recycling value / 100 (1)
+	obs[b] = float(crate["recycling_value"]); b += 1
+	# P1 S10: 9 combat core secondary stats (9)
+	obs[b] = _numeric(Utils.get_stat(Keys.pickup_range_hash, 0), 0.0, "pickup_range") / 200.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.explosion_damage_hash, 0), 0.0, "explosion_damage") / 100.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.explosion_size_hash, 0), 0.0, "explosion_size") / 100.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.bounce_hash, 0), 0.0, "bounce") / 5.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.piercing_hash, 0), 0.0, "piercing") / 5.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.piercing_damage_hash, 0), 0.0, "piercing_damage") / 100.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.damage_against_bosses_hash, 0), 0.0, "damage_against_bosses") / 100.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.consumable_heal_hash, 0), 0.0, "consumable_heal") / 20.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.knockback_hash, 0), 0.0, "knockback") / 20.0; b += 1
 
 	if fast_ext:
 		var fast_res: Dictionary = _append_fast_ext(obs, b, scene, player, phase, px, py, max_hp, materials,
@@ -2077,7 +2183,7 @@ func _crate_offer_open(scene: Node) -> bool:
 
 
 func _live_crate_offer(scene: Node) -> Dictionary:
-	var out := {"kind": 0.0, "id": 0.0, "id_hi": 0.0, "cursed": 0.0, "ready": 0.0, "reroll_price": 0.0}
+	var out := {"kind": 0.0, "id": 0.0, "id_hi": 0.0, "cursed": 0.0, "ready": 0.0, "reroll_price": 0.0, "recycling_value": 0.0}
 	if scene == null:
 		return out
 	var ui = scene.get("_upgrades_ui")
@@ -2098,6 +2204,7 @@ func _live_crate_offer(scene: Node) -> Dictionary:
 			out["id_hi"] = float(widx >> OBS_ID_HI_SHIFT)
 			out["cursed"] = 1.0 if _bool_field(item_data, "is_cursed") else 0.0
 			out["ready"] = 1.0
+			out["recycling_value"] = float(ItemService.get_recycling_value(RunData.current_wave, int(item_data.value), 0, true)) / 100.0
 			return out
 		var index := item_index_by_id(str(item_data.my_id))
 		if index < 0:
@@ -2108,6 +2215,7 @@ func _live_crate_offer(scene: Node) -> Dictionary:
 		out["id_hi"] = float(index >> OBS_ID_HI_SHIFT)
 		out["cursed"] = 1.0 if _bool_field(item_data, "is_cursed") else 0.0
 		out["ready"] = 1.0
+		out["recycling_value"] = float(ItemService.get_item_box_recycling_value(RunData.current_wave, int(item_data.value), 0, false)) / 100.0
 		return out
 	# No crate: the level-up reroll price.  The button is hidden (and no price is
 	# offered) when the game showed a single upgrade

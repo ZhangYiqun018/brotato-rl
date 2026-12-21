@@ -252,7 +252,7 @@ def validate(records: list[dict], path: Path, expected_obs: int, partial: bool,
     # Accept either the parity v5 contract width (203) or the brotato_fast
     # hybrid semantic-grid width (496) when validating a full trace.
     allowed_obs = {expected_obs}
-    if expected_obs == 625:
+    if expected_obs == 654:
         allowed_obs.update((128, 192, 256, 296, 320, 384, 448, 496, 512))
     if expected_obs and obs_len not in allowed_obs:
         raise TraceError(f"{path}: observation length {obs_len} does not match the contract's {expected_obs}")
@@ -346,7 +346,7 @@ def check(summary: dict, expect_max_hp: int, summary_file: dict, expect_obs: int
     if summary["rows"] < 1:
         problems.append("no samples were written (no live Player node was ever found)")
     allowed_obs = {expect_obs}
-    if expect_obs == 625:
+    if expect_obs == 654:
         allowed_obs.update((128, 192, 256, 296, 320, 384, 448, 496, 512))
     if expect_obs and summary["obs_len"] not in allowed_obs:
         problems.append(f"observation length is {summary['obs_len']}, expected {expect_obs}")

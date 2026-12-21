@@ -100,15 +100,15 @@ int main(void) {
               "no crate offer -> all crate slots and id_hi are zero");
     }
 
-    check(BT_OBS_SIZE == 625,
-          "observation width is 625 (489 v6 + 136 v7 completeness block)");
-    check(BT_OBS_TARGET == 464 && BT_OBS_T_STATS == 4 && BT_OBS_T_LOCKS == 4 &&
+    check(BT_OBS_SIZE == 654,
+          "observation width is 654 (489 v6 + 165 v7 completeness block)");
+    check(BT_OBS_TARGET == 493 && BT_OBS_T_STATS == 4 && BT_OBS_T_LOCKS == 4 &&
           BT_OBS_T_CRATE == 4 && BT_OBS_T_LVLRR == 1 && BT_OBS_T_ITEMS == BT_NITEMS &&
           BT_OBS_T_BAN == 1 && BT_OBS_T_LVLOFF == 4 && BT_OBS_T_ID_HI == 11 &&
-          BT_OBS_T_STEAL == 5 && BT_OBS_T_V7 == 136,
-          "the appended v7 target block is 4 + 4 + 4 + 1 + 294 + 1 + 4 + 11 + 5 + 136");
+          BT_OBS_T_STEAL == 5 && BT_OBS_T_V7 == 165,
+          "the appended v7 target block is 4 + 4 + 4 + 1 + 294 + 1 + 4 + 11 + 5 + 165");
     check(BT_ACTIONS == 56, "action space is 56 (21 v3 + lock 21..24, ban 25..28, crate 29/30, DLC 2 meca 31..51, steal 52..55)");
-    check(BT_OBS_SIZE_PINNED == 625 && BT_OBS_SIZE == BT_OBS_SIZE_PINNED,
+    check(BT_OBS_SIZE_PINNED == 654 && BT_OBS_SIZE == BT_OBS_SIZE_PINNED,
           "the literal pin gen_obs_tables.py emits equals the composed BT_OBS_SIZE");
     check(BT_OBS_WEAPONS == 48 && BT_OBS_SHOP_EXT == 12 && BT_OBS_PROFILE == 2 &&
           BT_OBS_SHOP_ACTION == 20,
@@ -583,8 +583,8 @@ int main(void) {
     check_near(o[170], (float)((257 & 127) + 1), 1e-6f, "crate weapon id 257 lo");
     check_near(o[483], (float)(257 >> 7), 1e-6f, "crate weapon id 257 hi");
 
-    printf("[12] v7 completeness block H1..H13 (indices 489..624)\n");
-    check(BT_OBS_SIZE == 625 && BT_OBS_T_V7 == 136, "v7 total width is 625 (BT_OBS_T_V7 == 136)");
+    printf("[12] v7 completeness block H1..H13 + P1 (indices 489..653)\n");
+    check(BT_OBS_SIZE == 654 && BT_OBS_T_V7 == 165, "v7 total width is 654 (BT_OBS_T_V7 == 165)");
     check_near(BT_PUDDLE_RADIUS[0] * BT_PUDDLE_SMALL[0], 40.0f, 1e-6f, "acid small radius matches literal");
     check_near(BT_PUDDLE_RADIUS[0] * BT_PUDDLE_NORMAL[0], 80.0f, 1e-6f, "acid normal radius matches literal");
     check_near(BT_PUDDLE_RADIUS[1] * BT_PUDDLE_SMALL[1], 45.0f, 1e-6f, "petrol small radius matches literal");
@@ -736,6 +736,71 @@ int main(void) {
     bt_core_observe(&S, o);
     check_near(o[506], 0.50f, 1e-6f, "v7 H3 shop phase reads hit_protection effect/10");
     check(o[582] == 0.0f && o[583] == 0.0f, "v7 H10 shop phase zeroes current-wave horde/fog");
+
+    /* P1 block (625..653): W12, E10, T01, U05, U06, S10 */
+    bt_core_init(&S, 9002u, 0, 1, (unsigned short)BT_CHARACTER_KNIGHT, (unsigned short)BT_WEAPON_NONE);
+    S.phase = 0; S.px = 500.0f; S.py = 400.0f;
+    /* Find an upgradable weapon (upgrades_into != NONE) and a top-tier weapon (upgrades_into == NONE). */
+    int up_wpn = -1, top_wpn = -1;
+    for (int i = 0; i < BT_NWEAPONS; i++) {
+        if (up_wpn < 0 && BT_WEAPONS[i].upgrades_into != BT_WEAPON_NONE) up_wpn = i;
+        if (top_wpn < 0 && BT_WEAPONS[i].upgrades_into == BT_WEAPON_NONE) top_wpn = i;
+    }
+    check(up_wpn >= 0 && top_wpn >= 0, "found upgradable and top-tier weapons");
+    S.wpn_count = 4;
+    S.wpn_id[0] = (unsigned short)up_wpn; S.wpn_tier[0] = BT_WEAPONS[up_wpn].tier;
+    S.wpn_id[1] = (unsigned short)up_wpn; S.wpn_tier[1] = BT_WEAPONS[up_wpn].tier;
+    S.wpn_id[2] = (unsigned short)top_wpn; S.wpn_tier[2] = BT_WEAPONS[top_wpn].tier;
+    S.wpn_id[3] = (unsigned short)top_wpn; S.wpn_tier[3] = BT_WEAPONS[top_wpn].tier;
+    /* E10 + T01: 3 live enemies in sectors 0, 5, 7 + 2 live trees (nearest at dx=-60, dy=40) + 1 dying tree */
+    S.e_used = 6;
+    bt_enemy_set_alive(&S, 0, 1); S.eneutral[0] = 0; S.ex[0] = 550.0f; S.ey[0] = 410.0f; S.ehp[0] = 10.0f; S.emax[0] = 10.0f; /* sec 0 */
+    bt_enemy_set_alive(&S, 1, 1); S.eneutral[1] = 0; S.ex[1] = 510.0f; S.ey[1] = 320.0f; S.ehp[1] = 10.0f; S.emax[1] = 10.0f; /* sec 5 */
+    bt_enemy_set_alive(&S, 2, 1); S.eneutral[2] = 0; S.ex[2] = 480.0f; S.ey[2] = 300.0f; S.ehp[2] = 10.0f; S.emax[2] = 10.0f; /* sec 7 */
+    bt_enemy_set_alive(&S, 3, 1); S.eneutral[3] = 1; S.ex[3] = 440.0f; S.ey[3] = 440.0f; S.ehp[3] = 10.0f; S.emax[3] = 10.0f;
+    bt_enemy_set_alive(&S, 4, 1); S.eneutral[4] = 1; S.ex[4] = 800.0f; S.ey[4] = 400.0f; S.ehp[4] = 10.0f; S.emax[4] = 10.0f;
+    bt_enemy_set_dying(&S, 5, 10); S.eneutral[5] = 1; S.ex[5] = 505.0f; S.ey[5] = 400.0f; S.ehp[5] = 0.0f; S.emax[5] = 10.0f;
+    /* U05 + U06 */
+    S.pending_upgrades = 3;
+    S.pending_items = 2;
+    S.crate_kind = BT_SHOP_ITEM;
+    S.crate_id = 0;
+    S.scalar_effect[BT_ISTR_ITEM_BOX_RECYCLING_GAINS] = 50.0f;
+    int want_rec = bt_obs_v7_crate_recycle_value(&S);
+    /* S10 secondary stats */
+    S.scalar_effect[BT_ISTR_PICKUP_RANGE] = 60.0f;
+    S.scalar_effect[BT_ISTR_EXPLOSION_DAMAGE] = 40.0f; S.gain_explosion_damage = 1.5f;
+    S.scalar_effect[BT_ISTR_EXPLOSION_SIZE] = 30.0f;
+    S.scalar_effect[BT_ISTR_BOUNCE] = 2.0f;
+    S.scalar_effect[BT_ISTR_PIERCING] = 3.0f;
+    S.scalar_effect[BT_ISTR_PIERCING_DAMAGE] = 20.0f; S.gain_piercing_damage = 2.0f;
+    S.scalar_effect[BT_ISTR_DAMAGE_AGAINST_BOSSES] = 25.0f; S.gain_damage_against_bosses = 1.0f;
+    S.scalar_effect[BT_ISTR_CONSUMABLE_HEAL] = 8.0f;
+    S.scalar_effect[BT_ISTR_KNOCKBACK] = 12.0f;
+    for (int i = 0; i < BT_OBS_SIZE; i++) o[i] = SENT;
+    bt_core_observe(&S, o);
+    check(o[625] == 1.0f && o[626] == 1.0f && o[627] == 0.0f && o[628] == 0.0f && o[629] == 0.0f && o[630] == 0.0f,
+          "v7 P1 W12 can_combine true for upgradable duplicate, false for top-tier duplicate and empty");
+    check_near(o[631], 1.0f / 20.0f, 1e-6f, "v7 P1 E10 sector 0 density");
+    check_near(o[636], 1.0f / 20.0f, 1e-6f, "v7 P1 E10 sector 5 density");
+    check_near(o[638], 1.0f / 20.0f, 1e-6f, "v7 P1 E10 sector 7 density");
+    check(o[632] == 0.0f && o[633] == 0.0f && o[634] == 0.0f && o[635] == 0.0f && o[637] == 0.0f,
+          "v7 P1 E10 empty sectors are 0 (trees excluded)");
+    check_near(o[639], -60.0f / BT_ARENA_W, 1e-6f, "v7 P1 T01 nearest live tree dx (dying tree ignored)");
+    check_near(o[640], 40.0f / BT_ARENA_H, 1e-6f, "v7 P1 T01 nearest live tree dy");
+    check_near(o[641], 2.0f / 20.0f, 1e-6f, "v7 P1 T01 live tree count/20");
+    check_near(o[642], 3.0f / 5.0f, 1e-6f, "v7 P1 U05 pending_upgrades/5");
+    check_near(o[643], 2.0f / 5.0f, 1e-6f, "v7 P1 U05 pending_items/5");
+    check_near(o[644], (float)want_rec / 100.0f, 1e-6f, "v7 P1 U06 crate recycling value/100");
+    check_near(o[645], 60.0f / 200.0f, 1e-6f, "v7 P1 S10 pickup_range/200");
+    check_near(o[646], 60.0f / 100.0f, 1e-6f, "v7 P1 S10 explosion_damage*gain/100");
+    check_near(o[647], 30.0f / 100.0f, 1e-6f, "v7 P1 S10 explosion_size/100");
+    check_near(o[648], 2.0f / 5.0f, 1e-6f, "v7 P1 S10 bounce/5");
+    check_near(o[649], 3.0f / 5.0f, 1e-6f, "v7 P1 S10 piercing/5");
+    check_near(o[650], 40.0f / 100.0f, 1e-6f, "v7 P1 S10 piercing_damage*gain/100");
+    check_near(o[651], 25.0f / 100.0f, 1e-6f, "v7 P1 S10 damage_against_bosses/100");
+    check_near(o[652], 8.0f / 20.0f, 1e-6f, "v7 P1 S10 consumable_heal/20");
+    check_near(o[653], 12.0f / 20.0f, 1e-6f, "v7 P1 S10 knockback/20");
 
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

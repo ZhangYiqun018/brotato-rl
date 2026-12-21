@@ -531,9 +531,9 @@ Exported artifact mask (`export_policy.py`): clause `1_shop` tests `obs[484] != 
 
 
 
-# v7 Observation completeness extension (F4, obs 489 -> 625, actions 56)
+# v7 Observation completeness extension (F4 final frozen, obs 489 -> 654, actions 56)
 
-Appended at indices `489..624` (+136 floats, `BT_OBS_T_V7 = 136`, `BT_OBS_SIZE_PINNED = 625`) without moving `0..488` or changing `sizeof(BtState)`:
+Appended at indices `489..653` (+165 floats, `BT_OBS_T_V7 = 165`, `BT_OBS_SIZE_PINNED = 654`) without moving `0..488` or changing `sizeof(BtState)`:
 
 | Slots | Block | Fields | Sim (`bt_core_observe` / `brotato_gpu_observe.cuh`) | Bridge (`rl_obs.gd`) |
 |---|---|---|---|---|
@@ -550,3 +550,9 @@ Appended at indices `489..624` (+136 floats, `BT_OBS_T_V7 = 136`, `BT_OBS_SIZE_P
 | 587..602 | H11 (16) | Nearest 4 enemy birth red-cross warnings x 4 (`present`, `dx/W`, `dy/H`, `rem_frames/60`) | `bt_obs_v7_birth_is_enemy` + 4-round argmin | `birth_features_v7` (`scene._births_container`) |
 | 603..608 | H12 (6) | Nearest 6 enemy kind IDs (`BT_KINDS` index + 1 in `[1..128]`, 0 empty; embedded via `enemy_emb`) | `bt_obs_v7_enemy_kind` on same `ci[0..5]` | `enemy_features_with_ext` (`enemy_by_scene`/`enemy_by_id`) |
 | 609..624 | H13 (16) | Nearest 4 terrain hazards x 4 (`type` 1 Hole / 2 Acid / 3 Petrol, `dx/W`, `dy/H`, `radius/200`) | `bt_obs_v7_hazard_at` + 4-round argmin | `hazard_features_v7` (`ZoneService.forbidden_circles` + `scene._gpe_container`) |
+| 625..630 | W12 (6) | Per-slot weapon combine legality (`0/1`) | `bt_weapon_can_combine(s, k)` | `weapon_can_combine_v7` (`RunData.can_combine`) |
+| 631..638 | E10 (8) | 8 algebraic octant live-enemy densities (`count/20`) | `bt_obs_v7_sector` on live non-neutral enemies | `enemy_sector_density_v7` |
+| 639..641 | T01 (3) | Nearest live tree (`dx/W`, `dy/H`) + live tree `count/20` | `ealive && eneutral` scan | `tree_features_v7` (`EntitySpawner.neutrals`) |
+| 642..643 | U05 (2) | Pending level-ups `/5`, pending crates `/5` | `s->pending_upgrades/5`, `s->pending_items/5` | `pending_counts_v7` |
+| 644 | U06 (1) | Open crate recycling value `/100` | `bt_obs_v7_crate_recycle_value(s)/100` | `_live_crate_offer` (`ItemService.get_item_box_recycling_value`) |
+| 645..653 | S10 (9) | Combat core secondary stats (`pickup_range/200`, `explosion_damage/100`, `explosion_size/100`, `bounce/5`, `piercing/5`, `piercing_damage/100`, `damage_against_bosses/100`, `consumable_heal/20`, `knockback/20`) | `bt_obs_v7_secstat` (`scalar_effect * gain / div`) | `Utils.get_stat(Keys.*_hash, 0) / div` |

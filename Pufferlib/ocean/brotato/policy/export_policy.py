@@ -347,7 +347,8 @@ def build_action_mask(actions: int, bounds: dict, phase_index: int,
                       level_up_present_field: int, gold_field: int,
                       lvl_reroll_price_field: int,
                       steals_field: int | None = None,
-                      steal_chance_field: int | None = None) -> dict:
+                      steal_chance_field: int | None = None,
+                      weapon_can_combine_field: int | None = None) -> dict:
     """Per-phase legality + the state-dependent rules, straight from the core's
     single legality function (``bt_action_legal``, brotato_core.h; the mask
     function just delegates to it).
@@ -424,10 +425,14 @@ def build_action_mask(actions: int, bounds: dict, phase_index: int,
             {"clause": "1_shop", "id_base": recycle0, "count": combine0 - recycle0,
              "tests": [{"op": "nonzero", "field_base": weapon_id_field,
                         "field_stride": weapon_id_stride}]},
-            # combine i: a second copy of the same variant exists in the block
+            # combine i: exact bt_weapon_can_combine flag when exposed in v7 (W12),
+            # falling back to block_duplicate for older layouts.
             {"clause": "1_shop", "id_base": combine0, "count": lock0 - combine0,
-             "tests": [{"op": "block_duplicate", "field_base": weapon_id_field,
-                        "field_stride": weapon_id_stride, "count": lock0 - combine0}]},
+             "tests": ([{"op": "nonzero", "field_base": weapon_can_combine_field,
+                         "field_stride": 1}]
+                       if weapon_can_combine_field is not None else
+                       [{"op": "block_duplicate", "field_base": weapon_id_field,
+                         "field_stride": weapon_id_stride, "count": lock0 - combine0}])},
             # lock i: a live offer in the slot
             {"clause": "1_shop", "id_base": lock0, "count": ban0 - lock0,
              "tests": [{"op": "nonzero", "field_base": kind_field,
@@ -471,6 +476,7 @@ def build_action_mask(actions: int, bounds: dict, phase_index: int,
                  "as the trainer does before its softmax (src/algo.cu:1364-1371), "
                  "and masked ids are no-ops in the core too."),
         "unobservable_conditions": (
+            "" if weapon_can_combine_field is not None else
             "One bt_action_legal condition is still not expressible from the "
             "observation: bt_weapon_can_combine also needs "
             "bt_weapon_upgrades(id) != BT_WEAPON_NONE and bt_weapon_tier(id) < "
@@ -1058,7 +1064,7 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
     t_steal = int(defined["BT_OBS_T_STEAL"])
     t_v7 = int(defined["BT_OBS_T_V7"])
     if (t_stats != 4 or t_lvlrr != 1 or t_crate != 4 or t_ban != 1
-            or t_lvloff != 4 or t_id_hi != 11 or t_steal != 5 or t_v7 != 136):
+            or t_lvloff != 4 or t_id_hi != 11 or t_steal != 5 or t_v7 != 165):
         raise ExportError(
             "the v7 target block changed shape (stats=%d, crate=%d, "
             "level-up reroll=%d, ban=%d, level-up offers=%d, id_hi=%d, steal=%d, v7=%d); "
@@ -1144,6 +1150,28 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
             "hazard%d.dy/%s" % (i, _fmt_num(ah)),
             "hazard%d.radius/200" % i,
         ]
+    # v7 P1 final block (W12, E10, T01, U05, U06, S10, +29 floats)
+    for i in range(slots):
+        fields += ["weapon%d.can_combine" % i]
+    for i in range(8):
+        fields += ["enemy_sector%d.density/20" % i]
+    fields += [
+        "tree.nearest_dx/%s" % _fmt_num(aw),
+        "tree.nearest_dy/%s" % _fmt_num(ah),
+        "tree.count/20",
+        "pending.level_ups/5",
+        "pending.crates/5",
+        "crate.recycling_value/100",
+        "sec.pickup_range/200",
+        "sec.explosion_damage/100",
+        "sec.explosion_size/100",
+        "sec.bounce/5",
+        "sec.piercing/5",
+        "sec.piercing_damage/100",
+        "sec.damage_against_bosses/100",
+        "sec.consumable_heal/20",
+        "sec.knockback/20",
+    ]
 
     if is_fast and "BT_OBS_FAST_EXT" in defined:
         for i in range(4):
@@ -1209,6 +1237,7 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
     lvl_reroll_price_field = fields.index("level_up.reroll_price")
     steals_field = fields.index("shop.item_steals")
     steal_chance_field = fields.index("shop0.steal_caught_chance")
+    weapon_can_combine_field = fields.index("weapon0.can_combine")
     build_action_mask(int(defined["BT_ACTIONS"]), action_bounds, phase_index,
                       crate_index, kind_field, kind_stride,
                       fields.index("shop0.buyable"),
@@ -1221,7 +1250,8 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
                        - next(i for i, f in enumerate(fields)
                               if f.startswith("weapon0.id"))),
                       ban_field, level_up_present_field, gold_field,
-                      lvl_reroll_price_field, steals_field, steal_chance_field)
+                      lvl_reroll_price_field, steals_field, steal_chance_field,
+                      weapon_can_combine_field)
 
     constants = {
         "arena_w": aw, "arena_h": ah, "max_enemies": max_enemies,
@@ -1259,6 +1289,7 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
         "lvl_reroll_price_field": lvl_reroll_price_field,
         "shop_item_steals_field": steals_field,
         "shop_steal_chance_field": steal_chance_field,
+        "weapon_can_combine_field": weapon_can_combine_field,
         "action_bounds": action_bounds,
         "is_fast_core": is_fast,
         "default_combat_frame_skip": 4 if is_fast else 1,
@@ -1591,7 +1622,8 @@ def build_artifact(checkpoint_path, tensors, obs_size, hidden, layers, actions,
                 core.constants["gold_field"],
                 core.constants["lvl_reroll_price_field"],
                 core.constants.get("shop_item_steals_field"),
-                core.constants.get("shop_steal_chance_field"))),
+                core.constants.get("shop_steal_chance_field"),
+                core.constants.get("weapon_can_combine_field"))),
         "tensors": encoded,
         "source_checkpoint": {
             "path": os.path.basename(checkpoint_path),

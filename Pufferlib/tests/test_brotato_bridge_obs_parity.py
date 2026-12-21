@@ -36,7 +36,7 @@ def test_gen_obs_tables_and_rl_obs_constants_match_sim(tmp_path):
     payload = json.loads(out_json.read_text(encoding="utf-8"))
 
     consts = payload["core_revision"]["obs_constants"]
-    assert int(consts["BT_OBS_SIZE_PINNED"]) == 625
+    assert int(consts["BT_OBS_SIZE_PINNED"]) == 654
     assert int(consts["BT_ACTIONS"]) == 56
     assert int(consts["BT_NITEMS"]) == payload["counts"]["items"] == 294
     assert int(consts["BT_NWEAPONS"]) == payload["counts"]["weapons"] == 320
@@ -47,16 +47,16 @@ def test_gen_obs_tables_and_rl_obs_constants_match_sim(tmp_path):
     assert int(consts["BT_OBS_ID_HI_SHIFT"]) == 7
     assert int(consts["BT_OBS_T_ID_HI"]) == 11
     assert int(consts["BT_OBS_T_STEAL"]) == 5
-    assert int(consts["BT_OBS_T_V7"]) == 136
+    assert int(consts["BT_OBS_T_V7"]) == 165
 
     rl_obs_src = RL_OBS_PATH.read_text(encoding="utf-8")
     m_size = re.search(r"const\s+OBS_SIZE\s*:=\s*(\d+)", rl_obs_src)
-    assert m_size and int(m_size.group(1)) == int(consts["BT_OBS_SIZE_PINNED"]) == 625
+    assert m_size and int(m_size.group(1)) == int(consts["BT_OBS_SIZE_PINNED"]) == 654
     assert "const OBS_ID_LO_MASK := 127" in rl_obs_src
     assert "const OBS_ID_HI_SHIFT := 7" in rl_obs_src
     assert "const OBS_TARGET_ID_HI := 11" in rl_obs_src
     assert "const OBS_TARGET_STEAL := 5" in rl_obs_src
-    assert "const OBS_TARGET_V7 := 136" in rl_obs_src
+    assert "const OBS_TARGET_V7 := 165" in rl_obs_src
     assert "const ACTION_COUNT := 56" in rl_obs_src
 
     rl_cfg_src = RL_CFG_PATH.read_text(encoding="utf-8")
@@ -145,6 +145,11 @@ int main(void) {
     S.births[0].x = 580.0f; S.births[0].y = 460.0f; S.births[0].timer = 30.0f;
     S.hole_n = 1; S.hole_x[0] = 600.0f; S.hole_y[0] = 400.0f;
     S.pud_state[0][0] = 1; S.pud_small[0][0] = 0; S.pud_x[0][0] = 520.0f; S.pud_y[0][0] = 400.0f;
+    S.e_used = 3;
+    bt_enemy_set_alive(&S, 2, 1); S.eneutral[2] = 1; S.ex[2] = 450.0f; S.ey[2] = 420.0f; S.ehp[2] = 10.0f; S.emax[2] = 10.0f;
+    S.pending_upgrades = 2; S.pending_items = 1;
+    S.scalar_effect[BT_ISTR_PICKUP_RANGE] = 50.0f;
+    S.scalar_effect[BT_ISTR_KNOCKBACK] = 10.0f;
 
     bt_core_observe(&S, O);
     std::printf("[");
@@ -168,7 +173,7 @@ int main(void) {
     )
     res = subprocess.run([str(probe_bin)], check=True, capture_output=True, text=True)
     sim_obs = json.loads(res.stdout)
-    assert len(sim_obs) == 625
+    assert len(sim_obs) == 654
 
     # Reconstruct the bridge's rl_obs.gd v6 categorical/item fields directly from
     # brotato_obs_tables.json (the exact table rl_obs.gd loads at runtime).
@@ -252,6 +257,18 @@ int main(void) {
     assert math.isclose(sim_obs[614], 100.0 / 2048.0, rel_tol=0.0, abs_tol=1e-7)
     assert math.isclose(sim_obs[616], 70.0 / 200.0, rel_tol=0.0, abs_tol=1e-7)
     assert sim_obs[617:625] == [0.0] * 8
+    # v7 P1 block [625..653]: W12, E10, T01, U05, U06, S10
+    assert sim_obs[625:631] == [0.0] * 6  # all 3 weapons distinct -> none combinable
+    assert math.isclose(sim_obs[631], 2.0 / 20.0, rel_tol=0.0, abs_tol=1e-7)  # 2 enemies in sector 0
+    assert sim_obs[632:639] == [0.0] * 7
+    assert math.isclose(sim_obs[639], -50.0 / 2048.0, rel_tol=0.0, abs_tol=1e-7)
+    assert math.isclose(sim_obs[640], 20.0 / 1536.0, rel_tol=0.0, abs_tol=1e-7)
+    assert math.isclose(sim_obs[641], 1.0 / 20.0, rel_tol=0.0, abs_tol=1e-7)
+    assert math.isclose(sim_obs[642], 2.0 / 5.0, rel_tol=0.0, abs_tol=1e-7)
+    assert math.isclose(sim_obs[643], 1.0 / 5.0, rel_tol=0.0, abs_tol=1e-7)
+    assert sim_obs[644] > 0.0  # open crate item 200 has positive recycling value
+    assert math.isclose(sim_obs[645], 50.0 / 200.0, rel_tol=0.0, abs_tol=1e-7)
+    assert math.isclose(sim_obs[653], 10.0 / 20.0, rel_tol=0.0, abs_tol=1e-7)
 
 
 def test_gdscript_syntax_check_if_godot_available():

@@ -349,6 +349,50 @@ BT_HD static void btgo_observe_v7_hazards(BT_DEVICE BtState* s, BT_DEVICE float*
 }
 
 // ---------------------------------------------------------------------------
+// 8-sector live enemy threat density (v7 P1 E10) + nearest tree & count (T01).
+// ---------------------------------------------------------------------------
+BT_HD static void btgo_observe_v7_sectors_trees(BT_DEVICE BtState* s, BT_DEVICE float* o,
+        int mem, int lane, int bp) {
+    int sec[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    int tcnt = 0;
+    float tbd = (float)INFINITY;
+    int tbpos = 0x7fffffff;
+    for (int i = mem; i < BT_MAX; i += bp) {
+        if (!s->ealive[i]) continue;
+        float dx = s->ex[i] - s->px, dy = s->ey[i] - s->py;
+        if (s->eneutral[i]) {
+            tcnt++;
+            float d = dx * dx + dy * dy;
+            if (tbpos == 0x7fffffff || btgo_key_less(d, i, tbd, tbpos)) { tbd = d; tbpos = i; }
+        } else {
+            sec[bt_obs_v7_sector(dx, dy)]++;
+        }
+    }
+    btgo_warp_argmin(&tbd, &tbpos, lane, bp);
+#if defined(__CUDA_ARCH__)
+    if (bp > 1) {
+#pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            tcnt += __shfl_down_sync(BTGO_FULL_MASK, tcnt, off);
+#pragma unroll
+            for (int k = 0; k < 8; k++)
+                sec[k] += __shfl_down_sync(BTGO_FULL_MASK, sec[k], off);
+        }
+    }
+#endif
+    if (mem == 0) {
+        for (int k = 0; k < 8; k++)
+            o[BT_OBS_V7_ENSECTOR_BASE + k] = (float)sec[k] / 20.0f;
+        if (tbpos != 0x7fffffff) {
+            o[BT_OBS_V7_TREES_BASE + 0] = (s->ex[tbpos] - s->px) / BT_ARENA_W;
+            o[BT_OBS_V7_TREES_BASE + 1] = (s->ey[tbpos] - s->py) / BT_ARENA_H;
+        }
+        o[BT_OBS_V7_TREES_BASE + 2] = (float)tcnt / 20.0f;
+    }
+    btgo_sync(bp);
+}
+
+// ---------------------------------------------------------------------------
 // Global top-2 live boss/elite targets (v7 H6: BT_OBS_V7_BOSS_BASE..+9).
 // ---------------------------------------------------------------------------
 BT_HD static void btgo_observe_bosses(BT_DEVICE BtState* s, BT_DEVICE float* o,
@@ -679,6 +723,15 @@ BT_HD static void btgo_observe_target(BT_DEVICE BtState* s, BT_DEVICE float* o,
         o[BT_OBS_V7_LVL_BASE + k] = bt_obs_v7_lvlext(s, k / 2, k % 2);
     for (int k = mem; k < BT_OBS_T_V7_WAVEEXT; k += bp)
         o[BT_OBS_V7_WAVE_BASE + k] = bt_obs_v7_wave_ext(s, k);
+    for (int k = mem; k < BT_OBS_T_V7_WPNCANCOMB; k += bp)
+        o[BT_OBS_V7_CANCOMB_BASE + k] = bt_weapon_can_combine(s, k) ? 1.0f : 0.0f;
+    if (mem == 0) {
+        o[BT_OBS_V7_PENDING_BASE + 0] = (s->pending_upgrades > 0 ? (float)s->pending_upgrades : 0.0f) / 5.0f;
+        o[BT_OBS_V7_PENDING_BASE + 1] = (s->pending_items > 0 ? (float)s->pending_items : 0.0f) / 5.0f;
+        o[BT_OBS_V7_CRATEREC_BASE] = (float)bt_obs_v7_crate_recycle_value(s) / 100.0f;
+    }
+    for (int k = mem; k < BT_OBS_T_V7_SECSTATS; k += bp)
+        o[BT_OBS_V7_SECSTATS_BASE + k] = bt_obs_v7_secstat(s, k);
 }
 
 // ---------------------------------------------------------------------------
@@ -803,6 +856,7 @@ BT_HD void btgo_observe_warp(BT_DEVICE BtState* s, BT_DEVICE float* o,
     btgo_observe_target(s, o, mem, bp);
     btgo_observe_v7_births(s, o, mem, lane, bp);
     btgo_observe_v7_hazards(s, o, mem, lane, bp);
+    btgo_observe_v7_sectors_trees(s, o, mem, lane, bp);
 }
 
 // ---------------------------------------------------------------------------

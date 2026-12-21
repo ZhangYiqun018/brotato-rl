@@ -2808,24 +2808,32 @@ BT_HD static float bt_upgrade_offer_value(BT_DEVICE BtState* s, float base) {
 /* Encode the observation vector: exactly BT_OBS_SIZE floats into `o`. */
 BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id);
 BT_HD static float bt_shop_steal_caught_chance(BT_DEVICE BtState* s, int slot);
+BT_HD static int bt_weapon_can_combine(BT_DEVICE BtState* s, int slot);
+BT_HD static int bt_obs_v7_crate_recycle_value(BT_DEVICE BtState* s);
 
 /* Shared v7 observation encoders (CPU bt_core_observe + GPU btgo_observe_warp).
- * Sources: docs/brotato_obs_audit.md H1..H13. */
-#define BT_OBS_V7_BASE        (BT_OBS_SIZE - BT_OBS_T_V7)
-#define BT_OBS_V7_STATS_BASE  (BT_OBS_V7_BASE)
-#define BT_OBS_V7_CAPS_BASE   (BT_OBS_V7_STATS_BASE + BT_OBS_T_V7_STATS)
-#define BT_OBS_V7_HIT_BASE    (BT_OBS_V7_CAPS_BASE + BT_OBS_T_V7_CAPS)
-#define BT_OBS_V7_LVL_BASE    (BT_OBS_V7_HIT_BASE + BT_OBS_T_V7_HITPROT)
-#define BT_OBS_V7_ENEXT_BASE  (BT_OBS_V7_LVL_BASE + BT_OBS_T_V7_LVLEXT)
-#define BT_OBS_V7_BOSS_BASE   (BT_OBS_V7_ENEXT_BASE + BT_OBS_T_V7_ENEXT)
-#define BT_OBS_V7_PVEL_BASE   (BT_OBS_V7_BOSS_BASE + BT_OBS_T_V7_BOSS)
-#define BT_OBS_V7_MAT_BASE    (BT_OBS_V7_PVEL_BASE + BT_OBS_T_V7_PROJVEL)
-#define BT_OBS_V7_CONS_BASE   (BT_OBS_V7_MAT_BASE + BT_OBS_T_V7_MAT)
-#define BT_OBS_V7_WAVE_BASE   (BT_OBS_V7_CONS_BASE + BT_OBS_T_V7_CONSEXT)
-#define BT_OBS_V7_BIRTH_BASE  (BT_OBS_V7_WAVE_BASE + BT_OBS_T_V7_WAVEEXT)
-#define BT_OBS_V7_ENKIND_BASE (BT_OBS_V7_BIRTH_BASE + BT_OBS_T_V7_BIRTH)
-#define BT_OBS_V7_HAZARD_BASE (BT_OBS_V7_ENKIND_BASE + BT_OBS_T_V7_ENKIND)
-#define BT_OBS_V7_HAZARD_TOTAL (BT_MAX_HOLES + 2 * BT_PUDDLE_SLOTS)
+ * Sources: docs/brotato_obs_audit.md H1..H13 + P1 (W12/E10/T01/U05/U06/S10). */
+#define BT_OBS_V7_BASE          (BT_OBS_SIZE - BT_OBS_T_V7)
+#define BT_OBS_V7_STATS_BASE    (BT_OBS_V7_BASE)
+#define BT_OBS_V7_CAPS_BASE     (BT_OBS_V7_STATS_BASE + BT_OBS_T_V7_STATS)
+#define BT_OBS_V7_HIT_BASE      (BT_OBS_V7_CAPS_BASE + BT_OBS_T_V7_CAPS)
+#define BT_OBS_V7_LVL_BASE      (BT_OBS_V7_HIT_BASE + BT_OBS_T_V7_HITPROT)
+#define BT_OBS_V7_ENEXT_BASE    (BT_OBS_V7_LVL_BASE + BT_OBS_T_V7_LVLEXT)
+#define BT_OBS_V7_BOSS_BASE     (BT_OBS_V7_ENEXT_BASE + BT_OBS_T_V7_ENEXT)
+#define BT_OBS_V7_PVEL_BASE     (BT_OBS_V7_BOSS_BASE + BT_OBS_T_V7_BOSS)
+#define BT_OBS_V7_MAT_BASE      (BT_OBS_V7_PVEL_BASE + BT_OBS_T_V7_PROJVEL)
+#define BT_OBS_V7_CONS_BASE     (BT_OBS_V7_MAT_BASE + BT_OBS_T_V7_MAT)
+#define BT_OBS_V7_WAVE_BASE     (BT_OBS_V7_CONS_BASE + BT_OBS_T_V7_CONSEXT)
+#define BT_OBS_V7_BIRTH_BASE    (BT_OBS_V7_WAVE_BASE + BT_OBS_T_V7_WAVEEXT)
+#define BT_OBS_V7_ENKIND_BASE   (BT_OBS_V7_BIRTH_BASE + BT_OBS_T_V7_BIRTH)
+#define BT_OBS_V7_HAZARD_BASE   (BT_OBS_V7_ENKIND_BASE + BT_OBS_T_V7_ENKIND)
+#define BT_OBS_V7_HAZARD_TOTAL  (BT_MAX_HOLES + 2 * BT_PUDDLE_SLOTS)
+#define BT_OBS_V7_CANCOMB_BASE  (BT_OBS_V7_HAZARD_BASE + BT_OBS_T_V7_HAZARD)
+#define BT_OBS_V7_ENSECTOR_BASE (BT_OBS_V7_CANCOMB_BASE + BT_OBS_T_V7_WPNCANCOMB)
+#define BT_OBS_V7_TREES_BASE    (BT_OBS_V7_ENSECTOR_BASE + BT_OBS_T_V7_ENSECTOR)
+#define BT_OBS_V7_PENDING_BASE  (BT_OBS_V7_TREES_BASE + BT_OBS_T_V7_TREES)
+#define BT_OBS_V7_CRATEREC_BASE (BT_OBS_V7_PENDING_BASE + BT_OBS_T_V7_PENDING)
+#define BT_OBS_V7_SECSTATS_BASE (BT_OBS_V7_CRATEREC_BASE + BT_OBS_T_V7_CRATEREC)
 
 BT_HD static inline float bt_obs_v7_stat(BT_DEVICE BtState* s, int k) {
     switch (k) {
@@ -2952,6 +2960,31 @@ BT_HD static inline int bt_obs_v7_hazard_at(BT_DEVICE BtState* s, int idx,
         ? (s->pud_small[0][k] ? 40.0f : 80.0f)
         : (s->pud_small[1][k] ? 45.0f : 90.0f);
     return 1;
+}
+
+/* E10: algebraic 8-octant partition around player (zero trig -> CPU/GPU/Godot bit-exact). */
+BT_HD static inline int bt_obs_v7_sector(float dx, float dy) {
+    float adx = dx < 0.0f ? -dx : dx;
+    float ady = dy < 0.0f ? -dy : dy;
+    return (dy < 0.0f ? 4 : 0) | (dx < 0.0f ? 2 : 0) | (ady > adx ? 1 : 0);
+}
+
+/* S10: 9 combat core secondary stats (matching SecondaryStatContainer / Utils.get_stat). */
+BT_HD static inline float bt_obs_v7_secstat(BT_DEVICE BtState* s, int k) {
+    switch (k) {
+    case 0: return s->scalar_effect[BT_ISTR_PICKUP_RANGE] / 200.0f;
+    case 1: return (s->scalar_effect[BT_ISTR_EXPLOSION_DAMAGE] *
+                    (s->gain_explosion_damage > 0.0f ? s->gain_explosion_damage : 1.0f)) / 100.0f;
+    case 2: return s->scalar_effect[BT_ISTR_EXPLOSION_SIZE] / 100.0f;
+    case 3: return s->scalar_effect[BT_ISTR_BOUNCE] / 5.0f;
+    case 4: return s->scalar_effect[BT_ISTR_PIERCING] / 5.0f;
+    case 5: return (s->scalar_effect[BT_ISTR_PIERCING_DAMAGE] *
+                    (s->gain_piercing_damage > 0.0f ? s->gain_piercing_damage : 1.0f)) / 100.0f;
+    case 6: return (s->scalar_effect[BT_ISTR_DAMAGE_AGAINST_BOSSES] *
+                    (s->gain_damage_against_bosses > 0.0f ? s->gain_damage_against_bosses : 1.0f)) / 100.0f;
+    case 7: return s->scalar_effect[BT_ISTR_CONSUMABLE_HEAL] / 20.0f;
+    default: return s->scalar_effect[BT_ISTR_KNOCKBACK] / 20.0f;
+    }
 }
 
 BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
@@ -3310,6 +3343,40 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
             o[hb + 3] = br / 200.0f;
         }
     }
+    /* P1 W12: per-slot weapon combine legality (bt_weapon_can_combine). */
+    for (int k = 0; k < BT_OBS_T_V7_WPNCANCOMB; k++)
+        o[BT_OBS_V7_CANCOMB_BASE + k] = bt_weapon_can_combine(s, k) ? 1.0f : 0.0f;
+    {
+        /* P1 E10 (8-sector live enemy threat density) + T01 (nearest tree & count). */
+        int sec[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+        int tbest = -1, tcnt = 0;
+        float tbd = 0.0f;
+        for (int i = bt_enemy_next(s, 0, 1); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, 1)) {
+            float dx = s->ex[i] - s->px, dy = s->ey[i] - s->py;
+            if (s->eneutral[i]) {
+                tcnt++;
+                float d = dx * dx + dy * dy;
+                if (tbest < 0 || d < tbd) { tbest = i; tbd = d; }
+            } else {
+                sec[bt_obs_v7_sector(dx, dy)]++;
+            }
+        }
+        for (int k = 0; k < 8; k++)
+            o[BT_OBS_V7_ENSECTOR_BASE + k] = (float)sec[k] / 20.0f;
+        if (tbest >= 0) {
+            o[BT_OBS_V7_TREES_BASE + 0] = (s->ex[tbest] - s->px) / BT_ARENA_W;
+            o[BT_OBS_V7_TREES_BASE + 1] = (s->ey[tbest] - s->py) / BT_ARENA_H;
+        }
+        o[BT_OBS_V7_TREES_BASE + 2] = (float)tcnt / 20.0f;
+    }
+    /* P1 U05: pending level-ups & pending crates. */
+    o[BT_OBS_V7_PENDING_BASE + 0] = (s->pending_upgrades > 0 ? (float)s->pending_upgrades : 0.0f) / 5.0f;
+    o[BT_OBS_V7_PENDING_BASE + 1] = (s->pending_items > 0 ? (float)s->pending_items : 0.0f) / 5.0f;
+    /* P1 U06: open crate recycling value / 100. */
+    o[BT_OBS_V7_CRATEREC_BASE] = (float)bt_obs_v7_crate_recycle_value(s) / 100.0f;
+    /* P1 S10: 9 combat core secondary stats. */
+    for (int k = 0; k < BT_OBS_T_V7_SECSTATS; k++)
+        o[BT_OBS_V7_SECSTATS_BASE + k] = bt_obs_v7_secstat(s, k);
 }
 
 /* Per-phase action mask for Agent.action_mask (one byte per id, 1 = legal).
