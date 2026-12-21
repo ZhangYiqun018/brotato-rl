@@ -689,6 +689,25 @@ int main(void) {
         init(BT_CHARACTER_RENEGADE);
         check_near(A.accuracy, -50.0f, 0.0f,
                    "Renegade applies accuracy=-50 through the stat dispatcher");
+
+        /* cyborg_effect_1b.tres:7-16 and utils.gd:647-680.  The half-wave
+         * conversion uses temporary layers, so the permanent ranged stat stays
+         * intact while the effective engineering stat gains 2 per chunk. */
+        init(BT_CHARACTER_CYBORG);
+        bt_core_stat_add(&A, 7, 5.0f);
+        float converted = bt_core_stat_read(&A, 7);
+        float engineering_temp_before = A.temp_stat[16];
+        bt_character_convert_half_wave(&A);
+        check_near(A.stat_raw[7], 5.0f, 0.0f,
+                   "Cyborg half-wave conversion preserves permanent ranged damage");
+        /* cyborg_effect_1a.tres:9, effect_increase_stat_gains=200 -> gain=3. */
+        float ranged_removed = bt_roundf(converted / 3.0f);
+        check_near(A.temp_stat[7], -ranged_removed, 0.0f,
+                   "Cyborg removes the gain-adjusted ranged damage in temporary stats");
+        /* cyborg_effect_2.tres:9, effect_reduce_stat_gains=-75 -> gain=0.25. */
+        float engineering_added = bt_roundf(converted * 2.0f / 0.25f);
+        check_near(A.temp_stat[16], engineering_temp_before + engineering_added, 0.0f,
+                   "Cyborg adds the source gain-adjusted engineering chunk");
     }
 
     printf("[17] dynamic character links and stat-gain modifiers\n");
