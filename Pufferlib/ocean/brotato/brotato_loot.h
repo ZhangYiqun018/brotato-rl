@@ -213,13 +213,15 @@ BT_HD static inline int bt_loot_player_attract_overlap(float px, float py, float
  * run_data.gd:775-783 get_endless_factor.  The inner quotient is integer
  * division ((endless_wave * (endless_wave + 1)) / 2 on ints), then / 100.0.
  * ------------------------------------------------------------------------- */
+BT_HD static double bt_endless_factor_precise(int wave) {
+    if (wave <= 20) return 0.0;
+    double n = wave - 20;
+    double mult = 2.0 + (wave > 35 ? (wave - 35) * 0.2 : 0.0);
+    return (n * (n + 1.0) / 2.0 / 100.0) * mult;
+}
+
 BT_HD static float bt_loot_endless_factor(int wave) {
-    int endless_wave = wave - 20;
-    if (endless_wave < 0) endless_wave = 0;
-    float endless_mult = 2.0f;
-    if (wave > 35) endless_mult += (float)(wave - 35) * 0.2f;
-    float tri = (float)(endless_wave * (endless_wave + 1) / 2);
-    return bt_maxf(0.0f, tri / 100.0f) * endless_mult;
+    return (float)bt_endless_factor_precise(wave);
 }
 
 /* run_data.gd:437-442 sum_all_player_effects / get_player_count: the single

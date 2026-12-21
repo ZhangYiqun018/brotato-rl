@@ -442,7 +442,7 @@ BT_HD static void bt_pet_lootworm(BT_DEVICE BtState* s, int p, BT_CONST_PTR(BtPe
         if (j < BT_MAX && s->ealive[j] && s->eneutral[j]) {
             float dmg = s->pet_hit_dmg[p];
             BT_CONST_PTR(BtUnitKind) K = bt_kunit(s, j);
-            float armor = K->armor + K->armor_grow * (float)(s->wave - 1);
+            float armor = bt_enemy_armor(K, s->wave);
             float taken = bt_roundf(dmg) - armor;
             if (taken < 1.0f) taken = 1.0f;
             s->ehp[j] -= taken;

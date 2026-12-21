@@ -479,7 +479,7 @@ BT_HD static float bt_scalar_chance_damages(BT_DEVICE BtState* s, unsigned short
     if (total <= 0.0f) return 0.0f;
 
     BT_CONST_PTR(BtUnitKind) K = bt_kunit(s, target);
-    float armor = K->armor + K->armor_grow * (float)(s->wave - 1);
+    float armor = bt_enemy_armor(K, s->wave);
     float taken = bt_scalar_apply_target_bonus(s, target, total) - armor;
     if (taken < 1.0f) taken = 1.0f;
     s->ehp[target] -= taken;
@@ -519,7 +519,7 @@ BT_HD static void bt_scalar_on_dodge(BT_DEVICE BtState* s, int enemy_slot) {
     }
     if (have_target && total_dmg > 0.0f) {
         BT_CONST_PTR(BtUnitKind) K = bt_kunit(s, enemy_slot);
-        float armor = K->armor + K->armor_grow * (float)(s->wave - 1);
+        float armor = bt_enemy_armor(K, s->wave);
         float taken = bt_scalar_apply_target_bonus(s, enemy_slot, total_dmg) - armor;
         if (taken < 1.0f) taken = 1.0f;
         s->ehp[enemy_slot] -= taken;

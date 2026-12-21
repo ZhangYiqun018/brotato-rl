@@ -543,7 +543,7 @@ BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, float base, in
      * the crit / OneShotOnHit rolls, before get_damage_value. */
     bt_combat_audio_enemy_hit(s, (int)s->ekind[j], (int)s->eneutral[j], is_crit, hide_feedback);
     BT_CONST_PTR(BtUnitKind) K = bt_kunit(s, j);
-    float armor = K->armor + K->armor_grow * (float)(s->wave - 1);
+    float armor = bt_enemy_armor(K, s->wave);
     float pre_hp = s->ehp[j];
     /* G1 (brotato_enemy_modifiers.h): pre-crit, pre-armor multiplier */
     float v = bt_enemy_incoming_damage(s, j, base);
