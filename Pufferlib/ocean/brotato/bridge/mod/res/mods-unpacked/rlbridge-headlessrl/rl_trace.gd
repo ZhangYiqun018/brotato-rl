@@ -18,9 +18,9 @@ extends Reference
 # repeated in the run meta file; every value is read live from the game.
 
 const PARTIAL_CONTRACT_NAME := "partial_v0"
-const FULL_CONTRACT_NAME := "full_v5"
+const FULL_CONTRACT_NAME := "full_v6"
 const PARTIAL_OBS_LENGTH := 6
-const FULL_OBS_LENGTH := 203
+const FULL_OBS_LENGTH := 484
 const HEADER_RECORD := "bridge_header"
 
 const SAMPLE_COLUMNS := [

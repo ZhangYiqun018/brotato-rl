@@ -88,9 +88,9 @@ def test_demon_emits_current_schema_and_starting_weapon(tmp_path):
     assert result.returncode == 0, result.stdout + result.stderr
     rows = [json.loads(line) for line in trace.read_text().splitlines()]
     for row in rows:
-        assert row["contract"] == "full_v5"
-        assert row["obs_version"] == 5
-        assert len(row["obs"]) == 203, (row["tick"], len(row["obs"]))
+        assert row["contract"] == "full_v6"
+        assert row["obs_version"] == 6
+        assert len(row["obs"]) == 484, (row["tick"], len(row["obs"]))
         assert row["weapon_count"] == 1, row["tick"]
         assert any(row["obs"][79:87]), row["tick"]
         assert row["obs"][87:127] == [0.0] * 40, row["tick"]
@@ -106,8 +106,8 @@ def test_demon_emits_current_schema_and_starting_weapon(tmp_path):
     # the ban UI is off; the RL defaults force it on).
     for row in rows:
         if row.get("phase", 0) in (0, 1):
-            assert row["obs"][199:203] == [0.0] * 4, row["tick"]
-        assert 0.0 <= row["obs"][198] <= 1.0, row["tick"]
+            assert row["obs"][469:473] == [0.0] * 4, row["tick"]
+        assert 0.0 <= row["obs"][468] <= 1.0, row["tick"]
 
 
 def test_unknown_starting_weapon_fails_closed_before_the_run(tmp_path):

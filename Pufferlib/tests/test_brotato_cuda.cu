@@ -1403,6 +1403,52 @@ int main(int argc, char **argv) {
                 std::printf("D. profile %s + %s: ids reached the kernel, initial state matches the host, "
                             "%s\n", p.chr, p.wpn, differs ? "differs from Bull" : "is Bull");
             }
+
+            // D2. Multi-character roster assignment + reset persistence on CUDA.
+            {
+                const int NM = 6;
+                Dict *mk = make_kwargs(ZONE, SHOP_STEPS, "demon", "weapon_ghost_scepter");
+                dict_set_str(mk, "characters", "demon,bull,knight");
+                obs_t *obs_d = nullptr;
+                float *act_d = nullptr, *rew_d = nullptr, *term_d = nullptr;
+                ck(cudaMalloc(&obs_d, (size_t)NM * BT_OBS_SIZE * sizeof(obs_t)), "d2 obs");
+                ck(cudaMalloc(&act_d, (size_t)NM * NUM_ATNS * sizeof(float)), "d2 act");
+                ck(cudaMalloc(&rew_d, (size_t)NM * sizeof(float)), "d2 rew");
+                ck(cudaMalloc(&term_d, (size_t)NM * sizeof(float)), "d2 term");
+                Env *envs_d = puf_vec_create(NM, mk, obs_d, act_d, rew_d, term_d);
+                std::vector<Env> envs_h((size_t)NM);
+                std::vector<float> obs_h((size_t)NM * BT_OBS_SIZE);
+                ck(cudaMemcpy(envs_h.data(), envs_d, (size_t)NM * sizeof(Env), cudaMemcpyDeviceToHost), "d2 pull");
+                ck(cudaMemcpy(obs_h.data(), obs_d, (size_t)NM * BT_OBS_SIZE * sizeof(float), cudaMemcpyDeviceToHost), "d2 obs pull");
+                unsigned short want_c[3] = { BT_CHARACTER_DEMON, BT_CHARACTER_BULL, BT_CHARACTER_KNIGHT };
+                for (int i = 0; i < NM; i++) {
+                    require(envs_h[i].state.character == want_c[i % 3], "CUDA roster char i % 3", i);
+                    require(feq(obs_h[(size_t)i * BT_OBS_SIZE + 139], (float)(want_c[i % 3] + 1)),
+                            "CUDA roster obs[139] matches char + 1", i);
+                }
+                puf_reset(envs_d);
+                ck(cudaDeviceSynchronize(), "d2 reset sync");
+                ck(cudaMemcpy(envs_h.data(), envs_d, (size_t)NM * sizeof(Env), cudaMemcpyDeviceToHost), "d2 pull after reset");
+                for (int i = 0; i < NM; i++) {
+                    require(envs_h[i].state.character == want_c[i % 3], "CUDA reset preserves char", i);
+                }
+                // Verify per-character grouped perf log reduction on CUDA.
+                for (int i = 0; i < NM; i++) {
+                    envs_h[i].log.perf = (float)(10 + i);
+                    envs_h[i].log.n = 1.0f;
+                }
+                ck(cudaMemcpy(envs_d, envs_h.data(), (size_t)NM * sizeof(Env), cudaMemcpyHostToDevice), "d2 push log");
+                Dict extra = {0};
+                puf_vec_log_extra(envs_d, NM, &extra);
+                require(feq((float)dict_get(&extra, "perf_demon"), 11.5f), "CUDA perf_demon == (10+13)/2");
+                require(feq((float)dict_get(&extra, "perf_bull"), 12.5f), "CUDA perf_bull == (11+14)/2");
+                require(feq((float)dict_get(&extra, "perf_knight"), 13.5f), "CUDA perf_knight == (12+15)/2");
+                dict_clear(&extra);
+                puf_close(envs_d);
+                cudaFree(obs_d); cudaFree(act_d); cudaFree(rew_d); cudaFree(term_d);
+                dict_clear(mk); free(mk);
+                std::printf("D2. CUDA multi-character roster (demon,bull,knight) + reset + grouped perf log PASS\n");
+            }
         }
     }
 

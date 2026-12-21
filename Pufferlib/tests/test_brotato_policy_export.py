@@ -332,7 +332,7 @@ def test_observation_schema_is_derived_from_core_headers(tmp_path):
     assert CORE.constants["weapons"] == schema["constants"]["weapons"]
     assert CORE.constants["characters"] == schema["constants"]["characters"]
     assert "padding" not in schema["constants"]
-    assert schema["fields"][base + 0] == "weapon0.id/%d" % (CORE.constants["weapons"] + 1)
+    assert schema["fields"][base + 0] == "weapon0.id_lo"
     assert schema["fields"][base + 1] == "weapon0.tier/4"
     assert schema["fields"][base + 2] == "weapon0.kind"
     assert schema["fields"][base + 3] == "weapon0.cooldown_frac"
@@ -342,11 +342,10 @@ def test_observation_schema_is_derived_from_core_headers(tmp_path):
     assert schema["fields"][base + 7] == "weapon0.cursed"
     shop = base + slots * 8
     assert schema["fields"][shop + 0] == "shop0.offer_type"
-    assert schema["fields"][shop + 1] == "shop0.content_id"
+    assert schema["fields"][shop + 1] == "shop0.content_id_lo"
     assert schema["fields"][shop + 2] == "shop0.cursed"
     profile = shop + 12
-    assert schema["fields"][profile] == ("profile.character_id_plus1/%d"
-                                         % (CORE.constants["characters"] + 1))
+    assert schema["fields"][profile] == "profile.character_id_plus1"
     assert schema["fields"][profile + 1] == "profile.weapon_slot_limit/%d" % CORE.constants["weapon_slot_default"]
     assert schema["fields"][profile + 2] == "shop.currency_is_hp"
     # shop action block: 4 x (price, eligible, affordable_action, buyable) then
@@ -363,6 +362,7 @@ def test_observation_schema_is_derived_from_core_headers(tmp_path):
     assert block["stats"] == 4 and block["crate"] == 4
     assert block["level_up_reroll"] == 1
     assert block["ban_tokens"] == 1 and block["level_up_offers"] == 4
+    assert block["id_hi"] == 11
     assert schema["fields"][target + 0] == "target.harvesting/100"
     assert schema["fields"][target + 1] == "target.luck/100"
     assert schema["fields"][target + 2] == "target.endless_factor_squashed"
@@ -370,18 +370,20 @@ def test_observation_schema_is_derived_from_core_headers(tmp_path):
     assert schema["fields"][target + 4:target + 8] == ["shop%d.locked" % i
                                                        for i in range(4)]
     assert schema["fields"][target + 8:target + 12] == [
-        "crate.offer_kind", "crate.offer_id", "crate.cursed", "crate.ready"]
+        "crate.offer_kind", "crate.offer_id_lo", "crate.cursed", "crate.ready"]
     assert schema["fields"][target + 12] == "level_up.reroll_price"
     guide = schema["constants"]["guide_items"]
-    assert len(guide) == block["guide_items"] == 24
-    assert schema["fields"][target + 13:target + 37] == ["item_%s.owned_frac" % n
-                                                        for n in guide]
-    assert guide[0] == "bag" and guide[-1] == "alien_magic"
-    # v5 tail: the ban-token budget and the four level-up presence flags.
-    assert schema["fields"][target + 37] == "target.ban_tokens/8"
-    assert schema["fields"][target + 38:target + 42] == [
+    assert len(guide) == block["guide_items"] == 294
+    assert schema["fields"][target + 13:target + 13 + 294] == ["item_%s.owned_norm" % n
+                                                               for n in guide]
+    assert guide[0] == "acid" and "padding" in guide and "alien_magic" in guide
+    assert schema["fields"][468] == "target.ban_tokens/8"
+    assert schema["fields"][469:473] == [
         "level_up%d.offer_present" % i for i in range(4)]
-    assert len(schema["fields"]) == obs == 203
+    assert schema["fields"][473:479] == ["weapon%d.id_hi" % i for i in range(6)]
+    assert schema["fields"][479:483] == ["shop%d.content_id_hi" % i for i in range(4)]
+    assert schema["fields"][483] == "crate.offer_id_hi"
+    assert len(schema["fields"]) == obs == 484
 
 
 def _fmt(value):
@@ -453,7 +455,7 @@ def test_action_map_and_mask_are_derived_from_the_core_contract(tmp_path):
 def test_action_count_and_mask_match_the_live_core(tmp_path):
     # The exported action space must be the live core's BT_ACTIONS (the v5
     # contract: 203 obs / 52 actions with the DLC 2 ids).
-    assert OBS == 203
+    assert OBS == 484
     assert ACTIONS == 52
     bounds = CORE.constants["action_bounds"]
     assert bounds == {
@@ -500,11 +502,11 @@ def test_action_count_and_mask_match_the_live_core(tmp_path):
         {"clause": "1_shop", "id_base": 25, "count": 4,
          "tests": [{"op": "equals", "value": 1, "field_base": 127,
                     "field_stride": 3},
-                   {"op": "nonzero", "field_base": 198, "field_stride": 0}]},
+                   {"op": "nonzero", "field_base": 468, "field_stride": 0}]},
         {"clause": "2_level_up", "id_base": 0, "count": 4,
-         "tests": [{"op": "nonzero", "field_base": 199, "field_stride": 1}]},
+         "tests": [{"op": "nonzero", "field_base": 469, "field_stride": 1}]},
         {"clause": "2_level_up", "id_base": 4, "count": 1,
-         "tests": [{"op": "block_count_gte", "value": 2, "field_base": 199,
+         "tests": [{"op": "block_count_gte", "value": 2, "field_base": 469,
                     "field_stride": 1, "count": 4},
                    {"op": "ge", "field": 8, "other": 173, "scale": 0.01}]},
         # the DLC 2 ids stay masked until the observation reports meca state
@@ -514,8 +516,8 @@ def test_action_count_and_mask_match_the_live_core(tmp_path):
     assert artifact["observation_schema"]["constants"]["shop_offer_kind_field"] == 127
     assert artifact["observation_schema"]["constants"]["shop_offer_kind_stride"] == 3
     constants = artifact["observation_schema"]["constants"]
-    assert constants["ban_field"] == 198
-    assert constants["level_up_present_field"] == 199
+    assert constants["ban_field"] == 468
+    assert constants["level_up_present_field"] == 469
     assert constants["level_up_present_count"] == 4
     assert constants["gold_field"] == 8
     assert constants["lvl_reroll_price_field"] == 173
@@ -564,21 +566,25 @@ def test_trainer_checkpoint_layout_is_derived_from_the_native_sources():
     independent of the device image's 16-byte alignment."""
     layout = _layout(OBS, 256, 2, ACTIONS)
     offsets = export.trainer_tensor_offsets(layout)
-    # Pins for the trained arch (203 obs / 52 actions / hidden 256 / 2 layers):
-    # 458752 float32 = 1835008 bytes, packed.
-    assert offsets == [("encoder.weight", 0), ("decoder.weight", 207872),
-                       ("mingru.0.weight", 262144), ("mingru.1.weight", 1048576)]
-    assert export.trainer_checkpoint_floats(layout) == 458752
-    # Every tensor of this arch is a multiple of 8 float32, so the packed file
-    # happens to equal the legacy aligned image as well.
-    assert export.layout_floats(layout) == 458752
+    enc_bytes = OBS * 256 * 4
+    dec_bytes = (ACTIONS + 1) * 256 * 4
+    gru_bytes = 3 * 256 * 256 * 4
+    assert offsets == [("encoder.weight", 0), ("decoder.weight", enc_bytes),
+                       ("mingru.0.weight", enc_bytes + dec_bytes),
+                       ("mingru.1.weight", enc_bytes + dec_bytes + gru_bytes)]
+    expected_floats = OBS * 256 + (ACTIONS + 1) * 256 + 2 * 3 * 256 * 256
+    assert export.trainer_checkpoint_floats(layout) == expected_floats
+    assert export.layout_floats(layout) == expected_floats
 
-    # Any shape packs: no padding anywhere in the file.
-    odd = _layout(OBS, 2, 2, ACTIONS)          # encoder = 406 float32
+    odd = _layout(OBS, 2, 2, ACTIONS)
+    odd_enc = OBS * 2 * 4
+    odd_dec = (ACTIONS + 1) * 2 * 4
+    odd_gru = 3 * 2 * 2 * 4
     assert export.trainer_tensor_offsets(odd) == [
-        ("encoder.weight", 0), ("decoder.weight", 1624),
-        ("mingru.0.weight", 2048), ("mingru.1.weight", 2096)]
-    assert export.trainer_checkpoint_floats(odd) == 536
+        ("encoder.weight", 0), ("decoder.weight", odd_enc),
+        ("mingru.0.weight", odd_enc + odd_dec),
+        ("mingru.1.weight", odd_enc + odd_dec + odd_gru)]
+    assert export.trainer_checkpoint_floats(odd) == (OBS * 2 + (ACTIONS + 1) * 2 + 2 * 3 * 2 * 2)
 
 
 def test_export_accepts_the_trainer_format_for_the_trained_arch(tmp_path):
@@ -592,15 +598,16 @@ def test_export_accepts_the_trainer_format_for_the_trained_arch(tmp_path):
 
     artifact = export.export(str(checkpoint), str(tmp_path / "policy.json"),
                              None, hidden, layers, ACTIONS)
-    assert artifact["layout"]["obs_size"] == OBS == 203
+    assert artifact["layout"]["obs_size"] == OBS == 484
     assert artifact["layout"]["actions"] == ACTIONS == 52
     assert artifact["observation_schema"]["matches_layout"] is True
     by_name = {t["name"]: t for t in artifact["tensors"]}
     for name, _shape, numel in layout:
         assert _decode(by_name[name]) == tuple(_good_fill(name, i)
                                                for i in range(numel))
-    assert artifact["source_checkpoint"]["floats"] == 458752
-    assert artifact["source_checkpoint"]["size_bytes"] == 1835008
+    expected_floats = export.trainer_checkpoint_floats(layout)
+    assert artifact["source_checkpoint"]["floats"] == expected_floats
+    assert artifact["source_checkpoint"]["size_bytes"] == expected_floats * 4
 
 
 def test_packed_checkpoint_with_unaligned_tensors_exports(tmp_path):
@@ -618,7 +625,7 @@ def test_packed_checkpoint_with_unaligned_tensors_exports(tmp_path):
     for name, _shape, numel in layout:
         assert _decode(by_name[name]) == tuple(_good_fill(name, i)
                                                for i in range(numel))
-    assert artifact["source_checkpoint"]["floats"] == 536
+    assert artifact["source_checkpoint"]["floats"] == export.trainer_checkpoint_floats(layout)
     assert artifact["source_checkpoint"]["packed"] is True
 
     # The native CPU reader (src/puffercpu.c, embedded by the probe) is packed
@@ -904,7 +911,7 @@ def test_pinned_obs_size_disagreement_is_refused(tmp_path):
     """brotato_state.h carries a literal BT_OBS_SIZE_PINNED for consumers that
     cannot evaluate the composed expression; a stale pin must refuse the export
     rather than label an artifact with a width the engine does not use."""
-    assert CORE.constants["obs_size_pinned"] == CORE.obs_size == 203
+    assert CORE.constants["obs_size_pinned"] == CORE.obs_size == 484
 
     core_dir = tmp_path / "core"
     core_dir.mkdir()
@@ -912,8 +919,8 @@ def test_pinned_obs_size_disagreement_is_refused(tmp_path):
         (core_dir / header).write_bytes(
             (export.DEFAULT_CORE_DIR / header).read_bytes())
     state = core_dir / "brotato_state.h"
-    state.write_text(state.read_text().replace("BT_OBS_SIZE_PINNED 203",
-                                               "BT_OBS_SIZE_PINNED 204"))
+    state.write_text(state.read_text().replace("BT_OBS_SIZE_PINNED 484",
+                                               "BT_OBS_SIZE_PINNED 485"))
     with pytest.raises(export.ExportError, match="BT_OBS_SIZE_PINNED"):
         export.read_core_schema(str(core_dir))
 
@@ -1087,7 +1094,7 @@ def _demon_trace_rows(limit=None):
                     rows.append(json.loads(line))
                 if limit is not None and len(rows) >= limit:
                     break
-        if rows and rows[0].get("contract") == "full_v5" and rows[0].get("obs_version") == 5:
+        if rows and rows[0].get("contract") == "full_v6" and rows[0].get("obs_version") == 6:
             return path, rows
     return None
 
@@ -1097,22 +1104,18 @@ def test_demon_trace_observations_drive_the_exported_policy(tmp_path):
     policy, and every action it picks must be legal under the artifact's mask.
 
     Uses the live trace (BROTATO_DEMON_TRACE or ~/brotato_run/rl_out/
-    rl_trace.*demon*.jsonl, full_v5 only); skips when no v5 trace is present.
+    rl_trace.*demon*.jsonl, full_v6 only); skips when no v6 trace is present.
     """
     found = _demon_trace_rows(limit=64)
     if found is None:
-        pytest.skip("no v4 Demon trace found (set BROTATO_DEMON_TRACE)")
+        pytest.skip("no v6 Demon trace found (set BROTATO_DEMON_TRACE)")
     trace_path, rows = found
     obs_seq = [row["obs"] for row in rows if row.get("obs")]
 
-    # Every observation is exactly the width this artifact declares, and the run
-    # really is Demon: the core writes (character + 1) / (BT_NCHARACTERS + 1)
-    # (brotato_weapon_observe.h:170) with demon at index 2
-    # (brotato_characters.h:123).
     assert CORE.constants["characters"] == 74
-    expected_id = (float(_DEMON_CHARACTER_INDEX) + 1.0) / 4.0
+    expected_id = float(_DEMON_CHARACTER_INDEX + 1)
     for obs in obs_seq:
-        assert len(obs) == OBS == 203
+        assert len(obs) == OBS == 484
         assert obs[139] == pytest.approx(expected_id, abs=1e-6)
         assert int(obs[7]) in (0, 1, 2)
     assert any(int(obs[7]) == 0 for obs in obs_seq)     # combat rows exist

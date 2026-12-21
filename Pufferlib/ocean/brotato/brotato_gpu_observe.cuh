@@ -324,7 +324,7 @@ BT_HD static void btgo_observe_weapons(BT_DEVICE BtState* s, BT_DEVICE float* o,
             else if (cd > 1.0f) cd = 1.0f;
             if (s->phase == 1) cd = 0.0f;
 
-            o[base + 0] = (float)(id + 1) / (float)(BT_NWEAPONS + 1);
+            o[base + 0] = (float)((id & BT_OBS_ID_LO_MASK) + 1u);
             o[base + 1] = (float)s->wpn_tier[slot] * 0.25f;
             o[base + 2] = (float)def->kind;
             o[base + 3] = cd;
@@ -337,17 +337,15 @@ BT_HD static void btgo_observe_weapons(BT_DEVICE BtState* s, BT_DEVICE float* o,
             int base = BTGO_WEAPON_BASE + BT_OBS_WEAPONS + 3 * i;
             unsigned char kind = s->shop_kind[i];
             o[base + 0] = (float)kind;
-            if (kind == BT_SHOP_ITEM) {
-                o[base + 1] = (float)(s->shop_id[i] + 1) / (float)(BT_NITEMS + 1);
-            } else if (kind == BT_SHOP_WEAPON) {
-                o[base + 1] = (float)(s->shop_id[i] + 1) / (float)(BT_NWEAPONS + 1);
+            if (kind == BT_SHOP_ITEM || kind == BT_SHOP_WEAPON) {
+                o[base + 1] = (float)((s->shop_id[i] & BT_OBS_ID_LO_MASK) + 1u);
             } else {
                 o[base + 1] = 0.0f;
             }
             o[base + 2] = s->shop_cursed[i] ? 1.0f : 0.0f;
         } else if (rec == 10) {                          /* profile */
             int base = BTGO_WEAPON_BASE + BT_OBS_WEAPONS + BT_OBS_SHOP_EXT;
-            o[base + 0] = (float)(s->character + 1) / (float)(BT_NCHARACTERS + 1);
+            o[base + 0] = (float)(s->character + 1u);
             o[base + 1] = (float)s->weapon_slot_limit / (float)BT_CHARACTER_SLOT_DEFAULT;
         } else if (rec == 11) {                          /* currency flag */
             int base = BTGO_WEAPON_BASE + BT_OBS_WEAPONS + BT_OBS_SHOP_EXT + BT_OBS_PROFILE;
@@ -422,11 +420,9 @@ BT_HD static void btgo_observe_target(BT_DEVICE BtState* s, BT_DEVICE float* o,
         } else if (sc < BT_OBS_T_LOCKS + BT_OBS_T_CRATE) {
             int c = sc - BT_OBS_T_LOCKS;
             if (c == 0)      v = (float)s->crate_kind;
-            else if (c == 1) v = s->crate_kind == BT_SHOP_ITEM
-                                 ? (float)(s->crate_id + 1) / (float)(BT_NITEMS + 1)
-                                 : (s->crate_kind == BT_SHOP_WEAPON
-                                    ? (float)(s->crate_id + 1) / (float)(BT_NWEAPONS + 1)
-                                    : 0.0f);
+            else if (c == 1) v = (s->crate_kind == BT_SHOP_ITEM || s->crate_kind == BT_SHOP_WEAPON)
+                                 ? (float)((s->crate_id & BT_OBS_ID_LO_MASK) + 1u)
+                                 : 0.0f;
             else if (c == 2) v = s->crate_kind != BT_SHOP_NONE ? (float)s->crate_cursed : 0.0f;
             else             v = s->crate_kind != BT_SHOP_NONE ? 1.0f : 0.0f;
         } else {
@@ -434,16 +430,13 @@ BT_HD static void btgo_observe_target(BT_DEVICE BtState* s, BT_DEVICE float* o,
         }
         o[BTGO_TARGET_BASE + BT_OBS_T_STATS + sc] = v;
     }
-    // curated guide-item owned counts, min(owned,4)/4
     for (int gi = mem; gi < BT_OBS_T_ITEMS; gi += bp) {
-        unsigned short owned = s->item_owned[BT_OBS_GUIDE_ITEMS[gi]];
-        if (owned > 4) owned = 4;
-        o[BTGO_TARGET_BASE + BT_OBS_T_STATS + BT_OBS_T_LOCKS + BT_OBS_T_CRATE +
-          BT_OBS_T_LVLRR + gi] = (float)owned * 0.25f;
+        unsigned short owned = s->item_owned[gi];
+        if (owned) {
+            o[BTGO_TARGET_BASE + BT_OBS_T_STATS + BT_OBS_T_LOCKS + BT_OBS_T_CRATE +
+              BT_OBS_T_LVLRR + gi] = (float)owned / (float)(owned + 4u);
+        }
     }
-    // v5 tail: the ban token budget (0 when ban_mode is off) and the four
-    // level-up offer presence flags -- identical to bt_core_observe, so the two
-    // writers stay bit-identical.
     for (int kb = mem; kb < BT_OBS_T_BAN; kb += bp) {
         o[BTGO_TARGET_BASE + BT_OBS_T_STATS + BT_OBS_T_LOCKS + BT_OBS_T_CRATE +
           BT_OBS_T_LVLRR + BT_OBS_T_ITEMS + kb] =
@@ -453,6 +446,22 @@ BT_HD static void btgo_observe_target(BT_DEVICE BtState* s, BT_DEVICE float* o,
         o[BTGO_TARGET_BASE + BT_OBS_T_STATS + BT_OBS_T_LOCKS + BT_OBS_T_CRATE +
           BT_OBS_T_LVLRR + BT_OBS_T_ITEMS + BT_OBS_T_BAN + kp] =
             bt_lvl_offer_present(s, kp) ? 1.0f : 0.0f;
+    }
+    int hi_base = BTGO_TARGET_BASE + BT_OBS_T_STATS + BT_OBS_T_LOCKS + BT_OBS_T_CRATE +
+                  BT_OBS_T_LVLRR + BT_OBS_T_ITEMS + BT_OBS_T_BAN + BT_OBS_T_LVLOFF;
+    for (int kh = mem; kh < BT_OBS_T_ID_HI; kh += bp) {
+        float hv = 0.0f;
+        if (kh < BT_WEAPON_SLOTS) {
+            hv = s->wpn_id[kh] != BT_WEAPON_NONE ? (float)(s->wpn_id[kh] >> BT_OBS_ID_HI_SHIFT) : 0.0f;
+        } else if (kh < BT_WEAPON_SLOTS + 4) {
+            int si = kh - BT_WEAPON_SLOTS;
+            hv = (s->shop_kind[si] == BT_SHOP_ITEM || s->shop_kind[si] == BT_SHOP_WEAPON)
+                ? (float)(s->shop_id[si] >> BT_OBS_ID_HI_SHIFT) : 0.0f;
+        } else {
+            hv = (s->crate_kind == BT_SHOP_ITEM || s->crate_kind == BT_SHOP_WEAPON)
+                ? (float)(s->crate_id >> BT_OBS_ID_HI_SHIFT) : 0.0f;
+        }
+        o[hi_base + kh] = hv;
     }
 }
 
