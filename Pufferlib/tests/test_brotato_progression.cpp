@@ -42,7 +42,20 @@ static void end_wave_full() {
     bt_progress_end_wave(&state);
     advance_window(120);
 }
+static void test_baby_weapon_slot_upgrade_effect(void) {
+    reset();
+    bt_core_init(&state, 2012u, 0, 1, BT_CHARACTER_BABY, BT_WEAPON_NONE);
+    check(near(state.scalar_effect[BT_ISTR_WEAPON_SLOT_UPGRADES], 24.0f),
+          "baby_effect_1.tres:7-12 applies weapon_slot_upgrades=24");
+    state.phase = 2;
+    state.level = 1;
+    state.pending_upgrades = 1;
+    bt_progress_roll_upgrade(&state);
+    check(state.lvl_offers[0] == BT_UPGRADE_SLOT_OFFER && state.lvl_offers[1] == 0,
+          "item_service.gd:901-905 returns one weapon-slot offer below 24 slots");
+}
 int main() {
+    test_baby_weapon_slot_upgrade_effect();
     reset();
     int recyclable = first_recyclable_item();
     check(recyclable >= 0, "an item box item has a source price above one");

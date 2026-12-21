@@ -168,6 +168,28 @@ BT_HD static float bt_enemy_incoming_damage(BT_DEVICE BtState* s, int slot, floa
     return (float)(int)(value * mult);                 /* boss.gd:57 int(value * mult) */
 }
 
+BT_HD static int bt_weapon_class_bonus_cursed(BT_DEVICE BtState* s, int enemy_slot,
+                                               unsigned short weapon_id) {
+    if (enemy_slot < 0 || enemy_slot >= BT_MAX || !bt_weapon_valid(weapon_id)) return 0;
+    int behavior_count = (s->ecurse[enemy_slot] ? 1 : 0) +
+                         (s->eevo[enemy_slot] == 2u ? 1 : 0); /* BT_EVO_MUTANT */
+    if (behavior_count == 0) return 0;
+    BT_CONST_PTR(BtWeaponDef) W = &BT_WEAPONS[weapon_id];
+    int bonus = 0;
+    for (int i = 0; i < s->n_wcb; i++) {
+        if (s->wcb_key[i] != BT_ISTR_WEAPON_CLASS_NAVAL) continue;
+        for (int q = 0; q < (int)W->set_count; q++) {
+            int idx = (int)W->set_first + q;
+            if (idx >= BT_NWEAPON_SET_IDS) break;
+            if (BT_WEAPON_SETS[BT_WEAPON_SET_IDS[idx]].my_id == s->wcb_set[i]) {
+                bonus += s->wcb_val[i] * behavior_count;
+                break;
+            }
+        }
+    }
+    return bonus;
+}
+
 /* ===========================================================================
  * PARENT REQUIREMENT -- exact integration (no core/state edits are made by this
  * slice; the owner of brotato_core.h / brotato_progression.h applies the

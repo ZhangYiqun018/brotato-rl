@@ -848,6 +848,41 @@ static void test_weapon_stat_effects(void) {
     check(scalar_only_weapons > 0, "the pool ships a weapon whose SUM rows are all scalars");
 }
 
+static void test_character_weapon_effects(void) {
+    bt_core_init(&S, 811u, 0, 1, BT_CHARACTER_ARMS_DEALER, BT_WEAPON_NONE);
+    int w = find_t0_upgradable();
+    if (require_id(w, "table needs a weapon for destroy_weapons")) {
+        S.weapon_slot_limit = 6;
+        check(bt_weapon_add(&S, (unsigned short)w, 0, 0.0f) >= 0,
+              "Arms Dealer fixture adds an owned weapon");
+        bt_progress_open_shop(&S);
+        check_eq(bt_weapon_count(&S), 0,
+                 "Arms Dealer destroy_weapons removes the loadout at first shop entry");
+    }
+
+    bt_core_init(&S, 812u, 0, 1, BT_CHARACTER_ONE_ARM, BT_WEAPON_NONE);
+    check_near(S.scalar_effect[BT_ISTR_WEAPON_SET_BONUS], 3.0f, 0.0f,
+               "One-armed character applies weapon_set_bonus=3");
+    int set = -1;
+    w = find_set_variant(&set);
+    if (require_id(w, "table needs a set weapon for weapon_set_bonus")) {
+        S.weapon_slot_limit = 6;
+        bt_weapon_add(&S, (unsigned short)w, 0, 0.0f);
+        check((int)S.wpn_set_tier[set] >= 2,
+              "weapon_set_bonus counts one owned weapon as four for set tiers");
+    }
+
+    bt_core_init(&S, 813u, 0, 1, BT_CHARACTER_DIVER, BT_WEAPON_NONE);
+    unsigned short harpoon = bt_weapon_id_from_name("weapon_harpoon_gun_2");
+    check_near((float)S.sip_val[0], -100.0f, 0.0f,
+               "Diver registers weapon_harpoon_gun specific_items_price=-100");
+    check(harpoon != BT_WEAPON_NONE && bt_weapon_price(&S, harpoon) == 1,
+          "Diver harpoon price uses the source zero factor and minimum price");
+    bt_core_init(&S, 814u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+    check(harpoon != BT_WEAPON_NONE && bt_weapon_price(&S, harpoon) > 1,
+          "without the Diver effect the harpoon price follows the normal formula");
+}
+
 int main(void) {
     /* These fixtures hand-build a BtState and never run bt_core_init, which is
      * the only initializer for the two RNG-model gates; without this they would
@@ -874,6 +909,7 @@ int main(void) {
     test_set_bonus_wiring();
     test_remove_all_and_reset();
     test_weapon_stat_effects();
+    test_character_weapon_effects();
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

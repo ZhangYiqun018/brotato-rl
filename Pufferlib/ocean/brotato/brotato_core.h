@@ -529,6 +529,8 @@ BT_HD static void bt_loot_spawn_gold(BT_DEVICE BtState* s, float value, float x,
  * factors). Forward-declared here so brotato_pet_motion.h -- included BEFORE
  * that header -- can apply the G1 multiplier in its own melee/hurt handlers. */
 BT_HD static float bt_enemy_incoming_damage(BT_DEVICE BtState* s, int slot, float value);
+BT_HD static int bt_weapon_class_bonus_cursed(BT_DEVICE BtState* s, int enemy_slot,
+                                               unsigned short weapon_id);
 /* brotato_enemy_hit_effects.h (EnemyHitEffects): the enemy_percent_damage_taken
  * lifecycle helpers bt_spawn_kind_at / bt_core_reset call before that header is
  * included (brotato_core.h pulls it in beside brotato_enemy_modifiers.h). */
@@ -3198,6 +3200,7 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
     if (s->wave_duration <= 0.0f) s->wave_duration = 90.0f;
     s->time_left = s->wave_duration;
     s->tick_in_wave = 0;
+    s->half_wave_converted = 0;
     s->group_last_second = -1;
     /* A fresh arena scene builds a fresh WaveTimer/TickTimer pair; the clock
      * starts it on its first sub-6 s frame (see bt_wave_tick_sound). */
@@ -3374,7 +3377,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     bt_weapon_reset(s);
     bt_melee_reset(s);
     bt_ranged_reset(s);
-    s->n_wtb = s->n_wcb = s->n_soh = s->n_wss = 0;
+    s->n_wtb = s->n_wcb = s->n_soh = s->n_wss = s->n_sip = 0;
     s->n_min_wcd = s->n_max_wcd = s->n_mxp = 0;
     /* item-related weapon bonuses are dropped WITHOUT unapply: the stat layers
      * are zeroed below, so the next refresh re-derives from an empty inventory
@@ -5900,6 +5903,23 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
                 s->scdr_pct[found] = 0.0f;
             }
             if (found >= 0) s->scdr_pct[found] += (float)nv;
+            break;
+        }
+        if (E->storage == 1 && E->custom_key == BT_ISTR_SPECIFIC_ITEMS_PRICE) {
+            int found = -1;
+            for (int i = 0; i < s->n_sip; i++)
+                if (s->sip_key[i] == E->key) { found = i; break; }
+            if (found < 0 && s->n_sip < 8) {
+                found = s->n_sip++;
+                s->sip_key[found] = E->key;
+                s->sip_val[found] = 0;
+            }
+            if (found >= 0) s->sip_val[found] += nv;
+            break;
+        }
+        if (E->storage == 1 &&
+                E->custom_key == BT_ISTR_BONUS_WEAPON_CLASS_DAMAGE_AGAINST_CURSED_ENEMIES) {
+            bt_wstats_class_bonus_add(s, BT_ISTR_SET_NAVAL, E->key, nv);
             break;
         }
         if (E->key == BT_ISTR_STRUCTURE_ATTACK_SPEED) {
@@ -9806,6 +9826,11 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         bt_progress_wave_end_step(s);
     } else {
         s->tick_in_wave++;
+        if (!s->half_wave_converted &&
+                (float)s->tick_in_wave >= s->wave_duration * 30.0f) {
+            bt_character_convert_half_wave(s);
+            s->half_wave_converted = 1;
+        }
         s->time_left -= (bt_clock_t)BT_DT;
         /* The bridge observes the game's WaveTimer AFTER this frame's decrement
          * (the observed_time convention above: "the live timer has already

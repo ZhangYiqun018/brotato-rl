@@ -1073,14 +1073,28 @@ BT_HD static float bt_weapon_endless_factor(int wave) {
  * value (`from_value`/`base_value` in the source). `affected` folds in the
  * weapons_price + items_price factors (the recycle path disables them past the
  * campaign's last wave). */
-BT_HD static int bt_weapon_value_from_at(BT_DEVICE BtState* s, int wave, float base,
-                                          int affected) {
+BT_HD static float bt_weapon_specific_price(BT_DEVICE BtState* s, unsigned short id) {
+    if (!bt_weapon_valid(id)) return 0.0f;
+    for (int i = 0; i < s->n_sip; i++)
+        if (s->sip_key[i] == BT_ISTR_WEAPON_HARPOON_GUN &&
+                BT_WEAPONS[id].weapon_id == BT_ISTR_WEAPON_HARPOON_GUN)
+            return (float)s->sip_val[i];
+    return 0.0f;
+}
+
+BT_HD static int bt_weapon_value_from_at_specific(BT_DEVICE BtState* s, int wave, float base,
+                                                   int affected, float specific) {
     float vawp = affected ? base * (1.0f + s->scalar_effect[BT_ISTR_WEAPONS_PRICE] * 0.01f) : base;
-    float ipf = affected ? 1.0f + s->scalar_effect[BT_ISTR_ITEMS_PRICE] * 0.01f : 1.0f;
+    float ipf = affected ? 1.0f +
+        (s->scalar_effect[BT_ISTR_ITEMS_PRICE] + specific) * 0.01f : 1.0f;
     float ef = affected ? bt_weapon_endless_factor(wave) / 5.0f : 0.0f;
     float v = (vawp + (float)wave + vawp * (float)wave * s->base_inflation) * ipf * (1.0f + ef);
     int r = (int)v;                 /* `as int` truncates */
     return r < 1 ? 1 : r;
+}
+BT_HD static int bt_weapon_value_from_at(BT_DEVICE BtState* s, int wave, float base,
+                                          int affected) {
+    return bt_weapon_value_from_at_specific(s, wave, base, affected, 0.0f);
 }
 BT_HD static int bt_weapon_value_from(BT_DEVICE BtState* s, float base, int affected) {
     return bt_weapon_value_from_at(s, (int)s->wave, base, affected);
@@ -1088,7 +1102,8 @@ BT_HD static int bt_weapon_value_from(BT_DEVICE BtState* s, float base, int affe
 BT_HD static int bt_weapon_value_affected_at(BT_DEVICE BtState* s, int wave,
                                              unsigned short id, int affected) {
     if (!bt_weapon_valid(id)) return 0;
-    return bt_weapon_value_from_at(s, wave, (float)BT_WEAPONS[id].value, affected);
+    float specific = bt_weapon_specific_price(s, id);
+    return bt_weapon_value_from_at_specific(s, wave, (float)BT_WEAPONS[id].value, affected, specific);
 }
 BT_HD static int bt_weapon_value_affected(BT_DEVICE BtState* s, unsigned short id, int affected) {
     return bt_weapon_value_affected_at(s, (int)s->wave, id, affected);

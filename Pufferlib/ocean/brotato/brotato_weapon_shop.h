@@ -551,6 +551,8 @@ BT_HD static int bt_wshop_anvil_upgrade(BT_DEVICE BtState* s) {
 BT_HD static void bt_wshop_shop_entry(BT_DEVICE BtState* s) {
     if (s->shop_effects_checked) return;
     s->shop_effects_checked = 1;
+    if (s->scalar_effect[BT_ISTR_DESTROY_WEAPONS] > 0.0f)
+        bt_weapon_remove_all(s);
     for (int a = 0; a < s->n_bk_active; a++) {
         int row = (int)s->bk_active[a];
         BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[row];

@@ -547,6 +547,8 @@ BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, float base, in
     if (ctx && s->eburn[j] > 0.0f && s->character_burning_target_bonus > 0.0f &&
         !ctx->is_elemental)
         pct += s->character_burning_target_bonus;
+    if (ctx && ctx->weapon_id != BT_WEAPON_NONE)
+        pct += (float)bt_weapon_class_bonus_cursed(s, j, ctx->weapon_id);
     /* unit.gd:485-486: `for effect_behavior in effect_behaviors.get_children():
      * total_bonus_damage += effect_behavior.get_bonus_damage(hitbox,
      * from_player_index)` runs for EVERY incoming damage source and the total is

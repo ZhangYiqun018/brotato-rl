@@ -930,6 +930,7 @@ typedef struct BtState {
     unsigned char wtb_type[16];
     unsigned short wtb_key[16]; int wtb_val[16], n_wtb;
     unsigned short wcb_set[16], wcb_key[16]; int wcb_val[16], n_wcb;
+    unsigned short sip_key[8]; int sip_val[8], n_sip;
     unsigned short soh_key[16]; int soh_val[16], n_soh;
     unsigned short wss_key[16]; float wss_pct[16]; int n_wss;
     int min_wcd[16], n_min_wcd, max_wcd[16], n_max_wcd;
@@ -1940,6 +1941,7 @@ typedef struct BtState {
     float xp_need;
 
     int wave, ticks, kills, waves_cleared, done, won, tick_in_wave, cleared_game;
+    unsigned char half_wave_converted;
     int group_last_second; /* WaveManager._last_time_checked */
     bt_clock_t time_left;   /* engine Timer.time_left: binary64, advanced by the float32 delta */
     float spawn_timer, wave_duration, episode_return, dmg_taken;

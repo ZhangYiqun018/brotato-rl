@@ -151,6 +151,11 @@ IMPLEMENTED_EFFECT_KEYS = {
     "EFFECT_WEAPON_CLASS_BONUS": ("bt_character_apply", "test_brotato_characters"),
     "effect_weapon_class_bonus": ("bt_character_apply", "test_brotato_characters"),
     "weapon_slot": ("bt_character_weapon_slots", "test_brotato_characters"),
+    "weapon_slot_upgrades": ("bt_progress_roll_upgrade", "test_brotato_progression"),
+    "destroy_weapons": ("bt_wshop_shop_entry", "test_brotato_weapon_inventory"),
+    "weapon_set_bonus": ("bt_weapon_set_refresh", "test_brotato_weapon_inventory"),
+    "weapon_class_naval": ("bt_weapon_class_bonus_cursed", "test_brotato_enemy_curse"),
+    "weapon_harpoon_gun": ("bt_weapon_specific_price", "test_brotato_weapon_inventory"),
     "no_melee_weapons": ("bt_character_no_melee", "test_brotato_characters"),
     "no_ranged_weapons": ("bt_character_no_ranged", "test_brotato_characters"),
     "min_weapon_tier": ("bt_character_min_weapon_tier", "test_brotato_characters"),
@@ -252,6 +257,7 @@ IMPLEMENTED_CUSTOM_KEYS = {
     "starting_weapon": ("bt_character_starting_apply", "test_brotato_characters"),
     "cursed_starting_item": ("bt_character_starting_apply", "test_brotato_characters"),
     "convert_stats_end_of_wave": ("bt_character_convert_end_of_wave", "test_brotato_characters"),
+    "convert_stats_half_wave": ("bt_character_convert_half_wave", "test_brotato_characters"),
 }
 # Characters whose run start still differs from the pinned engine (none since
 # lane/b-characters 2817828; tests/test_brotato_character_oracle.py checks all).
@@ -401,6 +407,7 @@ def read_character(resolver, class_by_path, res_path):
         "stats": [],                # (stat id, kind, value)
         "link": None,
         "convert": None,
+        "half_convert": None,
         "explode": None,
         "ban_groups": _STR_RE.findall(props.get("banned_item_groups", "") or ""),
         "ban_items": _STR_RE.findall(props.get("banned_items", "") or ""),
@@ -465,12 +472,16 @@ def read_character(resolver, class_by_path, res_path):
                         "perm_only": 1 if get_bool(eprops, "perm_stats_only", True) else 0,
                     }
         elif cls == CLASS_CONVERT_STAT:
-            if custom_key not in IMPLEMENTED_CUSTOM_KEYS or not (
-                    custom_key == "convert_stats_end_of_wave" and key == "materials"):
+            valid_end = custom_key == "convert_stats_end_of_wave" and key == "materials" and \
+                get_str(eprops, "to_stat", "") in CHAR_STAT_ID
+            valid_half = custom_key == "convert_stats_half_wave" and key in CHAR_STAT_ID and \
+                get_str(eprops, "to_stat", "") in CHAR_STAT_ID
+            if custom_key not in IMPLEMENTED_CUSTOM_KEYS or not (valid_end or valid_half):
                 gap("character_effect", "unregistered key=%s" % key, epath)
-            if out["convert"] is not None:
-                raise ExtractError("%s: two stat conversions in one character" % res_path)
-            out["convert"] = {
+            target = "half_convert" if custom_key == "convert_stats_half_wave" else "convert"
+            if out[target] is not None:
+                raise ExtractError("%s: two %s stat conversions in one character" % (res_path, target))
+            out[target] = {
                 "from": _char_stat_id(epath, key, allow_materials=True),
                 "to": _char_stat_id(epath, get_str(eprops, "to_stat", "")),
                 "pct": int(get_float(eprops, "pct_converted", 0.0)),
@@ -826,6 +837,9 @@ def emit_characters(data, out_path, game_root):
     lines.append("    unsigned char convert_from;       /* core stat id, 255 = materials/gold */")
     lines.append("    unsigned char convert_to;         /* core stat id added (stat_max_hp) */")
     lines.append("    unsigned char convert_pct;        /* percent of the source converted */")
+    lines.append("    unsigned char half_convert_from;  /* cyborg half-wave source stat */")
+    lines.append("    unsigned char half_convert_to;    /* cyborg half-wave target stat */")
+    lines.append("    unsigned char half_convert_pct;")
     lines.append("    unsigned char stat_first;         /* first BT_CHARACTER_STATS row */")
     lines.append("    unsigned char stat_count;")
     lines.append("    unsigned short ban_group_mask;    /* BT_ITEM_GROUP_* bitmask */")
@@ -839,6 +853,8 @@ def emit_characters(data, out_path, game_root):
     lines.append("    short link_nb;")
     lines.append("    short convert_value;              /* source chunk size (13) */")
     lines.append("    short convert_to_value;           /* added per chunk (1) */")
+    lines.append("    short half_convert_value;         /* cyborg source chunk size (1) */")
+    lines.append("    short half_convert_to_value;      /* cyborg target chunk size (2) */")
     lines.append("    short next_level_xp_pct;          /* run_data.gd:767 next_level_xp_needed SUM (baby +130, mutant -66, technomage +75) */")
     lines.append("    short explode_damage;             /* bull_explosion_stats.damage */")
     lines.append("    short explode_range;              /* bull_explosion_stats.max_range */")
@@ -914,6 +930,7 @@ def emit_characters(data, out_path, game_root):
     for index, char in enumerate(characters):
         link = char["link"] or {}
         conv = char["convert"] or {}
+        half = char["half_convert"] or {}
         ex = char["explode"] or {}
         s0, sc = spans[index]
         b0, bc = ban_spans[index]
@@ -929,16 +946,18 @@ def emit_characters(data, out_path, game_root):
                         char["max_weapon_tier"], char["hp_shop"],
                         1 if char["explode"] else 0,
                         (ex.get("scale_missing_hp", 0) if ex else 0)))
-        lines.append("      %d, %d, %d, %d, %d, %d, %d, %d,"
-                     % (link.get("target", BT_STAT_NONE), link.get("source", BT_STAT_NONE),
+        lines.append("      %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d," %
+                     (link.get("target", BT_STAT_NONE), link.get("source", BT_STAT_NONE),
                         link.get("perm_only", 0),
                         conv.get("from", BT_STAT_NONE), conv.get("to", BT_STAT_NONE),
-                        conv.get("pct", 0), s0, sc))
+                        conv.get("pct", 0), half.get("from", BT_STAT_NONE),
+                        half.get("to", BT_STAT_NONE), half.get("pct", 0), s0, sc))
         lines.append("      0x%04Xu, %d, %d, %d, %d, %d, %d,"
                      % (char["ban_group_mask"], b0, bc, w0, wc, t0, tc))
-        lines.append("      %d, %d, %d, %d, %d, %d, %d,"
-                     % (link.get("value", 0), link.get("nb", 0),
+        lines.append("      %d, %d, %d, %d, %d, %d, %d, %d, %d," %
+                     (link.get("value", 0), link.get("nb", 0),
                         conv.get("value", 0), conv.get("to_value", 0),
+                        half.get("value", 0), half.get("to_value", 0),
                         char["next_level_xp_pct"],
                         ex.get("damage", 0), ex.get("max_range", 0)))
         lines.append("      %s, %s, %s, %s, %s, %du, 0x%xu, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d },  /* %s */"

@@ -442,6 +442,70 @@ static void test_burn_kill_gold() {
     check_near(A.materials, before, 0.0f, "an uncursed burn kill pays nothing");
 }
 
+static unsigned short find_weapon_with_set(unsigned short set_id, int want_set) {
+    for (int i = 0; i < BT_NWEAPONS; i++) {
+        BT_CONST_PTR(BtWeaponDef) W = &BT_WEAPONS[i];
+        int has = 0;
+        for (int q = 0; q < (int)W->set_count; q++) {
+            int idx = (int)W->set_first + q;
+            if (idx < BT_NWEAPON_SET_IDS &&
+                    BT_WEAPON_SETS[BT_WEAPON_SET_IDS[idx]].my_id == set_id) {
+                has = 1;
+                break;
+            }
+        }
+        if (has == want_set) return (unsigned short)i;
+    }
+    return BT_WEAPON_NONE;
+}
+
+static float class_bonus_hit(unsigned short character, unsigned short weapon,
+                             int cursed, int mutant) {
+    bt_core_init(&A, 0xC1A55u + character + weapon, 0, 1, character, BT_WEAPON_NONE);
+    bt_enemy_set_alive(&A, 0, 0);
+    A.ecount = 0;
+    bt_spawn_kind(&A, K_ANEMONE, 900.0f, 900.0f);
+    A.ecurse[0] = (unsigned char)cursed;
+    A.eevo[0] = (unsigned char)(mutant ? 2 : 0); /* BT_EVO_MUTANT */
+    A.ehp[0] = A.emax[0] = 10000.0f;
+    if (character == BT_CHARACTER_SAILOR && weapon == find_weapon_with_set(BT_ISTR_SET_NAVAL, 1) &&
+            (cursed || mutant))
+        check(bt_weapon_class_bonus_cursed(&A, 0, weapon) == 200,
+              "Sailor class bonus helper resolves naval set");
+    BtEnemyHitContext ctx = {};
+    ctx.weapon_id = weapon;
+    int killed = 0;
+    float before = A.ehp[0];
+    bt_enemy_take_hit(&A, 0, 10.0f, 0, 1.5f,
+                      0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                      0, 1, &killed, &ctx, 0);
+    return before - A.ehp[0];
+}
+
+static void test_weapon_class_bonus_damage() {
+    unsigned short naval = find_weapon_with_set(BT_ISTR_SET_NAVAL, 1);
+    unsigned short ordinary = find_weapon_with_set(BT_ISTR_SET_NAVAL, 0);
+    check(naval != BT_WEAPON_NONE && ordinary != BT_WEAPON_NONE,
+          "naval and non-naval weapon fixtures exist");
+    if (naval == BT_WEAPON_NONE || ordinary == BT_WEAPON_NONE) return;
+    bt_core_init(&A, 0xC1A55u, 0, 1, BT_CHARACTER_SAILOR, BT_WEAPON_NONE);
+    check(A.n_wcb > 0, "Sailor registers a weapon-class cursed bonus bucket");
+
+    float plain = class_bonus_hit(BT_CHARACTER_SAILOR, naval, 0, 0);
+    float cursed = class_bonus_hit(BT_CHARACTER_SAILOR, naval, 1, 0);
+    float mutant = class_bonus_hit(BT_CHARACTER_SAILOR, naval, 0, 1);
+    float ordinary_cursed = class_bonus_hit(BT_CHARACTER_SAILOR, ordinary, 1, 0);
+    float bull_cursed = class_bonus_hit(BT_CHARACTER_BULL, naval, 1, 0);
+    check_near(cursed, plain * 3.0f, 0.0f,
+               "Sailor naval weapon gains +200% against cursed enemy");
+    check_near(mutant, plain * 3.0f, 0.0f,
+               "Sailor naval weapon gains +200% against mutant enemy");
+    check_near(ordinary_cursed, plain, 0.0f,
+               "Sailor non-naval weapon gets no class bonus");
+    check_near(bull_cursed, plain, 0.0f,
+               "Bull has no Sailor weapon-class bonus");
+}
+
 int main() {
     resolve_kinds();
     test_tables();
@@ -456,6 +520,7 @@ int main() {
     test_gold_value_modifier();
     test_direct_kill_gold();
     test_burn_kill_gold();
+    test_weapon_class_bonus_damage();
 
     printf("%s: %d checks, %d failures\n", g_failures ? "FAIL" : "OK", g_checks, g_failures);
     return g_failures ? 1 : 0;
