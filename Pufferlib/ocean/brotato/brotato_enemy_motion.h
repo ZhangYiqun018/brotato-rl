@@ -60,12 +60,6 @@
  *     follow_rand_pos_around_player, target_rand_pos (+ the DLC stargazer
  *     subclass), target_rand_pos_around_player, patrol_edges_of_map,
  *     detect_target, go_towards_map_center, target_rand_gold_pos.
- *   * movement_behavior (base), patrol_around_the_map, copy_nearby_entities and
- *     player_movement_behavior are implemented as their source returns
- *     Vector2.ZERO only where a kind could reach them: NO enemy kind/state
- *     instantiates them (extract_movement.py asserts the resolved behaviour set
- *     is a subset of the dispatched one), so BT_INITBEH_MOV_BASE/PATROL_AROUND_MAP/
- *     COPY_NEARBY/PLAYER fall through to zero movement and are unreachable.
  *   * charm (dlc_1 charm_enemy_effect_behavior.gd): bt_mov_beh targets the
  *     nearest other enemy for a charmed unit (:139-147) and swaps a charmed
  *     stay_in_range / follow_rand_pos_around_player root to target_rand_pos
@@ -2508,6 +2502,13 @@ BT_HD static int bt_mov_despawn_requested(BT_DEVICE BtState* s, int slot) {
     return (*bt_pool_mvflag(s, inst, BT_MAX_STATES) & BT_MOVBO_DESPAWN) != 0;
 }
 
+BT_HD static BtVec2 bt_mov_opposite_target(BT_DEVICE BtState* s, BT_CONST_PTR(BtMovSpec) spec,
+                                           float x, float y) {
+    float reach = BT_ARENA_H * 0.5f / spec->p1;
+    float tx = x < BT_ARENA_W * 0.5f ? x + BT_ARENA_W : x - BT_ARENA_W;
+    return bt_v2(tx, bt_rand_range(s, y - reach, y + reach));
+}
+
 /* go_towards_border_opposite_movement_behavior.gd:43-90.  The first call starts
  * the warning Timer (an IDLE Timer started from _physics_process, so its
  * timeout is visible to the call bt_timer_frames(warning_time) frames later);
@@ -2515,10 +2516,7 @@ BT_HD static int bt_mov_despawn_requested(BT_DEVICE BtState* s, int slot) {
  * rand_range(-100, 100) in y and fixes saved_vector toward
  * ZoneService.get_map_opposite_direction (zone_service.gd:254-262).  The node
  * rotation it sets turns circle shapes only, i.e. just their 8-10 px offsets
- * (<= 14 degrees), which this model keeps unrotated.  get_target_position()
- * draws a discarded rand_range in _integrate_forces every frame; that draw is
- * not replayed (its point lies a map width away, so the arrival snap never
- * fires). */
+ * (<= 14 degrees), which this model keeps unrotated. */
 BT_HD static BtVec2 bt_mov_border_opposite(BT_DEVICE BtState* s, int slot, int node,
                                            BT_CONST_PTR(BtMovSpec) spec,
                                            float self_x, float self_y) {
@@ -2538,12 +2536,10 @@ BT_HD static BtVec2 bt_mov_border_opposite(BT_DEVICE BtState* s, int slot, int n
         self_y += bt_rand_range(s, -spec->p2, spec->p3);
         s->ey[slot] = self_y; s->ehy[slot] = self_y;
         s->phys.bodies[slot].pos = bt_v2(self_x, self_y);
-        float reach = BT_ARENA_H * 0.5f / spec->p1;
-        float ty = bt_rand_range(s, self_y - reach, self_y + reach);
-        float tx = self_x < BT_ARENA_W * 0.5f ? self_x + BT_ARENA_W : self_x - BT_ARENA_W;
-        *bt_pool_mvtx(s, inst, node) = tx - self_x;
-        *bt_pool_mvty(s, inst, node) = ty - self_y;
-        *clock = tx;
+        BtVec2 target = bt_mov_opposite_target(s, spec, self_x, self_y);
+        *bt_pool_mvtx(s, inst, node) = target.x - self_x;
+        *bt_pool_mvty(s, inst, node) = target.y - self_y;
+        *clock = target.x;
         *fl |= BT_MOVBO_VECTOR;
     }
     float vx = *bt_pool_mvtx(s, inst, node), vy = *bt_pool_mvty(s, inst, node);
@@ -2561,6 +2557,23 @@ BT_HD static BtVec2 bt_mov_leaf(BT_DEVICE BtState* s, int slot, int node,
                                 BT_CONST_PTR(BtMovSpec) spec, int beh, int kind,
                                 float self_x, float self_y, float tgt_x, float tgt_y) {
     switch (beh) {
+    case BT_INITBEH_MOV_PATROL_AROUND_MAP: {
+        /* patrol_around_the_map_movement_behavior.gd:19-24 父节点先读上一帧的目标。 */
+        unsigned short inst = s->e_instance[slot];
+        BT_DEVICE float* angle = bt_pool_mvtime(s, inst, node);
+        BT_DEVICE float* x = bt_pool_mvtx(s, inst, node);
+        BT_DEVICE float* y = bt_pool_mvty(s, inst, node);
+        BtVec2 previous = bt_v2(*x - self_x, *y - self_y);
+        float radius = BT_ARENA_H * 0.5f * spec->p0;
+        *angle += (s->espd[slot] + s->ebonus[slot]) / radius * BT_DT;
+        *x = BT_ARENA_W * 0.5f + bt_cosf(*angle + spec->p1) * radius;
+        *y = BT_ARENA_H * 0.5f + bt_sinf(*angle + spec->p1) * radius;
+        return previous;
+    }
+    case BT_INITBEH_MOV_PLAYER:
+        return bt_v2(s->p_cmd_vx, s->p_cmd_vy);
+    case BT_INITBEH_MOV_COPY_NEARBY:
+        return bt_mov_target_rand_pos(s, slot, node, kind, self_x, self_y);
     case BT_INITBEH_MOV_FOLLOW_TARGET:
         /* FollowTargetMovementBehavior.get_movement: player - self (the
          * stop_close_to_target branch is inert for enemies). */
@@ -2675,8 +2688,6 @@ BT_HD static BtVec2 bt_mov_leaf(BT_DEVICE BtState* s, int slot, int node,
         return bt_v2(BT_ARENA_W * 0.5f - self_x, BT_ARENA_H * 0.5f - self_y);
 
     default:
-        /* BT_INITBEH_MOV_BASE / PATROL_AROUND_MAP / COPY_NEARBY / PLAYER /
-         * UNMODELED: no dispatched kind or state reaches these. */
         return bt_v2zero();
     }
 }

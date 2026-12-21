@@ -7746,10 +7746,12 @@ BT_HD static void bt_brachio_move_to_new_edge(BT_DEVICE BtState* s, int i) {
 BT_HD static void bt_brachio_tween_step(BT_DEVICE BtState* s, int i) {
     for (int k = 0; k < 2; k++) {
         if (!(s->e_edge_flags[i] & (BT_EDGE_TWEEN << k))) continue;
+        /* stay_edges_of_map_movement_behavior.gd:45-65 空闲帧插值覆盖边界修正后的位姿。 */
+        s->phys.bodies[i].vel = bt_v2zero();
         int dur = k == 0 ? BT_EDGE_APPEAR_FRAMES : BT_EDGE_DISAPPEAR_FRAMES;
         int t = (int)(++s->e_tw_t[i][k]);
         if (t < dur) {
-            float p = (float)t / (float)dur;
+            float p = (float)t * BT_DT / (k == 0 ? BT_EDGE_APPEAR_DURATION : BT_EDGE_DISAPPEAR_DURATION);
             bt_enemy_place(s, i, s->e_tw_x0[i][k] + (s->e_tw_x1[i][k] - s->e_tw_x0[i][k]) * p,
                                  s->e_tw_y0[i][k] + (s->e_tw_y1[i][k] - s->e_tw_y0[i][k]) * p);
             continue;
@@ -8999,6 +9001,12 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         if (!s->eneutral[i]) {
             BtVec2 target = bt_v2zero();
             int has_target = bt_enemy_force_target(s, i, &target);
+            BT_CONST_PTR(BtMovSpec) root = &BT_MOV_ROOT[s->ekind[i]];
+            if (root->beh == BT_INITBEH_MOV_BORDER_OPPOSITE && bt_v2lensq(s->phys.bodies[i].vel) > 0.0f) {
+                /* unit.gd:228 横穿地图时每次积分都会重新抽取目标。 */
+                target = bt_mov_opposite_target(s, root, s->ex[i], s->ey[i]);
+                has_target = 1;
+            }
             int locked = s->ebeh[i] == BT_BEH_CHARGE &&
                          (s->ewind[i] == 1 || s->echarge[i] > 0.0f);
             /* unit.gd:164-212: commit the previous command and clamp/snap its
@@ -9196,12 +9204,6 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         float dx = s->px - s->ex[i], dy = s->py - s->ey[i];
         float d2 = dx * dx + dy * dy;
         int beh = (int)s->ebeh[i];
-        /* Unit.get_move_speed() = max(0, current_stats.speed + bonus_speed +
-         * decaying_bonus_speed); bonus_speed is the Unit member the
-         * detect_target detection adds to and a charge dash SETS to
-         * charge_speed (charging_attack_behavior.gd:117) before
-         * on_unlock_move_timer_timeout() zeroes it (:125). */
-        float bonus = s->ebonus[i];
         int can_move = 1;
         int self_die = 0;   /* spawning behaviour whose root dies on the emit */
 
@@ -9272,7 +9274,9 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * math and receive this vector exactly as the source's
          * shoot_in_unit_direction case reads _parent.get_movement(). */
         bt_enemy_lockshot(s, i);
-        BtVec2 movement = bt_enemy_move(s, i);
+        /* jump_attack_behavior.gd:64-80 先更新跳跃和落地锁，再由 Unit 取移动方向。 */
+        BtVec2 movement = beh == BT_BEH_JUMP ? bt_v2zero() : bt_enemy_move(s, i);
+        float bonus = s->ebonus[i];   /* detect_target_movement_behavior.gd:37 当帧加速 */
         if (bt_mov_despawn_requested(s, i)) {
             /* entity.gd:83-100 despawn(): cleaning_up die-args, no loot or credit */
             bt_mark_enemy_dead(s, i, 0, 1);
@@ -9339,13 +9343,10 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             }
             if (s->ewind[i] != 0) {
                 if (s->eatk[i] <= 0.0f) {
-                    int fired = 0;
-                    if (s->ewind[i] == 1) {
-                        bt_fire_shot_phase(s, i, *atk, movement.x, movement.y, 1);
-                        fired = 1;
-                    }
+                    int fired = s->ewind[i] == 1;
                     int tail = (int)atk->anim_len_f - (int)atk->shoot_at_f;
                     if (fired && tail > 0) {
+                        bt_fire_shot_phase(s, i, *atk, movement.x, movement.y, 1);
                         s->ewind[i] = 2;
                         s->eatk[i] = (float)tail - 0.5f;   /* frames */
                     } else {
@@ -9370,6 +9371,8 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                             bt_fire_shot_phase(s, i, BT_FINISH_SHOTS[BT_KIND_FINISH_SHOT[s->ekind[i]]], movement.x, movement.y, 1);
                         s->erecover[i] = A.recovery_cd;   /* animation_finished (:282-289) */
                         if (A.move_locked && A.recovery_cd == 0) { s->e_move_locked[i] = 0; s->e_cant_move[i] = 0; }
+                        /* enemy.gd:461-466 末帧先调用 animation_finished，再执行延迟的 shoot。 */
+                        if (fired) bt_fire_shot_phase(s, i, A, movement.x, movement.y, 1);
                     }
                 }
             } else if (s->eatk[i] <= 0.0f && s->erecover[i] == 0 &&
@@ -9508,6 +9511,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                     if (s->e_land_timer[i] <= 0.0) {
                         /* _can_move_again */
                         *jf = 0u;
+                        can_move = 1;
                         s->e_land_timer[i] = (double)atk->landing_cd;
                     }
                 }
@@ -9523,6 +9527,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                     can_move = 0;
                 }
             }
+            if (can_move) movement = bt_enemy_move(s, i);
         } else if (beh == BT_BEH_SPAWN) {
             int maxn = (int)(sst ? sst->atk.max_nb_spawns : atk->max_nb_spawns);
             if (maxn == 0 && sst) maxn = (int)atk->max_nb_spawns;
