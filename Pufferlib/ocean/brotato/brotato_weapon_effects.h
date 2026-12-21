@@ -341,9 +341,9 @@ BT_HD static float bt_wfx_hit_bonus_pct(BT_DEVICE BtState* s, int enemy_slot,
         if (ri < 0 || ri >= BT_NITEM_EFF_ROWS) continue;
         BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[ri];
         if (bt_eff_is(E, BT_ISTR_BONUS_DAMAGE_AGAINST_TARGETS_ABOVE_HP)) {
-            if (hp >= maxhp * ((float)E->value2 * 0.01f)) total += (float)E->value;
+            if (hp >= maxhp * ((double)E->value2 / 100.0)) total += (float)E->value;
         } else if (bt_eff_is(E, BT_ISTR_BONUS_DAMAGE_AGAINST_TARGETS_BELOW_HP)) {
-            if (hp <= maxhp * ((float)E->value2 * 0.01f)) total += (float)E->value;
+            if (hp <= maxhp * ((double)E->value2 / 100.0)) total += (float)E->value;
         }
     }
 
@@ -352,21 +352,7 @@ BT_HD static float bt_wfx_hit_bonus_pct(BT_DEVICE BtState* s, int enemy_slot,
         if (bn > 0.0f && !is_elemental) total += bn;
     }
 
-    for (int a = 0; a < s->n_bk_active; a++) {
-        int r = (int)s->bk_active[a];
-        BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[r];
-        int above = bt_eff_is(E, BT_ISTR_BONUS_DAMAGE_AGAINST_TARGETS_ABOVE_HP);
-        int below = bt_eff_is(E, BT_ISTR_BONUS_DAMAGE_AGAINST_TARGETS_BELOW_HP);
-        if (!above && !below) continue;
-        for (int c = 0, n = bt_row_owned(s, r); c < n; c++) {
-            int bv = 0, bv2 = 0;
-            if (!bt_row_get(s, r, E, c, &bv, &bv2)) break;
-            float thr = maxhp * ((float)bv2 * 0.01f);
-            if (above && hp >= thr) total += (float)bv;
-            else if (below && hp <= thr) total += (float)bv;
-        }
-    }
-    return total;
+    return total + bt_scalar_target_bonus_pct(s, enemy_slot);
 }
 
 /* enemy.gd:266-272 bonus_current_health_damage: post-armor flat damage

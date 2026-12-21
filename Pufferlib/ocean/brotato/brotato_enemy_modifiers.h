@@ -170,9 +170,9 @@ BT_HD static float bt_enemy_slot_speed(BT_DEVICE BtState* s, int slot, float bas
 BT_HD static float bt_enemy_incoming_damage(BT_DEVICE BtState* s, int slot, float value) {
     if (slot < 0 || slot >= BT_MAX) return value;
     if (s->eelite[slot] == 0) return value;            /* enemy(0) / neutral(0) */
-    float mult = bt_temporal_target_damage_mult(s, BT_ISTR_DAMAGE_AGAINST_BOSSES);
-    if (mult == 1.0f) return value;                    /* effect not owned: value unchanged */
-    return (float)(int)(value * mult);                 /* boss.gd:57 int(value * mult) */
+    double mult = bt_temporal_target_damage_mult(s, BT_ISTR_DAMAGE_AGAINST_BOSSES);
+    if (mult == 1.0) return value;
+    return (float)(int)(value * mult);
 }
 
 BT_HD static int bt_weapon_class_bonus_cursed(BT_DEVICE BtState* s, int enemy_slot,

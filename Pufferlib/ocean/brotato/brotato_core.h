@@ -248,8 +248,8 @@ BT_TABLE unsigned char BT_PRIMARY_STATS[16] = {0, 2, 9, 10, 15, 8, 1, 17, 6, 5, 
  * subtraction.  Negative armor inverts the coefficient:
  *   p = 10 / (10 + |armor| / 1.5)
  *   if armor < 0: p = (1 - p) + 1        (more than 100% damage taken) */
-BT_HD static float bt_armor_mult(float armor) {
-    float p = 10.0f / (10.0f + bt_fabsf(armor) * 0.6666667f);
+BT_HD static double bt_armor_mult(float armor) {
+    double p = 10.0 / (10.0 + (double)bt_fabsf(armor) / 1.5);
     if (armor < 0.0f) p = (1.0f - p) + 1.0f;
     return p;
 }
@@ -258,7 +258,7 @@ BT_HD static float bt_armor_mult(float armor) {
 BT_HD static float bt_regen_period(float regen) {
     int whole = (int)regen;
     if (whole <= 0) return 99.0f;
-    return 5.0f / (1.0f + bt_fabsf((float)(whole - 1)) / 2.25f);
+    return (float)(5.0 / (1.0 + (whole - 1) / 2.25));
 }
 
 /* player.gd:565-573 get_iframes -- MIN_IFRAMES 0.2, MAX_IFRAMES 0.4, each
@@ -268,15 +268,14 @@ BT_HD static float bt_regen_period(float regen) {
  * keep the plain 0.2..0.4 clamp. */
 BT_HD static float bt_loot_endless_factor(int wave);   /* brotato_loot.h */
 BT_HD static short bt_character_next_level_xp_pct(unsigned short character);  /* brotato_character_runtime.h */
+BT_HD static double bt_endless_factor_precise(int wave);
 BT_HD static float bt_iframes(BT_DEVICE BtState* s, float dmg, float max_hp) {
-    float ef = bt_loot_endless_factor(s->wave);
-    if (ef < 1.0f) ef = 1.0f;
-    float lo = 0.2f / ef;
-    float hi = 0.4f / ef;
-    float f = ((dmg / max_hp) * hi) / 0.15f;
-    if (f < lo) f = lo;
-    if (f > hi) f = hi;
-    return f;
+    double ef = bt_endless_factor_precise(s->wave);
+    if (ef < 1.0) ef = 1.0;
+    double lo = 0.2 / ef;
+    double hi = 0.4 / ef;
+    double wait = ((double)dmg / max_hp * hi) / 0.15;
+    return (float)(wait < lo ? lo : wait > hi ? hi : wait);
 }
 
 /* player.gd:438 `_invincibility_timer.start(get_iframes(dmg_taken))` -- the
@@ -1100,6 +1099,7 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     s->crate_dig[slot] = 0;
     if (s->fire_pud_count)
         for (int q = 0; q < 40; q++) s->fire_pud_inside[q][slot >> 5] &= ~(1u << (slot & 31));
+    s->eburn_spread[slot] = 0;
     s->eburn[slot] = 0.0f;
     s->eburndmg[slot] = 0.0f;
     /* the curse is per-life too (enemy_respawned re-rolls it): a recycled slot
@@ -3427,6 +3427,7 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
         s->e_hold_tick[i] = -1;   /* no newborn hold (see e_hold_tick) */
         /* the old arena's enemies are freed with their `_burning` state, so no
          * burn may leak into a reused slot (unit.gd:618-646) */
+        s->eburn_spread[i] = 0;
         s->eburn[i] = 0.0f;
         s->eburndmg[i] = 0.0f;
         /* no boost size survives a reset: every slot starts from its kind row
@@ -3742,6 +3743,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->pending_upgrades = 0;
     s->shop_available = 0;
     s->xp = 0.0f; s->level = 0;
+    s->consumable_heal_remainder = 0.0f;
     s->xp_need = bt_xp_needed_pct(s->character, 0);   /* (3+0+1)^2 * (1+pct/100) */
     s->end_wave_active = 0;
     s->end_wave_timer = 0; s->harvest_timer = 0;
@@ -4196,7 +4198,7 @@ BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot
         bt_spawn_death_children(s, x, y, kind, j, bt_enemy_lifecycle_charmed_by(s, j));
         if (s->n_death_events >= BT_MAX) { s->stat_reg_overflow = 1; return; }
         int event = s->n_death_events++;
-        s->death_stack[event] = (unsigned short)j;
+        s->death_stack[event] = (unsigned char)j;
         s->death_phase[event] = 0;
     }
 }
@@ -4444,7 +4446,7 @@ BT_HD static void bt_core_stat_sync(BT_DEVICE BtState* s) {
     /* player.gd:353: max_stats.armor = Utils.get_stat(armor) as int (truncated). */
     s->armor = (float)(int)eff[2];
     s->speed_pct = bt_core_stat_capped(s, 3);
-    s->dodge = bt_core_stat_capped(s, 4) * 0.01f;
+    s->dodge = bt_core_stat_capped(s, 4) / 100.0f;
     s->dmg_pct = eff[5];
     s->melee = eff[6];
     s->ranged = eff[7];
@@ -7454,14 +7456,29 @@ BT_HD static int bt_player_dead(BT_DEVICE BtState* s) {
         !(s->scalar_effect[BT_ISTR_DAMAGE_TAKEN_ON_MATERIALS] > 0.0f && s->materials > 0.0f));
 }
 
-BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dodgeable,
-        int attacker_slot, BT_THREAD float* reward) {
-    if (s->iframe > 0.0f) return 0.0f;
-    /* player.gd:302 `if dodgeable and randf() < current_stats.dodge:` -- the raw
-     * global randf() draw happens whenever the hit is dodgeable, even at dodge
-     * == 0 (no zero guard), and the comparison is strict `<` (bt_chance would
-     * skip the draw at 0 and use `<=`), so the global stream stays aligned. */
-    if (dodgeable && bt_math_randf(&s->rng) < s->p_dodge) {
+typedef struct {
+    float value;
+    int dodged, protected_hit;
+} BtPlayerHit;
+
+BT_HD static BtPlayerHit bt_player_damage_value(BT_DEVICE BtState* s, float raw, int dodgeable, int armor_applied) {
+    BtPlayerHit hit = {0.0f, 0, 0};
+    hit.dodged = dodgeable && bt_math_randf(&s->rng) < s->p_dodge;
+    if (hit.dodged) return hit;
+    if (s->hit_prot > 0) {
+        s->hit_prot--;
+        hit.protected_hit = 1;
+        return hit;
+    }
+    hit.value = armor_applied ? bt_maxf(1.0f, (float)bt_ws_floor_d(raw * bt_armor_mult(s->p_armor) + 0.5)) : raw;
+    return hit;
+}
+
+BT_HD static float bt_player_take_damage(BT_DEVICE BtState* s, float raw_dmg, int dodgeable,
+        int armor_applied, int bypass_invincibility, int attacker_slot, BT_THREAD float* reward) {
+    if (bt_player_dead(s) || (!bypass_invincibility && s->iframe > 0.0f)) return 0.0f;
+    BtPlayerHit hit = bt_player_damage_value(s, raw_dmg, dodgeable, armor_applied);
+    if (hit.dodged) {
         *reward += 0.05f;
         /* player.gd:438: the dodge branch still starts the timer through
          * get_iframes(dmg_taken), and a dodge makes dmg_taken == 0 -- so the
@@ -7473,21 +7490,13 @@ BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dod
         (void)bt_temporal_on_dodge(s);
         return 0.0f;
     }
-    /* player.gd:305-308 get_damage_value: once the dodge roll has failed, a
-     * remaining hit_protection charge (tardigrade) absorbs the whole hit and
-     * is spent.  dmg_taken stays 0, so the hurt sound plays but no flash /
-     * explode_on_hit / temp-stats-on-hit runs; iframes start on the same
-     * get_iframes(0) a dodge uses. */
-    if (s->hit_prot > 0) {
-        s->hit_prot--;
+    if (hit.protected_hit) {
         if (dodgeable) s->iframe = bt_iframe_frames(bt_iframes(s, 0.0f, s->p_max_hp));
         if (dodgeable) s->p_hurtbox_frames = bt_timer_frames(bt_iframes(s, 0.0f, s->p_max_hp));
         bt_combat_audio_player_hurt(s, 0);
         return 0.0f;
     }
-    if (s->scalar_effect[BT_ISTR_DIE_IN_ONE_HIT] > 0.0f) raw_dmg = s->hp;
-    float taken = bt_roundf(raw_dmg * bt_armor_mult(s->p_armor));
-    if (taken < 1.0f) taken = 1.0f;
+    float taken = hit.value;
     s->last_damage_second = s->tick_in_wave / 60;
     float overflow = bt_maxf(0.0f, taken - s->hp);
     s->materials_depleted = 0;
@@ -7502,6 +7511,7 @@ BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dod
         taken = bt_minf(taken, s->hp);
         s->hp -= taken;
     }
+    if (taken > 0.0f && s->scalar_effect[BT_ISTR_DIE_IN_ONE_HIT] > 0.0f) s->hp = 0.0f;
     bt_combat_audio_player_hurt(s, 0);
     /* TempStatsPerIntervalEffect.reset_on_hit: clear accumulated temp stacks */
     for (int t = 0; t < s->n_tsi; t++) {
@@ -7550,9 +7560,20 @@ BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dod
         s->scalar_effect[BT_ISTR_MATERIALS_AS_HEALTH] <= 0.0f)
         s->materials = bt_maxf(0.0f, s->materials - overflow);
     s->dmg_taken += taken;
-    if (dodgeable) s->iframe = bt_iframe_frames(bt_iframes(s, taken, s->p_max_hp));
-    if (dodgeable) s->p_hurtbox_frames = bt_timer_frames(bt_iframes(s, taken, s->p_max_hp));
+    if (bt_player_dead(s)) {
+        s->iframe = 0.0f;
+        s->p_hurtbox_frames = 0;
+    } else if (dodgeable) {
+        float wait = bt_iframes(s, taken, s->p_max_hp);
+        s->iframe = bt_iframe_frames(wait);
+        s->p_hurtbox_frames = bt_timer_frames(wait);
+    }
     return taken;
+}
+
+BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dodgeable,
+        int attacker_slot, BT_THREAD float* reward) {
+    return bt_player_take_damage(s, raw_dmg, dodgeable, 1, 0, attacker_slot, reward);
 }
 
 #include "brotato_loot.h"
@@ -7919,7 +7940,8 @@ BT_HD static void bt_burn_tick_one(BT_DEVICE BtState* s, int i, BT_THREAD float*
     /* get_damage_value (TakeDamageArgs.armor_applied == false for the
      * burn tick): round(dmg * (1 + total_bonus_damage/100)), no armor. */
     float burn_v = bt_enemy_incoming_damage(s, i, s->eburndmg[i]);
-    burn_v = bt_roundf(burn_v * (1.0f + (float)bt_enemy_hit_percent_taken(s, i) * 0.01f));
+    int armor_changed;
+    burn_v = bt_enemy_damage_value(s, i, burn_v, 0, 0.0f, 0, 1, &armor_changed);
     s->ehp[i] -= burn_v;
     /* unit.gd:305-306 max(0.0, health - value): the game's health floors at 0 */
     if (s->ehp[i] < 0.0f) s->ehp[i] = 0.0f;
@@ -7954,7 +7976,7 @@ BT_HD static void bt_burn_tick_one(BT_DEVICE BtState* s, int i, BT_THREAD float*
     int mom = bt_foot_mom(s, i);
     if (mom >= 0 && !s->epend_die[mom]) {
         float mv = bt_enemy_incoming_damage(s, mom, s->eburndmg[i]);
-        mv = bt_roundf(mv * (1.0f + (float)bt_enemy_hit_percent_taken(s, mom) * 0.01f));
+        mv = bt_enemy_damage_value(s, mom, mv, 0, 0.0f, 0, 1, &armor_changed);
         s->ehp[mom] -= mv;
         if (s->ehp[mom] < 0.0f) s->ehp[mom] = 0.0f;
         if (s->ehp[mom] <= 0.0f) {
@@ -7962,6 +7984,33 @@ BT_HD static void bt_burn_tick_one(BT_DEVICE BtState* s, int i, BT_THREAD float*
             bt_enemy_evo_player_kill(s, mom);
             bt_queue_burn_kill(s, mom);
             *r += R_KILL;
+        }
+    }
+}
+
+/* burning_particles.gd:43-51, unit_burning_particles.tscn:48,98.
+ * Deferred collision activation permits one transfer per chain per frame. */
+BT_HD static void bt_burn_spread(BT_DEVICE BtState* s) {
+    unsigned int received[(BT_MAX + 31) / 32] = {0};
+    for (int i = bt_enemy_next(s, 0, 1); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, 1)) {
+        if (!s->eburn_spread[i] || s->eburn[i] <= 0.0f || s->epend_die[i]) continue;
+        if (received[i >> 5] & (1u << (i & 31))) continue;
+        for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
+            if (s->eburn[j] > 0.0f || s->eneutral[j] || s->epend_die[j]) continue;
+            if (!(bt_enemy_body_layer(s, j) & BT_LBIT_ENEMIES)) continue;
+            BT_CONST_PTR(BtBodyPhysics) g = bt_kgeom(s, j);
+            BtVec2 pos = bt_v2(s->ex[j] + g->body_x, s->ey[j] + g->body_y);
+            if (!bt_phys_shape_overlap(bt_v2(s->ex[i], s->ey[i]), 128.0f, 0, 0, BT_PHYS_SHAPE_CIRCLE,
+                    pos, g->body_radius, g->body_height, g->body_rotation,
+                    g->body_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE, 0)) continue;
+            int source = s->burn_head[i];
+            unsigned int uid = source ? s->burn_sources[source - 1].source : BT_WEAPON_UID_NONE;
+            float duration = bt_ceilf(s->eburn[i] / bt_burn_period_frames(s));
+            bt_apply_burn_from(s, j, uid, s->eburndmg[i], duration);
+            s->eburn_spread[j] = s->eburn_spread[i] - 1;
+            s->eburn_spread[i] = 0;
+            received[j >> 5] |= 1u << (j & 31);
+            break;
         }
     }
 }
@@ -8005,6 +8054,7 @@ BT_HD static void bt_burn_tick_cand(BT_DEVICE BtState* s, BT_CONST_PTR(unsigned 
         bt_burn_tick_one(s, i, r);
         if (s->burn_head[i]) bt_burn_sources_refresh(s, i, 1);
     }
+    if (s->scalar_effect[BT_ISTR_BURNING_SPREAD] > 0.0f) bt_burn_spread(s);
 }
 
 /* Serial reference: the modulo test is evaluated inline (tick_words == NULL). */

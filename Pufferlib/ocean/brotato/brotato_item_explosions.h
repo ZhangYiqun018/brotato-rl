@@ -519,6 +519,62 @@ BT_HD static void bt_weapon_slow_on_hit(BT_DEVICE BtState* s, int target, BT_CON
     }
 }
 
+BT_HD static float bt_enemy_damage_value(BT_DEVICE BtState* s, int j, float v, int is_crit,
+                                           float armor, BT_THREAD BtEnemyHitContext* ctx, int burn_tick,
+                                           BT_THREAD int* armor_changed) {
+    float pre_hp = s->ehp[j];
+    float pct = ctx ? bt_wfx_hit_bonus_pct(s, j, ctx->rows, ctx->count, ctx->is_elemental, s->eburn[j] > 0.0f)
+                    : bt_scalar_target_bonus_pct(s, j);
+    if (ctx && s->eburn[j] > 0.0f && s->character_burning_target_bonus > 0.0f &&
+        !ctx->is_elemental)
+        pct += s->character_burning_target_bonus;
+    if (ctx && ctx->weapon_id != BT_WEAPON_NONE)
+        pct += (float)bt_weapon_class_bonus_cursed(s, j, ctx->weapon_id);
+    pct += (float)bt_enemy_hit_percent_taken(s, j);
+    double boosted = v * (1.0 + (double)pct / 100.0);
+    float dmg = (float)(boosted < 0 ? -bt_ws_floor_d(-boosted + 0.5) : bt_ws_floor_d(boosted + 0.5));
+    /* get_damage_value: max(1, dmg_value - current_stats.armor) -- FLAT subtraction */
+    if (burn_tick) armor = 0.0f;
+    float taken = dmg - armor;
+    if (!burn_tick && taken < 1.0f) taken = 1.0f;
+    *armor_changed = taken != dmg;
+    if (!is_crit && !burn_tick) return taken;
+
+    // enemy.gd:421-440 truncates Giant Belt per entry and Greek Fire after summation.
+    double divisor = bt_endless_factor_precise(s->wave) * 0.2;
+    if (divisor < 1.0) divisor = 1.0;
+    double factor = s->eelite[j] ? 1000.0 : 100.0;
+    double greek = 0.0;
+    for (int a = 0; a < s->n_bk_active; ++a) {
+        int r = s->bk_active[a];
+        BT_CONST_PTR(BtItemEff) e = &BT_ITEM_EFF_ROWS[r];
+        if (burn_tick && bt_eff_is(e, BT_ISTR_BURNING_ENEMY_HP_PERCENT_DAMAGE))
+            greek += bt_row_sum_v(s, r, e) / factor;
+        if (!is_crit || !bt_eff_is(e, BT_ISTR_GIANT_CRIT_DAMAGE)) continue;
+        for (int c = 0, n = bt_row_owned(s, r); c < n; ++c) {
+            int value, value2;
+            if (!bt_row_get(s, r, e, c, &value, &value2)) break;
+            taken += (float)(int)(pre_hp * (value / factor) / divisor);
+        }
+    }
+    taken += (float)(int)(pre_hp * greek / divisor);
+    return taken;
+}
+
+BT_HD static float bt_enemy_hit_value(BT_DEVICE BtState* s, int j, float base, int is_crit,
+                                      float crit_dmg, float armor, BT_THREAD BtEnemyHitContext* ctx) {
+    float value = bt_enemy_incoming_damage(s, j, base);
+    if (is_crit) {
+        // unit.gd:388 evaluates the authored percentage in binary64.
+        double ratio = bt_roundf(crit_dmg * 100.0f) / 100.0;
+        if (bt_fabsf((float)ratio - crit_dmg) > 1e-6f) ratio = crit_dmg;
+        double critical = value * ratio;
+        value = (float)(critical < 0 ? -bt_ws_floor_d(-critical + 0.5) : bt_ws_floor_d(critical + 0.5));
+    }
+    int armor_changed;
+    return bt_enemy_damage_value(s, j, value, is_crit, armor, ctx, 0, &armor_changed);
+}
+
 BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, float base, int is_crit,
                                      float crit_dmg,
                                      float burn_chance, float burn_dmg, float burn_dur,
@@ -545,62 +601,7 @@ BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, float base, in
     BT_CONST_PTR(BtUnitKind) K = bt_kunit(s, j);
     float armor = bt_enemy_armor(K, s->wave);
     float pre_hp = s->ehp[j];
-    /* G1 (brotato_enemy_modifiers.h): pre-crit, pre-armor multiplier */
-    float v = bt_enemy_incoming_damage(s, j, base);
-    if (is_crit) v = bt_roundf(v * crit_dmg);
-    float pct = 0.0f;   /* small_fish: pre-armor %, vs high-HP targets */
-    float gcrit = 0.0f; /* giant_crit: post-armor, factor 100 (1000 boss) */
-    for (int a = 0; a < s->n_bk_active; a++) {
-        int r = (int)s->bk_active[a];
-        BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[r];
-        if (!ctx && bt_eff_is(E, BT_ISTR_BONUS_DAMAGE_AGAINST_TARGETS_ABOVE_HP)) {
-            for (int c = 0, nown = bt_row_owned(s, r); c < nown; c++) {
-                int bv, bv2;
-                if (!bt_row_get(s, r, E, c, &bv, &bv2)) break;
-                if (pre_hp >= s->emax[j] * ((float)bv2 * 0.01f)) pct += (float)bv;
-            }
-        } else if (bt_eff_is(E, BT_ISTR_GIANT_CRIT_DAMAGE))
-            gcrit += bt_row_sum_v(s, r, E);
-    }
-    if (ctx)
-        pct = bt_wfx_hit_bonus_pct(s, j, ctx->rows, ctx->count,
-                                  ctx->is_elemental, s->eburn[j] > 0.0f);
-    if (ctx && s->eburn[j] > 0.0f && s->character_burning_target_bonus > 0.0f &&
-        !ctx->is_elemental)
-        pct += s->character_burning_target_bonus;
-    if (ctx && ctx->weapon_id != BT_WEAPON_NONE)
-        pct += (float)bt_weapon_class_bonus_cursed(s, j, ctx->weapon_id);
-    /* unit.gd:485-486: `for effect_behavior in effect_behaviors.get_children():
-     * total_bonus_damage += effect_behavior.get_bonus_damage(hitbox,
-     * from_player_index)` runs for EVERY incoming damage source and the total is
-     * applied PRE-armor (`dmg_value = round(dmg_value * (1 + total/100))` at
-     * unit.gd:498), so the enemy's own percent-damage-taken debuff lands on an
-     * explosion hit too -- including the ctx == 0 explosion path.  The helper owns
-     * the neutral-slot and effect-expiry rules (brotato_enemy_hit_effects.h). */
-    pct += (float)bt_enemy_hit_percent_taken(s, j);
-    float dmg = bt_roundf(v * (1.0f + pct * 0.01f));   /* dmg_value as int */
-    /* get_damage_value: max(1, dmg_value - current_stats.armor) -- FLAT subtraction */
-    float taken = dmg - armor;
-    if (taken < 1.0f) taken = 1.0f;
-    if (is_crit) {
-        float fac = (bt_kind_class(s->ekind[j]) == 2) ? 1000.0f : 100.0f;
-        /* enemy.gd:290 giant_crit bonus is divided by max(1, E*0.2) in endless
-         * (the Giant Belt nerf); 1.0 exactly for waves <= 20. */
-        taken += bt_roundf(pre_hp * (gcrit / fac) / bt_endless_hp_pct_divisor(s->wave));
-    }
-    if (s->eburn[j] > 0.0f) {
-        float bsum = 0.0f;
-        for (int a = 0; a < s->n_bk_active; a++) {
-            int r = (int)s->bk_active[a];
-            BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[r];
-            if (!bt_eff_is(E, BT_ISTR_BURNING_ENEMY_HP_PERCENT_DAMAGE)) continue;
-            bsum += bt_row_sum_v(s, r, E);
-        }
-        float fac = (bt_kind_class(s->ekind[j]) == 2) ? 1000.0f : 100.0f;
-        /* enemy.gd:302 Greek Fire / burning_enemy_hp_percent_damage: same
-         * max(1, E*0.2) divisor. */
-        taken += bt_roundf(pre_hp * (bsum / fac) / bt_endless_hp_pct_divisor(s->wave));
-    }
+    float taken = bt_enemy_hit_value(s, j, base, is_crit, crit_dmg, armor, ctx);
     {
         float vsum = 0.0f, vmax = 0.0f;
         for (int a = 0; a < s->n_bk_active; a++) {
@@ -1090,9 +1091,7 @@ BT_HD static int bt_item_expl_wstats_damage(BT_DEVICE BtState* s, unsigned short
      * the same ceil). */
     int base_dmg = bt_curse_stat((float)(int)W->damage, mod);
     float d = (float)bt_scaling_damage(s, base_dmg, W->scaling_first, W->scaling_count, mod, 0);
-    float mult = bt_summon_percent_bonus(s, 0, 0) + bt_explosion_damage(s) * 0.01f;
-    float v = bt_roundf(d * mult);
-    return v < 1.0f ? 1 : (int)v;
+    return bt_ws_damage_bonus(s, (int)d, 0.0, 1);
 }
 
 BT_HD static int bt_item_expl_burning(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemEff) E,

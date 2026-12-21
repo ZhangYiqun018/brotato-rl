@@ -859,7 +859,8 @@ BT_HD static void bt_loot_consumable_take(BT_DEVICE BtState* s, int i) {
     }
     if (kind == BT_CONS_POISONED_FRUIT) {
         float reward = 0.0f;
-        bt_player_damage(s, 3.0f + s->scalar_effect[BT_ISTR_CONSUMABLE_HEAL], 0, -1, &reward);
+        float value = 3.0f + s->scalar_effect[BT_ISTR_CONSUMABLE_HEAL];
+        if (value > 0.0f) bt_player_take_damage(s, value, 0, 0, 0, -1, &reward);
     } else if (kind < BT_CONS_MECA_FRUIT) {
         (void)bt_scalar_consumable_heal(s, heal);
     }

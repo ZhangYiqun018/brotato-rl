@@ -1038,7 +1038,8 @@ int main(void) {
                    "Droid receives triangle_of_power temp_stats_on_hit (player.gd:487-490)");
         A.materials = 2.0f; A.hp = droid_hp; A.done = 0; A.iframe = 0.0f;
         float droid_reward_lethal = 0.0f;
-        bt_player_damage(&A, 3.0f, 1, -1, &droid_reward_lethal);
+        check_near(bt_player_damage(&A, 3.0f, 1, -1, &droid_reward_lethal), 2.0f, 0.0f,
+                   "Droid dmg_taken is clamped to remaining materials (player.gd:531-535)");
         check_near(A.materials, 0.0f, 0.0f,
                    "Droid removes all remaining materials on lethal overflow");
         check_near(A.hp, droid_hp, 0.0f,
@@ -1054,8 +1055,8 @@ int main(void) {
                    "Droid lethal state reaches zero materials before reset");
         check_near(dead_hp, droid_hp, 0.0f,
                    "Droid lethal state leaves health unchanged before reset");
-        check_near(dead_iframe, bt_iframe_frames(bt_iframes(&A, 2.0f, A.p_max_hp)), 0.0f,
-                   "Droid iframe duration uses truncated dmg_taken=2");
+        check_near(dead_iframe, 0.0f, 0.0f,
+                   "Droid death stops the invincibility timer (player.gd:744-766,970-986)");
         init(BT_CHARACTER_DROID);
         A.materials = 0.0f; A.time_left = 1000.0;
         float zero_obs[BT_OBS_SIZE] = {0.0f};

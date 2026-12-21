@@ -219,7 +219,7 @@ BT_HD static void bt_progress_add_xp(BT_DEVICE BtState* s, float value) {
     /* xp_gain has no core stat id; the effective value is the permanent SUM
      * effect plus this wave's stats_next_wave temp (celery_tea / peacock). */
     float xp_gain = bt_temporal_scalar_effective(s, BT_ISTR_XP_GAIN);
-    s->xp += value * (1.0f + xp_gain * 0.01f);
+    s->xp = (float)(s->xp + value * (1.0 + (double)xp_gain / 100.0));
     bt_progress_award_levels(s);
 }
 
@@ -1103,18 +1103,32 @@ BT_HD static float bt_progress_shop_action(BT_DEVICE BtState* s, int action) {
  * changes the ceil at the float boundary. */
 BT_HD static void bt_progress_harvest_timer(BT_DEVICE BtState* s) {
     if (s->harvest <= 0.0f) return;
-    if (s->wave > BT_WAVES) {
-        BtRngF64 pct = bt_rf64_div_ff((float)BT_ENDLESS_HARVESTING_DECREASE, 100.0f);
-        float q = bt_rf64_to_float(bt_rf64_mul(bt_rf64_from_float(s->harvest), pct));
-        float dec = bt_ceilf(q);
-        if (dec > 0.0f) bt_core_stat_add(s, 12, -dec);
+    int endless = s->wave > BT_WAVES;
+    double percent = endless ? BT_ENDLESS_HARVESTING_DECREASE : 5.0 + s->scalar_effect[BT_ISTR_HARVESTING_GROWTH];
+    float change = (float)-bt_ws_floor_d(-s->harvest * (percent / 100.0));
+    if (change > 0.0f) bt_core_stat_add(s, 12, endless ? -change : change);
+}
+
+BT_HD static void bt_progress_harvest(BT_DEVICE BtState* s) {
+    /* main.gd:1623-1636 counts living trees before clean_up_room. Only the
+     * pacifist contribution is halved on horde waves. */
+    float charmed_bonus = bt_enemy_lifecycle_charmed_bonus(s, 0);
+    float pacifist_bonus = bt_roundf((float)(s->ecount + s->enemies_removed_for_perf) *
+                                     s->scalar_effect[BT_ISTR_PACIFIST] * 0.01f);
+    if (s->is_horde_wave) pacifist_bonus = (float)((int)pacifist_bonus / 2);
+    float cryptid_bonus = s->scalar_effect[BT_ISTR_CRYPTID];
+    if (cryptid_bonus != 0.0f) cryptid_bonus *= (float)bt_living_tree_count(s);
+    float harvest_val = s->harvest + pacifist_bonus + cryptid_bonus + charmed_bonus;
+    if (harvest_val >= 0.0f) {
+        s->materials += (float)(int)harvest_val;   /* RunData.add_gold(value: int) */
+        bt_progress_add_xp(s, harvest_val);        /* RunData.add_xp(value: int) */
     } else {
-        float growth = 5.0f + s->scalar_effect[BT_ISTR_HARVESTING_GROWTH];
-        BtRngF64 pct = bt_rf64_div_ff(growth, 100.0f);
-        float q = bt_rf64_to_float(bt_rf64_mul(bt_rf64_from_float(s->harvest), pct));
-        float increment = bt_ceilf(q);
-        if (increment > 0.0f) bt_core_stat_add(s, 12, increment);
+        /* RunData.remove_gold(abs(val) as int) -- the abs is truncated too. */
+        s->materials = bt_maxf(0.0f, s->materials - (float)(int)bt_fabsf(harvest_val));
     }
+    /* main.gd:1277-1278 `if harvesting_stat > 0: _harvesting_timer.start()`: the
+     * growth/shrink runs 0.66 s (40 ticks) LATER, inside the window. */
+    if (s->harvest > 0.0f) s->harvest_timer = BT_HARVEST_TICKS;
 }
 
 BT_HD static void bt_progress_end_wave(BT_DEVICE BtState* s) {
@@ -1137,25 +1151,7 @@ BT_HD static void bt_progress_end_wave(BT_DEVICE BtState* s) {
      * manage_harvesting: Demon converts 50% of its gold into max HP in chunks
      * of 13 (bt_character_convert_end_of_wave; a no-op for Bull/Knight). */
     bt_character_convert_end_of_wave(s);
-    /* main.gd:1623-1636 counts living trees before clean_up_room. Only the
-     * pacifist contribution is halved on horde waves. */
-    float charmed_bonus = bt_enemy_lifecycle_charmed_bonus(s, 0);
-    float pacifist_bonus = bt_roundf((float)(s->ecount + s->enemies_removed_for_perf) *
-                                     s->scalar_effect[BT_ISTR_PACIFIST] * 0.01f);
-    if (s->is_horde_wave) pacifist_bonus = (float)((int)pacifist_bonus / 2);
-    float cryptid_bonus = s->scalar_effect[BT_ISTR_CRYPTID];
-    if (cryptid_bonus != 0.0f) cryptid_bonus *= (float)bt_living_tree_count(s);
-    float harvest_val = s->harvest + pacifist_bonus + cryptid_bonus + charmed_bonus;
-    if (harvest_val >= 0.0f) {
-        s->materials += (float)(int)harvest_val;   /* RunData.add_gold(value: int) */
-        bt_progress_add_xp(s, harvest_val);        /* RunData.add_xp(value: int) */
-    } else {
-        /* RunData.remove_gold(abs(val) as int) -- the abs is truncated too. */
-        s->materials = bt_maxf(0.0f, s->materials - (float)(int)bt_fabsf(harvest_val));
-    }
-    /* main.gd:1277-1278 `if harvesting_stat > 0: _harvesting_timer.start()`: the
-     * growth/shrink runs 0.66 s (40 ticks) LATER, inside the window. */
-    if (s->harvest > 0.0f) s->harvest_timer = BT_HARVEST_TICKS;
+    bt_progress_harvest(s);
     /* main.gd:1232 clean_up_room(): runs after manage_harvesting and before
      * TempStats.reset().  Order inside it: _end_wave_timer.start() (the
      * shop/level-up transition happens at ITS timeout, not here), then

@@ -245,9 +245,14 @@ BT_HD static float bt_scalar_heal(BT_DEVICE BtState* s, float value) {
  * box 100). Returns HP restored instantly (0 while a heal-over-time chain runs).
  * ------------------------------------------------------------------------- */
 BT_HD static float bt_scalar_consumable_heal(BT_DEVICE BtState* s, float base_heal) {
-    float total = bt_floorf(base_heal + s->scalar_effect[BT_ISTR_CONSUMABLE_HEAL]);
+    float total = bt_maxf(0.0f, bt_floorf(base_heal + s->scalar_effect[BT_ISTR_CONSUMABLE_HEAL]));
     float pct = s->scalar_effect[BT_ISTR_CONSUMABLE_HEAL_PERCENT];
-    if (pct != 0.0f) total = bt_floorf(total * bt_maxf(0.0f, 1.0f + pct * 0.01f));
+    if (pct != 0.0f) {
+        double factor = 1.0 + (double)pct / 100.0;
+        double exact = total * (factor > 0.0 ? factor : 0.0) + s->consumable_heal_remainder;
+        total = (float)bt_ws_floor_d(exact + 0.0001);
+        s->consumable_heal_remainder = bt_maxf(0.0f, (float)(exact - total));
+    }
     if (total <= 0.0f) return 0.0f;
     float duration = s->scalar_effect[BT_ISTR_CONSUMABLE_HEAL_OVER_TIME];
     if (duration > 0.0f) {
@@ -418,7 +423,7 @@ BT_HD static float bt_scalar_target_bonus_pct(BT_DEVICE BtState* s, int j) {
         for (int c = 0, n = bt_row_owned(s, r); c < n; c++) {
             int bv = 0, bv2 = 0;
             if (!bt_row_get(s, r, E, c, &bv, &bv2)) break;
-            float thr = maxhp * ((float)bv2 * 0.01f);
+            double thr = maxhp * ((double)bv2 / 100.0);
             if ((above && hp >= thr) || (below && hp <= thr)) pct += (float)bv;
         }
     }
@@ -577,22 +582,8 @@ BT_HD static float bt_scalar_lose_hp_tick(BT_DEVICE BtState* s) {
     if (s->tick_in_wave <= 0 || (s->tick_in_wave % 60) != 0) return 0.0f;
     float value = bt_floorf(s->scalar_effect[BT_ISTR_LOSE_HP_PER_SECOND]);
     if (value <= 0.0f) return 0.0f;
-    float taken = value;
-    if (taken > s->hp) taken = s->hp;
-    if (taken <= 0.0f) return 0.0f;
-    s->hp -= taken;
-    s->dmg_taken += taken;
-    /* player.gd:475-485 (dmg_taken > 0): the explode_on_hit / explode_when_below_hp
-     * pass.  This tick damages the player DIRECTLY (bypass_invincibility, no
-     * bt_player_damage call), so the pass is taken here: the character's own row
-     * first, then every owned item copy through the canonical list -- never the
-     * removed `extra_explosions` repeat. */
-    {
-        int nb = bt_item_expl_player_nb(s);
-        if (bt_character_explode_on_hit(s->character)) (void)bt_explode(s);
-        if (nb > 0) (void)bt_item_expl_player_hit(s, nb);
-    }
-    return taken;
+    float reward = 0.0f;
+    return bt_player_take_damage(s, value, 0, 0, 1, -1, &reward);
 }
 
 /* ---------------------------------------------------------------------------

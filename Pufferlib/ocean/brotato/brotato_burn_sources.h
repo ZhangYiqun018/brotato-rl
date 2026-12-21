@@ -36,11 +36,15 @@ BT_HD static void bt_burn_sources_refresh(BT_DEVICE BtState* s, int enemy, int t
 
 BT_HD static void bt_apply_burn_from(BT_DEVICE BtState* s, int enemy, unsigned int source,
                                       float damage, float duration) {
+    if (duration < 1.0f || damage <= 0.0f) return;
+    float spread = s->scalar_effect[BT_ISTR_BURNING_SPREAD];
+    if (spread > 65535.0f) s->stat_reg_overflow = 1;
+    if (s->eburn[enemy] <= 0.0f) s->eburn_spread[enemy] = 0;
+    if (spread > s->eburn_spread[enemy]) s->eburn_spread[enemy] = (unsigned short)bt_minf(65535.0f, spread);
     if (s->scalar_effect[BT_ISTR_BURNING_STACKS] <= 0.0f) {
         bt_apply_shared_burn(s, enemy, damage, duration);
         return;
     }
-    if (duration < 1.0f || damage <= 0.0f) return;
     unsigned short id = s->burn_head[enemy];
     while (id && s->burn_sources[id - 1].source != source) id = s->burn_sources[id - 1].next;
     if (!id) {

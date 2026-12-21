@@ -811,6 +811,8 @@ typedef struct BtState {
     /* numeric episode log; read by the harness, never touched by bt_core_reset */
     struct Log log;
 
+    float consumable_heal_remainder;
+
     /* portable PCG32 stream + one-shot seed bookkeeping (see brotato_rng.h).
      * `utils_rng` is a SECOND stream for the calls the original bytecode routed
      * through the Utils singleton helpers (Utils.randi / randi_range / randf /
@@ -1361,7 +1363,10 @@ typedef struct BtState {
     float e_dmg_pct[BT_MAX];
     /* Deferred stargazer-death -> linked-lung death queue (iron_lung.gd:47-50);
      * drained once per frame by the lifecycle tick, never recursively. */
-    unsigned short lk_q[BT_MAX];
+#if BT_MAX > 255
+#error "Enemy slot or queue count exceeds byte storage"
+#endif
+    unsigned char lk_q[BT_MAX];
     unsigned char n_lk_q;
     /* --- player visual/footstep state (owner: brotato_player_visual.h) ----- */
     float player_fx_time, player_fx_inactive, player_fx_age[10];
@@ -1628,7 +1633,7 @@ typedef struct BtState {
     unsigned short prsrc[BT_MAX_PROJ];   /* enemy slot that fired the enemy projectile */
     /* Depth-first death callbacks without GPU-incompatible recursion. Each
      * enemy can enter this stack once before the deferred spawn boundary. */
-    unsigned short death_stack[BT_MAX];
+    unsigned char death_stack[BT_MAX];
     unsigned char death_phase[BT_MAX];
     int n_death_events;
     /* --- deferred death (unit.gd:344-356) --------------------------------
@@ -1719,6 +1724,7 @@ typedef struct BtState {
     /* burning on hit (BT_ITEM_BURNING): per-enemy remaining FRAMES (BurningData
      * duration * the unit.tscn BurningTimer period) + the damage of one tick */
     float eburn[BT_MAX], eburndmg[BT_MAX];
+    unsigned short eburn_spread[BT_MAX];
     BtBurnSource burn_sources[BT_BURN_SOURCES];
     unsigned short burn_head[BT_MAX], burn_free, burn_used;
     unsigned short crate_dig[BT_MAX];
