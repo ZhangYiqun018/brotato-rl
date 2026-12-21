@@ -122,7 +122,7 @@ DISPATCHER_CLASSES = {
     "EffectWithSubEffects", "PercentDamageEffect",
     "GainStatForKilledEnemiesWhileBurning", "ItemExplodingEffect",
     "ClassBonusEffect", "WeaponTypeBonusEffect",
-    "FirePuddleOnBurningDeathEffect",
+    "FirePuddleOnBurningDeathEffect", "FireTrailEffect", "ItemExplodingAndBurnEffect",
 }
 DEPENDENCY_KEYS = {"dig_sites", "poacher_zone_materials", "trees_start_wave", "map_size"}
 DYNAMIC_STAT_SOURCES = {
@@ -155,6 +155,10 @@ IMPLEMENTED_EFFECT_KEYS = {
     "hp_shop": ("bt_character_hp_shop", "test_brotato_characters"),
     "next_level_xp_needed": ("bt_character_next_level_xp_pct", "test_brotato_characters"),
     "explode_on_hit": ("bt_character_explode_on_hit", "test_brotato_characters"),
+    "explode_on_consumable": ("bt_apply_effect_row", "test_brotato_characters"),
+    "explode_on_consumable_burning": ("bt_apply_effect_row", "test_brotato_characters"),
+    "explode_on_overkill": ("bt_wfx_on_player_kill", "test_brotato_characters"),
+    "fire_explosion": ("bt_item_fire_explosion_puddle", "test_brotato_characters"),
     "effect_crate_give_weapon": ("bt_progress_next_crate_offer", "test_brotato_characters"),
     "increase_material_value": ("bt_scalar_gold_pickup", "test_brotato_characters"),
     "materials_as_health": ("bt_apply_effect_row", "test_brotato_characters"),
@@ -440,13 +444,15 @@ def read_character(resolver, class_by_path, res_path):
                 "to_value": get_int(eprops, "to_value", 0),
                 "custom_key": get_str(eprops, "custom_key", ""),
             }
-        elif cls == CLASS_ITEM_EXPLODING:
-            if key != "explode_on_hit":
+        elif cls in (CLASS_ITEM_EXPLODING, "ItemExplodingAndBurnEffect"):
+            if key not in ("explode_on_hit", "explode_on_consumable",
+                           "explode_on_consumable_burning", "explode_on_overkill"):
                 gap("character_effect", "unregistered key=%s" % key, epath)
-            if out["explode"] is not None:
+            if key == "explode_on_hit" and out["explode"] is not None:
                 raise ExtractError("%s: two explode-on-hit effects" % res_path)
-            ex = read_explode_effect(resolver, epf, eprops)
-            out["explode"] = ex
+            if key == "explode_on_hit":
+                ex = read_explode_effect(resolver, epf, eprops)
+                out["explode"] = ex
         else:
             # Plain Effect rows: permanent stat adds (SUM), the weapon-slot
             # REPLACE, and the boolean restriction keys.

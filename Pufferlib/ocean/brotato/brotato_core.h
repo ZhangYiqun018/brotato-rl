@@ -475,7 +475,8 @@ BT_HD static void bt_puddle_step(BT_DEVICE BtState* s, BT_THREAD float* r);
 BT_HD static void bt_item_fire_puddle_reset(BT_DEVICE BtState* s);
 BT_HD static void bt_item_fire_puddle_step(BT_DEVICE BtState* s);
 BT_HD static void bt_item_fire_puddle_spawn(BT_DEVICE BtState* s, float x, float y,
-                                            unsigned short burning_row);
+                                            unsigned short burning_row, float scale_x,
+                                            float scale_y);
 /* stats with no core stat id: scalar_effect buckets under their emitted keys
  * (defined with the summon/burning block, used earlier by bt_explode) */
 BT_HD static float bt_structure_percent_damage(BT_DEVICE BtState* s);
@@ -3891,7 +3892,7 @@ BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot
     float x = s->ehx[j], y = s->ehy[j];
     if (s->character_fire_puddle_chance > 0 &&
         bt_chance_pct(s, (int)s->character_fire_puddle_chance))
-        bt_item_fire_puddle_spawn(s, x, y, s->character_fire_puddle_burning);
+        bt_item_fire_puddle_spawn(s, x, y, s->character_fire_puddle_burning, 1.6f, 1.6f);
     /* enemy.gd:25 `_idle_playback_speed = rand_range(1, 3)` is drawn ONCE per
      * NODE (the member initializer), so it lives in the slot's pool ledger row,
      * not in a per-life field.  Sample it here -- the only consumer is the
@@ -5982,15 +5983,20 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
         bt_core_stat_sync(s);
         break;
     }
+    case BT_ITEMEFF_FIRE_TRAIL:
+        bt_scalar_bucket_register(s, row, nv, 0);
+        break;
     case BT_ITEMEFF_EXPLODING:
     case BT_ITEMEFF_ITEM_EXPLODING:
     case BT_ITEMEFF_ITEM_EXPLODING_WHEN_BELOW_HP:
+    case BT_ITEMEFF_ITEM_EXPLODING_AND_BURN:
         /* dlc_1_data.gd:146-150: an ItemExplodingEffect's curse branch boosts
          * a scale_with_missing_health effect's `value` and otherwise leaves
          * chance/scale alone; a WeaponData's ExplodingEffect boosts `chance`
          * (no such row keys the families below). */
-        if (E->key == BT_ISTR_EXPLODE_ON_CONSUMABLE || E->key == BT_ISTR_EXPLODE_ON_DEATH ||
-            E->key == BT_ISTR_EXPLODE_ON_EVOLVED_DEATH) {
+        if (E->key == BT_ISTR_EXPLODE_ON_CONSUMABLE || E->key == BT_ISTR_EXPLODE_ON_CONSUMABLE_BURNING ||
+            E->key == BT_ISTR_EXPLODE_ON_DEATH || E->key == BT_ISTR_EXPLODE_ON_EVOLVED_DEATH ||
+            E->key == BT_ISTR_EXPLODE_ON_OVERKILL) {
             /* Position-based families: main.gd:534-535 (explode_on_death at
              * the dying enemy's position) and main.gd:693-696
              * (explode_on_consumable at the consumable's position) both go

@@ -1682,6 +1682,7 @@ typedef struct BtState {
     unsigned char fire_pud_alive[40];
     float fire_pud_x[40], fire_pud_y[40], fire_pud_t[40];
     float fire_pud_dmg[40], fire_pud_dur[40];
+    float fire_pud_scale_x[40], fire_pud_scale_y[40];
     unsigned short fire_pud_burning[40];
     unsigned char fire_pud_count;
     unsigned char fire_pud_overflow;
