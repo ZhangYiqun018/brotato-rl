@@ -435,6 +435,7 @@ BT_HD static void bt_core_stat_reset_temp(BT_DEVICE BtState* s);
 BT_HD static void bt_player_stats_refresh(BT_DEVICE BtState* s);
 BT_HD static void bt_player_stats_reset(BT_DEVICE BtState* s);
 BT_HD static void bt_character_apply(BT_DEVICE BtState* s);
+BT_HD static void bt_character_generation_apply(BT_DEVICE BtState* s);
 BT_HD static void bt_character_query_links(BT_DEVICE BtState* s);
 BT_HD static void bt_character_starting_apply(BT_DEVICE BtState* s);
 BT_HD static int bt_character_explode_on_hit(unsigned short character);
@@ -3465,6 +3466,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
         s->scalar_effect[BT_ISTR_CAN_BURN_ENEMIES] = 1.0f;
     s->player_facing = 1;
     bt_character_apply(s);
+    bt_character_generation_apply(s);
     bt_character_query_links(s);
     bt_core_stat_sync(s);
     bt_player_stats_reset(s);   /* fresh player: LiveStats == stat layer, full HP */

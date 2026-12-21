@@ -67,6 +67,11 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it,
                                       int cursed, float mod,
                                       BT_THREAD BtShopItemCopy* copyp, int consumed,
                                       BT_THREAD int* curse_effect_present, int row_only);
+BT_HD static void bt_generation_set_map_size(BT_DEVICE BtState* s, int value);
+BT_HD static void bt_generation_set_trees_start_wave(BT_DEVICE BtState* s, int value);
+BT_HD static void bt_generation_set_dig_sites(BT_DEVICE BtState* s, int value);
+BT_HD static void bt_generation_set_poacher_zones(BT_DEVICE BtState* s, int player,
+                                                   int count, float materials_modifier);
 
 /* brotato_core.h defines the portable bt_floorf/bt_roundf (libm on host,
  * precise:: on Metal) before its include of this header; keep the header
@@ -167,6 +172,14 @@ BT_HD static void bt_character_apply(BT_DEVICE BtState* s) {
     if ((unsigned short)BT_ISTR_HP_SHOP < BT_NITEM_STRS)
         s->scalar_effect[BT_ISTR_HP_SHOP] = (float)d->hp_shop;
 #endif
+}
+
+BT_HD static void bt_character_generation_apply(BT_DEVICE BtState* s) {
+    bt_generation_set_map_size(s, (int)s->scalar_effect[BT_ISTR_MAP_SIZE]);
+    bt_generation_set_trees_start_wave(s, (int)s->scalar_effect[BT_ISTR_TREES_START_WAVE]);
+    bt_generation_set_dig_sites(s, (int)s->scalar_effect[BT_ISTR_DIG_SITES]);
+    bt_generation_set_poacher_zones(s, 0, s->scalar_effect[BT_ISTR_POACHER_ZONE_MATERIALS] != 0.0f,
+                                    s->scalar_effect[BT_ISTR_POACHER_ZONE_MATERIALS]);
 }
 
 /* linked_stats.gd:12-78: the Knight's gain_stat_for_every_stat link is a

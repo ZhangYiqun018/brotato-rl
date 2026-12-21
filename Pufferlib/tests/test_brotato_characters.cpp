@@ -634,6 +634,51 @@ int main(void) {
               "Cyborg starts with Minigun 3");
     }
 
+    printf("[16] registered scalar effects and character terrain\n");
+    {
+        /* archaeologist_effect_pickup_range.tres:7-9 sets pickup_range=25. */
+        init(BT_CHARACTER_ARCHAEOLOGIST);
+        check_near(A.scalar_effect[BT_ISTR_PICKUP_RANGE], 25.0f, 0.0f,
+                   "Archaeologist applies pickup_range +25");
+        check_near(bt_scalar_attract_radius(&A), 187.5f, 0.0f,
+                   "pickup_range +25 gives a 187.5 pickup radius");
+        check(A.generation.dig_sites == 4,
+              "Archaeologist applies dig_sites=4 from archaeologist_effect_dig_sites.tres:7-9");
+
+        /* explorer_effect_6.tres:7-9 and explorer_effect_11.tres:7-9. */
+        init(BT_CHARACTER_EXPLORER);
+        check(A.generation.map_size == 33, "Explorer applies map_size=33");
+        check(A.generation.trees_start_wave == 1, "Explorer applies trees_start_wave=1");
+        check_near(bt_generation_map_width(&A), 2688.0f, 0.0f,
+                   "Explorer map_size=33 gives a 2688 map width");
+
+        /* poacher_effect_materials_in_zone.tres:7-9 sets -50 percent. */
+        init(BT_CHARACTER_POACHER);
+        check(A.scalar_effect[BT_ISTR_POACHER_ZONE_MATERIALS] == -50.0f,
+              "Poacher applies poacher_zone_materials=-50");
+        A.wave = 1;
+        bt_generation_wave_start(&A);
+        check(A.poacher_zone_n == 1, "Poacher creates one zone for its zone stat effect");
+        check_near(bt_generation_poacher_material_factor(&A, A.poacher_zones[0].x,
+                                                         A.poacher_zones[0].y),
+                   0.5f, 0.0f, "Poacher zone applies a 50 percent material reduction");
+
+        /* baby_effect_0b.tres:7-9 sets items_price=-20. */
+        init(BT_CHARACTER_BABY);
+        check(A.scalar_effect[BT_ISTR_ITEMS_PRICE] == -20.0f,
+              "Baby applies items_price=-20");
+        int coffee = item_by_name("coffee");
+        float baby_price = coffee >= 0 ? bt_shop_price(&A, (unsigned short)coffee) : 0.0f;
+        A.scalar_effect[BT_ISTR_ITEMS_PRICE] = 0.0f;
+        float base_price = coffee >= 0 ? bt_shop_price(&A, (unsigned short)coffee) : 0.0f;
+        check(coffee >= 0 && baby_price < base_price, "Baby items_price lowers the shop price");
+
+        /* renegade_effect_3.tres:7-9 sets accuracy=-50. */
+        init(BT_CHARACTER_RENEGADE);
+        check_near(A.accuracy, -50.0f, 0.0f,
+                   "Renegade applies accuracy=-50 through the stat dispatcher");
+    }
+
     demon_episode();
 
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
