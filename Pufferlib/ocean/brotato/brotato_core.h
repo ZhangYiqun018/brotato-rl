@@ -2257,15 +2257,14 @@ BT_HD static void bt_fire_groups(BT_DEVICE BtState* s, float elapsed) {
                                                     : &BT_GROUPS[s->live_group[g]];
         float timing = (dyn != 0) ? (float)s->lg_timing[g] : (float)grp->timing;
         float interval = (dyn == 1) ? s->lg_interval[g] : grp->repeat_interval;
-        if (grp->is_neutral && s->generation.trees_start_wave > 0) timing = 0.0f;
+        int early_tree = grp->is_neutral && s->generation.trees_start_wave > 0 && elapsed <= 5.0f;
         /* wave_manager.gd:192-196 gate every group, the generated ones included. */
         if (!bt_group_enabled(grp, s->difficulty, elite_wave, horde_wave)) continue;
         if (dyn == 0 && grp->unit_count == 0) continue;
         int fire = 0, first = 0;
-        /* trees_start_wave is Explorer-only; Bull uses the group's own timing. */
         if (pass == 0) {
             if (s->group_fired[g]) continue;
-            if (timing <= elapsed || grp->is_boss) {
+            if (timing <= elapsed || grp->is_boss || early_tree) {
                 s->group_fired[g] = 1;
                 fire = 1;
                 first = 1;
@@ -2319,18 +2318,30 @@ BT_HD static int bt_zone_elite_camp_of(BT_DEVICE BtState* s, int kind) {
     return 0;
 }
 
+BT_HD static int bt_roll_horde(BT_DEVICE BtState* s, int event, float chance) {
+    if (s->character == BT_CHARACTER_JACK || s->character == BT_CHARACTER_GANGSTER) chance = 0.0f;
+    if (s->character == BT_CHARACTER_OGRE) chance = 1.0f;
+    int horde = chance == BT_ELITE_HORDE_CHANCE ? bt_chance_pct(s, 40) : bt_chance(s, chance);
+    return horde && !BT_ELITE_FORCED_ELITE[event];
+}
+
+/* run_data.gd:1157–1174 在类型判定后调用 Array.pick_random，使用全局随机数。 */
+BT_HD static int bt_roll_elite_wave(BT_DEVICE BtState* s, int base, int event) {
+    int lo = BT_ELITE_WAVE_LO[event], hi = BT_ELITE_WAVE_HI[event];
+    return base + lo + (int)bt_rng_bounded(&s->rng, (unsigned int)(hi - lo + 1));
+}
+
 BT_HD static void bt_add_more_horde_waves(BT_DEVICE BtState* s, int from_wave,
-                                          int to_wave, int count, int* at) {
-    // run_data.gd:1193,1219-1225. The candidate window can exceed the event count.
-    enum { window = 9 };
-    int free_waves[window];
-    int nfree = 0;
+                                          int to_wave, int count, BT_THREAD int* at,
+                                          BT_DEVICE unsigned char* waves, BT_DEVICE unsigned char* types,
+                                          BT_DEVICE unsigned short* kinds) {
+    int free_waves[9], nfree = 0;
     for (int wave = from_wave; wave <= to_wave; wave++) {
         if (wave % 10 == 0) continue;
         int used = 0;
-        for (int i = 0; i < BT_ELITE_EVENTS; i++)
-            if ((int)s->elite_wave[i] == wave) { used = 1; break; }
-        if (!used && nfree < window) free_waves[nfree++] = wave;
+        for (int i = 0; i < *at; i++)
+            if ((int)waves[i] == wave) { used = 1; break; }
+        if (!used && nfree < 9) free_waves[nfree++] = wave;
     }
     for (int i = nfree - 1; i > 0; i--) {
         int j = (int)bt_rng_bounded(&s->rng, (unsigned int)(i + 1));
@@ -2338,50 +2349,50 @@ BT_HD static void bt_add_more_horde_waves(BT_DEVICE BtState* s, int from_wave,
     }
     int add = count < nfree ? count : nfree;
     for (int i = 0; i < add && *at < BT_ELITE_EVENTS; i++, (*at)++) {
-        s->elite_wave[*at] = (unsigned char)free_waves[i];
-        s->elite_type[*at] = 1;
-        s->elite_kind[*at] = 0;
+        waves[*at] = (unsigned char)(free_waves[i] > 255 ? 255 : free_waves[i]);
+        types[*at] = 1;
+        kinds[*at] = 0;
     }
 }
 
-/* --- elite/horde schedule (run_data.gd:1126-1163, D5): elites from the zone's
- * NEUTRAL camp list --- */
+BT_HD static int bt_elite_batch(BT_DEVICE BtState* s, int base, float chance,
+                                BT_DEVICE unsigned char* waves, BT_DEVICE unsigned char* types,
+                                BT_DEVICE unsigned short* kinds) {
+    unsigned short available[BT_MAX_ELITES];
+    int remaining = bt_zone_elites_by_camp(s, 0, 1, available);
+    int n = (int)BT_ELITE_NB_BY_DIFFICULTY[s->difficulty];
+    for (int i = 0; i < n; i++) {
+        int horde = bt_roll_horde(s, i, chance);
+        int wave = bt_roll_elite_wave(s, base, i);
+        waves[i] = (unsigned char)(wave > 255 ? 255 : wave);
+        types[i] = (unsigned char)horde;
+        kinds[i] = 0;
+        if (horde || !remaining) continue;
+        int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)remaining);
+        kinds[i] = available[pick];
+        for (int j = pick + 1; j < remaining; j++) available[j - 1] = available[j];
+        remaining--;
+    }
+    if (s->scalar_effect[BT_ISTR_MORE_HORDE] == 0.0f) return n;
+    if (base == 10) bt_add_more_horde_waves(s, 9, 10, 1, &n, waves, types, kinds);
+    bt_add_more_horde_waves(s, base + 1, base + 9, 2, &n, waves, types, kinds);
+    for (int i = 1; i < n; ++i) {
+        for (int j = i; j > 0 && waves[j] < waves[j - 1]; --j) {
+            unsigned char w = waves[j], t = types[j];
+            unsigned short k = kinds[j];
+            waves[j] = waves[j - 1]; types[j] = types[j - 1]; kinds[j] = kinds[j - 1];
+            waves[j - 1] = w; types[j - 1] = t; kinds[j - 1] = k;
+        }
+    }
+    return n;
+}
+
 BT_HD static void bt_schedule_elites(BT_DEVICE BtState* s) {
     for (int i = 0; i < BT_ELITE_EVENTS; i++) {
         s->elite_wave[i] = 0; s->elite_type[i] = 0; s->elite_kind[i] = 0; s->elite_fired[i] = 0;
         s->elite_evo[i] = 0;
     }
-    int nb = (int)BT_ELITE_NB_BY_DIFFICULTY[s->difficulty];
-    unsigned short available[BT_MAX_ELITES];
-    int remaining = bt_zone_elites_by_camp(s, 0, 1, available);
-    /* run_data.gd:651-670: wave numbers use Utils._rng; horde chances and
-     * Array.pick_random use the global stream. Even the forced final elite
-     * first consumes its horde roll, and selected elites are erased. */
-    int wave = bt_rng_randi_range(&s->utils_rng,
-        BT_ELITE_BASE_WAVE + BT_ELITE_WAVE_LO[0],
-        BT_ELITE_BASE_WAVE + BT_ELITE_WAVE_HI[0]);
-    for (int i = 0; i < nb && i < BT_ELITE_EVENTS; i++) {
-        int horde = bt_chance(s, BT_ELITE_HORDE_CHANCE);
-        if (i > 0) wave = bt_rng_randi_range(&s->utils_rng,
-            BT_ELITE_BASE_WAVE + BT_ELITE_WAVE_LO[i],
-            BT_ELITE_BASE_WAVE + BT_ELITE_WAVE_HI[i]);
-        if (BT_ELITE_FORCED_ELITE[i]) horde = 0;
-        s->elite_wave[i] = (unsigned char)wave;
-        s->elite_type[i] = (unsigned char)horde;
-        if (!horde) {
-            int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)remaining);
-            s->elite_kind[i] = available[pick];
-            for (int j = pick + 1; j < remaining; j++) available[j - 1] = available[j];
-            remaining--;
-        }
-    }
-    if (s->scalar_effect[BT_ISTR_MORE_HORDE] != 0.0f) {
-        int at = nb;
-        if (BT_ELITE_BASE_WAVE == 10)
-            bt_add_more_horde_waves(s, 9, 10, 1, &at);
-        bt_add_more_horde_waves(s, BT_ELITE_BASE_WAVE + 1,
-                                BT_ELITE_BASE_WAVE + 9, 2, &at);
-    }
+    bt_elite_batch(s, BT_ELITE_BASE_WAVE, BT_ELITE_HORDE_CHANCE, s->elite_wave, s->elite_type, s->elite_kind);
 }
 
 /* run_data.gd:603-621: the final wave samples `bosses_spawn` without
@@ -2469,14 +2480,6 @@ BT_HD static void bt_spawn_elite_group(BT_DEVICE BtState* s, int kind) {
 /* brotato_enemy_evolution.h: the wave's elite camp roll */
 BT_HD static void bt_elite_evo_apply(BT_DEVICE BtState* s);
 
-/* run_data.gd:629-679 init_elites_spawn(base_wave, horde_chance) for the endless
- * reschedule (main.gd:931-933 clean_up_room: init_elites_spawn(current_wave + 10,
- * 0.0) every 10th wave at wave >= 10).  Appends up to BT_ELITE_EVENTS events into
- * the rolling oe_* buffer, compacting already-fired entries first (the source
- * list only grows; dropping fired events is equivalent and keeps the buffer
- * bounded to the two live decades).  D5 => 3 events; event 2 is always an ELITE;
- * wave numbers use Utils._rng and the elite pick uses the global stream, exactly
- * like bt_schedule_elites. */
 BT_HD static void bt_schedule_nightmare(BT_DEVICE BtState* s, int base_wave);
 
 BT_HD static void bt_schedule_elites_endless(BT_DEVICE BtState* s, int base_wave, float horde_chance) {
@@ -2491,9 +2494,9 @@ BT_HD static void bt_schedule_elites_endless(BT_DEVICE BtState* s, int base_wave
      * source list only grows and its entries are harmless there, but this buffer
      * is bounded, so a scheduled wave that was never visited (a skippable /
      * jumped wave, or the 255 clamp of oe_wave) must still be reclaimable or
-     * oe_n would grow 3 per decade and trip oe_overflow at deep waves.  With the
+     * oe_n would grow every decade and trip oe_overflow at deep waves.  With the
      * predicate, the live entries are exactly those scheduled ahead of s->wave;
-     * schedules are 10 waves apart and span base+1..base+8, so at most two
+     * schedules are 10 waves apart and span base+1..base+9, so at most two
      * decades (2*BT_ELITE_EVENTS) are ever outstanding. */
     int w = 0;
     for (int i = 0; i < (int)s->oe_n; i++) {
@@ -2506,34 +2509,16 @@ BT_HD static void bt_schedule_elites_endless(BT_DEVICE BtState* s, int base_wave
         w++;
     }
     s->oe_n = (unsigned char)w;
-
-    int nb = (int)BT_ELITE_NB_BY_DIFFICULTY[s->difficulty];
-    unsigned short available[BT_MAX_ELITES];
-    int remaining = bt_zone_elites_by_camp(s, 0, 1, available);
-    int wave = bt_rng_randi_range(&s->utils_rng,
-        base_wave + BT_ELITE_WAVE_LO[0], base_wave + BT_ELITE_WAVE_HI[0]);
-    for (int i = 0; i < nb && i < BT_ELITE_EVENTS; i++) {
-        /* the horde roll is evaluated for every event, then overridden to ELITE
-         * for event 2 (run_data.gd:658-666). */
-        int horde = bt_chance(s, horde_chance);
-        if (i > 0) wave = bt_rng_randi_range(&s->utils_rng,
-            base_wave + BT_ELITE_WAVE_LO[i], base_wave + BT_ELITE_WAVE_HI[i]);
-        if (BT_ELITE_FORCED_ELITE[i]) horde = 0;
-        if ((int)s->oe_n >= BT_ENDLESS_ELITE_SLOTS) { s->oe_overflow = 1; break; }
-        int k = (int)s->oe_n;
-        s->oe_wave[k] = (unsigned char)(wave > 255 ? 255 : (wave < 0 ? 0 : wave));
-        s->oe_type[k] = (unsigned char)horde;
-        s->oe_kind[k] = 0;
-        s->oe_fired[k] = 0;
-        s->oe_evo[k] = 0;
-        if (!horde) {
-            int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)remaining);
-            s->oe_kind[k] = available[pick];
-            for (int j = pick + 1; j < remaining; j++) available[j - 1] = available[j];
-            remaining--;
-        }
-        s->oe_n++;
+    if (w + BT_ELITE_EVENTS > BT_ENDLESS_ELITE_SLOTS) {
+        s->oe_overflow = 1;
+        return;
     }
+    int n = bt_elite_batch(s, base_wave, horde_chance, s->oe_wave + w, s->oe_type + w, s->oe_kind + w);
+    for (int i = w; i < w + n; ++i) {
+        s->oe_fired[i] = 0;
+        s->oe_evo[i] = 0;
+    }
+    s->oe_n = (unsigned char)(w + n);
     bt_schedule_nightmare(s, base_wave);
 }
 
@@ -3481,6 +3466,19 @@ BT_HD static void bt_apply_difficulty(BT_DEVICE BtState* s) {
         ? (float)((1.0 + (double)D->inflation_modifier / 100.0) / 10.0) : 0.1f;
 }
 
+BT_HD static void bt_schedule_run(BT_DEVICE BtState* s) {
+    // run_data.gd:895,957,1037–1042，默认背景与初始首领会消耗随机数，固定首领除外。
+    (void)bt_rng_next(&s->rng);
+    if (BT_ZONE_SINGLE_BOSS[s->zone] < 0)
+        (void)bt_rng_bounded(&s->rng, (unsigned int)BT_ZONE_NBOSSES[s->zone]);
+    bt_schedule_elites(s);
+    s->oe_n = 0; s->oe_overflow = 0; s->oe_last_base = 0;
+    s->nm_fog_mask = s->nm_bh_mask = 0u;
+    s->nm_origin = 0; s->nm_last_base = 0;
+    bt_schedule_nightmare(s, BT_ELITE_BASE_WAVE);
+    bt_schedule_bosses(s);
+}
+
 BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     bt_apply_difficulty(s);
     if (!s->rng_ready) {
@@ -3772,22 +3770,10 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
 
     bt_phys_world_init(&s->phys, BT_DT, BT_PHYS_SOLVER_ITERATIONS);
     bt_phys_walls(s);
-    /* Default background=0 selects a background in RunData.reset_background
-     * before the default-difficulty boss is chosen (run_data.gd:477,1388). */
-    (void)bt_rng_next(&s->rng);
-    /* Title-screen RunData.reset first selects one default-difficulty boss;
-     * difficulty selection then replaces that unused choice (rl_run.gd). */
-    (void)bt_rng_bounded(&s->rng, (unsigned int)BT_ZONE_NBOSSES[s->zone]);
-    bt_schedule_elites(s);
-    s->oe_n = 0; s->oe_overflow = 0;
-    s->oe_last_base = 0;   /* bases are >= 20, so 0 never matches a real base */
-    s->nm_fog_mask = s->nm_bh_mask = 0u;
+    bt_schedule_run(s);
     s->burned_weapon = 0;
     for (int i = 0; i < BT_WAVES; i++) s->time_shifter_wave_mapping[i] = 0;
-    s->nm_origin = 0; s->nm_last_base = 0;
-    bt_schedule_nightmare(s, BT_ELITE_BASE_WAVE);   /* run_data.gd:955-956 */
     s->endless_max_wave = 0;
-    bt_schedule_bosses(s);
     /* RunData.reset() enters the configured starting wave (run_data.gd:549);
      * campaign boots have start_wave == 1, so this is the historical call. */
     bt_enter_wave(s, s->start_wave > 0 ? (int)s->start_wave : 1);

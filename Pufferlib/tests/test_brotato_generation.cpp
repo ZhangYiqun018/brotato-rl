@@ -1,6 +1,7 @@
 #include "../ocean/brotato/brotato_core.h"
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 
 static int checks = 0;
 static int failures = 0;
@@ -46,12 +47,24 @@ int main() {
           "poacher_zone_materials leaves distant kills unchanged");
 
     BtState trees;
+    // zone_3_jungle/0000_all/unit_1.tres:11–13，增加 3 棵后，(1..2 + 3) × 0.33 至少生成一棵。
     bt_core_init(&trees, 19u, 2, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
     trees.wave = 4;
-    trees.generation.trees_start_wave = 1;
+    trees.scalar_effect[BT_ISTR_TREES] = 3.0f;
     bt_build_live_groups(&trees);
     bt_fire_groups(&trees, 0.0f);
-    check(trees.n_pend_tree > 0, "trees_start_wave starts neutral groups at wave timer start");
+    check(trees.n_pend_tree == 0, "普通树木组在第 10 秒之前不触发");
+    trees.generation.trees_start_wave = 1;
+    // wave_manager.gd:190-203，提前生成的条件包含第 5 秒。
+    bt_build_live_groups(&trees);
+    bt_fire_groups(&trees, 5.01f);
+    check(trees.n_pend_tree == 0, "超过 5 秒后须等待原定生成时间");
+    for (float elapsed : {0.0f, 5.0f}) {
+        trees.n_pend_tree = 0;
+        bt_build_live_groups(&trees);
+        bt_fire_groups(&trees, elapsed);
+        check(trees.n_pend_tree == 1 || trees.n_pend_tree == 2, "开局树木组按整数部分加余数抽样");
+    }
 
     s.wave = 5;
     bt_wave_holes(&s);

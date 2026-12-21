@@ -1187,26 +1187,19 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
         check_near(y, 1515.100830078f, 1e-4f, "accepted position consumes no redraw y");
     }
 
-    printf("[45] original-game seed-1 elite and boss selection order\n");
+    printf("[45] v1.2 seed-1 elite and boss selection order\n");
     {
-        /* Wave/horde schedule and bosses observed in the untouched retail
-         * bytecode via spawn_rng_probe (v1.1).  v1.2 reorders the zone elite
-         * array (zone_crash_data.tres `elites`), so the elite kinds are checked
-         * as draws without replacement from that roster. */
+        // Godot 3.7-dev1，Bull、区域 0、危险 5、种子 1。run_data.gd:2216,1030,955-957。
         bt_core_init(&A, 1u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
-        const int waves[3] = { 12, 14, 18 };
+        const int waves[3] = { 11, 15, 18 };
+        const char* kinds[3] = { "butcher", "rhino", "croc" };
         for (int i = 0; i < 3; i++) {
             check(A.elite_wave[i] == waves[i], "elite wave matches original-game RNG");
             check(A.elite_type[i] == 0, "elite/horde choice matches original game");
-            int in_roster = 0;
-            for (int e = 0; e < (int)BT_ZONE_NELITES[0]; e++)
-                if (A.elite_kind[i] == BT_ZONE_ELITES[0][e]) in_roster = 1;
-            check(in_roster, "elite kind is drawn from the zone-0 roster");
-            for (int j = 0; j < i; j++)
-                check(A.elite_kind[i] != A.elite_kind[j], "elite roster removal: no kind is drawn twice");
+            check(A.elite_kind[i] == find_kind(kinds[i]), "elite kind matches the engine draw");
         }
-        check((int)A.boss_kind[0] == find_kind("invoker"), "first boss matches source wizard pick");
-        check((int)A.boss_kind[1] == find_kind("predator"), "second boss matches source crab pick");
+        check((int)A.boss_kind[0] == find_kind("predator"), "first boss matches the engine draw");
+        check((int)A.boss_kind[1] == find_kind("invoker"), "second boss matches the engine draw");
     }
 
     printf("[46] a full projectile pool is an explicit failure, never a silent drop\n");
