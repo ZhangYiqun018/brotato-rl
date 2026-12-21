@@ -211,6 +211,9 @@ IMPLEMENTED_EFFECT_KEYS = {
     "no_cure_between_wave": ("bt_progress_shop_go", "test_brotato_progression"),
     "no_fruit_attracted_end_of_wave": ("bt_loot_wave_end_begin", "test_brotato_loot"),
     "pacifist": ("bt_progress_end_wave", "test_brotato_progression"),
+    "meca_only": ("bt_evo_meca_only", "test_brotato_evolution"),
+    "meca_parts_on_level_up": ("bt_progress_award_levels", "test_brotato_progression"),
+    "no_level_upgrades": ("bt_progress_award_levels", "test_brotato_progression"),
 }
 DESCRIPTIVE_EFFECT_KEYS = {
     "burn_weapon": (
