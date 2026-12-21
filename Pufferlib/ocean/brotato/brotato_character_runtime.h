@@ -113,6 +113,23 @@ BT_HD static float bt_progress_xp_gain(BT_DEVICE BtState* s) {
     return s->scalar_effect[BT_ISTR_XP_GAIN];
 }
 
+BT_HD static void bt_character_burning_target_bonus(BT_DEVICE BtState* s) {
+    s->character_burning_target_bonus += 200.0f;
+}
+
+BT_HD static void bt_character_burn_weapon(BT_DEVICE BtState* s) {
+    s->character_burn_weapon = 1;
+}
+
+BT_HD static void bt_character_burn_primitive_bonus(BT_DEVICE BtState* s) {
+    s->character_burn_primitive_bonus = 1;
+}
+
+BT_HD static void bt_character_fire_puddle_on_burning_death(BT_DEVICE BtState* s) {
+    s->character_fire_puddle_chance = 50;
+    s->character_fire_puddle_burning = 5;
+}
+
 BT_HD static void bt_character_apply_noncore_stat_gains(BT_DEVICE BtState* s,
                                                          BT_CONST_PTR(BtItemEff) effect) {
     if (s->character != BT_CHARACTER_ARMS_DEALER) return;
@@ -155,6 +172,22 @@ BT_HD static void bt_character_apply(BT_DEVICE BtState* s) {
         }
         if (effect->opcode == BT_ITEMEFF_STAT_GAINS_MODIFICATION) {
             bt_character_apply_noncore_stat_gains(s, effect);
+            continue;
+        }
+        if (effect->key == BT_ISTR_BONUS_NON_ELEMENTAL_DAMAGE_AGAINST_BURNING_TARGETS) {
+            bt_character_burning_target_bonus(s);
+            continue;
+        }
+        if (effect->key == BT_ISTR_BURN_WEAPON) {
+            bt_character_burn_weapon(s);
+            continue;
+        }
+        if (effect->key == BT_ISTR_BURN_WEAPON_GIVE_PRIMITIVE_BONUS) {
+            bt_character_burn_primitive_bonus(s);
+            continue;
+        }
+        if (effect->key == BT_ISTR_FIRE_PUDDLE_ON_BURNING_DEATH) {
+            bt_character_fire_puddle_on_burning_death(s);
             continue;
         }
         BtShopItemCopy copy = {0, 0, 0, 0};

@@ -122,6 +122,7 @@ DISPATCHER_CLASSES = {
     "EffectWithSubEffects", "PercentDamageEffect",
     "GainStatForKilledEnemiesWhileBurning", "ItemExplodingEffect",
     "ClassBonusEffect", "WeaponTypeBonusEffect",
+    "FirePuddleOnBurningDeathEffect",
 }
 DEPENDENCY_KEYS = {"dig_sites", "poacher_zone_materials", "trees_start_wave", "map_size"}
 DYNAMIC_STAT_SOURCES = {
@@ -176,6 +177,10 @@ IMPLEMENTED_EFFECT_KEYS = {
     "enemy_health": ("bt_enemy_health_effects_factor", "test_brotato_characters"),
     "enemy_speed": ("bt_enemy_speed_effects_factor", "test_brotato_characters"),
     "explosion_damage": ("bt_explosion_damage", "test_brotato_characters"),
+    "bonus_non_elemental_damage_against_burning_targets": ("bt_character_burning_target_bonus", "test_brotato_characters"),
+    "burn_weapon": ("bt_character_burn_weapon", "test_brotato_characters"),
+    "burn_weapon_give_primitive_bonus": ("bt_character_burn_primitive_bonus", "test_brotato_characters"),
+    "fire_puddle_on_burning_death": ("bt_character_fire_puddle_on_burning_death", "test_brotato_characters"),
     "explosion_size": ("bt_character_apply", "test_brotato_characters"),
     "structure_attack_speed": ("bt_character_apply", "test_brotato_characters"),
     "gain_pct_gold_start_wave": ("bt_progress_piggy_bank", "test_brotato_characters"),

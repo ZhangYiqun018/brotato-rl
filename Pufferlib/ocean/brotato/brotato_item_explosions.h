@@ -541,6 +541,9 @@ BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, float base, in
     if (ctx)
         pct = bt_wfx_hit_bonus_pct(s, j, ctx->rows, ctx->count,
                                   ctx->is_elemental, s->eburn[j] > 0.0f);
+    if (ctx && s->eburn[j] > 0.0f && s->character_burning_target_bonus > 0.0f &&
+        !ctx->is_elemental)
+        pct += s->character_burning_target_bonus;
     /* unit.gd:485-486: `for effect_behavior in effect_behaviors.get_children():
      * total_bonus_damage += effect_behavior.get_bonus_damage(hitbox,
      * from_player_index)` runs for EVERY incoming damage source and the total is
@@ -1355,4 +1358,51 @@ BT_HD static int bt_item_expl_player_hit(BT_DEVICE BtState* s, int nb_explosions
         }
     }
     return spawned;
+}
+
+BT_HD static void bt_item_fire_puddle_reset(BT_DEVICE BtState* s) {
+    s->fire_pud_count = 0;
+    s->fire_pud_overflow = 0;
+    for (int i = 0; i < 40; i++) {
+        s->fire_pud_alive[i] = 0;
+        s->fire_pud_t[i] = 0.0f;
+    }
+}
+
+BT_HD static void bt_item_fire_puddle_spawn(BT_DEVICE BtState* s, float x, float y,
+                                            unsigned short burning_row) {
+    int slot = -1;
+    for (int i = 0; i < 40; i++) {
+        if (!s->fire_pud_alive[i]) { slot = i; break; }
+    }
+    if (slot < 0) { s->fire_pud_overflow = 1; return; }
+    if (burning_row >= BT_NITEM_BURNING) return;
+    BT_CONST_PTR(BtItemBurning) B = &BT_ITEM_BURNING[burning_row];
+    s->fire_pud_alive[slot] = 1;
+    s->fire_pud_x[slot] = x;
+    s->fire_pud_y[slot] = y;
+    s->fire_pud_t[slot] = 0.0f;
+    s->fire_pud_dmg[slot] = (float)B->damage + bt_core_stat_read(s, 8);
+    s->fire_pud_dur[slot] = (float)B->duration;
+    s->fire_pud_burning[slot] = burning_row;
+    s->fire_pud_count++;
+}
+
+BT_HD static void bt_item_fire_puddle_step(BT_DEVICE BtState* s) {
+    for (int p = 0; p < 40; p++) {
+        if (!s->fire_pud_alive[p]) continue;
+        s->fire_pud_t[p] += 1.0f;
+        if (s->fire_pud_t[p] >= 120.0f) {
+            s->fire_pud_alive[p] = 0;
+            if (s->fire_pud_count > 0) s->fire_pud_count--;
+            continue;
+        }
+        for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
+            if (!s->ealive[j] || s->eburn[j] > 0.0f) continue;
+            float dx = s->ex[j] - s->fire_pud_x[p];
+            float dy = s->ey[j] - s->fire_pud_y[p];
+            if ((dx * dx) / (64.0f * 64.0f) + (dy * dy) / (45.0f * 45.0f) <= 1.0f)
+                bt_apply_enemy_burn(s, j, s->fire_pud_dmg[p], s->fire_pud_dur[p]);
+        }
+    }
 }
