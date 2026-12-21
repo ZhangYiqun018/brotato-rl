@@ -3409,6 +3409,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
      * are bull_explosion_stats.tres, the Bull's only damage source (the weapon
      * base crit is added on top of the player stat at the explosion). */
     s->materials = BT_START_MATERIALS;   /* DebugService.starting_gold = 30 */
+    s->materials_depleted = 0;
     s->gain_explosion_damage = 1.0f;
     s->gain_piercing_damage = 1.0f;
     s->gain_bounce_damage = 1.0f;
@@ -7181,14 +7182,16 @@ BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dod
     }
     if (s->scalar_effect[BT_ISTR_DIE_IN_ONE_HIT] > 0.0f) raw_dmg = s->hp;
     float taken = bt_roundf(raw_dmg * bt_armor_mult(s->p_armor));
+    if (taken < 1.0f) taken = 1.0f;
+    s->materials_depleted = 0;
     if (s->scalar_effect[BT_ISTR_MATERIALS_AS_HEALTH] > 0.0f) {
         float dmg_taken = taken < s->materials ? taken : s->materials;
         if (dmg_taken < 0.0f) dmg_taken = 0.0f;
         s->materials -= dmg_taken;
         if (s->materials < 0.0f) s->materials = 0.0f;
         taken = dmg_taken;
+        if (s->materials <= 0.0f) s->materials_depleted = 1;
     } else {
-        if (taken < 1.0f) taken = 1.0f;
         taken = bt_minf(taken, s->hp);
         s->hp -= taken;
     }
@@ -9688,9 +9691,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
     });
 
     BT_SERIAL( if (s->hp < 0.0f) s->hp = 0.0f; );
-    if (s->hp <= 0.0f ||
-            (s->scalar_effect[BT_ISTR_MATERIALS_AS_HEALTH] > 0.0f &&
-             s->materials <= 0.0f && s->dmg_taken > 0.0f)) {
+    if (s->hp <= 0.0f || s->materials_depleted) {
         BT_SERIAL({
             bt_combat_audio_run_lost(s);
             bt_combat_audio_end_wave(s);

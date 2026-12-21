@@ -736,6 +736,7 @@ int main(void) {
         init(BT_CHARACTER_DROID);
         check_near(A.scalar_effect[BT_ISTR_MATERIALS_AS_HEALTH], 1.0f, 0.0f,
                    "Droid registers materials_as_health=1");
+        bt_apply_item(&A, BT_ITEM_IDX_TRIANGLE_OF_POWER);
         A.materials = 5.0f; A.hp = A.max_hp;
         float droid_hp = A.hp;
         float droid_reward = 0.0f;
@@ -744,6 +745,8 @@ int main(void) {
                    "Droid spends materials before health on player.gd:531-535");
         check_near(A.hp, droid_hp, 0.0f,
                    "Droid materials absorb damage before health changes");
+        check_near(A.temp_stat[5], -2.0f, 0.0f,
+                   "Droid receives triangle_of_power temp_stats_on_hit (player.gd:487-490)");
         A.materials = 2.0f; A.hp = droid_hp; A.done = 0; A.iframe = 0.0f;
         float droid_reward_lethal = 0.0f;
         bt_player_damage(&A, 3.0f, 1, -1, &droid_reward_lethal);
@@ -764,6 +767,12 @@ int main(void) {
                    "Droid lethal state leaves health unchanged before reset");
         check_near(dead_iframe, bt_iframe_frames(bt_iframes(&A, 2.0f, A.p_max_hp)), 0.0f,
                    "Droid iframe duration uses truncated dmg_taken=2");
+        init(BT_CHARACTER_DROID);
+        A.materials = 0.0f; A.time_left = 1000.0;
+        float zero_obs[BT_OBS_SIZE] = {0.0f};
+        float zero_reward = 0.0f, zero_terminal = 0.0f;
+        bt_core_step(&A, 0, zero_obs, &zero_reward, &zero_terminal);
+        check(zero_terminal == 0.0f, "zero materials without a hit does not end the episode");
         init(BT_CHARACTER_ARCHAEOLOGIST);
         A.crates_collected = 2;
         bt_recompute_links(&A);
