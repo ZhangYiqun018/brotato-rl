@@ -362,7 +362,7 @@ def test_observation_schema_is_derived_from_core_headers(tmp_path):
     assert block["stats"] == 4 and block["crate"] == 4
     assert block["level_up_reroll"] == 1
     assert block["ban_tokens"] == 1 and block["level_up_offers"] == 4
-    assert block["id_hi"] == 11 and block["steal"] == 5
+    assert block["id_hi"] == 11 and block["steal"] == 5 and block["v7"] == 98
     assert schema["fields"][target + 0] == "target.harvesting/100"
     assert schema["fields"][target + 1] == "target.luck/100"
     assert schema["fields"][target + 2] == "target.endless_factor_squashed"
@@ -385,7 +385,31 @@ def test_observation_schema_is_derived_from_core_headers(tmp_path):
     assert schema["fields"][483] == "crate.offer_id_hi"
     assert schema["fields"][484] == "shop.item_steals"
     assert schema["fields"][485:489] == ["shop%d.steal_caught_chance" % i for i in range(4)]
-    assert len(schema["fields"]) == obs == 489
+    assert schema["fields"][489] == "stat.speed/100"
+    assert schema["fields"][501] == "stat.evolution/100"
+    assert schema["fields"][502:507] == [
+        "cap.dodge/100", "cap.hp/64", "cap.speed_active", "cap.speed/100",
+        "player.hit_protection/10",
+    ]
+    assert schema["fields"][507:515] == [
+        f for i in range(4) for f in ("lvl%d.tier/4" % i, "lvl%d.value/60" % i)
+    ]
+    assert schema["fields"][515] == "enemy0.is_boss"
+    assert schema["fields"][557] == "boss0.present"
+    assert schema["fields"][567] == "proj0.vx/500"
+    assert schema["fields"][573:577] == [
+        "mat.nearest_dx/2048", "mat.nearest_dy/1536",
+        "mat.floor_count/50", "mat.floor_value/100",
+    ]
+    assert schema["fields"][577:582] == [
+        "cons.nearest_kind", "crate.floor_present",
+        "crate.floor_dx/2048", "crate.floor_dy/1536", "crate.floor_is_legendary",
+    ]
+    assert schema["fields"][582:587] == [
+        "wave.is_horde", "wave.is_fog",
+        "next_wave.is_elite", "next_wave.is_horde", "next_wave.is_boss",
+    ]
+    assert len(schema["fields"]) == obs == 587
 
 
 def _fmt(value):
@@ -458,7 +482,7 @@ def test_action_map_and_mask_are_derived_from_the_core_contract(tmp_path):
 def test_action_count_and_mask_match_the_live_core(tmp_path):
     # The exported action space must be the live core's BT_ACTIONS (the v5
     # contract: 203 obs / 52 actions with the DLC 2 ids).
-    assert OBS == 489
+    assert OBS == 587
     assert ACTIONS == 56
     bounds = CORE.constants["action_bounds"]
     assert bounds == {
@@ -605,7 +629,7 @@ def test_export_accepts_the_trainer_format_for_the_trained_arch(tmp_path):
 
     artifact = export.export(str(checkpoint), str(tmp_path / "policy.json"),
                              None, hidden, layers, ACTIONS)
-    assert artifact["layout"]["obs_size"] == OBS == 489
+    assert artifact["layout"]["obs_size"] == OBS == 587
     assert artifact["layout"]["actions"] == ACTIONS == 56
     assert artifact["observation_schema"]["matches_layout"] is True
     by_name = {t["name"]: t for t in artifact["tensors"]}
@@ -703,9 +727,8 @@ def test_native_cpu_forward_matches_the_exported_artifact(tmp_path):
     ref = reference.Reference(artifact)
     # The native CPU mirror accumulates every dot product in float32 while the
     # artifact's reference accumulates in double and rounds on store, so the
-    # residual is float32 summation order over 203/256-term dots (measured
-    # 1.9e-4 absolute on this arch); it is not a tolerance on the mapping.
-    rtol, atol = 1e-4, 1e-3
+    # residual scales with the 587-term dot product through two MinGRU layers.
+    rtol, atol = 5e-4, 2e-3
     for t in range(seq):
         expected = ref.step(obs[t])
         row = got[t * (ACTIONS + 1):(t + 1) * (ACTIONS + 1)]
@@ -918,7 +941,7 @@ def test_pinned_obs_size_disagreement_is_refused(tmp_path):
     """brotato_state.h carries a literal BT_OBS_SIZE_PINNED for consumers that
     cannot evaluate the composed expression; a stale pin must refuse the export
     rather than label an artifact with a width the engine does not use."""
-    assert CORE.constants["obs_size_pinned"] == CORE.obs_size == 489
+    assert CORE.constants["obs_size_pinned"] == CORE.obs_size == 587
 
     core_dir = tmp_path / "core"
     core_dir.mkdir()
@@ -926,8 +949,8 @@ def test_pinned_obs_size_disagreement_is_refused(tmp_path):
         (core_dir / header).write_bytes(
             (export.DEFAULT_CORE_DIR / header).read_bytes())
     state = core_dir / "brotato_state.h"
-    state.write_text(state.read_text().replace("BT_OBS_SIZE_PINNED 489",
-                                               "BT_OBS_SIZE_PINNED 490"))
+    state.write_text(state.read_text().replace("BT_OBS_SIZE_PINNED 587",
+                                               "BT_OBS_SIZE_PINNED 588"))
     with pytest.raises(export.ExportError, match="BT_OBS_SIZE_PINNED"):
         export.read_core_schema(str(core_dir))
 

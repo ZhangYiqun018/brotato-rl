@@ -529,3 +529,21 @@ Appended after the v6 484-float layout (`0..483` unchanged; `brotato_net.cu` kee
 
 Exported artifact mask (`export_policy.py`): clause `1_shop` tests `obs[484] != 0` and `obs[485+i] != 0` for actions `52+i`, matching `bt_action_legal` across steal count, slot liveness, weapon eligibility and buy-delay timer.
 
+
+
+# v7 Observation completeness extension (F4, obs 489 -> 587, actions 56)
+
+Appended at indices `489..586` (+98 floats, `BT_OBS_T_V7 = 98`, `BT_OBS_SIZE_PINNED = 587`) without moving `0..488` or changing `sizeof(BtState)`:
+
+| Slots | Block | Fields | Sim (`bt_core_observe` / `brotato_gpu_observe.cuh`) | Bridge (`rl_obs.gd`) |
+|---|---|---|---|---|
+| 489..501 | H1 (13) | Missing primary stats (`speed/100`, `dodge/100`, `dmg_pct/100`, `melee/20`, `ranged/20`, `elemental/20`, `crit/100`, `curse/100`, `attack_speed/100`, `engineering/20`, `lifesteal/100`, `range/200`, `evolution/100`) | `bt_obs_v7_stat` (`bt_core_stat_read / div`) | `Utils.get_stat(key_hash, 0) / div` |
+| 502..505 | H2 (4) | Core stat caps (`dodge_cap/100`, `hp_cap/64` or 0, `speed_cap_active`, `speed_cap/100` or 0) | `bt_obs_v7_cap` (`bt_stat_cap`) | `RunData.get_player_effect(*_cap_hash, 0)` |
+| 506 | H3 (1) | Hit protection charges / 10 | `bt_obs_v7_hitprot` (`hit_prot` in arena/lvl, `hit_protection` effect in shop) | `player._hit_protection` / `RunData.get_player_effect(hit_protection_hash, 0)` |
+| 507..514 | H4 (8) | Level-up 4 x (`tier/4`, unclamped `value/60`) | `bt_obs_v7_lvlext` | `_upgrade_offer_v7_pair` |
+| 515..556 | H5 (42) | Nearest 6 enemies x 7 (`is_boss`, `is_cursed`, `is_burning`, `evo_camp`, `is_slowed`, `vx/500`, `vy/500`) | `bt_obs_v7_enemy_ext` on same `ci[0..5]` | `enemy_features_with_ext` on same sorted nodes |
+| 557..566 | H6 (10) | Global top-2 live boss/elite targets x 5 (`present`, `is_boss`, `dx/W`, `dy/H`, `hp/max_hp`) | `(is_boss desc, d2 asc, slot asc)` | `boss_features_v7` |
+| 567..572 | H7 (6) | Nearest 3 enemy projectile velocities (`vx/500`, `vy/500`) | `s->prvx/y` on same 3 slots | `projectile_features_with_vel` (`node.velocity`) |
+| 573..576 | H8 (4) | Floor materials (`nearest dx/W`, `dy/H`, `count/50`, `total_value/100`) | `s->matalive/x/y/val` | `material_features_v7` (`scene._active_golds`) |
+| 577..581 | H9 (5) | Nearest consumable kind + nearest floor crate (`present`, `dx/W`, `dy/H`, `is_legendary`) | `bt_obs_v7_cons_kind_code` + crate argmin | `consumable_features_with_ext` |
+| 582..586 | H10 (5) | Wave flags & next-wave forecast (`is_horde`, `is_fog`, `next_elite`, `next_horde`, `next_boss`) | `bt_obs_v7_wave_ext` | `wave_forecast_v7` |

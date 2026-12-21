@@ -36,7 +36,7 @@ def test_gen_obs_tables_and_rl_obs_constants_match_sim(tmp_path):
     payload = json.loads(out_json.read_text(encoding="utf-8"))
 
     consts = payload["core_revision"]["obs_constants"]
-    assert int(consts["BT_OBS_SIZE_PINNED"]) == 489
+    assert int(consts["BT_OBS_SIZE_PINNED"]) == 587
     assert int(consts["BT_ACTIONS"]) == 56
     assert int(consts["BT_NITEMS"]) == payload["counts"]["items"] == 294
     assert int(consts["BT_NWEAPONS"]) == payload["counts"]["weapons"] == 320
@@ -45,14 +45,16 @@ def test_gen_obs_tables_and_rl_obs_constants_match_sim(tmp_path):
     assert int(consts["BT_OBS_ID_HI_SHIFT"]) == 7
     assert int(consts["BT_OBS_T_ID_HI"]) == 11
     assert int(consts["BT_OBS_T_STEAL"]) == 5
+    assert int(consts["BT_OBS_T_V7"]) == 98
 
     rl_obs_src = RL_OBS_PATH.read_text(encoding="utf-8")
     m_size = re.search(r"const\s+OBS_SIZE\s*:=\s*(\d+)", rl_obs_src)
-    assert m_size and int(m_size.group(1)) == int(consts["BT_OBS_SIZE_PINNED"]) == 489
+    assert m_size and int(m_size.group(1)) == int(consts["BT_OBS_SIZE_PINNED"]) == 587
     assert "const OBS_ID_LO_MASK := 127" in rl_obs_src
     assert "const OBS_ID_HI_SHIFT := 7" in rl_obs_src
     assert "const OBS_TARGET_ID_HI := 11" in rl_obs_src
     assert "const OBS_TARGET_STEAL := 5" in rl_obs_src
+    assert "const OBS_TARGET_V7 := 98" in rl_obs_src
     assert "const ACTION_COUNT := 56" in rl_obs_src
 
     rl_cfg_src = RL_CFG_PATH.read_text(encoding="utf-8")
@@ -127,6 +129,11 @@ int main(void) {
     S.ban_tokens = 5;
     S.lvl_offers[0] = 1;
     S.lvl_offers[2] = (unsigned short)BT_UPGRADE_SLOT_OFFER;
+    S.stat_raw[3] = 30.0f; S.stat_gain[3] = 1.0f;
+    S.stat_cap[4] = 90.0f;
+    S.scalar_effect[BT_ISTR_HIT_PROTECTION] = 4.0f;
+    S.wave = 19;
+    S.pending_extra_elite = 1;
 
     bt_core_observe(&S, O);
     std::printf("[");
@@ -150,7 +157,7 @@ int main(void) {
     )
     res = subprocess.run([str(probe_bin)], check=True, capture_output=True, text=True)
     sim_obs = json.loads(res.stdout)
-    assert len(sim_obs) == 489
+    assert len(sim_obs) == 587
 
     # Reconstruct the bridge's rl_obs.gd v6 categorical/item fields directly from
     # brotato_obs_tables.json (the exact table rl_obs.gd loads at runtime).
@@ -207,6 +214,16 @@ int main(void) {
     assert math.isclose(sim_obs[468], 5.0 / 8.0, rel_tol=0.0, abs_tol=1e-7)
     assert sim_obs[469:473] == [1.0, 0.0, 1.0, 0.0]
     assert sim_obs[484:489] == [0.0, 0.0, 0.0, 0.0, 0.0]
+    # v7 completeness block [489..586]: H1 speed, H2 dodge_cap, H3 shop hit_prot,
+    # H4 level-up tier/val, H10 next-wave elite + wave-20 boss.
+    assert math.isclose(sim_obs[489], 30.0 / 100.0, rel_tol=0.0, abs_tol=1e-7)
+    assert math.isclose(sim_obs[502], 90.0 / 100.0, rel_tol=0.0, abs_tol=1e-7)
+    assert math.isclose(sim_obs[506], 4.0 / 10.0, rel_tol=0.0, abs_tol=1e-7)
+    assert math.isclose(sim_obs[507], 1.0 / 4.0, rel_tol=0.0, abs_tol=1e-7)
+    assert math.isclose(sim_obs[508], 3.0 / 60.0, rel_tol=0.0, abs_tol=1e-7)
+    assert sim_obs[511] == 0.0
+    assert math.isclose(sim_obs[512], 1.0 / 60.0, rel_tol=0.0, abs_tol=1e-7)
+    assert sim_obs[582:587] == [0.0, 0.0, 1.0, 0.0, 1.0]
 
 
 def test_gdscript_syntax_check_if_godot_available():

@@ -978,7 +978,7 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
                 "BT_OBS_T_STATS", "BT_OBS_T_LOCKS", "BT_OBS_T_CRATE",
                 "BT_OBS_T_LVLRR", "BT_OBS_T_ITEMS", "BT_OBS_T_BAN",
                 "BT_OBS_T_LVLOFF", "BT_OBS_T_ID_HI", "BT_OBS_T_STEAL",
-                "BT_OBS_SIZE_PINNED")
+                "BT_OBS_T_V7", "BT_OBS_SIZE_PINNED")
     absent = [name for name in required if name not in defined]
     if absent:
         raise ExportError(
@@ -1056,13 +1056,14 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
     t_lvloff = int(defined["BT_OBS_T_LVLOFF"])
     t_id_hi = int(defined["BT_OBS_T_ID_HI"])
     t_steal = int(defined["BT_OBS_T_STEAL"])
+    t_v7 = int(defined["BT_OBS_T_V7"])
     if (t_stats != 4 or t_lvlrr != 1 or t_crate != 4 or t_ban != 1
-            or t_lvloff != 4 or t_id_hi != 11 or t_steal != 5):
+            or t_lvloff != 4 or t_id_hi != 11 or t_steal != 5 or t_v7 != 98):
         raise ExportError(
-            "the v6 target block changed shape (stats=%d, crate=%d, "
-            "level-up reroll=%d, ban=%d, level-up offers=%d, id_hi=%d, steal=%d); "
+            "the v7 target block changed shape (stats=%d, crate=%d, "
+            "level-up reroll=%d, ban=%d, level-up offers=%d, id_hi=%d, steal=%d, v7=%d); "
             "the schema mapping needs updating"
-            % (t_stats, t_crate, t_lvlrr, t_ban, t_lvloff, t_id_hi, t_steal))
+            % (t_stats, t_crate, t_lvlrr, t_ban, t_lvloff, t_id_hi, t_steal, t_v7))
     fields += ["target.harvesting/100", "target.luck/100",
                "target.endless_factor_squashed", "target.wave/50"]
     for i in range(t_locks):
@@ -1088,6 +1089,45 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
     fields += ["shop.item_steals"]
     for i in range(4):
         fields += ["shop%d.steal_caught_chance" % i]
+    # v7 completeness block (docs/brotato_obs_audit.md H1..H10, +98 floats)
+    fields += [
+        "stat.speed/100", "stat.dodge/100", "stat.percent_damage/100",
+        "stat.melee_damage/20", "stat.ranged_damage/20", "stat.elemental_damage/20",
+        "stat.crit_chance/100", "stat.curse/100", "stat.attack_speed/100",
+        "stat.engineering/20", "stat.lifesteal/100", "stat.range/200",
+        "stat.evolution/100",
+        "cap.dodge/100", "cap.hp/64", "cap.speed_active", "cap.speed/100",
+        "player.hit_protection/10",
+    ]
+    for i in range(4):
+        fields += ["lvl%d.tier/4" % i, "lvl%d.value/60" % i]
+    for i in range(slots):
+        fields += [
+            "enemy%d.is_boss" % i, "enemy%d.is_cursed" % i,
+            "enemy%d.is_burning" % i, "enemy%d.evo_camp" % i,
+            "enemy%d.is_slowed" % i, "enemy%d.vx/500" % i, "enemy%d.vy/500" % i,
+        ]
+    for i in range(2):
+        fields += [
+            "boss%d.present" % i, "boss%d.is_boss" % i,
+            "boss%d.dx/%s" % (i, _fmt_num(aw)),
+            "boss%d.dy/%s" % (i, _fmt_num(ah)),
+            "boss%d.hp_frac" % i,
+        ]
+    for i in range(3):
+        fields += ["proj%d.vx/500" % i, "proj%d.vy/500" % i]
+    fields += [
+        "mat.nearest_dx/%s" % _fmt_num(aw),
+        "mat.nearest_dy/%s" % _fmt_num(ah),
+        "mat.floor_count/50", "mat.floor_value/100",
+        "cons.nearest_kind",
+        "crate.floor_present",
+        "crate.floor_dx/%s" % _fmt_num(aw),
+        "crate.floor_dy/%s" % _fmt_num(ah),
+        "crate.floor_is_legendary",
+        "wave.is_horde", "wave.is_fog",
+        "next_wave.is_elite", "next_wave.is_horde", "next_wave.is_boss",
+    ]
 
     if is_fast and "BT_OBS_FAST_EXT" in defined:
         for i in range(4):
@@ -1180,7 +1220,7 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
         "target_block": {"stats": t_stats, "locks": t_locks, "crate": t_crate,
                          "level_up_reroll": t_lvlrr, "guide_items": t_items,
                          "ban_tokens": t_ban, "level_up_offers": t_lvloff,
-                         "id_hi": t_id_hi, "steal": t_steal},
+                         "id_hi": t_id_hi, "steal": t_steal, "v7": t_v7},
         "guide_items": guide_items,
         "phase_field_index": phase_index,
         "crate_field_index": crate_index,

@@ -13,7 +13,7 @@
 #define BT_ENC_WPN_ROWS    (BT_NWEAPONS + 1)
 #define BT_ENC_ITEM_ROWS   (BT_NITEMS + 1)
 
-/* Layout constants pinned against brotato_state.h v6 (BT_OBS_SIZE == 489). */
+/* Layout constants pinned against brotato_state.h v7 (BT_OBS_SIZE == 587). */
 #define BT_ENC_WPN_BASE    79
 #define BT_ENC_WPN_STRIDE  8
 #define BT_ENC_SHOP_BASE   127
@@ -21,20 +21,20 @@
 #define BT_ENC_CHAR_IDX    139
 #define BT_ENC_CRATE_KIND  169
 #define BT_ENC_CRATE_ID    170
-#define BT_ENC_HI_BASE     (BT_OBS_SIZE - BT_OBS_T_ID_HI - BT_OBS_T_STEAL)
+#define BT_ENC_HI_BASE     (BT_OBS_SIZE - BT_OBS_T_ID_HI - BT_OBS_T_STEAL - BT_OBS_T_V7)
 #define BT_ENC_HI_WPN_BASE BT_ENC_HI_BASE
 #define BT_ENC_HI_SHOP_BASE (BT_ENC_HI_BASE + BT_WEAPON_SLOTS)
 #define BT_ENC_HI_CRATE_IDX (BT_ENC_HI_BASE + BT_WEAPON_SLOTS + 4)
 
 #define BT_ENC_NCAT_SLOTS  12  /* 1 char + 6 weapons + 4 shop offers + 1 crate */
 #define BT_ENC_NRAW_ID_COLS 23 /* 12 lo/char + 11 hi buckets excluded from dense copy */
-#define BT_ENC_CONT_D      (BT_OBS_SIZE - BT_ENC_NRAW_ID_COLS) /* 466 */
+#define BT_ENC_CONT_D      (BT_OBS_SIZE - BT_ENC_NRAW_ID_COLS) /* 564 */
 #define BT_ENC_EMB_TOTAL   (BT_ENC_NCAT_SLOTS * BT_ENC_EMB_D)  /* 192 */
-#define BT_ENC_PACKED_RAW  (BT_ENC_CONT_D + BT_ENC_EMB_TOTAL)  /* 658 */
-#define BT_ENC_PACKED_D    (((BT_ENC_PACKED_RAW + 7) / 8) * 8) /* 664 */
+#define BT_ENC_PACKED_RAW  (BT_ENC_CONT_D + BT_ENC_EMB_TOTAL)  /* 756 */
+#define BT_ENC_PACKED_D    (((BT_ENC_PACKED_RAW + 7) / 8) * 8) /* 760 */
 
-static_assert(BT_OBS_SIZE == 489, "brotato_net.cu expects v6+steal BT_OBS_SIZE == 489");
-static_assert(BT_ENC_HI_BASE == 473, "brotato_net.cu expects v6 BT_OBS_T_ID_HI at offset 473");
+static_assert(BT_OBS_SIZE == 587, "brotato_net.cu expects v7 BT_OBS_SIZE == 587");
+static_assert(BT_ENC_HI_BASE == 473, "brotato_net.cu expects BT_OBS_T_ID_HI at offset 473");
 static_assert((BT_ENC_CHAR_ROWS * BT_ENC_EMB_D) % 8 == 0, "char_emb must be 8-aligned");
 static_assert((BT_ENC_WPN_ROWS * BT_ENC_EMB_D) % 8 == 0, "wpn_emb must be 8-aligned");
 static_assert((BT_ENC_ITEM_ROWS * BT_ENC_EMB_D) % 8 == 0, "item_emb must be 8-aligned");

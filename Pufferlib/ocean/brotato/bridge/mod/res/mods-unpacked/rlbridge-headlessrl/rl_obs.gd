@@ -52,11 +52,12 @@ extends Reference
 #     SoA index order, so exact ties between equidistant enemies may pick a
 #     different one.
 
-const OBS_SIZE := 489
+const OBS_SIZE := 587
 const OBS_ID_LO_MASK := 127
 const OBS_ID_HI_SHIFT := 7
 const OBS_TARGET_ID_HI := 11
 const OBS_TARGET_STEAL := 5
+const OBS_TARGET_V7 := 98
 const ACTION_COUNT := 56
 const FAST_OBS_SIZE := 192
 const FAST_V44_OBS_SIZE := 448
@@ -540,16 +541,44 @@ func _container(scene: Node, name: String) -> Node:
 	return container
 
 
-func enemy_features(enemies: Array, px: float, py: float) -> Array:
-	# Mirrors the core's selection: over all live entries accumulate squared
-	# distance in index order, then selection-sort the first min(n, SLOTS).  A
-	# node that is still is_instance_valid but already mortally queued can carry
-	# a non-finite position/stats, so each candidate is read ONCE and any entry
-	# with a non-finite position, health ratio or damage is skipped (counted in
-	# sample_errors) instead of poisoning the row with NaN/Inf; the core's own
-	# alive-enemy list is finite by construction.
+func _enemy_is_cursed(enemy) -> bool:
+	var eb = enemy.get("effect_behaviors")
+	if eb == null or not is_instance_valid(eb):
+		return false
+	for ch in eb.get_children():
+		if ch == null or not is_instance_valid(ch):
+			continue
+		var sc = ch.get_script()
+		if sc != null and str(sc.resource_path).ends_with("curse_enemy_effect_behavior.gd"):
+			return true
+	return false
+
+
+func _enemy_ext_row(enemy) -> Array:
+	var is_el := _bool_field(enemy, "is_elite")
+	var is_boss := 1.0 if ((enemy is Boss) and not is_el) else 0.0
+	var is_cursed := 1.0 if _enemy_is_cursed(enemy) else 0.0
+	var is_burning := 1.0 if _bool_field(enemy, "_is_burning") else 0.0
+	var evo := 0.0
+	if _bool_field(enemy, "_is_meca"):
+		evo = 1.0
+	elif _bool_field(enemy, "_is_mutant"):
+		evo = -1.0
+	var decay_spd := _numeric(enemy.get("decaying_bonus_speed"), 0.0, "enemy.decaying_bonus_speed")
+	var is_slowed := 1.0 if decay_spd < 0.0 else 0.0
+	var vx := 0.0
+	var vy := 0.0
+	var vel = enemy.get("_integrate_forces_velocity")
+	if typeof(vel) == TYPE_VECTOR2 and _finite(vel.x) and _finite(vel.y):
+		vx = vel.x / 500.0
+		vy = vel.y / 500.0
+	return [is_boss, is_cursed, is_burning, evo, is_slowed, vx, vy]
+
+
+func enemy_features_with_ext(enemies: Array, px: float, py: float) -> Dictionary:
 	var distances := []
 	var feats := []
+	var exts := []
 	for i in range(min(enemies.size(), max_enemies)):
 		var enemy = enemies[i]
 		if not is_instance_valid(enemy):
@@ -575,10 +604,12 @@ func enemy_features(enemies: Array, px: float, py: float) -> Array:
 		distances.push_back(dx * dx + dy * dy)
 		feats.push_back([(position.x - px) / arena_w, (position.y - py) / arena_h,
 			ratio, damage * 0.1, elite])
+		exts.push_back(_enemy_ext_row(enemy))
 
 	var count := distances.size()
 	var used := min(count, SLOTS)
 	var features := []
+	var ext_features := []
 	for slot in range(used):
 		var best := slot
 		for j in range(slot + 1, count):
@@ -591,17 +622,77 @@ func enemy_features(enemies: Array, px: float, py: float) -> Array:
 			var tf = feats[slot]
 			feats[slot] = feats[best]
 			feats[best] = tf
+			var te = exts[slot]
+			exts[slot] = exts[best]
+			exts[best] = te
 		for value in feats[slot]:
 			features.push_back(value)
-	return features
+		for value in exts[slot]:
+			ext_features.push_back(value)
+	for _pad in range((SLOTS - used) * 7):
+		ext_features.push_back(0.0)
+	return {"base": features, "ext": ext_features, "used": used}
+
+
+func enemy_features(enemies: Array, px: float, py: float) -> Array:
+	return enemy_features_with_ext(enemies, px, py)["base"]
+
+
+func boss_features_v7(enemies: Array, px: float, py: float) -> Array:
+	var cands := []
+	for i in range(enemies.size()):
+		var enemy = enemies[i]
+		if not is_instance_valid(enemy) or _bool_field(enemy, "dead"):
+			continue
+		var is_el := _bool_field(enemy, "is_elite")
+		var is_boss := (enemy is Boss) and not is_el
+		if not is_boss and not is_el:
+			continue
+		var position: Vector2 = enemy.global_position
+		var hp := _stat(enemy.current_stats, "health", "boss.health")
+		var max_hp := _stat(enemy.max_stats, "health", "boss.max_health")
+		var ratio := hp / max_hp if max_hp > 0.0 else 0.0
+		if not (_finite(position.x) and _finite(position.y) and _finite(ratio)):
+			continue
+		var dx := position.x - px
+		var dy := position.y - py
+		cands.push_back([0 if is_boss else 1, dx * dx + dy * dy, i,
+			1.0 if is_boss else 0.0, dx / arena_w, dy / arena_h, ratio])
+	var out := []
+	var chosen := []
+	for _slot in range(2):
+		var best := -1
+		for j in range(cands.size()):
+			if chosen.has(j):
+				continue
+			if best < 0:
+				best = j
+			else:
+				var a = cands[j]
+				var b = cands[best]
+				if int(a[0]) < int(b[0]) or (int(a[0]) == int(b[0]) and float(a[1]) < float(b[1])):
+					best = j
+		if best >= 0:
+			chosen.push_back(best)
+			var c = cands[best]
+			out.push_back(1.0)
+			out.push_back(float(c[3]))
+			out.push_back(float(c[4]))
+			out.push_back(float(c[5]))
+			out.push_back(float(c[6]))
+		else:
+			for _z in range(5):
+				out.push_back(0.0)
+	return out
 
 
 func _finite(value: float) -> bool:
 	return not (is_nan(value) or is_inf(value))
 
 
-func projectile_features(projectiles: Array, px: float, py: float) -> Array:
+func projectile_features_with_vel(projectiles: Array, px: float, py: float) -> Dictionary:
 	var features := []
+	var vels := []
 	var consumed := []
 	for slot in range(PROJ_SLOTS):
 		var best := -1
@@ -624,17 +715,46 @@ func projectile_features(projectiles: Array, px: float, py: float) -> Array:
 			features.push_back((position.x - px) / arena_w)
 			features.push_back((position.y - py) / arena_h)
 			features.push_back(damage * 0.1)
+			var pv = node.get("velocity")
+			if typeof(pv) == TYPE_VECTOR2 and _finite(pv.x) and _finite(pv.y):
+				vels.push_back(pv.x / 500.0)
+				vels.push_back(pv.y / 500.0)
+			else:
+				vels.push_back(0.0)
+				vels.push_back(0.0)
 			consumed.push_back(best)
 		else:
 			features.push_back(0.0)
 			features.push_back(0.0)
 			features.push_back(0.0)
-	return features
+			vels.push_back(0.0)
+			vels.push_back(0.0)
+	return {"base": features, "vel": vels}
 
 
-func nearest_consumable_features(consumables: Array, px: float, py: float) -> Array:
+func projectile_features(projectiles: Array, px: float, py: float) -> Array:
+	return projectile_features_with_vel(projectiles, px, py)["base"]
+
+
+func _consumable_kind_code(node) -> float:
+	var cdata = node.get("consumable_data")
+	var mid := str(cdata.get("my_id")) if cdata != null else ""
+	if mid == "consumable_fruit":
+		return 1.0
+	if mid == "consumable_item_box":
+		return 2.0
+	if mid == "consumable_legendary_item_box":
+		return 3.0
+	if mid == "consumable_poisoned_fruit":
+		return -1.0
+	return 0.5
+
+
+func consumable_features_with_ext(consumables: Array, px: float, py: float) -> Dictionary:
 	var best := -1
 	var best_d := 1e18
+	var cbest := -1
+	var cbest_d := 1e18
 	for i in range(consumables.size()):
 		var node = consumables[i]
 		var position: Vector2 = node.global_position
@@ -644,11 +764,113 @@ func nearest_consumable_features(consumables: Array, px: float, py: float) -> Ar
 		if d < best_d:
 			best_d = d
 			best = i
-	if best < 0:
+		var code := _consumable_kind_code(node)
+		if (code == 2.0 or code == 3.0) and d < cbest_d:
+			cbest_d = d
+			cbest = i
+	var base := [0.0, 0.0]
+	var ext := [0.0, 0.0, 0.0, 0.0, 0.0]
+	if best >= 0:
+		var node = consumables[best]
+		var position: Vector2 = node.global_position
+		base = [(position.x - px) / arena_w, (position.y - py) / arena_h]
+		ext[0] = _consumable_kind_code(node)
+	if cbest >= 0:
+		var cnode = consumables[cbest]
+		var cpos: Vector2 = cnode.global_position
+		ext[1] = 1.0
+		ext[2] = (cpos.x - px) / arena_w
+		ext[3] = (cpos.y - py) / arena_h
+		ext[4] = 1.0 if _consumable_kind_code(cnode) == 3.0 else 0.0
+	return {"base": base, "ext": ext}
+
+
+func nearest_consumable_features(consumables: Array, px: float, py: float) -> Array:
+	return consumable_features_with_ext(consumables, px, py)["base"]
+
+
+func material_features_v7(scene: Node, px: float, py: float) -> Array:
+	var golds = scene.get("_active_golds") if scene != null else null
+	if typeof(golds) != TYPE_ARRAY:
+		return [0.0, 0.0, 0.0, 0.0]
+	var best := -1
+	var best_d := 1e18
+	var cnt := 0
+	var val_sum := 0
+	for i in range(golds.size()):
+		var gold = golds[i]
+		if gold == null or not is_instance_valid(gold):
+			continue
+		var pos: Vector2 = gold.global_position
+		if not (_finite(pos.x) and _finite(pos.y)):
+			continue
+		cnt += 1
+		val_sum += int(_numeric(gold.get("value"), 1.0, "gold.value"))
+		var dx := pos.x - px
+		var dy := pos.y - py
+		var d := dx * dx + dy * dy
+		if d < best_d:
+			best_d = d
+			best = i
+	var dx_out := 0.0
+	var dy_out := 0.0
+	if best >= 0:
+		var bpos: Vector2 = golds[best].global_position
+		dx_out = (bpos.x - px) / arena_w
+		dy_out = (bpos.y - py) / arena_h
+	return [dx_out, dy_out, float(cnt) / 50.0, float(val_sum) / 100.0]
+
+
+func wave_forecast_v7(phase: int, scene: Node) -> Array:
+	var is_horde := 1.0 if (phase != 1 and scene != null and _bool_field(scene, "_is_horde_wave")) else 0.0
+	var is_fog := 1.0 if (phase != 1 and scene != null and _bool_field(scene, "_is_fog_wave")) else 0.0
+	var next_w := int(RunData.current_wave) + 1
+	var endless := bool(RunData.is_endless_run)
+	var in_range := endless or next_w <= int(waves)
+	var next_elite := 0.0
+	var next_horde := 0.0
+	if in_range:
+		var elites_spawn = RunData.elites_spawn
+		if typeof(elites_spawn) == TYPE_ARRAY:
+			for ev in elites_spawn:
+				if typeof(ev) == TYPE_ARRAY and ev.size() >= 2 and int(ev[0]) == next_w:
+					if int(ev[1]) == EliteType.ELITE:
+						next_elite = 1.0
+					elif int(ev[1]) == EliteType.HORDE:
+						next_horde = 1.0
+	var extra_next = RunData.get_player_effect(Keys.extra_enemies_next_wave_hash, 0)
+	if typeof(extra_next) == TYPE_ARRAY:
+		for entry in extra_next:
+			if typeof(entry) == TYPE_ARRAY and entry.size() >= 1 and str(entry[0]).find("group_elite") >= 0:
+				next_elite = 1.0
+				break
+	var next_boss := 1.0 if (next_w == int(waves) or (endless and next_w > int(waves) and (next_w % 10) == 0)) else 0.0
+	return [is_horde, is_fog, next_elite, next_horde, next_boss]
+
+
+func _upgrade_offer_v7_pair(data) -> Array:
+	if data == null or not (data is UpgradeData):
 		return [0.0, 0.0]
-	var node = consumables[best]
-	var position: Vector2 = node.global_position
-	return [(position.x - px) / arena_w, (position.y - py) / arena_h]
+	var best_key := ""
+	var best_value := 0.0
+	for effect in data.effects:
+		if effect == null:
+			continue
+		var raw_key = effect.get("key")
+		var key := "?" if raw_key == null else str(raw_key)
+		var raw = effect.get("value")
+		if typeof(raw) != TYPE_REAL and typeof(raw) != TYPE_INT:
+			continue
+		if abs(float(raw)) > abs(best_value):
+			best_key = key
+			best_value = float(raw)
+	if best_key == "":
+		return [0.0, 0.0]
+	var stat_id := upgrade_stat_id(best_key)
+	if stat_id == BT_STAT_NONE:
+		return [0.0, best_value / 60.0]
+	var tier := float(int(data.get("tier")) + 1)
+	return [tier / 4.0, best_value / 60.0]
 
 
 # ---------------------------------------------------------------------------
@@ -1254,6 +1476,7 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 	# index (the sim's lvl_offers[i] != 0), 0.0 otherwise.  Emitted at
 	# obs[199..202] below, mirroring bt_core_observe's bt_lvl_offer_present.
 	var level_up_presence := [0.0, 0.0, 0.0, 0.0]
+	var level_up_v7 := [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 	var crate_offer_open := false
 	if phase == 2:
 		# A held item box hides the four choice nodes but does not clear their
@@ -1275,6 +1498,10 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 			if live_offer["visible"] or (crate_offer_open and live_offer["data"] != null):
 				slot = upgrade_offer_features(live_offer["data"], i)
 				level_up_presence[i] = 1.0
+				if not slot.empty():
+					var v7_pair := _upgrade_offer_v7_pair(live_offer["data"])
+					level_up_v7[2 * i] = float(v7_pair[0])
+					level_up_v7[2 * i + 1] = float(v7_pair[1])
 			else:
 				# Hidden node with no retained data: the game showed fewer than four
 				# offers (or the box flow).  The core's empty-slot encoding is the
@@ -1303,11 +1530,13 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 					enemies.push_back(en)
 		else:
 			_collect(scene, "enemy", enemies)
-	var enemy_features := enemy_features(enemies, px, py)
+	var enemy_res := enemy_features_with_ext(enemies, px, py)
+	var enemy_features: Array = enemy_res["base"]
+	var enemy_ext_v7: Array = enemy_res["ext"]
 	for value in enemy_features:
 		obs[b] = value
 		b += 1
-	var used_slots := int(enemy_features.size() / 5)
+	var used_slots := int(enemy_res["used"])
 	# Absent enemy slots are the core's zeros, written explicitly (never left as
 	# whatever the buffer held).
 	for _pad in range((SLOTS - used_slots) * 5):
@@ -1335,7 +1564,9 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 		for child in container.get_children():
 			if child is Projectile and is_instance_valid(child):
 				projectiles.push_back(child)
-	var projectile_features := projectile_features(projectiles, px, py)
+	var proj_res := projectile_features_with_vel(projectiles, px, py)
+	var projectile_features: Array = proj_res["base"]
+	var proj_vel_v7: Array = proj_res["vel"]
 	for value in projectile_features:
 		obs[b] = value
 		b += 1
@@ -1347,7 +1578,9 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 		for child in consumable_container.get_children():
 			if child is Consumable and is_instance_valid(child):
 				consumables.push_back(child)
-	var consumable_features := nearest_consumable_features(consumables, px, py)
+	var cons_res := consumable_features_with_ext(consumables, px, py)
+	var consumable_features: Array = cons_res["base"]
+	var cons_ext_v7: Array = cons_res["ext"]
 	for value in consumable_features:
 		obs[b] = value
 		b += 1
@@ -1490,6 +1723,58 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 				steal_chance = _numeric(ItemService.get_chance_getting_caught(sitem, RunData.current_wave, steal_elite_eff), 0.0, "steal caught chance")
 		obs[b] = steal_chance
 		b += 1
+
+	# --- v7 completeness block [489..586] (H1..H10, +98 floats) -----------
+	# H1: 13 missing primary stats
+	obs[b] = _numeric(Utils.get_stat(Keys.stat_speed_hash, 0), 0.0, "speed") / 100.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.stat_dodge_hash, 0), 0.0, "dodge") / 100.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.stat_percent_damage_hash, 0), 0.0, "percent_damage") / 100.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.stat_melee_damage_hash, 0), 0.0, "melee_damage") / 20.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.stat_ranged_damage_hash, 0), 0.0, "ranged_damage") / 20.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.stat_elemental_damage_hash, 0), 0.0, "elemental_damage") / 20.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.stat_crit_chance_hash, 0), 0.0, "crit_chance") / 100.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.stat_curse_hash, 0), 0.0, "curse") / 100.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.stat_attack_speed_hash, 0), 0.0, "attack_speed") / 100.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.stat_engineering_hash, 0), 0.0, "engineering") / 20.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.stat_lifesteal_hash, 0), 0.0, "lifesteal") / 100.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.stat_range_hash, 0), 0.0, "range") / 200.0; b += 1
+	obs[b] = _numeric(Utils.get_stat(Keys.stat_evolution_hash, 0), 0.0, "evolution") / 100.0; b += 1
+	# H2: 4 core stat caps (dodge_cap, hp_cap, speed_cap_active, speed_cap)
+	var dodge_cap := _numeric(RunData.get_player_effect(Keys.dodge_cap_hash, 0), 60.0, "dodge_cap")
+	var hp_cap := _numeric(RunData.get_player_effect(Keys.hp_cap_hash, 0), 1e9, "hp_cap")
+	var speed_cap := _numeric(RunData.get_player_effect(Keys.speed_cap_hash, 0), 1e9, "speed_cap")
+	obs[b] = dodge_cap / 100.0; b += 1
+	obs[b] = (hp_cap / 64.0) if hp_cap < 1e8 else 0.0; b += 1
+	obs[b] = 1.0 if speed_cap < 1e8 else 0.0; b += 1
+	obs[b] = (speed_cap / 100.0) if speed_cap < 1e8 else 0.0; b += 1
+	# H3: hit protection charges / 10
+	var hit_prot := 0
+	if phase == 1:
+		hit_prot = int(_numeric(RunData.get_player_effect(Keys.hit_protection_hash, 0), 0.0, "hit_protection"))
+	elif player != null and is_instance_valid(player):
+		hit_prot = int(_numeric(player.get("_hit_protection"), 0.0, "player._hit_protection"))
+	obs[b] = float(max(0, hit_prot)) / 10.0; b += 1
+	# H4: level-up tier/4 and unclamped value/60 (4 x 2)
+	for v in level_up_v7:
+		obs[b] = float(v); b += 1
+	# H5: nearest 6 enemies extended state (6 x 7)
+	for v in enemy_ext_v7:
+		obs[b] = float(v); b += 1
+	# H6: global top-2 live boss/elite targets (2 x 5)
+	for v in boss_features_v7(enemies, px, py):
+		obs[b] = float(v); b += 1
+	# H7: nearest 3 enemy projectile velocities (3 x 2)
+	for v in proj_vel_v7:
+		obs[b] = float(v); b += 1
+	# H8: floor materials (4)
+	for v in material_features_v7(scene, px, py):
+		obs[b] = float(v); b += 1
+	# H9: consumable kind + nearest crate (5)
+	for v in cons_ext_v7:
+		obs[b] = float(v); b += 1
+	# H10: current wave flags + next-wave forecast (5)
+	for v in wave_forecast_v7(phase, scene):
+		obs[b] = float(v); b += 1
 
 	if fast_ext:
 		var fast_res: Dictionary = _append_fast_ext(obs, b, scene, player, phase, px, py, max_hp, materials,

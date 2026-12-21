@@ -776,9 +776,32 @@ struct Log {
 #define BT_OBS_T_LVLOFF 4
 #define BT_OBS_T_ID_HI 11
 #define BT_OBS_T_STEAL 5           /* remaining steals + 4 per-slot caught chance */
+/* v7 observation completeness block (docs/brotato_obs_audit.md H1..H10, +98):
+ * 13 missing primary stats, 4 stat caps, 1 hit protection, 8 level-up tier/val,
+ * 42 enemy extended states (6x7), 10 global boss/elite slots (2x5), 6 enemy
+ * projectile velocities (3x2), 4 floor materials, 5 consumable kind + nearest
+ * crate, 5 wave flags + next-wave elite/horde/boss forecast. */
+#define BT_OBS_T_V7_STATS    13
+#define BT_OBS_T_V7_CAPS      4
+#define BT_OBS_T_V7_HITPROT   1
+#define BT_OBS_T_V7_LVLEXT    8
+#define BT_OBS_T_V7_ENEXT    42
+#define BT_OBS_T_V7_BOSS     10
+#define BT_OBS_T_V7_PROJVEL   6
+#define BT_OBS_T_V7_MAT       4
+#define BT_OBS_T_V7_CONSEXT   5
+#define BT_OBS_T_V7_WAVEEXT   5
+#define BT_OBS_T_V7 98
+#if BT_OBS_T_V7 != (BT_OBS_T_V7_STATS + BT_OBS_T_V7_CAPS + BT_OBS_T_V7_HITPROT + \
+                    BT_OBS_T_V7_LVLEXT + BT_OBS_T_V7_ENEXT + BT_OBS_T_V7_BOSS + \
+                    BT_OBS_T_V7_PROJVEL + BT_OBS_T_V7_MAT + BT_OBS_T_V7_CONSEXT + \
+                    BT_OBS_T_V7_WAVEEXT)
+#error "BT_OBS_T_V7 literal pin disagrees with sum of BT_OBS_T_V7_* blocks"
+#endif
 #define BT_OBS_TARGET (BT_OBS_T_STATS + BT_OBS_T_LOCKS + BT_OBS_T_CRATE + \
                        BT_OBS_T_LVLRR + BT_OBS_T_ITEMS + BT_OBS_T_BAN + \
-                       BT_OBS_T_LVLOFF + BT_OBS_T_ID_HI + BT_OBS_T_STEAL)
+                       BT_OBS_T_LVLOFF + BT_OBS_T_ID_HI + BT_OBS_T_STEAL + \
+                       BT_OBS_T_V7)
 #define BT_OBS_SIZE (BT_OBS_PLAYER + BT_OBS_ITEMS + BT_OBS_UPGRADES + \
                      BT_OBS_ENEMIES + BT_OBS_WAVE + BT_OBS_PROJ + BT_OBS_CONS + \
                      BT_OBS_WEAPONS + BT_OBS_SHOP_EXT + BT_OBS_PROFILE + \
@@ -788,7 +811,7 @@ struct Log {
  * BT_OBS_SIZE_PINNED, rl_obs.gd asserts its own OBS_SIZE against it, and
  * tests/test_brotato_weapon_observe.cpp asserts BT_OBS_SIZE == this pin, so the
  * bridge can never drift from the sim.  Bump both together. */
-#define BT_OBS_SIZE_PINNED 489
+#define BT_OBS_SIZE_PINNED 587
 
 /* run_data.gd:19 BAN_MAX_TOKEN: the ban-button budget, and the divisor of the
  * BT_OBS_T_BAN observation field (ban_tokens / BT_BAN_MAX_TOKEN). */

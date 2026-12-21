@@ -1748,7 +1748,7 @@ func _build_record(step_index: int, observed: Dictionary, action: int, applied: 
 		"x": position.x,
 		"y": position.y,
 		"position_carried": 1 if position_carried else 0,
-		"obs_version": 0 if _trace.partial_mode else 6,
+		"obs_version": 0 if _trace.partial_mode else 7,
 		"obs_complete": 0 if _trace.partial_mode else 1,
 		"contract": _trace.contract_name(),
 		"difficulty": RunData.current_difficulty,

@@ -203,7 +203,7 @@ def parse_obs_constants(*paths: Path) -> dict:
     wanted = ("BT_ARENA_W", "BT_ARENA_H", "BT_MAX", "BT_WAVES", "BT_SLOTS", "BT_MAX_PROJ",
               "BT_MAX_CONS", "BT_ACTIONS", "BT_NITEMS", "BT_NWEAPONS", "BT_NCHARACTERS",
               "BT_OBS_PROJ_MAX_D2", "BT_OBS_ID_LO_MASK", "BT_OBS_ID_HI_SHIFT",
-              "BT_OBS_T_ID_HI", "BT_OBS_T_STEAL", "BT_OBS_SIZE_PINNED")
+              "BT_OBS_T_ID_HI", "BT_OBS_T_STEAL", "BT_OBS_T_V7", "BT_OBS_SIZE_PINNED")
     found = {}
     for path in paths:
         if not path.is_file():

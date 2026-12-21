@@ -100,15 +100,15 @@ int main(void) {
               "no crate offer -> all crate slots and id_hi are zero");
     }
 
-    check(BT_OBS_SIZE == 489,
-          "observation width is 489 (161 v3 + 4 stats + 4 locks + 4 crate + 1 level-up reroll + 294 all items + 1 ban budget + 4 level-up presence + 11 id_hi + 5 steal)");
-    check(BT_OBS_TARGET == 328 && BT_OBS_T_STATS == 4 && BT_OBS_T_LOCKS == 4 &&
+    check(BT_OBS_SIZE == 587,
+          "observation width is 587 (489 v6 + 98 v7 completeness block)");
+    check(BT_OBS_TARGET == 426 && BT_OBS_T_STATS == 4 && BT_OBS_T_LOCKS == 4 &&
           BT_OBS_T_CRATE == 4 && BT_OBS_T_LVLRR == 1 && BT_OBS_T_ITEMS == BT_NITEMS &&
           BT_OBS_T_BAN == 1 && BT_OBS_T_LVLOFF == 4 && BT_OBS_T_ID_HI == 11 &&
-          BT_OBS_T_STEAL == 5,
-          "the appended v6 target block is 4 + 4 + 4 + 1 + 294 + 1 + 4 + 11 + 5");
+          BT_OBS_T_STEAL == 5 && BT_OBS_T_V7 == 98,
+          "the appended v7 target block is 4 + 4 + 4 + 1 + 294 + 1 + 4 + 11 + 5 + 98");
     check(BT_ACTIONS == 56, "action space is 56 (21 v3 + lock 21..24, ban 25..28, crate 29/30, DLC 2 meca 31..51, steal 52..55)");
-    check(BT_OBS_SIZE_PINNED == 489 && BT_OBS_SIZE == BT_OBS_SIZE_PINNED,
+    check(BT_OBS_SIZE_PINNED == 587 && BT_OBS_SIZE == BT_OBS_SIZE_PINNED,
           "the literal pin gen_obs_tables.py emits equals the composed BT_OBS_SIZE");
     check(BT_OBS_WEAPONS == 48 && BT_OBS_SHOP_EXT == 12 && BT_OBS_PROFILE == 2 &&
           BT_OBS_SHOP_ACTION == 20,
@@ -582,6 +582,111 @@ int main(void) {
     check_near(o[479], (float)((BT_NITEMS - 1) >> 7), 1e-6f, "shop item id 293 hi");
     check_near(o[170], (float)((257 & 127) + 1), 1e-6f, "crate weapon id 257 lo");
     check_near(o[483], (float)(257 >> 7), 1e-6f, "crate weapon id 257 hi");
+
+    printf("[12] v7 completeness block H1..H10 (indices 489..586)\n");
+    bt_core_init(&S, 9001u, 0, 1, (unsigned short)BT_CHARACTER_DEMON, (unsigned short)BT_WEAPON_NONE);
+    S.phase = 0;
+    S.px = 500.0f; S.py = 400.0f;
+    /* H1: primary stats + H2: caps */
+    S.stat_raw[3] = 25.0f; S.stat_gain[3] = 1.0f;   /* speed */
+    S.stat_raw[4] = 45.0f; S.stat_gain[4] = 1.0f;   /* dodge */
+    S.stat_raw[5] = 80.0f; S.stat_gain[5] = 1.0f;   /* percent_damage */
+    S.stat_raw[6] = 12.0f; S.stat_gain[6] = 1.0f;   /* melee */
+    S.stat_raw[7] = 14.0f; S.stat_gain[7] = 1.0f;   /* ranged */
+    S.stat_raw[8] = 6.0f;  S.stat_gain[8] = 1.0f;   /* elemental */
+    S.stat_raw[9] = 35.0f; S.stat_gain[9] = 1.0f;   /* crit */
+    S.stat_raw[13] = 22.0f; S.stat_gain[13] = 1.0f; /* curse */
+    S.stat_raw[15] = 50.0f; S.stat_gain[15] = 1.0f; /* attack_speed */
+    S.stat_raw[16] = 18.0f; S.stat_gain[16] = 1.0f; /* engineering */
+    S.stat_raw[17] = 15.0f; S.stat_gain[17] = 1.0f; /* lifesteal */
+    S.stat_raw[18] = 120.0f; S.stat_gain[18] = 1.0f;/* range */
+    S.stat_raw[19] = -30.0f; S.stat_gain[19] = 1.0f;/* evolution */
+    S.stat_cap[4] = 90.0f;
+    S.stat_cap[0] = 64.0f;
+    S.stat_cap[3] = 30.0f;
+    /* H3: hit protection */
+    S.hit_prot = 3;
+    S.scalar_effect[BT_ISTR_HIT_PROTECTION] = 5.0f;
+    /* H4: level-up tier and unclamped value (find a tier-4 range row with value 60) */
+    int range4_row = -1;
+    for (int r = 0; r < BT_NUPGRADES; r++) {
+        if (BT_UPGRADES[r].stat == 18 && BT_UPGRADES[r].tier == 4) { range4_row = r; break; }
+    }
+    check(range4_row >= 0, "BT_UPGRADES contains tier-4 range row");
+    S.lvl_offers[0] = (unsigned short)(range4_row + 1);
+    S.lvl_offers[1] = (unsigned short)BT_UPGRADE_SLOT_OFFER;
+    /* H5 + H6: enemies (0: cursed burning slowed mutant normal; 1: elite; 2: boss farther away) */
+    S.e_used = 3;
+    bt_enemy_set_alive(&S, 0, 1); S.eelite[0] = 0; S.ecurse[0] = 1; S.eburn[0] = 50.0f;
+    S.eevo[0] = 2; S.edecay[0] = -20.0; S.e_cmdvx[0] = 150.0f; S.e_cmdvy[0] = -250.0f;
+    S.ex[0] = 520.0f; S.ey[0] = 400.0f; S.ehp[0] = 40.0f; S.emax[0] = 100.0f; S.edmg[0] = 10.0f;
+    bt_enemy_set_alive(&S, 1, 1); S.eelite[1] = 1; S.eevo[1] = 1;
+    S.ex[1] = 600.0f; S.ey[1] = 400.0f; S.ehp[1] = 300.0f; S.emax[1] = 600.0f; S.edmg[1] = 20.0f;
+    bt_enemy_set_alive(&S, 2, 1); S.eelite[2] = 2;
+    S.ex[2] = 900.0f; S.ey[2] = 500.0f; S.ehp[2] = 1200.0f; S.emax[2] = 2000.0f; S.edmg[2] = 30.0f;
+    /* H7: enemy projectile velocity */
+    S.pr_used = 1; S.pralive[0] = 1; S.prfriendly[0] = 0; S.prsrc[0] = 0;
+    S.prx[0] = 550.0f; S.pry[0] = 410.0f; S.prdmg[0] = 15.0f;
+    S.prvx[0] = -250.0f; S.prvy[0] = 125.0f;
+    /* H8: floor materials */
+    S.mat_used = 2;
+    S.matalive[0] = 1; S.matx[0] = 540.0f; S.maty[0] = 420.0f; S.matval[0] = 5;
+    S.matalive[1] = 1; S.matx[1] = 700.0f; S.maty[1] = 600.0f; S.matval[1] = 15;
+    /* H9: consumables (fruit nearer than legendary crate) */
+    S.con_used = 2;
+    S.conalive[0] = 1; S.conkind[0] = 0; S.conx[0] = 510.0f; S.cony[0] = 400.0f;
+    S.conalive[1] = 1; S.conkind[1] = 2; S.conx[1] = 800.0f; S.cony[1] = 700.0f;
+    /* H10: wave flags & next-wave forecast */
+    S.wave = 19; S.is_horde_wave = 1; S.wave_fog = 1; S.pending_extra_elite = 1;
+    for (int i = 0; i < BT_OBS_SIZE; i++) o[i] = SENT;
+    bt_core_observe(&S, o);
+    check_near(o[489], 0.25f, 1e-6f, "v7 H1 speed/100");
+    check_near(o[490], 0.45f, 1e-6f, "v7 H1 dodge/100");
+    check_near(o[491], 0.80f, 1e-6f, "v7 H1 dmg_pct/100");
+    check_near(o[492], 0.60f, 1e-6f, "v7 H1 melee/20");
+    check_near(o[500], 0.60f, 1e-6f, "v7 H1 range/200");
+    check_near(o[501], -0.30f, 1e-6f, "v7 H1 evolution/100");
+    check_near(o[502], 0.90f, 1e-6f, "v7 H2 dodge_cap/100");
+    check_near(o[503], 1.00f, 1e-6f, "v7 H2 hp_cap/64");
+    check_near(o[504], 1.00f, 1e-6f, "v7 H2 speed_cap_active");
+    check_near(o[505], 0.30f, 1e-6f, "v7 H2 speed_cap/100");
+    check_near(o[506], 0.30f, 1e-6f, "v7 H3 live hit_prot/10 in combat");
+    check_near(o[507], 1.00f, 1e-6f, "v7 H4 lvl0 tier 4/4");
+    check_near(o[508], BT_UPGRADES[range4_row].value / 60.0f, 1e-6f, "v7 H4 lvl0 unclamped value/60");
+    check_near(o[509], 0.00f, 1e-6f, "v7 H4 slot offer tier 0");
+    check_near(o[510], 1.0f / 60.0f, 1e-6f, "v7 H4 slot offer value 1/60");
+    /* enemy slot 0 = e0, slot 1 = e1 (elite), slot 2 = e2 (boss) */
+    check(o[515] == 0.0f && o[516] == 1.0f && o[517] == 1.0f && o[518] == -1.0f && o[519] == 1.0f,
+          "v7 H5 enemy0 flags (normal, cursed, burning, mutant, slowed)");
+    check_near(o[520], 0.30f, 1e-6f, "v7 H5 enemy0 vx/500");
+    check_near(o[521], -0.50f, 1e-6f, "v7 H5 enemy0 vy/500");
+    check(o[529] == 1.0f, "v7 H5 enemy2 is_boss == 1.0 (while obs[39+10] is_elite == 0.0)");
+    /* H6: boss0 is e2 (boss beats nearer elite e1), boss1 is e1 */
+    check(o[557] == 1.0f && o[558] == 1.0f, "v7 H6 boss0 present + is_boss");
+    check_near(o[559], (900.0f - 500.0f) / BT_ARENA_W, 1e-6f, "v7 H6 boss0 dx");
+    check_near(o[561], 0.60f, 1e-6f, "v7 H6 boss0 hp_frac");
+    check(o[562] == 1.0f && o[563] == 0.0f, "v7 H6 boss1 present + is_elite");
+    check_near(o[566], 0.50f, 1e-6f, "v7 H6 boss1 hp_frac");
+    /* H7: proj0 velocity */
+    check_near(o[567], -0.50f, 1e-6f, "v7 H7 proj0 vx/500");
+    check_near(o[568], 0.25f, 1e-6f, "v7 H7 proj0 vy/500");
+    /* H8: floor materials */
+    check_near(o[573], 40.0f / BT_ARENA_W, 1e-6f, "v7 H8 nearest mat dx");
+    check_near(o[574], 20.0f / BT_ARENA_H, 1e-6f, "v7 H8 nearest mat dy");
+    check_near(o[575], 2.0f / 50.0f, 1e-6f, "v7 H8 floor mat count/50");
+    check_near(o[576], 20.0f / 100.0f, 1e-6f, "v7 H8 floor mat total value/100");
+    /* H9: consumable kind + nearest crate */
+    check_near(o[577], 1.0f, 1e-6f, "v7 H9 nearest consumable is fruit (1.0)");
+    check(o[578] == 1.0f && o[581] == 1.0f, "v7 H9 floor crate present + legendary");
+    check_near(o[579], 300.0f / BT_ARENA_W, 1e-6f, "v7 H9 floor crate dx");
+    check_near(o[580], 300.0f / BT_ARENA_H, 1e-6f, "v7 H9 floor crate dy");
+    /* H10: wave flags & forecast */
+    check(o[582] == 1.0f && o[583] == 1.0f && o[584] == 1.0f && o[586] == 1.0f,
+          "v7 H10 horde, fog, next_elite (extra), next_boss (wave 20)");
+    S.phase = 1;
+    bt_core_observe(&S, o);
+    check_near(o[506], 0.50f, 1e-6f, "v7 H3 shop phase reads hit_protection effect/10");
+    check(o[582] == 0.0f && o[583] == 0.0f, "v7 H10 shop phase zeroes current-wave horde/fog");
 
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

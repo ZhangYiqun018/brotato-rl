@@ -1,13 +1,13 @@
 {
  "contract": "brotato-rl-full-state",
- "contract_version": 6,
+ "contract_version": 7,
  "full_contract_compatible": true,
- "document": "Trace contract for the Brotato RL bridge. Observation schema v6: 79 core features plus 62 weapon/shop/profile features (split integer IDs), 20 shop-action features, and the 328-float multi-character target block (4 stats, 4 locks, 4 crate, 1 lvl-reroll, 294 all-item owned counts n/(n+4), 1 ban, 4 lvl-presence, 11 high-bucket IDs, 5 Gangster steal features), 489 floats total; 56 actions. Older checkpoints and traces are incompatible.",
+ "document": "Trace contract for the Brotato RL bridge. Observation schema v7: 489 v6 features plus the 98-float completeness block (13 primary stats, 4 stat caps, 1 hit protection, 8 level-up tier/unclamped values, 42 enemy extended states, 10 global boss/elite slots, 6 projectile velocities, 4 floor materials, 5 consumable kind + nearest crate, 5 wave flags + next-wave forecast), 587 floats total; 56 actions. Older checkpoints and traces are incompatible.",
  "artifacts": {
   "full": {
    "path": "<BROTATO_RL_TRACE>, default user://rl_trace.jsonl; smoke default $BROTATO_RUN_DIR/rl_out/rl_trace.<tag>.jsonl",
    "first_line": "a data record (no header line)",
-   "obs": "489 floats, core schema v6, obs_complete = 1, obs_version = 6",
+   "obs": "587 floats, core schema v7, obs_complete = 1, obs_version = 7",
    "consumed_by": "tests/brotato_trace_compare.py and ocean/brotato/bridge/parse_trace.py"
   },
   "partial": {
@@ -25,7 +25,7 @@
   "required": {
    "tick": "int, strictly increasing; the physics step the record describes",
    "action": "int; the action injected for that step, -1 when no action was ever injected",
-   "obs": "array of 489 finite numbers (partial mode: 6)",
+   "obs": "array of 587 finite numbers (partial mode: 6)",
    "hp": "number; RunData.get_player_current_health(0)",
    "wave": "int; RunData.current_wave",
    "enemies": "int; RunData.current_living_enemies",
@@ -64,7 +64,17 @@
     "174-467": "owned copy count of all BT_NITEMS (294) items in BT_ITEMS order, normalized as owned / (owned + 4.0)",
     "468-472": "v5 mask tail: 468 ban-token budget (remaining_ban_token / BAN_MAX_TOKEN, 0.0 when the ban UI is off), 469..472 level-up offer presence flag per slot (1.0 when the slot shows a real offer)",
     "473-483": "v6 high 7-bit ID buckets (id >> 7, 0 when empty) paired with lo = (id & 127) + 1: 473..478 six weapon slots, 479..482 four shop offers, 483 crate offer",
-    "484-488": "Gangster shop steal state (zero outside phase 1): 484 remaining steals in current shop (base_shop.gd:57,698), 485..488 per-slot caught chance in (0, 0.95] from ItemService.get_chance_getting_caught when slot i is currently stealable (else 0.0)"
+    "484-488": "Gangster shop steal state (zero outside phase 1): 484 remaining steals in current shop (base_shop.gd:57,698), 485..488 per-slot caught chance in (0, 0.95] from ItemService.get_chance_getting_caught when slot i is currently stealable (else 0.0)",
+    "489-501": "v7 H1: 13 missing primary stats: speed/100, dodge/100, percent_damage/100, melee_damage/20, ranged_damage/20, elemental_damage/20, crit_chance/100, curse/100, attack_speed/100, engineering/20, lifesteal/100, range/200, evolution/100",
+    "502-505": "v7 H2: core stat caps: dodge_cap/100, hp_cap/64 (0 when uncapped), speed_cap_active (0/1), speed_cap/100 (0 when uncapped)",
+    "506": "v7 H3: hit protection charges / 10 (live player._hit_protection in arena/level-up, RunData hit_protection effect in shop)",
+    "507-514": "v7 H4: 4 level-up slots x 2: tier/4 (1..4/4 for pooled offers, 0 for slot/empty) and unclamped value/60",
+    "515-556": "v7 H5: 6 nearest enemies x 7 (same slot order as obs[35..64]): is_boss, is_cursed, is_burning, evo_camp (+1 meca, -1 mutant, 0 none), is_slowed, vx/500, vy/500",
+    "557-566": "v7 H6: global top-2 live boss/elite targets x 5 (boss before elite, then nearest): present, is_boss, dx/2048, dy/1536, hp/max_hp",
+    "567-572": "v7 H7: 3 nearest enemy projectile velocities (same order as obs[68..76]): vx/500, vy/500",
+    "573-576": "v7 H8: floor materials: nearest dx/2048, nearest dy/1536, count/50, total_value/100",
+    "577-581": "v7 H9: nearest consumable kind (0 none, 1 fruit, 2 crate, 3 legendary crate, -1 poisoned, 0.5 evo/parts) + nearest floor crate (present, dx/2048, dy/1536, is_legendary)",
+    "582-586": "v7 H10: wave flags & next-wave forecast: wave.is_horde, wave.is_fog, next_wave.is_elite, next_wave.is_horde, next_wave.is_boss"
    },
    "enemy_stats": "enemy.current_stats.health / max_stats.health / current_stats.damage; elite via the enemy's is_elite property",
    "projectile_damage": "Projectile.get_damage()",
@@ -172,8 +182,8 @@
   "launcher": "bash ocean/brotato/bridge/run_game.sh (canonical, parent-owned; the former brotato_run/smoke.sh was moved into the repo). Unique runs: BROTATO_RUN_DIR + BROTATO_TAG + BROTATO_ISO_HOME."
  },
  "observation": {
-  "size": 489,
-  "source": "bt_core_observe v6: 79 core + 48 weapon + 12 typed shop + 2 profile + 20 shop-action + 328 target (4 stats + 4 locks + 4 crate + 1 lvl-reroll + 294 all-items + 1 ban + 4 lvl-presence + 11 id_hi + 5 steal)",
+  "size": 587,
+  "source": "bt_core_observe v7: 489 v6 features + 98 v7 completeness features (13 stats + 4 caps + 1 hitprot + 8 lvlext + 42 enext + 10 boss + 6 projvel + 4 mat + 5 consext + 5 waveext)",
   "partial_size": 6,
   "note": "ranges under record.observer_fields.obs are documentation; this field is the authoritative width",
   "scale": {
