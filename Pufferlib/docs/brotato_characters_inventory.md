@@ -863,3 +863,15 @@
 | `percent_player_missing_health` | `bt_link_special_source` | `test_brotato_characters` 动态链接段 | `linked_stats.gd:49-52`、`weapon_service.gd:540-544` |
 | `stat_elemental_damage`、`structure_attack_speed`、`explosion_size` | `bt_recompute_links` | `test_brotato_characters` 动态链接段 | `linked_stats.gd:68-78` |
 | `explosion_damage`、`piercing_damage`、`bounce_damage`、`damage_against_bosses` | `bt_character_apply_noncore_stat_gains`、`bt_explosion_damage`、`bt_weapon_stats`、`bt_temporal_target_damage_mult` | `test_brotato_characters` 动态链接段 | `stat_gains_modification_effect.gd:15-19`、`arms_dealer_effect_1b.tres` |
+## 第七批生命与恢复机制登记
+
+| key | 运行时函数 | 行为测试 | 源码依据 |
+| --- | --- | --- | --- |
+| `consumable_heal`、`consumable_heal_percent` | `bt_scalar_consumable_heal` | `test_brotato_characters` | `consumable_healing_effect.gd:5-14` |
+| `lose_hp_per_second` | `bt_scalar_lose_hp_tick` | `test_brotato_characters` | `player.gd:125-126,833-839` |
+| `no_heal` | `bt_scalar_heal` | `test_brotato_characters` | `player.gd:767-786` |
+| `die_in_one_hit` | `bt_player_damage` | `test_brotato_characters` | `wounded_effect_1.tres`、`player.gd:411-535` |
+| `dodge_cap` | `bt_apply_effect_row` | `test_brotato_characters` | `cryptid_effect_2b.tres`、`utils.gd:469-484` |
+| `reload_when_pickup_gold` | `bt_weapon_gold_pickup_reload` | `test_brotato_characters` | `main.gd:817-834` |
+
+本批其余 gap 保留，原因包括位置爆炸、燃烧效果、宠物系统、材料转生命、果实状态和武器专属效果尚未在角色运行时完成建模。

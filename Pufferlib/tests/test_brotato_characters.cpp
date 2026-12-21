@@ -704,6 +704,30 @@ int main(void) {
         check_near(A.elemental, 6.0f, 0.0f,
                    "Technomage refreshes its link after the screwdriver structure is added");
 
+        init(BT_CHARACTER_CHUNKY);
+        A.hp = 1.0f;
+        check_near(bt_scalar_consumable_heal(&A, 3.0f), 6.0f, 0.0f,
+                   "Chunky adds 3 healing to a base 3 consumable");
+        init(BT_CHARACTER_TIME_SHIFTER);
+        A.hp = 1.0f;
+        check_near(bt_scalar_consumable_heal(&A, 3.0f), 1.0f, 0.0f,
+                   "Time Shifter halves a base 3 consumable with -50 percent");
+        init(BT_CHARACTER_SICK);
+        A.hp = A.max_hp;
+        A.tick_in_wave = 60;
+        check_near(bt_scalar_lose_hp_tick(&A), 1.0f, 0.0f,
+                   "Sick loses one HP at the one-second timer tick");
+        init(BT_CHARACTER_GOLEM);
+        A.hp = 1.0f;
+        check_near(bt_scalar_heal(&A, 5.0f), 0.0f, 0.0f,
+                   "Golem no_heal blocks direct recovery");
+        init(BT_CHARACTER_WOUNDED);
+        A.hp = A.max_hp;
+        float wounded_reward = 0.0f;
+        bt_player_damage(&A, 1.0f, 0, -1, &wounded_reward);
+        check_near(A.hp, 0.0f, 0.0f,
+                   "Wounded die_in_one_hit consumes all HP");
+
         init(BT_CHARACTER_ARCHAEOLOGIST);
         A.crates_collected = 2;
         bt_recompute_links(&A);

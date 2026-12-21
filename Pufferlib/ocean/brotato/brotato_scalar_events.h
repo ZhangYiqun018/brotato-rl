@@ -230,7 +230,8 @@ BT_HD static float bt_scalar_heal_raw(BT_DEVICE BtState* s, float value) {
  * every heal EXCEPT the regen tick's own is absorbed.  The regen tick calls
  * bt_scalar_heal_raw directly. */
 BT_HD static float bt_scalar_heal(BT_DEVICE BtState* s, float value) {
-    if (s->scalar_effect[BT_ISTR_TORTURE] > 0.0f) return 0.0f;
+    if (s->scalar_effect[BT_ISTR_TORTURE] > 0.0f ||
+        s->scalar_effect[BT_ISTR_NO_HEAL] > 0.0f) return 0.0f;
     return bt_scalar_heal_raw(s, value);
 }
 
@@ -245,6 +246,8 @@ BT_HD static float bt_scalar_heal(BT_DEVICE BtState* s, float value) {
  * ------------------------------------------------------------------------- */
 BT_HD static float bt_scalar_consumable_heal(BT_DEVICE BtState* s, float base_heal) {
     float total = bt_floorf(base_heal + s->scalar_effect[BT_ISTR_CONSUMABLE_HEAL]);
+    float pct = s->scalar_effect[BT_ISTR_CONSUMABLE_HEAL_PERCENT];
+    if (pct != 0.0f) total = bt_floorf(total * bt_maxf(0.0f, 1.0f + pct * 0.01f));
     if (total <= 0.0f) return 0.0f;
     float duration = s->scalar_effect[BT_ISTR_CONSUMABLE_HEAL_OVER_TIME];
     if (duration > 0.0f) {
