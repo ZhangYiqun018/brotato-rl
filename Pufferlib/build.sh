@@ -24,7 +24,7 @@ set -e
 # Env is compiled in. Run: ./puffer train|eval|match|sweep [--section.key=value ...]
 
 if [ -z "$1" ]; then
-    echo "Usage: ./build.sh ENV [OUT] [--cu] [--float] [--debug] [--cpu] [--metal] [--web] [--profile]"
+    echo "Usage: ./build.sh ENV [OUT] [--cu] [--arch=sm_XX] [--float] [--debug] [--cpu] [--metal] [--web] [--profile]"
     exit 1
 fi
 ENV=$1
@@ -40,6 +40,8 @@ SNAKE_RAW=0
 while [ $# -gt 0 ]; do
     case $1 in
         --cu) USE_GPU_ENV=1 ;;
+        --arch=*) NVCC_ARCH="${1#--arch=}" ;;
+        --arch) shift; NVCC_ARCH="$1" ;;
         --float) PRECISION="-DPRECISION_FLOAT" ;;
         --no-onehot) SNAKE_RAW=1 ;;
         --debug) DEBUG=1 ;;
@@ -85,7 +87,11 @@ PLATFORM="$(uname -s)"
 if [ "$PLATFORM" = "Linux" ]; then
     RAYLIB_NAME='raylib-5.5_linux_amd64'
     OMP_FLAGS=(-fopenmp)
-    OMP_LIB=-lomp5
+    if [ -f /usr/lib/x86_64-linux-gnu/libomp5.so ] || ldconfig -p 2>/dev/null | grep -q 'libomp5\.so'; then
+        OMP_LIB=-lomp5
+    else
+        OMP_LIB=-lgomp
+    fi
     SANITIZE_FLAGS=(-fsanitize=address,undefined,bounds,pointer-overflow -fno-omit-frame-pointer)
     STANDALONE_LDFLAGS=(-lGL)
 else
@@ -478,23 +484,42 @@ CUDA_HOME=${CUDA_HOME:-${CUDA_PATH:-$(dirname "$(dirname "$(which nvcc)")")}}
 # Needed when NCCL is provided by the nvidia-nccl-cu12 wheel in the active venv.
 NCCL_IFLAG=""
 NCCL_LFLAG=""
+NCCL_LIB="-lnccl"
 for dir in /usr/include /usr/local/cuda/include; do
     if [ -f "$dir/nccl.h" ]; then NCCL_IFLAG="-I$dir"; break; fi
 done
 for dir in /usr/lib/x86_64-linux-gnu /usr/local/cuda/lib64; do
-    if [ -f "$dir/libnccl.so" ] || [ -f "$dir/libnccl.so.2" ]; then NCCL_LFLAG="-L$dir"; break; fi
+    if [ -f "$dir/libnccl.so" ]; then
+        NCCL_LFLAG="-L$dir"
+        NCCL_LIB="-lnccl"
+        break
+    elif [ -f "$dir/libnccl.so.2" ]; then
+        NCCL_LFLAG="-L$dir"
+        NCCL_LIB="-l:libnccl.so.2"
+        break
+    fi
 done
 if [ -z "$NCCL_IFLAG" ]; then
-    NCCL_IFLAG=$(python -c "import nvidia.nccl, os; print('-I' + os.path.join(nvidia.nccl.__path__[0], 'include'))" 2>/dev/null || echo "")
+    NCCL_IFLAG=$(python3 -c "import nvidia.nccl, os; print('-I' + os.path.join(nvidia.nccl.__path__[0], 'include'))" 2>/dev/null || python -c "import nvidia.nccl, os; print('-I' + os.path.join(nvidia.nccl.__path__[0], 'include'))" 2>/dev/null || echo "")
 fi
 if [ -z "$NCCL_LFLAG" ]; then
-    NCCL_LFLAG=$(python -c "import nvidia.nccl, os; print('-L' + os.path.join(nvidia.nccl.__path__[0], 'lib'))" 2>/dev/null || echo "")
+    NCCL_LIBDIR=$(python3 -c "import nvidia.nccl, os; print(os.path.join(nvidia.nccl.__path__[0], 'lib'))" 2>/dev/null || python -c "import nvidia.nccl, os; print(os.path.join(nvidia.nccl.__path__[0], 'lib'))" 2>/dev/null || echo "")
+    if [ -n "$NCCL_LIBDIR" ]; then
+        NCCL_LFLAG="-L$NCCL_LIBDIR -Xlinker -rpath -Xlinker $NCCL_LIBDIR"
+        if [ ! -f "$NCCL_LIBDIR/libnccl.so" ] && [ -f "$NCCL_LIBDIR/libnccl.so.2" ]; then
+            NCCL_LIB="-l:libnccl.so.2"
+        fi
+    fi
+fi
+CUDA_STUBS_LFLAG=""
+if [ -d "$CUDA_HOME/lib64/stubs" ]; then
+    CUDA_STUBS_LFLAG="-L$CUDA_HOME/lib64/stubs"
 fi
 
 export CCACHE_DIR="${CCACHE_DIR:-$HOME/.ccache}"
 export CCACHE_BASEDIR="$(pwd)"
 export CCACHE_COMPILERCHECK=content
-NVCC="ccache $CUDA_HOME/bin/nvcc"
+NVCC="$(command -v ccache >/dev/null && echo "ccache $CUDA_HOME/bin/nvcc" || echo "$CUDA_HOME/bin/nvcc")"
 CC="${CC:-$(command -v ccache >/dev/null && echo 'ccache clang' || echo 'clang')}"
 ARCH=${NVCC_ARCH:-native}
 
@@ -537,6 +562,11 @@ if [ "$ENV" = "brotato" ]; then
     # FMAs glibc itself emitted), and the host pass would fuse under
     # -ffp-contract=fast. tests/test_brotato_cuda.cu documents the same flags.
     NVCC_NARROW+=(--fmad=false -Xcompiler=-ffp-contract=off)
+    # Opt-in ptxas fast-compile for memory-constrained environments (e.g. Colab L4 53 GB without swap).
+    # Default stays off so local CUDA gate SPS and parity measurements use unaltered ptxas codegen.
+    if [ -n "${PTXAS_FAST_COMPILE:-}" ] && [ "${PTXAS_FAST_COMPILE}" != "0" ] && "$CUDA_HOME/bin/ptxas" --help 2>&1 | grep -q -- '--Ofast-compile'; then
+        NVCC_NARROW+=("-Xptxas=--Ofast-compile=${PTXAS_FAST_COMPILE},--allow-expensive-optimizations=false")
+    fi
     # The CPU-side builds (--cpu, and clang's -mavx2 -mfma SIMD_FLAGS) must not
     # contract either, or the CPU binary stops matching the CUDA/Metal backends.
     # Measured with tests/brotato_traj_hash.cpp over 1500 steps x 8 envs:
@@ -615,9 +645,9 @@ if [ "$MODE" = "native" ]; then
         $EXTRA_SRC \
         $OSRS_RENDER_OBJECT \
         "${LINK_ARCHIVES[@]}" \
-        -L$CUDA_HOME/lib64 $NCCL_LFLAG \
+        -L$CUDA_HOME/lib64 $CUDA_STUBS_LFLAG $NCCL_LFLAG \
         "${EXTRA_LDFLAGS[@]}" \
-        -lcudart -lnccl -lnvidia-ml -lcublas -lcusolver -lcurand \
+        -lcudart $NCCL_LIB -lnvidia-ml -lcublas -lcusolver -lcurand \
         -lm -Xlinker=-lpthread $OMP_LIB "${STANDALONE_LDFLAGS[@]}" \
         -o "$TRAIN_BIN"
     echo "Built: ./$TRAIN_BIN"
@@ -639,8 +669,8 @@ elif [ "$MODE" = "profile" ]; then
         -Xcompiler=-fopenmp \
         tests/profile_kernels.cu \
         "$RAYLIB_A" \
-        -L$CUDA_HOME/lib64 \
-        -lnccl -lnvidia-ml -lcublas -lcusolver -lcurand \
+        -L$CUDA_HOME/lib64 $CUDA_STUBS_LFLAG $NCCL_LFLAG \
+        $NCCL_LIB -lnvidia-ml -lcublas -lcusolver -lcurand \
         -lGL -lm -Xlinker=-lpthread $OMP_LIB \
         -o "$PROFILE_BIN"
     echo "Built: ./$PROFILE_BIN"

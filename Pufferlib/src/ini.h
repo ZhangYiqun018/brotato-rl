@@ -501,14 +501,18 @@ static void puf_ini_load_file(Ini* ini, const char* path) {
     fclose(fp);
 }
 
-static inline void puf_ini_load_env(Ini* ini, const char* env_name,
-        int argc, char** argv) {
+static inline void puf_ini_load_env_with_config(Ini* ini, const char* env_name,
+        const char* config_path, int argc, char** argv) {
     puf_ini_load_file(ini, "config/default.ini");
 
     if (strcmp(env_name, "default") != 0) {
         char path[1024];
         snprintf(path, sizeof(path), "config/%s.ini", env_name);
         puf_ini_load_file(ini, path);
+    }
+
+    if (config_path && config_path[0]) {
+        puf_ini_load_file(ini, config_path);
     }
 
     puf_ini_put(ini, "base.env_name", env_name);
@@ -526,6 +530,11 @@ static inline void puf_ini_load_env(Ini* ini, const char* env_name,
     for (int i = 0; i < argc; i++) {
         puf_ini_apply_arg(ini, "base", argv[i], i);
     }
+}
+
+static inline void puf_ini_load_env(Ini* ini, const char* env_name,
+        int argc, char** argv) {
+    puf_ini_load_env_with_config(ini, env_name, NULL, argc, argv);
 }
 
 static inline void puf_ini_write(FILE* fp, Ini* ini) {
