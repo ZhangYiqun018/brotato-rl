@@ -468,7 +468,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 41, 0,
       0x0000u, 15, 0, 19, 2, 275, 26,
       0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 66, 5, 5, 1, 5, 1, 0, 0, 0, 1 },  /* res://dlcs/dlc_1/characters/creature/creature_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 66, 5, 5, 1, 5, 1, 0, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/creature/creature_data.tres */
     { BT_HOST_ONLY("character_cryptid", "cryptid",)
       6, 0, 0, 0, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 41, 2,
@@ -546,7 +546,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 76, 2,
       0x0000u, 64, 0, 42, 0, 518, 29,
       0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 123, 5, 9, 0, 9, 0, 2, 0, 0, 1 },  /* res://items/characters/fisherman/fisherman_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 123, 5, 9, 0, 9, 0, 2, 0, 1, 1 },  /* res://items/characters/fisherman/fisherman_data.tres */
     { BT_HOST_ONLY("character_gangster", "gangster",)
       6, 0, 0, 0, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 78, 0,
@@ -702,7 +702,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       5, 13, 0, 255, 255, 0, 129, 0,
       0x0000u, 79, 0, 78, 0, 1104, 27,
       -3, 5, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 201, 5, 12, 0, 12, 0, 2, 0, 0, 1 },  /* res://dlcs/dlc_1/characters/romantic/romantic_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 201, 5, 12, 0, 12, 0, 2, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/romantic/romantic_data.tres */
     { BT_HOST_ONLY("character_sailor", "sailor",)
       6, 0, 0, 1, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 129, 3,
@@ -798,7 +798,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 159, 2,
       0x0000u, 84, 52, 88, 0, 1452, 32,
       0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20007u, 257, 3, 15, 1, 15, 1, 2, 0, 0, 1 },  /* res://items/characters/wounded/wounded_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20007u, 257, 3, 15, 1, 15, 1, 2, 0, 1, 1 },  /* res://items/characters/wounded/wounded_data.tres */
 };
 
 /* Config token (or source my_id) -> canonical character index.  Host-only

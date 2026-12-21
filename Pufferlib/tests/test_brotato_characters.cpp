@@ -1082,6 +1082,53 @@ int main(void) {
         check_near(A.harvest - fisherman_harvest, 6.0f, 0.0f,
                    "Fisherman gains 2 harvesting per bait");
 
+        check(A.guaranteed_bait_count == 2,
+              "Fisherman starts with two guaranteed bait shop entries (fisherman_effect_1.tres:7-19; item_service.gd:371,408-410)");
+        check_near(bt_shop_price_at(&A, 5, BT_ITEM_IDX_BAIT), 1.0f, 0.0f,
+                   "Fisherman bait price applies -100 percent specific item price (fisherman_effect_2.tres:7-10; item_service.gd:1083-1089)");
+        A.wave = 5;
+        bt_progress_roll_shop(&A, 0);
+        check(A.shop_kind[0] == BT_SHOP_ITEM && A.shop_id[0] == BT_ITEM_IDX_BAIT &&
+                  A.shop_kind[1] == BT_SHOP_ITEM && A.shop_id[1] == BT_ITEM_IDX_BAIT,
+              "Fisherman shop consumes two bait guarantees before random item selection (item_service.gd:393-410)");
+
+        init(BT_CHARACTER_BULL);
+        A.item_owned[BT_ITEM_IDX_BAIT] = 10;
+        A.wave = 5;
+        bt_build_live_groups(&A);
+        int bull_dynamic_groups = 0;
+        for (int i = 0; i < A.n_live_groups; i++) if (A.lg_dynamic[i]) bull_dynamic_groups++;
+        check(bull_dynamic_groups == 0,
+              "Bait without upgraded_baits adds no generated wave group");
+
+        init(BT_CHARACTER_FISHERMAN);
+        A.item_owned[BT_ITEM_IDX_BAIT] = 10;
+        A.wave = 5;
+        bt_build_live_groups(&A);
+        int fisherman_dynamic_groups = 0;
+        for (int i = 0; i < A.n_live_groups; i++) if (A.lg_dynamic[i]) fisherman_dynamic_groups++;
+        check(fisherman_dynamic_groups == 1,
+              "Upgraded baits add max(1, bait_count/10) generated wave group with min timing 15 (zone_service.gd:161-170)");
+        int upgraded_timing = 0;
+        for (int i = 0; i < A.n_live_groups; i++) if (A.lg_dynamic[i]) upgraded_timing = A.lg_timing[i];
+        check(upgraded_timing >= 15,
+              "Upgraded bait group timing applies min_spawn_timing=15 (zone_service.gd:168-169)");
+
+        init(BT_CHARACTER_CREATURE);
+        check(A.item_owned[BT_ITEM_IDX_FISH_HOOK] == 1 &&
+                  A.item_cursed_owned[BT_ITEM_IDX_FISH_HOOK] == 1,
+              "Creature receives one cursed fish hook at run start (creature_effect_2a.tres:7-12; run_data.gd:2397-2405)");
+
+        BtPlayerWeaponStats bull_weapon, romantic_weapon;
+        init_weapon(BT_CHARACTER_BULL, 0);
+        check(bt_weapon_stats(&A, 0, &bull_weapon) == 1,
+              "Bull starting melee weapon resolves through the real weapon entry");
+        init_weapon(BT_CHARACTER_ROMANTIC, 0);
+        check(bt_weapon_stats(&A, 0, &romantic_weapon) == 1,
+              "Romantic starting melee weapon resolves through the real weapon entry");
+        check_near(romantic_weapon.max_range - bull_weapon.max_range, 50.0f, 0.0f,
+                   "Romantic melee weapon type bonus adds 50 max range (romantic_effect_0a.tres:7-14; weapon_service.gd:160-169)");
+
         init(BT_CHARACTER_RENEGADE);
         float renegade_damage = A.dmg_pct;
         A.item_owned[BT_ITEM_IDX_COFFEE] = 2;

@@ -221,6 +221,10 @@ IMPLEMENTED_EFFECT_KEYS = {
     "item_box_recycling_gains": ("bt_progress_crate_recycle", "test_brotato_progression"),
     "lock": ("bt_apply_effect_row", "test_brotato_weapon_shop"),
     "structure": ("bt_apply_effect_row", "test_brotato_weapon_shop"),
+    "item_bait": ("bt_character_apply", "test_brotato_characters"),
+    "upgraded_baits": ("bt_build_live_groups", "test_brotato_progression"),
+    "item_fish_hook": ("bt_character_starting_apply", "test_brotato_characters"),
+    "": ("bt_character_apply", "test_brotato_characters"),
 }
 DESCRIPTIVE_EFFECT_KEYS = {
     "burn_weapon": (
@@ -233,6 +237,7 @@ DESCRIPTIVE_EFFECT_KEYS = {
 IMPLEMENTED_CUSTOM_KEYS = {
     "starting_item": ("bt_character_starting_apply", "test_brotato_characters"),
     "starting_weapon": ("bt_character_starting_apply", "test_brotato_characters"),
+    "cursed_starting_item": ("bt_character_starting_apply", "test_brotato_characters"),
     "convert_stats_end_of_wave": ("bt_character_convert_end_of_wave", "test_brotato_characters"),
 }
 # Characters whose run start still differs from the pinned engine (none since

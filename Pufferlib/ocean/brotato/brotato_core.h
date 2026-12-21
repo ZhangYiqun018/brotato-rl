@@ -703,8 +703,9 @@ BT_HD static float bt_item_price(int wave, int base, float base_inflation) {
  * reproduced exactly by passing that wave (shop_item.gd:129-140). */
 BT_HD static float bt_shop_price_at(BT_DEVICE BtState* s, int wave, unsigned short item) {
     float base = (float)BT_ITEMS[item].price;
+    float specific = item == BT_ITEM_IDX_BAIT ? (float)s->specific_bait_price_pct : 0.0f;
     float price = (base + (float)wave + base * (float)wave * s->base_inflation) *
-        (1.0f + s->scalar_effect[BT_ISTR_ITEMS_PRICE] * 0.01f) *
+        (1.0f + (s->scalar_effect[BT_ISTR_ITEMS_PRICE] + specific) * 0.01f) *
         (1.0f + bt_loot_endless_factor(wave) / 5.0f);
     return bt_maxf(1.0f, (float)(int)price);
 }
@@ -2114,6 +2115,16 @@ BT_HD static void bt_build_live_groups(BT_DEVICE BtState* s) {
         s->group_next_elapsed[i] = 0.0f;
         s->live_mult[i] = 1;
     }
+    if (s->scalar_effect[BT_ISTR_UPGRADED_BAITS] > 0.0f) {
+        int nb_baits = (int)s->item_owned[BT_ITEM_IDX_BAIT];
+        if (nb_baits > 0) {
+            int groups = nb_baits / 10;
+            if (groups < 1) groups = 1;
+            int bonus = nb_baits / 15;
+            bt_build_endless_groups(s, groups, 60, 15, (float)bonus,
+                                    s->difficulty > 5 ? 1 : 0, &n);
+        }
+    }
     /* (4) item-granted ExtraEnemyEffect groups apply to this (next) wave. Dedup by
      * BT_GROUPS id with an owned multiplicity so identical copies never
      * truncate and each copy still fires its own unit draws/counts/timings. */
@@ -3477,6 +3488,8 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->n_pend_struct = 0;
     s->n_pend_pet = 0;
     s->structure_attack_speed = 0.0f;
+    s->guaranteed_bait_count = 0;
+    s->specific_bait_price_pct = 0;
     s->bonus_gold_total = 0;
     s->bonus_gold_convert_row = BT_ITEM_EFF_NONE;
     s->gold_step_value = 0;
@@ -5928,6 +5941,17 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
         if (E->storage == 1) {
             int iwb = bt_iwb_bucket_of_custom_key(E->custom_key);
             if (iwb >= 0) { bt_iwb_add(s, iwb, E->key, nv); break; }
+        }
+        if (E->storage == 1 && E->custom_key == BT_ISTR_GUARANTEED_SHOP_ITEMS) {
+            if (E->key == BT_ISTR_ITEM_BAIT) {
+                int count = E->ca_count > 0 ? BT_ITEM_CUSTOMARGS[E->ca_first].arg_value : 1;
+                s->guaranteed_bait_count = (unsigned short)(s->guaranteed_bait_count + count);
+            }
+            break;
+        }
+        if (E->storage == 1 && E->custom_key == BT_ISTR_SPECIFIC_ITEMS_PRICE) {
+            if (E->key == BT_ISTR_ITEM_BAIT) s->specific_bait_price_pct += (short)nv;
+            break;
         }
         /* A plain Effect whose key is a *_cap stat (items/all/ghost_outfit:
          * key dodge_cap, REPLACE 70) writes the SAME *_cap entry that

@@ -357,6 +357,8 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
         if (s->wave <= BT_WSHOP_MAX_WAVE_TWO_WEAPONS_GUARANTEED) {
             /* Guaranteed branch: no CHANCE_WEAPON draw (item_service.gd:247-249) */
             kind = (weapons_offered < weapons_guaranteed) ? BT_SHOP_WEAPON : BT_SHOP_ITEM;
+        } else if (s->guaranteed_bait_count > 0) {
+            kind = BT_SHOP_ITEM;
         } else {
             /* else branch: get_chance_success(CHANCE_WEAPON) is evaluated first
              * (short-circuit `or`), so the draw always happens (:251-252) */
@@ -386,7 +388,11 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
                             previous_kind, previous_id, previous_mask, slot);
                 if (count) break;
             }
-            if (count <= 0) {
+            if (s->guaranteed_bait_count > 0) {
+                s->shop_kind[slot] = BT_SHOP_ITEM;
+                s->shop_id[slot] = BT_ITEM_IDX_BAIT;
+                s->guaranteed_bait_count--;
+            } else if (count <= 0) {
                 /* The source's final fallback is _tiers_data[tier][ITEMS]; every
                  * source Tier 0..3 pool is non-empty, but an empty pool must be
                  * an explicit empty offer, never a stale id in this slot. */
