@@ -79,6 +79,8 @@ BT_HD static int bt_progress_item_tier(BT_DEVICE BtState* s, int wave);
 /* --- source constants (item_service.gd:22-31) ----------------------------- */
 #define BT_WSHOP_NB_ITEMS 4
 #define BT_WSHOP_CHANCE_WEAPON               0.35f
+#define BT_WSHOP_CHANCE_WANTED_ITEM_TAG      0.05f
+#define BT_WSHOP_BOOSTED_WANTED_ITEM_TAG     0.10f
 #define BT_WSHOP_CHANCE_SAME_WEAPON          0.20f
 #define BT_WSHOP_CHANCE_SAME_WEAPON_SET      0.35f
 #define BT_WSHOP_MAX_WAVE_TWO_WEAPONS_GUARANTEED 2
@@ -427,6 +429,7 @@ BT_HD static void bt_wshop_unlock_offer(BT_DEVICE BtState* s, int slot) {
 }
 BT_HD static void bt_wshop_toggle_lock(BT_DEVICE BtState* s, int slot) {
     if (slot < 0 || slot >= 4) return;
+    if (s->scalar_effect[BT_ISTR_DISABLE_ITEM_LOCKING] > 0.0f) return;
     if (!(s->shop_available & (1u << slot)) || s->shop_kind[slot] == BT_SHOP_NONE) return;
     if (s->shop_locked[slot] == 0) {
         int rank = 0;

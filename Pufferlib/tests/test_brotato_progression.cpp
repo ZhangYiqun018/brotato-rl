@@ -18,6 +18,10 @@ static int item(const char *name) {
     std::fprintf(stderr,"Missing item: %s\n",name); failures++; return -1;
 }
 static void reset() { bt_core_init(&state, 1234, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE); state.n_live_groups=0; }
+static int first_recyclable_item() {
+    for (int i = 0; i < BT_NITEMS; i++) if (BT_ITEMS[i].price > 1) return i;
+    return -1;
+}
 /* main.tscn: EndWaveTimer 2.0 s = 120 ticks, HarvestingTimer 0.66 s = 40 ticks,
  * WaveClearedLabel/Timer 0.1 s = 6 ticks x 14 characters.  The shop/level-up
  * transition (RunData.on_wave_end) fires only at the EndWaveTimer timeout, so
@@ -39,6 +43,28 @@ static void end_wave_full() {
     advance_window(120);
 }
 int main() {
+    reset();
+    int recyclable = first_recyclable_item();
+    check(recyclable >= 0, "an item box item has a source price above one");
+    if (recyclable >= 0) {
+        bt_core_init(&state, 1300, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+        state.crate_kind = BT_SHOP_ITEM;
+        state.crate_id = (unsigned short)recyclable;
+        float base0 = state.materials;
+        bt_progress_crate_recycle(&state);
+        int base_value = (int)(state.materials - base0);
+        bt_core_init(&state, 1301, 0, 1, BT_CHARACTER_ARCHAEOLOGIST, BT_WEAPON_NONE);
+        check(state.scalar_effect[BT_ISTR_ITEM_BOX_RECYCLING_GAINS] == 75.0f,
+              "Archaeologist applies item_box_recycling_gains value 75 (archaeologist_effect_crate_recycling.tres:7-10)");
+        state.crate_kind = BT_SHOP_ITEM;
+        state.crate_id = (unsigned short)recyclable;
+        float boosted0 = state.materials;
+        bt_progress_crate_recycle(&state);
+        int boosted_value = (int)(state.materials - boosted0);
+        check(boosted_value == (int)((float)base_value * 1.75f),
+              "item box recycling multiplies the real recycle payout by 1.75 (item_service.gd:1123-1127)");
+    }
+
     reset();
     bt_progress_add_xp(&state,15);
     check(state.level==0 && state.pending_upgrades==0 && near(state.xp,15),"XP below threshold does not grant a level");

@@ -374,7 +374,9 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
             int tier = bt_progress_item_tier(s, s->wave) + increase_tier;
             if (tier < BT_LOOT_TIER_COMMON) tier = BT_LOOT_TIER_COMMON;
             if (tier > BT_LOOT_TIER_LEGENDARY) tier = BT_LOOT_TIER_LEGENDARY;
-            int wanted = bt_chance(s, 0.05f);
+            float wanted_chance = s->scalar_effect[BT_ISTR_BOOSTED_WANTED_ITEM_TAG] > 0.0f
+                    ? BT_WSHOP_BOOSTED_WANTED_ITEM_TAG : BT_WSHOP_CHANCE_WANTED_ITEM_TAG;
+            int wanted = bt_chance(s, wanted_chance);
             int count = 0, pass = 0;
             for (; pass < 3; pass++) {
                 count = 0;
@@ -796,6 +798,10 @@ BT_HD static float bt_progress_crate_recycle(BT_DEVICE BtState* s) {
                     ? bt_weapon_recycle_value_from(s, s->crate_id,
                                                    (int)BT_WEAPONS[s->crate_id].value)
                     : bt_wshop_item_recycle_value(s, s->crate_id);
+    if (s->crate_kind == BT_SHOP_ITEM) {
+        float bonus = s->scalar_effect[BT_ISTR_ITEM_BOX_RECYCLING_GAINS] * 0.01f;
+        value = (int)((float)value * (1.0f + bonus));
+    }
     s->materials += (float)value;
     bt_progress_next_crate_offer(s);
     if (s->crate_kind == BT_SHOP_NONE) bt_progress_after_crates(s);

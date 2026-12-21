@@ -610,6 +610,13 @@ int main(void) {
     printf("[6] starting-weapon pools (host-only resolution)\n");
     {
         check(bt_character_start_count(BT_CHARACTER_BULL) == 0, "Bull has no starting weapons");
+        bt_core_init(&A, 5200, 0, 1, BT_CHARACTER_BRAWLER, BT_START_WEAPON_NONE);
+        check(bt_character_start_required_count(&A) ==
+              bt_character_start_count(BT_CHARACTER_BRAWLER) + 1,
+              "Brawler adds one starting weapon choice (weapon_selection.gd:184-185)");
+        bt_core_init(&A, 5201, 0, 1, BT_CHARACTER_BULL, BT_START_WEAPON_NONE);
+        check(bt_character_start_required_count(&A) == bt_character_start_count(BT_CHARACTER_BULL),
+              "Bull has no extra starting weapon choice control");
         /* items/characters/knight/knight_data.tres:64 and demon_data.tres:61
          * list 21 and 20 starting_weapons in v1.2. */
         check(bt_character_start_count(BT_CHARACTER_KNIGHT) == 21,

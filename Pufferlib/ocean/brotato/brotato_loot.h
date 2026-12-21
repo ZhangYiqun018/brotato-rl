@@ -80,6 +80,7 @@
 
 /* item_service.gd:24-25 */
 #define BT_LOOT_WANTED_TAG_CHANCE 0.05f
+#define BT_LOOT_BOOSTED_WANTED_TAG_CHANCE 0.10f
 /* dlcs/dlc_1/dlc_data.tres (the SHIPPED instance of dlcs/dlc_1/dlc_1_data.gd;
  * the script's 0.03 / 0.03 / 0.01 defaults are all overridden): base_item_curse
  * and base_cursed_chest are 0.0 -- so a curse-free run rolls NO item curse draw
@@ -647,8 +648,9 @@ BT_HD static int bt_loot_pick_box_item(BT_DEVICE BtState* s, int wave, int fixed
     (void)bt_math_randf(&s->rng);                 /* rand_wanted := randf() (:303) */
     int tier = bt_loot_item_tier(s, wave);        /* (:303) */
     if (fixed_tier >= 0) tier = fixed_tier;       /* (:306) */
-    /* wanted_item_tag_chance: boosted_wanted_item_tag has no Bull producer. */
-    int wanted = bt_chance(s, BT_LOOT_WANTED_TAG_CHANCE);   /* (:392-395) */
+    float wanted_chance = s->scalar_effect[BT_ISTR_BOOSTED_WANTED_ITEM_TAG] > 0.0f
+            ? BT_LOOT_BOOSTED_WANTED_TAG_CHANCE : BT_LOOT_WANTED_TAG_CHANCE;
+    int wanted = bt_chance(s, wanted_chance);   /* (:392-395) */
 
     int n[3];
     for (int lv = 0; lv < 3; lv++) {

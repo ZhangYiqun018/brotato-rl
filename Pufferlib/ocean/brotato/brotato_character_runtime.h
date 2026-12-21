@@ -484,6 +484,11 @@ BT_HOST_ONLY(static inline int bt_character_start_count(unsigned short character
     return (int)BT_CHARACTERS[bt_character_index(character)].start_count;
 })
 
+BT_HOST_ONLY(static inline int bt_character_start_required_count(BtState* s) {
+    int count = (int)BT_CHARACTERS[bt_character_index(s->character)].start_count;
+    return count + (int)s->scalar_effect[BT_ISTR_EXTRA_STARTING_WEAPON_CHOICES];
+})
+
 BT_HOST_ONLY(static inline const char* bt_character_start_name(unsigned short character,
                                                                int index) {
     BT_CONST_PTR(BtCharacterDef) d = &BT_CHARACTERS[bt_character_index(character)];
