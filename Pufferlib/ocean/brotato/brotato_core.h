@@ -3484,6 +3484,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->gold_step_count = 0;
     s->n_scdr = 0;
     for (int i = 0; i < BT_NITEM_STRS; i++) s->scalar_effect[i] = 0.0f;
+    s->remove_shop_tag_count = 0;
     s->scalar_effect[BT_ISTR_CAN_ATTACK_WHILE_MOVING] = 1.0f;
     /* player_run_data.gd:501 seeds can_burn_enemies = true */
     if ((int)BT_ISTR_CAN_BURN_ENEMIES < BT_NITEM_STRS)
@@ -5826,6 +5827,14 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
     case BT_ITEMEFF_EFFECT:
     case BT_ITEMEFF_NULL: {
         if (cursed && E->key == BT_ISTR_STAT_CURSE) *curse_effect_present = 1;
+        if (E->storage == 3 && E->custom_key == BT_ISTR_REMOVE_SHOP_ITEMS) {
+            int found = 0;
+            for (int i = 0; i < (int)s->remove_shop_tag_count; i++)
+                if (s->remove_shop_tags[i] == E->key) found = 1;
+            if (!found && s->remove_shop_tag_count < 8)
+                s->remove_shop_tags[s->remove_shop_tag_count++] = E->key;
+            break;
+        }
         if ((E->storage == 1 || E->storage == 4) &&
                 (E->custom_key == BT_ISTR_DUPLICATE_ITEM ||
                  E->custom_key == BT_ISTR_INCREASE_TIER_ON_REROLL ||

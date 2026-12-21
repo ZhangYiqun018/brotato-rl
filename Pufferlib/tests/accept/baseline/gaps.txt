@@ -25,7 +25,6 @@ extract_characters: gap: unmodeled character_effect unregistered key=stat_evolut
 extract_characters: gap: unmodeled character_effect unregistered key=stat_ranged_damage (res://items/characters/cyborg/cyborg_effect_1b.tres)
 extract_characters: gap: unmodeled character_effect unregistered key=stronger_elites_on_kill (res://dlcs/dlc_1/characters/gangster/effects/gangster_effect_1.tres)
 extract_characters: gap: unmodeled character_effect unregistered key=stronger_loot_aliens_on_kill (res://dlcs/dlc_1/characters/curious/effects/curious_effect_1.tres)
-extract_characters: gap: unmodeled character_effect unregistered key=structure (res://dlcs/dlc_1/characters/builder/effects/builder_effect_2b.tres)
 extract_characters: gap: unmodeled character_effect unregistered key=time_shift_on_hit (res://items/characters/time_shifter/time_shifter_effect_5.tres)
 extract_characters: gap: unmodeled character_effect unregistered key=upgraded_baits (res://items/characters/fisherman/fisherman_effect_4a.tres)
 extract_characters: gap: unmodeled character_effect unregistered key=weapon_class_naval (res://dlcs/dlc_1/characters/sailor/effects/sailor_effect_1.tres)

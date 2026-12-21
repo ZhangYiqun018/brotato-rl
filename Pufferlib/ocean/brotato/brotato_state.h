@@ -1575,6 +1575,11 @@ typedef struct BtState {
      * harvesting_growth, ...). SUM-storage Effects accumulate, REPLACE-storage
      * ones overwrite; the shop/XP/harvest consumers read them from here. */
     float scalar_effect[BT_NITEM_STRS];
+    /* item_service.gd:541,620-625 remove_shop_items is an APPEND_KEY set of
+     * item tags, populated by character effects and matched against each
+     * candidate item's exported tag ids. */
+    unsigned short remove_shop_tags[8];
+    unsigned char remove_shop_tag_count;
     float gain_explosion_damage;
     float gain_piercing_damage;
     float gain_bounce_damage;

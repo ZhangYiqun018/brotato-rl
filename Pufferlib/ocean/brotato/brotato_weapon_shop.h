@@ -91,14 +91,15 @@ BT_HD static int bt_progress_item_tier(BT_DEVICE BtState* s, int wave);
 #define BT_WSHOP_CHANCE_SAME_WEAPON_SET_PER_UNIQUE_WEAPON 0.01f
 
 /* Source effect keys whose canonical BT_ISTR_* macros WeaponData added (ids
- * stable). They are plain scalars in the core's effect store; `remove_shop_items`
- * is array-valued in the source but has no producer on any reachable profile, so
- * its scalar read is the empty default. */
+ * stable). `remove_shop_items` is an APPEND_KEY tag set in the core state, and
+ * structure matching below shares the same candidate filter as item tags. */
 BT_HD static int bt_wshop_minimum_weapons_in_shop(BT_DEVICE BtState* s) {
     return (int)s->scalar_effect[BT_ISTR_MINIMUM_WEAPONS_IN_SHOP];
 }
 BT_HD static int bt_wshop_no_structures(BT_DEVICE BtState* s) {
-    return s->scalar_effect[BT_ISTR_REMOVE_SHOP_ITEMS] > 0.0f;
+    for (int i = 0; i < (int)s->remove_shop_tag_count; i++)
+        if (s->remove_shop_tags[i] == BT_ISTR_STRUCTURE) return 1;
+    return 0;
 }
 
 /* item_service.gd:398-408: the character's wanted-tag bias only filters when

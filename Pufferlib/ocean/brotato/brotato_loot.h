@@ -586,6 +586,15 @@ BT_HD static int bt_loot_item_banned(BT_DEVICE BtState* s, int it, int wave) {
     return 0;
 }
 
+BT_HD static int bt_loot_item_removed_from_shop(BT_DEVICE BtState* s, int it) {
+    if (it < 0 || it >= BT_NITEMS) return 0;
+    BT_CONST_PTR(BtItem) item = &BT_ITEMS[it];
+    for (int a = 0; a < (int)s->remove_shop_tag_count; a++)
+        for (int b = 0; b < (int)item->tag_count; b++)
+            if (s->remove_shop_tags[a] == BT_ITEM_TAGS[item->tag_first + b]) return 1;
+    return 0;
+}
+
 /* ---------------------------------------------------------------------------
  * item_service.gd:520-547 get_tier_from_wave: one rand_range(0,1) draw (3 draws
  * in binary64), then _tiers_data is scanned from LEGENDARY down to COMMON.
@@ -615,16 +624,16 @@ BT_HD static int bt_loot_item_tier(BT_DEVICE BtState* s, int wave) {
  *   level 0 = full tier pool  = _tiers_data[tier][ITEMS]          (last resort)
  *   level 1 = backup_pool     = full minus limited
  *   level 2 = pool            = backup minus banned minus wanted-tag failures
- * args.excluded_items and args.forced_shop_tag are empty for a crate, the
- * run-level players_data.banned_items list is empty for a fresh Bull run, and
- * remove_shop_items is produced by no item in the recovered pool (it is not
- * even interned), so none of them filter the pool. */
+ * args.excluded_items and args.forced_shop_tag are empty for a crate, while
+ * remove_shop_items is an APPEND_KEY tag set checked against every candidate
+ * item before the wanted-tag filtering. */
 BT_HD static int bt_loot_pool_member(BT_DEVICE BtState* s, int it, int tier, int wave,
                                      int wanted, int level) {
     if ((int)BT_ITEMS[it].tier != tier) return 0;
     if (!bt_loot_item_pool_ok(s, (unsigned short)it)) return 0;
     if (level >= 1 && bt_loot_item_limited(s, (unsigned short)it)) return 0;
     if (level >= 2) {
+        if (bt_loot_item_removed_from_shop(s, it)) return 0;
         if (bt_loot_item_banned(s, it, wave)) return 0;
         if (wanted && BT_CHARACTERS[s->character].want_count > 0 &&
             !bt_character_wants_item(s->character, (unsigned short)it)) return 0;

@@ -219,6 +219,8 @@ IMPLEMENTED_EFFECT_KEYS = {
     "boosted_wanted_item_tag": ("bt_progress_roll_shop", "test_brotato_weapon_shop"),
     "extra_starting_weapon_choices": ("bt_character_start_required_count", "test_brotato_characters"),
     "item_box_recycling_gains": ("bt_progress_crate_recycle", "test_brotato_progression"),
+    "lock": ("bt_apply_effect_row", "test_brotato_weapon_shop"),
+    "structure": ("bt_apply_effect_row", "test_brotato_weapon_shop"),
 }
 DESCRIPTIVE_EFFECT_KEYS = {
     "burn_weapon": (
@@ -226,12 +228,6 @@ DESCRIPTIVE_EFFECT_KEYS = {
         "caveman_effect_5.tres:7-13; translations.csv:551; "
         "run_data.gd:2044-2048; item_popup.gd:213-217",
         "test_brotato_characters",
-    ),
-    "lock": (
-        "gangster_effect_0c.tres:7-12; effect.gd:80-84 appends key_hash to the "
-        "remove_shop_items array; item_service.gd:541 and :620 read that array, "
-        "and no gameplay code reads Keys.lock_hash directly",
-        "test_brotato_weapon_shop",
     ),
 }
 IMPLEMENTED_CUSTOM_KEYS = {

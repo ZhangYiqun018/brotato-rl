@@ -233,6 +233,7 @@ BT_HD static int bt_progress_item_candidate(BT_DEVICE BtState* s, int item, int 
      * pass. */
     if (!bt_loot_item_pool_ok(s, (unsigned short)item)) return 0;
     if (pass < 2) {
+        if (bt_loot_item_removed_from_shop(s, item)) return 0;
         /* players_data[].banned_items is removed from BOTH pools at the TOP of
          * _get_rand_item_for_wave (item_service.gd:316-330), so it filters every
          * pass level; only the ban action (shop_item.gd:204-210) fills it. */
