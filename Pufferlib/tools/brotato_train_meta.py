@@ -195,27 +195,86 @@ def select_character(
     }
 
 
-def verify_checkpoint(puffer_dir: Path, ckpt_path: Path) -> dict[str, Any]:
+def _parse_int_field(meta: dict[str, Any], key: str) -> int | None:
+    val = meta.get(key)
+    if isinstance(val, bool) or val is None:
+        return None
+    try:
+        return int(val)
+    except (TypeError, ValueError):
+        return None
+
+
+def verify_checkpoint(
+    puffer_dir: Path,
+    ckpt_path: Path,
+    bin_obs_size: int | None = None,
+    bin_actions: int | None = None,
+    bin_num_atns: int | None = None,
+    expected_layout_hash: str | None = None,
+    require_state: bool = False,
+) -> dict[str, Any]:
+    if not ckpt_path.is_file():
+        raise RuntimeError(f"checkpoint file missing: {ckpt_path}")
+    if require_state:
+        state_path = Path(str(ckpt_path) + ".state")
+        if not state_path.is_file():
+            raise RuntimeError(f"checkpoint state sidecar missing: {state_path}")
+
     layout = read_layout(puffer_dir)
     meta_path = Path(str(ckpt_path) + ".meta.json")
     if not meta_path.is_file():
         raise RuntimeError(
             f"checkpoint metadata missing: {meta_path}; cannot verify layout_hash={layout['layout_hash']}"
         )
-    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"checkpoint metadata is invalid JSON: {meta_path}: {exc}") from exc
+    if not isinstance(meta, dict):
+        raise RuntimeError(f"checkpoint metadata must be a JSON object: {meta_path}")
+
     errors: list[str] = []
-    if int(meta.get("obs_size", -1)) != int(layout["obs_size"]):
-        errors.append(f"obs_size ckpt={meta.get('obs_size')} != current={layout['obs_size']}")
-    if int(meta.get("actions", -1)) != int(layout["actions"]):
-        errors.append(f"actions ckpt={meta.get('actions')} != current={layout['actions']}")
-    if meta.get("layout_hash") != layout["layout_hash"]:
+    schema_obs = int(layout["obs_size"])
+    schema_actions = int(layout["actions"])
+    target_obs = int(bin_obs_size) if bin_obs_size is not None else schema_obs
+    target_actions = int(bin_actions) if bin_actions is not None else schema_actions
+    target_hash = expected_layout_hash if expected_layout_hash else str(layout["layout_hash"])
+
+    if bin_obs_size is not None and int(bin_obs_size) != schema_obs:
+        errors.append(f"binary obs_size={bin_obs_size} != schema obs_size={schema_obs}")
+    if bin_actions is not None and int(bin_actions) != schema_actions:
+        errors.append(f"binary actions={bin_actions} != schema actions={schema_actions}")
+    if expected_layout_hash and expected_layout_hash != layout["layout_hash"]:
+        errors.append(f"expected layout_hash={expected_layout_hash} != schema layout_hash={layout['layout_hash']}")
+
+    meta_obs = _parse_int_field(meta, "obs_size")
+    if meta_obs != target_obs:
+        errors.append(f"obs_size ckpt={meta.get('obs_size')} != current={target_obs}")
+    meta_actions = _parse_int_field(meta, "actions")
+    if meta_actions != target_actions:
+        errors.append(f"actions ckpt={meta.get('actions')} != current={target_actions}")
+    if bin_num_atns is not None and "num_atns" in meta:
+        meta_num_atns = _parse_int_field(meta, "num_atns")
+        if meta_num_atns != int(bin_num_atns):
+            errors.append(f"num_atns ckpt={meta.get('num_atns')} != current={bin_num_atns}")
+
+    meta_hash = meta.get("layout_hash")
+    if not isinstance(meta_hash, str) or not meta_hash or meta_hash == "none" or meta_hash != target_hash:
         errors.append(
-            f"layout_hash ckpt={meta.get('layout_hash')} (commit={meta.get('base_commit')}) "
-            f"!= current={layout['layout_hash']} (commit={layout['base_commit']})"
+            f"layout_hash ckpt={meta_hash} (commit={meta.get('base_commit')}) "
+            f"!= current={target_hash} (commit={layout['base_commit']})"
         )
     if errors:
         raise RuntimeError("checkpoint layout mismatch: " + "; ".join(errors))
-    return {"ok": True, "checkpoint": str(ckpt_path), "meta": meta, "current_layout_hash": layout["layout_hash"]}
+    return {
+        "ok": True,
+        "checkpoint": str(ckpt_path),
+        "meta": meta,
+        "current_obs_size": target_obs,
+        "current_actions": target_actions,
+        "current_layout_hash": target_hash,
+    }
 
 
 def _sample_points(points: list[dict[str, float]], max_points: int) -> list[dict[str, float]]:
@@ -359,6 +418,11 @@ def main() -> int:
 
     p_ver = sub.add_parser("verify-checkpoint", help="Verify checkpoint metadata against live layout")
     p_ver.add_argument("--checkpoint", required=True)
+    p_ver.add_argument("--bin-obs-size", type=int, default=None)
+    p_ver.add_argument("--bin-actions", type=int, default=None)
+    p_ver.add_argument("--bin-num-atns", type=int, default=None)
+    p_ver.add_argument("--expected-layout-hash", default=None)
+    p_ver.add_argument("--require-state", action="store_true")
 
     p_smoke = sub.add_parser("smoke-report", help="Generate smoke JSON report from metrics CSV")
     p_smoke.add_argument("--csv", required=True)
@@ -397,7 +461,15 @@ def main() -> int:
         return 0
 
     if args.cmd == "verify-checkpoint":
-        out = verify_checkpoint(puffer_dir, Path(args.checkpoint))
+        out = verify_checkpoint(
+            puffer_dir,
+            Path(args.checkpoint),
+            bin_obs_size=args.bin_obs_size,
+            bin_actions=args.bin_actions,
+            bin_num_atns=args.bin_num_atns,
+            expected_layout_hash=args.expected_layout_hash,
+            require_state=args.require_state,
+        )
         print(json.dumps(out, indent=2, ensure_ascii=False))
         return 0
 
