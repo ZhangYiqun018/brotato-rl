@@ -51,6 +51,9 @@ import subprocess
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# One lock per host: a single ptxas of brotato needs ~31 GB, so two worktrees
+# compiling CUDA at once exhaust the 39 GB WSL VM and the kernel kills one.
+NVCC_LOCK = os.environ.get("BROTATO_CUDA_BUILD_LOCK", "/tmp/brotato-nvcc.lock")
 BASE = os.path.join(REPO, "tests", "accept", "baseline")
 OUT = os.path.join(REPO, "build", "accept")
 CORE = os.path.join(REPO, "ocean", "brotato")
@@ -181,12 +184,13 @@ def run_suite(game_root, results, log, passing, extra_env, only=None):
     # uv lives in ~/.local/bin, which only a login shell puts on PATH.
     env["PATH"] = os.path.expanduser("~/.local/bin") + os.pathsep + env.get("PATH", "")
     env.setdefault("BROTATO_TEST_JOBS", str(os.cpu_count() or 4))
+    env["BROTATO_CUDA_BUILD_LOCK"] = NVCC_LOCK
     if only is None:
         run(["bash", "tests/run_brotato_tests.sh"], log, env)
     for i, name in enumerate(only or ()):
-        # run_cu holds build/.nvcc.lock only with flock -n and its ptxas children
+        # run_cu holds NVCC_LOCK only with flock -n and its ptxas children
         # keep the descriptor past an nvcc timeout, so wait for the lock here.
-        subprocess.run(["flock", "-w", "7200", os.path.join(REPO, "build", ".nvcc.lock"), "true"], cwd=REPO)
+        subprocess.run(["flock", "-w", "7200", NVCC_LOCK, "true"], cwd=REPO)
         with open(log, "a" if i else "w", encoding="utf-8") as fh:
             subprocess.run(["bash", "tests/run_brotato_tests.sh"], cwd=REPO, stdout=fh, stderr=subprocess.STDOUT,
                            env=dict(env, BROTATO_TEST_ONLY="/%s\\.cu$" % name))
@@ -262,7 +266,8 @@ def check_state(report):
 
 def check_cuda(game_root, every_test, report):
     log = os.path.join(OUT, "cuda.log")
-    rc = run(["bash", "-lc", ". $HOME/.profile; . /etc/profile.d/cuda.sh; ./build.sh brotato puffer_brotato --cu"], log)
+    rc = run(["flock", "-w", "7200", NVCC_LOCK,
+              "bash", "-lc", ". $HOME/.profile; . /etc/profile.d/cuda.sh; ./build.sh brotato puffer_brotato --cu"], log)
     warnings = sum(1 for ln in open(log, encoding="utf-8", errors="replace") if "warning #" in ln)
     limit = read_int("cuda_warnings.txt")
     ok = rc == 0 and warnings <= limit
