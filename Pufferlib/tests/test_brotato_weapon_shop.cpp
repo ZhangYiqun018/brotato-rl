@@ -24,6 +24,11 @@ static void check(bool ok, const char *msg) {
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", msg); failures++; }
 }
 static bool near(float a, float b, float eps = 1e-2f) { return std::fabs(a - b) < eps; }
+static bool item_has_tag(unsigned short item, unsigned short tag) {
+    for (int i = 0; i < (int)BT_ITEMS[item].tag_count; i++)
+        if (BT_ITEM_TAGS[BT_ITEMS[item].tag_first + i] == tag) return true;
+    return false;
+}
 
 static BtState st;
 static BtState ref;   /* 6.7 MB: never on the stack */
@@ -75,6 +80,94 @@ int main(void) {
                 check(st.shop_id[a] != st.shop_id[b], "offers are mutually distinct");
     }
     check(bt_wshop_hp_shop(&st) == 0, "Bull pays gold");
+
+    /* shop_item.gd:130-137,381-383: Gangster's disable_item_locking=1 hides
+     * and rejects the lock action. The Bull control still locks an offer. */
+    init(BT_CHARACTER_BULL, 7001);
+    bt_progress_open_shop(&st);
+    bt_wshop_toggle_lock(&st, 0);
+    check(st.shop_locked[0] != 0, "Bull can lock a live shop offer");
+    init(BT_CHARACTER_GANGSTER, 7001);
+    check(st.scalar_effect[BT_ISTR_DISABLE_ITEM_LOCKING] == 1.0f,
+          "Gangster applies disable_item_locking value 1 (gangster_effect_5.tres:7-10)");
+    bt_progress_open_shop(&st);
+    bt_wshop_toggle_lock(&st, 0);
+    check(st.shop_locked[0] == 0,
+          "disable_item_locking rejects the real shop lock action (shop_item.gd:381-383)");
+
+    /* effect.gd:80-84 appends the lock key to remove_shop_items. The item
+     * service removes matching tags in both the shop and process_item_box
+     * paths (item_service.gd:541,620-625). */
+    int gangster_shop_lock = 0, bull_shop_lock = 0;
+    int gangster_crate_lock = 0, bull_crate_lock = 0;
+    for (bt_u64 seed = 1; seed <= 256; seed++) {
+        init(BT_CHARACTER_GANGSTER, seed);
+        check(st.remove_shop_tag_count == 1 && st.remove_shop_tags[0] == BT_ISTR_LOCK,
+              "Gangster registers the lock tag in remove_shop_items");
+        st.wave = 10;
+        bt_progress_open_shop(&st);
+        for (int i = 0; i < 4; i++)
+            if (st.shop_kind[i] == BT_SHOP_ITEM && item_has_tag(st.shop_id[i], BT_ISTR_LOCK))
+                gangster_shop_lock++;
+        st.pending_items = 1;
+        st.pending_item_kind[0] = BT_CONS_ITEM_BOX;
+        bt_progress_next_crate_offer(&st);
+        if (st.crate_kind == BT_SHOP_ITEM && item_has_tag(st.crate_id, BT_ISTR_LOCK))
+            gangster_crate_lock++;
+
+        init(BT_CHARACTER_BULL, seed);
+        st.wave = 10;
+        bt_progress_open_shop(&st);
+        for (int i = 0; i < 4; i++)
+            if (st.shop_kind[i] == BT_SHOP_ITEM && item_has_tag(st.shop_id[i], BT_ISTR_LOCK))
+                bull_shop_lock++;
+        st.pending_items = 1;
+        st.pending_item_kind[0] = BT_CONS_ITEM_BOX;
+        bt_progress_next_crate_offer(&st);
+        if (st.crate_kind == BT_SHOP_ITEM && item_has_tag(st.crate_id, BT_ISTR_LOCK))
+            bull_crate_lock++;
+    }
+    check(gangster_shop_lock == 0, "Gangster shop refresh never offers lock-tagged items");
+    check(gangster_crate_lock == 0, "Gangster item boxes never offer lock-tagged items");
+    check(bull_shop_lock > 0, "Bull shop control can offer a lock-tagged item");
+    check(bull_crate_lock > 0, "Bull item-box control can offer a lock-tagged item");
+
+    init(BT_CHARACTER_BUILDER, 8001);
+    check(st.remove_shop_tag_count == 1 && st.remove_shop_tags[0] == BT_ISTR_STRUCTURE,
+          "Builder registers the structure tag in remove_shop_items");
+    st.wave = 10;
+    bt_progress_open_shop(&st);
+    for (int i = 0; i < 4; i++) {
+        if (st.shop_kind[i] == BT_SHOP_ITEM)
+            check(!item_has_tag(st.shop_id[i], BT_ISTR_STRUCTURE),
+                  "Builder shop excludes items tagged structure");
+        if (st.shop_kind[i] == BT_SHOP_WEAPON)
+            check(!BTW_STRUCT(st.shop_id[i]),
+                  "Builder shop excludes structure-spawning weapons");
+    }
+
+    /* item_service.gd:593-606 uses 0.05 normally and 0.10 when the boolean
+     * boosted_wanted_item_tag effect is present. Compare the real shop entry
+     * over a fixed seed range with the same Beast Master profile and count the
+     * wanted-tag offers. */
+    int plain_wanted = 0, boosted_wanted = 0;
+    for (bt_u64 seed = 1; seed <= 256; seed++) {
+        init(BT_CHARACTER_BEAST_MASTER, seed);
+        check(st.scalar_effect[BT_ISTR_BOOSTED_WANTED_ITEM_TAG] == 1.0f,
+              "Beast Master applies boosted_wanted_item_tag value 1");
+        st.scalar_effect[BT_ISTR_BOOSTED_WANTED_ITEM_TAG] = 0.0f;
+        bt_progress_open_shop(&st);
+        for (int i = 0; i < 4; i++)
+            if (st.shop_kind[i] == BT_SHOP_ITEM &&
+                bt_character_wants_item(st.character, st.shop_id[i])) plain_wanted++;
+        init(BT_CHARACTER_BEAST_MASTER, seed);
+        bt_progress_open_shop(&st);
+        for (int i = 0; i < 4; i++)
+            if (st.shop_kind[i] == BT_SHOP_ITEM &&
+                bt_character_wants_item(st.character, st.shop_id[i])) boosted_wanted++;
+    }
+    check(boosted_wanted > plain_wanted,
+          "boosted_wanted_item_tag raises wanted-tag offers through shop generation");
 
     /* --- 2) Knight profile guarantees + eligibility ------------------------ */
     check(bt_character_weapon_slots(BT_CHARACTER_KNIGHT) == 6, "Knight has 6 weapon slots");

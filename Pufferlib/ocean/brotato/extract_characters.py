@@ -211,6 +211,16 @@ IMPLEMENTED_EFFECT_KEYS = {
     "no_cure_between_wave": ("bt_progress_shop_go", "test_brotato_progression"),
     "no_fruit_attracted_end_of_wave": ("bt_loot_wave_end_begin", "test_brotato_loot"),
     "pacifist": ("bt_progress_end_wave", "test_brotato_progression"),
+    "poisoned_fruit": ("bt_loot_consumable_for_tier", "test_brotato_characters"),
+    "gold": ("bt_character_step_gold", "test_brotato_characters"),
+    "percent_materials": ("bt_temporal_gold_stat_tick", "test_brotato_characters"),
+    "convert_bonus_gold": ("bt_character_apply_bonus_gold_conversion", "test_brotato_characters"),
+    "disable_item_locking": ("bt_wshop_toggle_lock", "test_brotato_weapon_shop"),
+    "boosted_wanted_item_tag": ("bt_progress_roll_shop", "test_brotato_weapon_shop"),
+    "extra_starting_weapon_choices": ("bt_character_start_required_count", "test_brotato_characters"),
+    "item_box_recycling_gains": ("bt_progress_crate_recycle", "test_brotato_progression"),
+    "lock": ("bt_apply_effect_row", "test_brotato_weapon_shop"),
+    "structure": ("bt_apply_effect_row", "test_brotato_weapon_shop"),
 }
 DESCRIPTIVE_EFFECT_KEYS = {
     "burn_weapon": (

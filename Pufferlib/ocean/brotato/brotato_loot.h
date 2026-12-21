@@ -62,6 +62,7 @@
 #define BT_CONS_MUTANT_FRUIT 4    /* mutant_consumable_fruit */
 #define BT_CONS_MUTATION_FRUIT 5  /* mutation_consumable_fruit */
 #define BT_CONS_MECA_PARTS 6      /* meca_parts_consumable */
+#define BT_CONS_POISONED_FRUIT 7  /* consumable_poisoned_fruit */
 #define BT_CONS_NONE (-1)
 
 /* item_service.gd Tier enum (items/global/tier.gd) = the index into
@@ -79,6 +80,7 @@
 
 /* item_service.gd:24-25 */
 #define BT_LOOT_WANTED_TAG_CHANCE 0.05f
+#define BT_LOOT_BOOSTED_WANTED_TAG_CHANCE 0.10f
 /* dlcs/dlc_1/dlc_data.tres (the SHIPPED instance of dlcs/dlc_1/dlc_1_data.gd;
  * the script's 0.03 / 0.03 / 0.01 defaults are all overridden): base_item_curse
  * and base_cursed_chest are 0.0 -- so a curse-free run rolls NO item curse draw
@@ -262,6 +264,9 @@ BT_HD static int bt_loot_consumable_for_tier(BT_DEVICE BtState* s, int tier) {
     else if (tier == BT_LOOT_TIER_LEGENDARY) kind = BT_CONS_LEGENDARY_BOX;
     else return BT_CONS_NONE;   /* empty pool: null, no draw */
     (void)bt_rng_bounded(&s->rng, 1u);   /* Array.pick_random over the 1-element pool */
+    if (kind == BT_CONS_FRUIT && s->scalar_effect[BT_ISTR_POISONED_FRUIT] > 0.0f &&
+        bt_chance(s, s->scalar_effect[BT_ISTR_POISONED_FRUIT] * 0.01f))
+        kind = BT_CONS_POISONED_FRUIT;
     return kind;
 }
 
@@ -581,6 +586,15 @@ BT_HD static int bt_loot_item_banned(BT_DEVICE BtState* s, int it, int wave) {
     return 0;
 }
 
+BT_HD static int bt_loot_item_removed_from_shop(BT_DEVICE BtState* s, int it) {
+    if (it < 0 || it >= BT_NITEMS) return 0;
+    BT_CONST_PTR(BtItem) item = &BT_ITEMS[it];
+    for (int a = 0; a < (int)s->remove_shop_tag_count; a++)
+        for (int b = 0; b < (int)item->tag_count; b++)
+            if (s->remove_shop_tags[a] == BT_ITEM_TAGS[item->tag_first + b]) return 1;
+    return 0;
+}
+
 /* ---------------------------------------------------------------------------
  * item_service.gd:520-547 get_tier_from_wave: one rand_range(0,1) draw (3 draws
  * in binary64), then _tiers_data is scanned from LEGENDARY down to COMMON.
@@ -610,16 +624,16 @@ BT_HD static int bt_loot_item_tier(BT_DEVICE BtState* s, int wave) {
  *   level 0 = full tier pool  = _tiers_data[tier][ITEMS]          (last resort)
  *   level 1 = backup_pool     = full minus limited
  *   level 2 = pool            = backup minus banned minus wanted-tag failures
- * args.excluded_items and args.forced_shop_tag are empty for a crate, the
- * run-level players_data.banned_items list is empty for a fresh Bull run, and
- * remove_shop_items is produced by no item in the recovered pool (it is not
- * even interned), so none of them filter the pool. */
+ * args.excluded_items and args.forced_shop_tag are empty for a crate, while
+ * remove_shop_items is an APPEND_KEY tag set checked against every candidate
+ * item before the wanted-tag filtering. */
 BT_HD static int bt_loot_pool_member(BT_DEVICE BtState* s, int it, int tier, int wave,
                                      int wanted, int level) {
     if ((int)BT_ITEMS[it].tier != tier) return 0;
     if (!bt_loot_item_pool_ok(s, (unsigned short)it)) return 0;
     if (level >= 1 && bt_loot_item_limited(s, (unsigned short)it)) return 0;
     if (level >= 2) {
+        if (bt_loot_item_removed_from_shop(s, it)) return 0;
         if (bt_loot_item_banned(s, it, wave)) return 0;
         if (wanted && BT_CHARACTERS[s->character].want_count > 0 &&
             !bt_character_wants_item(s->character, (unsigned short)it)) return 0;
@@ -643,8 +657,9 @@ BT_HD static int bt_loot_pick_box_item(BT_DEVICE BtState* s, int wave, int fixed
     (void)bt_math_randf(&s->rng);                 /* rand_wanted := randf() (:303) */
     int tier = bt_loot_item_tier(s, wave);        /* (:303) */
     if (fixed_tier >= 0) tier = fixed_tier;       /* (:306) */
-    /* wanted_item_tag_chance: boosted_wanted_item_tag has no Bull producer. */
-    int wanted = bt_chance(s, BT_LOOT_WANTED_TAG_CHANCE);   /* (:392-395) */
+    float wanted_chance = s->scalar_effect[BT_ISTR_BOOSTED_WANTED_ITEM_TAG] > 0.0f
+            ? BT_LOOT_BOOSTED_WANTED_TAG_CHANCE : BT_LOOT_WANTED_TAG_CHANCE;
+    int wanted = bt_chance(s, wanted_chance);   /* (:392-395) */
 
     int n[3];
     for (int lv = 0; lv < 3; lv++) {
@@ -736,7 +751,7 @@ BT_HD static int bt_loot_con_ordered_slot(BT_DEVICE BtState* s, int k);
  * attraction exactly like a walk-over pickup. */
 BT_HD static void bt_loot_consumable_take(BT_DEVICE BtState* s, int i) {
     int kind = (int)s->conkind[i];
-    (void)bt_rng_bounded(&s->rng, kind >= BT_CONS_MECA_FRUIT ? bt_evo_pickup_sounds(kind)
+    (void)bt_rng_bounded(&s->rng, kind >= BT_CONS_MECA_FRUIT && kind != BT_CONS_POISONED_FRUIT ? bt_evo_pickup_sounds(kind)
                                   : (kind == BT_CONS_FRUIT ? 3u : 1u));
     /* fruit heals 3; item boxes heal 3 and queue an item for wave end.  The
      * full-HP gate is player.gd:909/933 on_consumable_picked_up
@@ -798,7 +813,12 @@ BT_HD static void bt_loot_consumable_take(BT_DEVICE BtState* s, int i) {
         }
         s->dt_remain[found] = (float)d2;
     }
-    if (kind < BT_CONS_MECA_FRUIT) (void)bt_scalar_consumable_heal(s, heal);
+    if (kind == BT_CONS_POISONED_FRUIT) {
+        float reward = 0.0f;
+        bt_player_damage(s, 3.0f + s->scalar_effect[BT_ISTR_CONSUMABLE_HEAL], 0, -1, &reward);
+    } else if (kind < BT_CONS_MECA_FRUIT) {
+        (void)bt_scalar_consumable_heal(s, heal);
+    }
     /* main.gd:693-696 on_consumable_picked_up: explode_on_consumable at
      * the consumable's own position (spicy_sauce). */
     (void)bt_item_expl_on_consumable(s, s->conx[i], s->cony[i]);
@@ -952,7 +972,21 @@ BT_HD static void bt_loot_wave_end_query(BT_DEVICE BtState* s, int player_live) 
                 k++;
                 continue;
             }
-            s->bonus_gold += (int)s->matval[m];                     /* add_bonus_gold */
+            int value = (int)s->matval[m];
+            int old_total = s->bonus_gold_total;
+            s->bonus_gold_total += value;
+            if (s->bonus_gold_convert_row != BT_ITEM_EFF_NONE &&
+                BT_ITEM_EFF_ROWS[s->bonus_gold_convert_row].key == BT_ISTR_CONVERT_BONUS_GOLD) {
+                BT_CONST_PTR(BtItemEff) effect = &BT_ITEM_EFF_ROWS[s->bonus_gold_convert_row];
+                int previous = old_total / effect->value;
+                int to_convert = s->bonus_gold_total - previous * effect->value;
+                while (to_convert >= effect->value) {
+                    to_convert -= effect->value;
+                    bt_character_apply_bonus_gold_conversion(s);
+                }
+            } else {
+                s->bonus_gold += value;
+            }
             (void)bt_rng_bounded(&s->rng, BT_LOOT_GOLD_BAG_SOUNDS);
             if (s->bonus_gold < 0) s->bonus_gold = 0;
             s->matalive[m] = 0;
