@@ -121,7 +121,6 @@ DISPATCHER_CLASSES = {
     "ChanceStatDamageEffect", "DoubleValueEffect", "DoubleKeyValueEffect",
     "EffectWithSubEffects", "PercentDamageEffect",
     "GainStatForKilledEnemiesWhileBurning", "ItemExplodingEffect",
-    "ItemExplodingAndBurnEffect", "FireTrailEffect", "FirePuddleOnBurningDeathEffect",
     "ClassBonusEffect", "WeaponTypeBonusEffect",
 }
 DEPENDENCY_KEYS = {"dig_sites", "poacher_zone_materials", "trees_start_wave", "map_size"}
@@ -156,24 +155,8 @@ IMPLEMENTED_EFFECT_KEYS = {
     "next_level_xp_needed": ("bt_character_next_level_xp_pct", "test_brotato_characters"),
     "explode_on_hit": ("bt_character_explode_on_hit", "test_brotato_characters"),
     "effect_crate_give_weapon": ("bt_progress_next_crate_offer", "test_brotato_characters"),
-    "explode_on_consumable": ("bt_apply_effect_row", "test_brotato_characters"),
-    "explode_on_consumable_burning": ("bt_apply_effect_row", "test_brotato_characters"),
-    "explode_on_overkill": ("bt_apply_effect_row", "test_brotato_characters"),
-    "fire_explosion": ("bt_apply_effect_row", "test_brotato_characters"),
-    "fire_puddle_on_burning_death": ("bt_apply_effect_row", "test_brotato_characters"),
-    "bonus_non_elemental_damage_against_burning_targets": ("bt_apply_effect_row", "test_brotato_characters"),
-    "burn_weapon": ("bt_apply_effect_row", "test_brotato_characters"),
-    "burn_weapon_give_primitive_bonus": ("bt_apply_effect_row", "test_brotato_characters"),
-    "convert_bonus_gold": ("bt_apply_effect_row", "test_brotato_characters"),
-    "crate_chance": ("bt_loot_roll_consumable", "test_brotato_characters"),
     "increase_material_value": ("bt_scalar_gold_pickup", "test_brotato_characters"),
     "materials_as_health": ("bt_apply_effect_row", "test_brotato_characters"),
-    "no_cure_between_wave": ("bt_apply_effect_row", "test_brotato_characters"),
-    "no_fruit_attracted_end_of_wave": ("bt_apply_effect_row", "test_brotato_characters"),
-    "pacifist": ("bt_progress_end_wave", "test_brotato_characters"),
-    "percent_materials": ("bt_apply_effect_row", "test_brotato_characters"),
-    "poisoned_fruit": ("bt_apply_effect_row", "test_brotato_characters"),
-    "gold": ("bt_apply_effect_row", "test_brotato_characters"),
     "consumable_heal": ("bt_scalar_consumable_heal", "test_brotato_characters"),
     "consumable_heal_percent": ("bt_scalar_consumable_heal", "test_brotato_characters"),
     "lose_hp_per_second": ("bt_scalar_lose_hp_tick", "test_brotato_characters"),
@@ -446,7 +429,7 @@ def read_character(resolver, class_by_path, res_path):
                 "custom_key": get_str(eprops, "custom_key", ""),
             }
         elif cls == CLASS_ITEM_EXPLODING:
-            if key not in ("explode_on_hit", "explode_on_consumable", "explode_on_overkill"):
+            if key != "explode_on_hit":
                 gap("character_effect", "unregistered key=%s" % key, epath)
             if out["explode"] is not None:
                 raise ExtractError("%s: two explode-on-hit effects" % res_path)
