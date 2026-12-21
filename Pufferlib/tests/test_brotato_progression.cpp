@@ -86,6 +86,24 @@ int main() {
     check(near(state.max_hp,31) && state.xp_need==25,"level grants HP and advances next XP threshold");
     bt_progress_add_xp(&state,61);
     check(state.level==3 && state.pending_upgrades==3 && near(state.xp,0),"one pickup can earn multiple queued upgrades");
+
+    /* run_data.gd:1392 uses (3 + level)^2, so level 0 needs 16 XP.
+     * main.gd:1145-1156 skips the upgrade queue for no_level_upgrades and
+     * adds meca_parts_on_level_up independently for every gained level. */
+    bt_core_init(&state, 1235, 0, 1, BT_CHARACTER_DROID, BT_WEAPON_NONE);
+    float droid_hp = state.max_hp;
+    bt_progress_add_xp(&state, 16);
+    check(state.level == 1 && state.pending_upgrades == 0 && state.meca_parts == 1,
+          "Droid level-up grants one meca part without an upgrade offer");
+    check(near(state.max_hp, droid_hp + 1),
+          "Droid level-up still grants the source max HP increment");
+    reset();
+    bt_progress_add_xp(&state, 16);
+    check(state.level == 1 && state.pending_upgrades == 1 && state.meca_parts == 0,
+          "Bull control queues one upgrade and gains no meca part");
+
+    reset();
+    bt_progress_add_xp(&state, 77);
     bt_progress_end_wave(&state);
     check(state.phase==0 && state.end_wave_active==1 && state.end_wave_timer==BT_END_WAVE_TICKS,
           "the expiry frame keeps phase 0 and arms the 2 s EndWaveTimer");

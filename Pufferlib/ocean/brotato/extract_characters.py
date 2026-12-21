@@ -243,6 +243,9 @@ IMPLEMENTED_EFFECT_KEYS = {
     "upgraded_baits": ("bt_build_live_groups", "test_brotato_progression"),
     "item_fish_hook": ("bt_character_starting_apply", "test_brotato_characters"),
     "": ("bt_character_apply", "test_brotato_characters"),
+    "meca_only": ("bt_evo_meca_only", "test_brotato_evolution"),
+    "meca_parts_on_level_up": ("bt_progress_award_levels", "test_brotato_progression"),
+    "no_level_upgrades": ("bt_progress_award_levels", "test_brotato_progression"),
 }
 DESCRIPTIVE_EFFECT_KEYS = {
     "burn_weapon": (
