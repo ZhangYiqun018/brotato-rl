@@ -1407,7 +1407,7 @@ int main(int argc, char **argv) {
             // D2. Multi-character roster assignment + reset persistence on CUDA.
             {
                 const int NM = 6;
-                Dict *mk = make_kwargs(ZONE, SHOP_STEPS, "demon", "weapon_ghost_scepter");
+                Dict *mk = make_kwargs(ZONE, SHOP_STEPS, "demon", "weapon_ghost_scepter", 0);
                 dict_set_str(mk, "characters", "demon,bull,knight");
                 obs_t *obs_d = nullptr;
                 float *act_d = nullptr, *rew_d = nullptr, *term_d = nullptr;
