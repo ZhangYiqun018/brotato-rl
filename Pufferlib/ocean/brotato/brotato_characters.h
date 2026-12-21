@@ -414,7 +414,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 19, 1,
       0x0000u, 11, 2, 9, 1, 138, 0,
       0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1u, 0x0u, 32, 6, 1, 2, 1, 2, 0, 0, 0, 1 },  /* res://items/characters/beast_master/beast_master_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1u, 0x0u, 32, 6, 1, 2, 1, 2, 0, 0, 1, 1 },  /* res://items/characters/beast_master/beast_master_data.tres */
     { BT_HOST_ONLY("character_brawler", "brawler",)
       6, 0, 0, 0, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 20, 3,
@@ -432,7 +432,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 24, 6,
       0x0000u, 13, 1, 12, 1, 164, 21,
       0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 43, 6, 3, 1, 3, 1, 0, 0, 0, 1 },  /* res://dlcs/dlc_1/characters/builder/builder_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 43, 6, 3, 1, 3, 1, 0, 0, 1, 1 },  /* res://dlcs/dlc_1/characters/builder/builder_data.tres */
     { BT_HOST_ONLY("character_captain", "captain",)
       6, 0, 0, 0, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 30, 0,
@@ -474,7 +474,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 41, 2,
       0x0010u, 15, 0, 21, 2, 301, 28,
       0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20000u, 71, 6, 6, 0, 6, 0, 0, 0, 0, 1 },  /* res://items/characters/cryptid/cryptid_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x20000u, 71, 6, 6, 0, 6, 0, 0, 0, 1, 1 },  /* res://items/characters/cryptid/cryptid_data.tres */
     { BT_HOST_ONLY("character_curious", "curious",)
       6, 0, 0, 0, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 43, 0,
@@ -522,7 +522,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       255, 255, 0, 255, 255, 0, 62, 6,
       0x0000u, 64, 0, 33, 2, 430, 8,
       0, 0, 0, 0, 0, 0, 0,
-      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 104, 3, 7, 0, 7, 0, 2, 0, 0, 1 },  /* res://items/characters/engineer/engineer_data.tres */
+      0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 104, 3, 7, 0, 7, 0, 2, 0, 1, 1 },  /* res://items/characters/engineer/engineer_data.tres */
     { BT_HOST_ONLY("character_entrepreneur", "entrepreneur",)
       6, 0, 0, 0, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 68, 5,

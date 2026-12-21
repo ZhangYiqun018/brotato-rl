@@ -461,6 +461,7 @@ BT_HD int bt_weapon_observe_append(BT_DEVICE BtState* s, BT_DEVICE float* o, int
 /* defined later; wave start clears the structure/pet entities and restarts the
  * entity_spawner StructureTimer lifecycle flags */
 BT_HD static void bt_clear_wave_summons(BT_DEVICE BtState* s);
+BT_HD static void bt_restrict_turret_count(BT_DEVICE BtState* s);
 /* curse helpers (defined with the curse block, used earlier by pets/burning) */
 BT_HD static float bt_curse_modifier(BT_DEVICE BtState* s);
 BT_HD static int bt_curse_stat(float value, float mod);
@@ -498,7 +499,8 @@ BT_HD static float bt_scalar_attract_radius(BT_DEVICE BtState* s);
 BT_HD static void bt_scalar_on_dodge(BT_DEVICE BtState* s, int enemy_slot);
 BT_HD static int bt_apply_atk_spd_mod_cd(int base_cd, float mod);
 BT_HD static int bt_apply_structure_attack_speed(BT_DEVICE BtState* s, int base_cooldown);
-BT_HD static int bt_scaling_damage(BT_DEVICE BtState* s, int damage, unsigned short first, unsigned short count, float mod);
+BT_HD static int bt_scaling_damage(BT_DEVICE BtState* s, int damage, unsigned short first,
+                                    unsigned short count, float mod, int is_pet);
 BT_HD static void bt_row_variant_add(BT_DEVICE BtState* s, int row, int value, int value2);
 BT_HD static float bt_row_sum_v(BT_DEVICE BtState* s, int row, BT_CONST_PTR(BtItemEff) E);
 BT_HD static float bt_row_max_v2(BT_DEVICE BtState* s, int row, BT_CONST_PTR(BtItemEff) E);
@@ -3292,6 +3294,7 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
     s->n_births = 0;
     s->cur_spawn_delay = 0;
     bt_clear_wave_summons(s);
+    bt_restrict_turret_count(s);
     bt_zero_u8(s->ealive, s->e_used);
     s->pool_cull_fallback = 0;
     s->elite_slot_pressure = 0;
@@ -4450,6 +4453,8 @@ BT_HD static int bt_eff_is_pet_class(int opcode) {
     case BT_ITEMEFF_BONK_DOG:
     case BT_ITEMEFF_CATLING_GUN:
     case BT_ITEMEFF_RATZILLA:
+    case BT_ITEMEFF_MOSQUITOR:
+    case BT_ITEMEFF_HUNGRY_HUNGRY_DINOSAUR:
     case BT_ITEMEFF_BOT_O_MINE:
     case BT_ITEMEFF_BLAZEMANDER:
         return 1;
@@ -4530,10 +4535,8 @@ BT_HD static void bt_register_summon_row(BT_DEVICE BtState* s, unsigned short ro
                             bt_apply_atk_spd_mod_cd(C->spawn_cooldown, cursed ? mod : 0.0f);
                 }
             } else {
-                /* BonkDog/CatlingGun/Ratzilla/Blazemander carry the weapon
-                 * modifier; doc_moth/lootworm/scapegoat were handled above and
-                 * deliberately get none (their curse only touched the fields). */
                 if (op == BT_ITEMEFF_BONK_DOG || op == BT_ITEMEFF_CATLING_GUN ||
+                    op == BT_ITEMEFF_MOSQUITOR || op == BT_ITEMEFF_HUNGRY_HUNGRY_DINOSAUR ||
                     op == BT_ITEMEFF_RATZILLA || op == BT_ITEMEFF_BLAZEMANDER)
                     s->summon_fx[fi].mod = cursed ? mod : 0.0f;
             }
@@ -4722,7 +4725,8 @@ BT_HD static int bt_summon_burning(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemEff)
      * row, kept under the bucket's own emitted key (BT_ISTR_BURN_CHANCE). */
     float raw = (float)B->damage;
     if ((int)BT_ISTR_BURN_CHANCE < BT_NITEM_STRS) raw += s->scalar_effect[BT_ISTR_BURN_CHANCE];
-    float v = (float)bt_scaling_damage(s, (int)raw, B->scaling_first, B->scaling_count, mod);
+    float v = (float)bt_scaling_damage(s, (int)raw, B->scaling_first, B->scaling_count, mod,
+                                       E->opcode == BT_ITEMEFF_BLAZEMANDER);
     v = bt_roundf(v * bt_summon_percent_bonus(s, is_struct, is_struct_pet));
     if (v < 1.0f) v = 1.0f;
     *chance = B->chance;
@@ -4889,7 +4893,8 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
      * exploding_dmg_bonus; no weapon sets exist here), computed once like
      * init_*_stats, never per shot. is_exploding is set by an ExplodingEffect in
      * the row's nested effects array (rocket turret, landmines/BotOMine bombs). */
-    float dmgf = (float)bt_scaling_damage(s, base_dmg, W->scaling_first, W->scaling_count, wmod);
+    float dmgf = (float)bt_scaling_damage(s, base_dmg, W->scaling_first, W->scaling_count, wmod,
+                                          pet_class || struct_pet);
     float bonus = bt_summon_percent_bonus(s, struct_like, struct_pet);
     if (bt_eff_is_exploding(E)) bonus += bt_explosion_damage(s) * 0.01f;
     dmgf = bt_roundf(dmgf * bonus);
@@ -5014,11 +5019,11 @@ BT_HD static void bt_enforce_structure_cap(BT_DEVICE BtState* s) {
     }
 }
 
-/* EntityService.sort_turrets_by_strength ordering (entity_service.gd:83-91).
- * 255 = not considered a turret (garden / wandering_bot are excluded by
- * entity_service.gd:68-72), i.e. the effect stays in the non-turret group. */
-BT_HD static int bt_turret_rank(unsigned short text_key) {
-    switch (text_key) {
+/* entity_service.gd:115-119,130-138 excludes gardens and wandering bots. */
+enum { BT_TURRET_RANK_COUNT = 8 };
+BT_HD static int bt_turret_rank(BT_DEVICE BtState* s, int i) {
+    if (!s->summon_fx[i].is_turret) return -1;
+    switch (BT_ITEM_EFF_ROWS[s->summon_fx[i].row].text_key) {
     case BT_ISTR_EFFECT_BUILDER_TURRET_ALT: return 0;
     case BT_ISTR_EFFECT_TURRET_ROCKET:      return 1;
     case BT_ISTR_EFFECT_TURRET_LASER:       return 2;
@@ -5026,59 +5031,57 @@ BT_HD static int bt_turret_rank(unsigned short text_key) {
     case BT_ISTR_EFFECT_TURRET_FLAME:       return 4;
     case BT_ISTR_EFFECT_TURRET:             return 5;
     case BT_ISTR_EFFECT_TURRET_HEALING:     return 6;
-    default:                                return 255;
+    case BT_ISTR_EFFECT_TURRET_DAMAGE_TAKEN: return 7;
+    default:                                return -1;
     }
 }
 
-/* entity_service.gd:68-72 is_considered_turret: a structures_hash effect is a
- * turret only when it is a TurretEffect AND its text_key is neither
- * effect_garden nor effect_wandering_bot. Those two are TurretEffect subclasses
- * but stay in the non-turret group in insertion order -- bt_turret_rank() is 255
- * for them (they are absent from the sort ordering), so the rank alone decides.
- * is_pet entries live in the pets hash, never the structures list. */
-BT_HD static int bt_summon_considered_turret(BT_DEVICE BtState* s, int i) {
-    if (!s->summon_fx[i].is_turret) return 0;
-    return bt_turret_rank(BT_ITEM_EFF_ROWS[s->summon_fx[i].row].text_key) != 255;
+/* entity_spawner.gd:113,606-620 truncates effects before their copies spawn.
+ * No live slots reference summon_fx after the wave reset. */
+BT_HD static void bt_restrict_turret_count(BT_DEVICE BtState* s) {
+    int limit = (int)s->scalar_effect[BT_ISTR_MAX_TURRET_COUNT];
+    if (limit <= 0 || limit >= s->n_summon_fx) return;
+    int counts[BT_TURRET_RANK_COUNT] = {0};
+    for (int i = 0; i < s->n_summon_fx; i++) {
+        int rank = bt_turret_rank(s, i);
+        if (rank >= 0) counts[rank]++;
+    }
+    for (int rank = 0; rank < BT_TURRET_RANK_COUNT; rank++) {
+        if (counts[rank] > limit) counts[rank] = limit;
+        limit -= counts[rank];
+    }
+    int kept = 0;
+    for (int i = 0; i < s->n_summon_fx; i++) {
+        int rank = bt_turret_rank(s, i);
+        if (rank >= 0 && counts[rank]-- <= 0) continue;
+        if (kept != i) s->summon_fx[kept] = s->summon_fx[i];
+        kept++;
+    }
+    if (kept == s->n_summon_fx) return;
+    s->n_summon_fx = kept;
+    bt_recompute_links(s);
 }
 
-/* Iteration order of Keys.structures_hash at StructureTimer time.
- * EntityService._restrict_turret_count (entity_spawner.gd:497-523) rebuilds the
- * list at every wave start as [non-turrets in insertion order] + [turrets sorted
- * by strength]. max_turret_count has no Bull producer (player_run_data.gd:605
- * defaults it to Utils.LARGE_NUMBER) so the slice drops nothing; only the order
- * changes. Returns the summon_fx[] index of the k-th structure effect, or -1. */
 BT_HD static int bt_struct_slot(BT_DEVICE BtState* s, int k) {
     int seen = 0;
-    for (int i = 0; i < s->n_summon_fx; i++) {
-        if (s->summon_fx[i].is_pet || bt_summon_considered_turret(s, i)) continue;
-        if (seen++ == k) return i;
-    }
-    for (int rank = 0; rank < 7; rank++)
+    for (int rank = -1; rank < BT_TURRET_RANK_COUNT; rank++)
         for (int i = 0; i < s->n_summon_fx; i++) {
-            if (!bt_summon_considered_turret(s, i)) continue;
-            if (bt_turret_rank(BT_ITEM_EFF_ROWS[s->summon_fx[i].row].text_key) != rank) continue;
+            if (s->summon_fx[i].is_pet || bt_turret_rank(s, i) != rank) continue;
             if (seen++ == k) return i;
         }
     return -1;
 }
 
-/* get_spawn_pos_in_area(base_pos, area) / ZoneService.get_rand_pos(edge) for one
- * queued structure or pet copy (entity_spawner.gd:536-563). group_structures_hash
- * is set only by the Engineer (engineer_effect_3), never for Bull, so the
- * group_structures branch -- and the base_pos/spawn_radius draws it alone needs --
- * is not taken. `base_x/base_y/spawn_radius` are the pet-branch position inputs. */
 BT_HD static void bt_summon_pos(BT_DEVICE BtState* s, int fi, int is_pet,
                                 float base_x, float base_y, float spawn_radius,
                                 BT_THREAD float* ox, BT_THREAD float* oy) {
     BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[s->summon_fx[fi].row];
-    if (is_pet) {
+    if (is_pet || (s->scalar_effect[BT_ISTR_GROUP_STRUCTURES] > 0.0f && E->can_be_grouped))
         bt_pos_in_area(s, base_x, base_y, spawn_radius, 0.0f, 0, ox, oy);
-        return;
-    }
-    /* entity_spawner.gd:543-550: pos is drawn from get_rand_pos first
-     * (group_structures is false for Bull/Demon), and a spawn_around_player /
-     * spawn_in_center override then REPLACES it -- both rand_range pairs run. */
-    bt_rand_pos(s, BT_EDGE_MAP_DIST * 2.5f, ox, oy);   /* ZoneService.get_rand_pos(160) */
+    else
+        bt_rand_pos(s, BT_EDGE_MAP_DIST * 2.5f, ox, oy);
+    if (is_pet) return;
+    /* entity_spawner.gd:643-648 draws the first position even for overrides. */
     if (E->spawn_around_player != -1)
         bt_pos_in_area(s, s->px, s->py, (float)E->spawn_around_player, 0.0f, 0, ox, oy);
     else if (E->spawn_in_center != -1)
@@ -5116,13 +5119,9 @@ BT_HD static void bt_structure_timer(BT_DEVICE BtState* s) {
     int n_pet_fx = 0;
     for (int i = 0; i < s->n_summon_fx; i++)
         if (s->summon_fx[i].is_pet && s->summon_fx[i].copies > 0) { n_pet_fx = 1; break; }
-    /* entity_spawner.gd:537: base_pos is drawn once per player per StructureTimer
-     * tick whenever the player owns any structure effect, BEFORE the spawn gate,
-     * so it runs even on ticks where nothing spawns.  group_structures is false
-     * for Bull/Demon, so the drawn value is unused -- the two rand_range draws
-     * still consume the stream in source order. */
+    /* entity_spawner.gd:636 draws once per timer tick even if no spawn is due. */
+    float sbx = 0.0f, sby = 0.0f;
     if (n_struct > 0) {
-        float sbx, sby;
         bt_pos_in_area(s, BT_ARENA_W * 0.5f, BT_ARENA_H * 0.5f,
                        (float)((int)(BT_ARENA_W / 3.0f)), 0.0f, 0, &sbx, &sby);
     }
@@ -5135,7 +5134,7 @@ BT_HD static void bt_structure_timer(BT_DEVICE BtState* s) {
         if (!repeat && s->base_struct_spawned) continue;
         for (int c = 0; c < (int)s->summon_fx[fi].copies; c++) {
             float x, y;
-            bt_summon_pos(s, fi, 0, 0.0f, 0.0f, radius, &x, &y);
+            bt_summon_pos(s, fi, 0, sbx, sby, radius, &x, &y);
             bt_queue_struct(s, fi, s->summon_fx[fi].row, x, y);
         }
     }
@@ -5313,12 +5312,14 @@ BT_HD static void bt_add_projectile_emitter(BT_DEVICE BtState* s, unsigned short
     }
 }
 
-/* linked_stats.gd:12-78: recompute every registered link from the CURRENT stats:
- * amount = int(value * (actual_stat / nb_stat_scaled)), signed, times the owned
- * multiplicity of that link row. The source is RunData.get_stat (permanent only)
- * plus TempStats.get_stat when the row's perm_stats_only is false -- both gained
- * by get_stat_gain and neither including the link layer itself. link_stat holds
- * the raw LinkedStats contribution; bt_core_stat_sync gains+caps it. */
+BT_HD static int bt_living_tree_count(BT_DEVICE BtState* s) {
+    int n = 0;
+    for (int i = 0; i < s->e_used; i++)
+        if (s->ealive[i] && s->eneutral[i]) n++;
+    return n;
+}
+
+/* linked_stats.gd:12-78 reads these counts before applying the link ratio. */
 BT_HD static float bt_link_special_source(BT_DEVICE BtState* s, unsigned short key,
                                           BT_THREAD int* supported) {
     *supported = 1;
@@ -5350,19 +5351,15 @@ BT_HD static float bt_link_special_source(BT_DEVICE BtState* s, unsigned short k
             if (s->summon_fx[i].copies > 0) {
                 BT_CONST_PTR(BtItemEff) fx = &BT_ITEM_EFF_ROWS[s->summon_fx[i].row];
                 int structure = !s->summon_fx[i].is_pet || fx->is_structure;
-                if ((key == BT_ISTR_PET && s->summon_fx[i].is_pet && !fx->is_structure) ||
+                if ((key == BT_ISTR_PET && (s->summon_fx[i].is_pet || fx->is_pet)) ||
                     (key == BT_ISTR_STRUCTURE && structure)) n++;
             }
+        if (key == BT_ISTR_PET) n += (int)s->scalar_effect[BT_ISTR_JELLYSHIELD_COUNT];
         if (key == BT_ISTR_STRUCTURE && s->item_owned[BT_ITEM_IDX_POCKET_FACTORY] > 0)
             n += s->item_owned[BT_ITEM_IDX_POCKET_FACTORY];
         return (float)n;
     }
-    if (key == BT_ISTR_LIVING_TREE) {
-        int n = 0;
-        for (int i = 0; i < s->e_used; i++)
-            if (s->ealive[i] && s->eneutral[i]) n++;
-        return (float)n;
-    }
+    if (key == BT_ISTR_LIVING_TREE) return (float)bt_living_tree_count(s);
     *supported = 0;
     return 0.0f;
 }
@@ -5561,14 +5558,24 @@ BT_HD static int bt_apply_atk_spd_mod_cd(int base_cd, float mod) {
 /* weapon_service.gd:489-495 apply_scaling_stats_to_damage / sum_scaling_stat_values
  * then dlc_1_data.gd:381-386 _boost_scaling_sats (ratio * (1+mod)). */
 BT_HD static int bt_scaling_damage(BT_DEVICE BtState* s, int damage,
-                                   unsigned short first, unsigned short count, float mod) {
+                                   unsigned short first, unsigned short count, float mod, int is_pet) {
     float sum = 0.0f;
+    unsigned int present = 0;
     for (int i = 0; i < (int)count; i++) {
         if ((int)(first + i) >= BT_NITEM_SCALING) break;
         BtItemScaling sc = BT_ITEM_SCALING[first + i];
         int id = bt_core_id_from_istr(sc.stat);
         if (id == 255) continue;
+        present |= 1u << id;
         sum += bt_core_stat_read(s, id) * (sc.ratio * (1.0f + mod));
+    }
+    /* weapon_service.gd:673-686 copies the first ratio only to missing stats,
+     * before apply_scaling_stats_to_damage truncates the total (:525-526). */
+    if (is_pet && count && first < BT_NITEM_SCALING && s->scalar_effect[BT_ISTR_BEAST_MASTER_EFFECT] > 0.0f) {
+        const int ids[] = {6, 7, 8, 16};
+        float ratio = BT_ITEM_SCALING[first].ratio * (1.0f + mod);
+        for (int i = 0; i < 4; i++)
+            if (!(present & (1u << ids[i]))) sum += bt_core_stat_read(s, ids[i]) * ratio;
     }
     int v = (int)((float)damage + sum);
     return v < 1 ? 1 : v;
@@ -6068,6 +6075,8 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
     case BT_ITEMEFF_BOT_O_MINE:
     case BT_ITEMEFF_CATLING_GUN:
     case BT_ITEMEFF_RATZILLA:
+    case BT_ITEMEFF_MOSQUITOR:
+    case BT_ITEMEFF_HUNGRY_HUNGRY_DINOSAUR:
     case BT_ITEMEFF_LOOTWORM:
     case BT_ITEMEFF_DOC_MOTH:
     case BT_ITEMEFF_SCAPEGOAT:
@@ -9438,7 +9447,15 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
     for (int p = 0; p < s->pet_n; p++) {
         if (!s->pet_alive[p] || s->pet_weapon_ready[p]) continue;
         int ai = bt_pet_ai_index_row((int)s->pet_opcode[p], (int)s->pet_row[p]);
-        if (ai < 0 || (BT_PET_AI[ai].subclass != 2 && BT_PET_AI[ai].subclass != 3)) continue;
+        if (ai < 0) continue;
+        /* mosquitor.gd:29-44 uses its own scaled pet weapon. */
+        if (BT_PET_AI[ai].subclass == 3) {
+            s->pet_timer[p] = bt_rand_range(s, s->pet_cd[p] * 15.0f, s->pet_cd[p] * 60.0f);
+            s->pet_weapon_ranged[p] = 1;
+            s->pet_weapon_ready[p] = 1;
+            continue;
+        }
+        if (BT_PET_AI[ai].subclass != 2) continue;
         int best = -1, best_tier = -1;
         float best_dps = -1.0f;
         BtPlayerWeaponStats best_stats;
@@ -9466,8 +9483,6 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         s->pet_dmg[p] = (float)(best_stats.damage > 0 ? best_stats.damage : 1);
         s->pet_cd[p] = (float)(best_stats.cooldown > 0 ? best_stats.cooldown : 2) / 60.0f;
         s->pet_timer[p] = s->pet_cd[p];
-        if (BT_PET_AI[ai].subclass == 3)
-            s->pet_timer[p] = bt_rand_range(s, s->pet_cd[p] * 15.0f, s->pet_cd[p] * 60.0f);
         s->pet_range[p] = (float)(best_stats.max_range > 0 ? best_stats.max_range : 25);
         s->pet_pspeed[p] = (float)(best_stats.projectile_speed > 0 ? best_stats.projectile_speed : 500);
         s->pet_nproj[p] = (unsigned char)(best_stats.nb_projectiles > 0 ? best_stats.nb_projectiles : 1);

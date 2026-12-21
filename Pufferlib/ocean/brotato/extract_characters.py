@@ -125,6 +125,9 @@ DISPATCHER_CLASSES = {
     "FirePuddleOnBurningDeathEffect", "FireTrailEffect", "ItemExplodingAndBurnEffect",
 }
 DEPENDENCY_KEYS = {"dig_sites", "poacher_zone_materials", "trees_start_wave", "map_size"}
+IMPLEMENTED_CHARACTER_DEPENDENCIES = {
+    "beast_master": ("bt_character_starting_apply", "test_brotato_character_summons"),
+}
 DYNAMIC_STAT_SOURCES = {
     key: ("bt_link_special_source", "test_brotato_characters") for key in (
         "crates_collected", "different_item", "duplicate_item", "free_weapon_slots",
@@ -211,6 +214,10 @@ IMPLEMENTED_EFFECT_KEYS = {
     "no_cure_between_wave": ("bt_progress_shop_go", "test_brotato_progression"),
     "no_fruit_attracted_end_of_wave": ("bt_loot_wave_end_begin", "test_brotato_loot"),
     "pacifist": ("bt_progress_end_wave", "test_brotato_progression"),
+    "cryptid": ("bt_progress_end_wave", "test_brotato_character_summons"),
+    "group_structures": ("bt_summon_pos", "test_brotato_character_summons"),
+    "max_turret_count": ("bt_restrict_turret_count", "test_brotato_character_summons"),
+    "beast_master_effect": ("bt_scaling_damage", "test_brotato_character_summons"),
     "poisoned_fruit": ("bt_loot_consumable_for_tier", "test_brotato_characters"),
     "gold": ("bt_character_step_gold", "test_brotato_characters"),
     "percent_materials": ("bt_temporal_gold_stat_tick", "test_brotato_characters"),
@@ -509,7 +516,7 @@ def read_character(resolver, class_by_path, res_path):
                 gap("character_effect", "unregistered key=%s" % key, epath)
             if key in DEPENDENCY_KEYS and key not in IMPLEMENTED_EFFECT_KEYS:
                 gap("character_effect_dependency", key, epath)
-            if my_id == "character_beast_master":
+            if my_id == "character_beast_master" and "beast_master" not in IMPLEMENTED_CHARACTER_DEPENDENCIES:
                 gap("character_effect_dependency", "beast_master", epath)
     return out
 
@@ -906,7 +913,7 @@ def validate_registrations():
             with open(os.path.join(source_root, name), encoding="utf-8", errors="replace") as handle:
                 source_text += handle.read()
     test_root = os.path.join(os.path.dirname(source_root), "..", "tests")
-    registries = (IMPLEMENTED_EFFECT_KEYS, NONCORE_GAIN_KEYS,
+    registries = (IMPLEMENTED_EFFECT_KEYS, IMPLEMENTED_CHARACTER_DEPENDENCIES, NONCORE_GAIN_KEYS,
                   DYNAMIC_STAT_SOURCES, LINK_TARGET_KEYS)
     for registry in registries:
         for function_name, test_name in registry.values():
