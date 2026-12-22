@@ -1,5 +1,6 @@
 #pragma once
 
+#include "brotato_action_repeat.h"
 #include "brotato_env_roster.h"
 #include "brotato_snapshot_pool.h"
 
@@ -110,15 +111,27 @@ BT_HD static inline void bt_roster_record(const BtState* s, BtRosterBatch* batch
     }
 }
 
-static inline void bt_roster_step(BtState* s, int action, float* obs, float* reward,
-        float* terminal, BtRosterBatch* batch, BtRosterDraw* draw) {
+static inline int bt_action_repeat(Dict* kwargs) {
+    DictItem* item = dict_find(kwargs, "action_repeat");
+    if (!item) return 1;
+    double value = item->value;
+    if (!(value >= 1 && value <= 2147483647 && value == (int)value)) {
+        fprintf(stderr, "brotato: action_repeat must be a positive integer\n");
+        exit(1);
+    }
+    return (int)value;
+}
+
+static inline int bt_roster_step(BtState* s, int action, float* obs, float* reward,
+        float* terminal, BtRosterBatch* batch, BtRosterDraw* draw, int repeat) {
     s->defer_reset = (unsigned char)batch->config.dynamic;
-    bt_core_step(s, action, obs, reward, terminal);
+    int frames = bt_step_repeat(s, action, obs, reward, terminal, repeat);
     s->defer_reset = 0;
-    if (*terminal == 0.0f || !batch->config.dynamic) return;
+    if (*terminal == 0.0f || !batch->config.dynamic) return frames;
     bt_roster_record(s, batch);
     bt_roster_reset(s, &batch->config, draw);
     bt_core_observe(s, obs);
+    return frames;
 }
 
 BT_HD static inline void bt_roster_reduce_static(const BtState* s, BtCharStats* stats) {

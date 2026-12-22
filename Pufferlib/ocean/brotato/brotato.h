@@ -91,6 +91,8 @@ typedef struct Env {
     int tag;
     int boundary_reached;
     int num_agents;
+    int action_repeat;
+    BtStepStats steps;
     BtRosterBatch roster;
     BtRosterWindow roster_window;
     BtRosterDraw draw;
@@ -390,6 +392,7 @@ void add_log(Brotato* env) {
 }
 
 void puf_reset(Brotato* env) {
+    env->steps.episode_decisions = 0;
     bt_roster_reset(&env->state, &env->roster.config, &env->draw);
     if (env->snap_pool != NULL) {
         (void)bt_cpu_snap_try_load(env->snap_pool, &env->state, &env->snap_rng);
@@ -411,8 +414,9 @@ void puf_step(Brotato* env) {
     }
     float* actions = env->agents[0].actions;
     int action = actions ? (int)actions[0] : 0;
-    bt_roster_step(&env->state, action, env->agents[0].observations,
-                 env->agents[0].rewards, env->agents[0].terminals, &env->roster, &env->draw);
+    int frames = bt_roster_step(&env->state, action, env->agents[0].observations,
+                 env->agents[0].rewards, env->agents[0].terminals, &env->roster, &env->draw, env->action_repeat);
+    bt_record_step(&env->steps, frames, *env->agents[0].terminals);
     if (env->curr_active) {
         float cur_fn = env->state.log.n - env->state.log.snapshot_starts;
         float cur_fp = env->state.log.perf - env->state.log.perf_snapshot;
@@ -792,6 +796,7 @@ void puf_log(Log* log, Dict* out) {
     dict_set(out, "score", log->score);
     dict_set(out, "episode_return", log->episode_return);
     dict_set(out, "episode_length", log->episode_length);
+    dict_set(out, "episode_length_frames", log->episode_length);
     dict_set(out, "n", log->n);
     dict_set(out, "endless_wave", log->endless_wave);
     dict_set(out, "start_wave_mean", log->start_wave);
@@ -832,7 +837,11 @@ void puf_vec_log_extra(Env* envs, int count, Dict* out) {
     double snap_ret = 0.0;
     double start_wave_sum = 0.0;
     double diff_level_sum = 0.0;
+    double frames = 0, decisions = 0, completed = 0;
     for (int i = 0; i < count; i++) {
+        frames += envs[i].steps.frames;
+        decisions += envs[i].steps.decisions;
+        completed += envs[i].steps.completed_decisions;
         diff_level_sum += (double)envs[i].state.difficulty;
         float n = envs[i].log.n;
         if (n <= 0.0f) continue;
@@ -866,7 +875,9 @@ void puf_vec_log_extra(Env* envs, int count, Dict* out) {
             }
         }
     }
+    if (decisions > 0) dict_set(out, "frames_per_decision", frames / decisions);
     if (total_n > 0.0) {
+        dict_set(out, "episode_length_decisions", completed / total_n);
         double fresh_n = total_n - snap_n;
         dict_set(out, "start_wave_mean", (float)(start_wave_sum / total_n));
         dict_set(out, "snapshot_starts", (float)snap_n);
@@ -896,9 +907,13 @@ void puf_vec_log_extra(Env* envs, int count, Dict* out) {
 }
 
 void puf_clear_chars(Env* envs, int count) {
-    if (!envs || count <= 0 || !envs->roster.config.adaptive) return;
-    for (int i = 0; i < count; i++)
-        memset(envs[i].roster.stats, 0, sizeof(envs[i].roster.stats));
+    if (!envs || count <= 0) return;
+    for (int i = 0; i < count; i++) {
+        BtStepStats* stats = &envs[i].steps;
+        stats->frames = stats->decisions = stats->completed_decisions = 0;
+        if (envs->roster.config.adaptive)
+            memset(envs[i].roster.stats, 0, sizeof(envs[i].roster.stats));
+    }
 }
 
 void puf_write_chars(Env* envs, const char* path, long epoch, long steps) {
@@ -1028,6 +1043,8 @@ void puf_init(Env* env, Dict* kwargs) {
     env->client = NULL;
     env->agents[0].action_mask = NULL;
     env->agents[0].policy = 0;
+    env->action_repeat = bt_action_repeat(kwargs);
+    memset(&env->steps, 0, sizeof(env->steps));
     int shop_steps = (int)dict_get(kwargs, "shop_steps");
     int shop_action_budget = 0;
     {
