@@ -450,3 +450,107 @@ def test_list_show_compare_local_end_to_end() -> None:
         assert "run_ckpt_only" in cmp_md
         assert "缺 metrics.csv" in cmp_md
         assert "Δ(run_sparse_missing_cols - base)" in cmp_md
+
+
+def test_f14_extended_and_legacy_csv_schema_compatibility() -> None:
+    with tempfile.TemporaryDirectory(prefix="bt_f14_csv_") as td:
+        root = Path(td)
+        drive_root = root / "fake_drive"
+        logs_dir = drive_root / "logs" / "brotato"
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        reports_dir = root / "reports"
+
+        # New 27-column CSV matching PUF_METRICS_CSV_HEADER, including empty optional cells.
+        new_run = "run_f14_new_schema"
+        header_new = (
+            "agent_steps,epoch,uptime,sps,env_n,perf,score,episode_return,"
+            "episode_length,endless_wave,loss_total,loss_policy,loss_value,"
+            "loss_entropy,kl,clipfrac,vram_used_gb,vram_total_gb,gpu_percent,"
+            "perf_wave1,perf_snapshot,episode_return_wave1,episode_return_snapshot,"
+            "snapshot_starts,start_wave_mean,lr,ent_coef"
+        )
+        rows_new = [
+            header_new,
+            "100000000,100,120.0,600000.0,64,2.1,20,25.0,900,2.1,0.3,0.02,0.28,1.9,0.01,0.05,18.0,22.0,95.0,"
+            "2.100000,,25.000000,,0,1.000000,0.001,0.02",
+            "500000000,500,600.0,580000.0,80,3.2,45,44.0,1100,4.0,0.25,0.01,0.24,1.7,0.01,0.04,18.2,22.0,96.0,"
+            "3.200000,7.500000,32.000000,68.000000,20,2.500000,0.0008,0.015",
+        ]
+        (logs_dir / f"{new_run}_metrics.csv").write_text("\n".join(rows_new) + "\n", encoding="utf-8")
+        (logs_dir / f"{new_run}.ini").write_text(
+            "\n".join(
+                [
+                    "# PufferLib log v1",
+                    "[env]",
+                    "character = demon",
+                    "difficulty = 6",
+                    "endless = 1",
+                    "snapshot_pool_size = 256",
+                    "snapshot_min_wave = 5",
+                    "snapshot_max_wave = 12",
+                    "snapshot_start_prob = 0.25",
+                    "[train]",
+                    "learning_rate = 0.001",
+                    "ent_coef = 0.02",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        # Old 19-column CSV missing all F14 columns.
+        old_run = "run_f14_legacy_19col"
+        header_old = (
+            "agent_steps,epoch,uptime,sps,env_n,perf,score,episode_return,"
+            "episode_length,endless_wave,loss_total,loss_policy,loss_value,"
+            "loss_entropy,kl,clipfrac,vram_used_gb,vram_total_gb,gpu_percent"
+        )
+        rows_old = [
+            header_old,
+            "100000000,100,120.0,600000.0,64,2.0,18,22.0,850,2.0,0.3,0.02,0.28,1.9,0.01,0.05,18.0,22.0,95.0",
+            "500000000,500,600.0,590000.0,72,2.8,36,34.0,1000,2.8,0.25,0.01,0.24,1.7,0.01,0.04,18.1,22.0,96.0",
+        ]
+        (logs_dir / f"{old_run}_metrics.csv").write_text("\n".join(rows_old) + "\n", encoding="utf-8")
+        (logs_dir / f"{old_run}.ini").write_text(
+            "# PufferLib log v1\n[env]\ncharacter = demon\ndifficulty = 6\nendless = 1\nsnapshot_pool_size = 0\n"
+            "[train]\nlearning_rate = 0.001\nent_coef = 0.02\n",
+            encoding="utf-8",
+        )
+
+        res_new = _run_report(
+            "show", new_run, "--source", "local", "--drive-root", str(drive_root),
+            "--reports-dir", str(reports_dir), "--json",
+        )
+        rep_new = json.loads(res_new.stdout)
+        assert rep_new["stats"]["nan_or_inf_count"] == 0
+        assert rep_new["stats"]["lr_source"] == "csv"
+        assert rep_new["stats"]["ent_coef_source"] == "csv"
+        assert abs(rep_new["stats"]["episode_return_wave1_last"] - 32.0) < 1e-6
+        assert abs(rep_new["stats"]["episode_return_snapshot_last"] - 68.0) < 1e-6
+        assert abs(rep_new["stats"]["start_wave_mean_last"] - 2.5) < 1e-6
+        assert abs(rep_new["stats"]["snapshot_starts_last"] - 20.0) < 1e-6
+        assert "w<=12" in rep_new["config"]["snapshot_pool"]
+        for k in (
+            "env/perf_wave1",
+            "env/perf_snapshot",
+            "env/episode_return_wave1",
+            "env/episode_return_snapshot",
+            "env/start_wave_mean",
+            "env/snapshot_starts",
+        ):
+            assert k in rep_new["stats"]["breakdown_keys"]
+        _assert_valid_png(reports_dir / new_run / "curves.png")
+
+        res_old = _run_report(
+            "show", old_run, "--source", "local", "--drive-root", str(drive_root),
+            "--reports-dir", str(reports_dir), "--json",
+        )
+        rep_old = json.loads(res_old.stdout)
+        assert rep_old["stats"]["nan_or_inf_count"] == 0
+        assert rep_old["stats"]["lr_source"] == "ini_schedule"
+        assert rep_old["stats"]["ent_coef_source"] == "ini_schedule"
+        assert rep_old["stats"]["episode_return_wave1_last"] is None
+        assert rep_old["stats"]["episode_return_snapshot_last"] is None
+        assert rep_old["stats"]["start_wave_mean_last"] is None
+        assert rep_old["stats"]["snapshot_starts_last"] is None
+        _assert_valid_png(reports_dir / old_run / "curves.png")

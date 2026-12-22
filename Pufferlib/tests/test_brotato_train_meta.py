@@ -6,6 +6,8 @@ import json
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -882,6 +884,75 @@ class TestBrotatoTrainInfra(unittest.TestCase):
             self.assertEqual(data["resume_points"][0]["agent_steps"], 1048576)
             self.assertEqual(data["resume_points"][0]["epoch"], 1)
             self.assertEqual(data["resume_points"][0]["checkpoint"], "0000000001048576.bin")
+
+    def test_startup_ini_sync_and_optional_empty_csv_cells(self) -> None:
+        nb = json.loads(NOTEBOOK_PATH.read_text(encoding="utf-8"))
+        joined = "\n".join("".join(c.get("source", [])) for c in nb.get("cells", []))
+        self.assertIn("sync_startup_ini", joined)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            local_ckpt = root / "local_ckpt"
+            drive_ckpt = root / "drive_ckpt"
+            local_log = root / "local_log"
+            drive_log = root / "drive_log"
+            for d in (local_ckpt, drive_ckpt, local_log, drive_log):
+                d.mkdir(parents=True, exist_ok=True)
+
+            run_id = "run_f14_startup"
+            syncer = brotato_train_sync.DriveSyncer(
+                local_ckpt_dir=local_ckpt,
+                drive_ckpt_dir=drive_ckpt,
+                local_log_dir=local_log,
+                drive_log_dir=drive_log,
+                run_id=run_id,
+            )
+
+            def _delayed_write() -> None:
+                time.sleep(0.15)
+                (local_log / f"{run_id}.ini").write_text(
+                    "# PufferLib log v1\n[env]\nsnapshot_pool_size = 128\nsnapshot_max_wave = 10\n",
+                    encoding="utf-8",
+                )
+
+            writer = threading.Thread(target=_delayed_write, daemon=True)
+            writer.start()
+            res = syncer.sync_startup_ini(timeout_sec=10.0, wait_sec=5.0, poll_sec=0.05)
+            writer.join(timeout=2.0)
+
+            self.assertFalse(res.timed_out)
+            self.assertEqual(res.warnings, [])
+            self.assertEqual(res.copied_priority, [f"{run_id}.ini"])
+            self.assertIn("snapshot_max_wave = 10", (drive_log / f"{run_id}.ini").read_text(encoding="utf-8"))
+
+            csv_path = local_log / f"{run_id}_metrics.csv"
+            csv_path.write_text(
+                "agent_steps,epoch,uptime,sps,env_n,perf,score,episode_return,"
+                "episode_length,endless_wave,loss_total,loss_policy,loss_value,"
+                "loss_entropy,kl,clipfrac,vram_used_gb,vram_total_gb,gpu_percent,"
+                "perf_wave1,perf_snapshot,episode_return_wave1,episode_return_snapshot,"
+                "snapshot_starts,start_wave_mean,lr,ent_coef\n"
+                "1048576,1,10.0,500000,10,1.5,12,10.0,900,1.5,0.2,0.02,0.18,2.1,0.001,0.01,10.5,24.0,95,"
+                "1.500000,,10.000000,,0,1.000000,0.001,0.02\n",
+                encoding="utf-8",
+            )
+            report_out = root / "smoke_f14.json"
+            run_meta(
+                "smoke-report",
+                "--csv", str(csv_path),
+                "--out", str(report_out),
+                "--run-id", run_id,
+                "--gpu-name", "NVIDIA L4",
+                "--cuda-arch", "sm_89",
+                "--config-path", "config/brotato_d6_endless.ini",
+                "--character", "demon",
+                "--starting-weapon", "weapon_ghost_scepter",
+                "--difficulty", "6",
+                "--endless", "1",
+            )
+            rep = json.loads(report_out.read_text(encoding="utf-8"))
+            self.assertFalse(rep["has_nan_or_inf"])
+            self.assertEqual(rep["rows"], 1)
 
 
 if __name__ == "__main__":

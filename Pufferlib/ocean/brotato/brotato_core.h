@@ -3673,6 +3673,7 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
     s->log.start_wave = 0.0f;
     s->log.snapshot_starts = 0.0f;
     s->log.perf_snapshot = 0.0f;
+    s->log.episode_return_snapshot = 0.0f;
     /* Keep rew fields deterministic across CPU/CUDA/Metal before any host
      * bt_reward_cfg_init runs; default scale 1.0 preserves bare-core tests. */
     s->rew.gamma = 0.99f;
@@ -4262,6 +4263,7 @@ BT_HD void bt_core_add_log(BT_DEVICE BtState* s) {
     if (s->ep_from_snapshot) {
         s->log.snapshot_starts += 1.0f;
         s->log.perf_snapshot += (float)s->wave;
+        s->log.episode_return_snapshot += s->episode_return;
     }
 }
 /* spawner.gd:9-18: a spawner's death emits its child spawns (forward decl). */

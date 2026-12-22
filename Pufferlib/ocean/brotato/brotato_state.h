@@ -730,6 +730,7 @@ struct Log {
     float start_wave;
     float snapshot_starts;
     float perf_snapshot;
+    float episode_return_snapshot;
 };
 
 /* gain_stat_for_every_stat_effect mechanics live in brotato_item_effects.h:
