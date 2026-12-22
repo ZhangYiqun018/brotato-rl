@@ -102,7 +102,7 @@ BT_HD static void bt_iwb_remove(BT_DEVICE BtState* s, int bucket, unsigned short
 /* The weapon-count multiplier of one bucket (run_data.gd:1093-1166). */
 BT_HD static int bt_iwb_count(BT_DEVICE BtState* s, int bucket) {
     int n = (int)s->wpn_count;
-    if (n > BT_SLOTS) n = BT_SLOTS;
+    if (n > BT_WEAPON_CAPACITY) n = BT_WEAPON_CAPACITY;
     switch (bucket) {
     case BT_IWB_UNIQUE:
         return bt_weapon_unique_families(s);

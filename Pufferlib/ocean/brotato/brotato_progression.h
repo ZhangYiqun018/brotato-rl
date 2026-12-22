@@ -299,7 +299,7 @@ BT_HD static int bt_progress_item_candidate(BT_DEVICE BtState* s, int item, int 
  * identical in both branches (type draw, rand_wanted, tier, [item: wanted-tag,
  * pick, axolotl 50% reroll], curse), so Bull's stream is byte-identical. */
 BT_HD static int bt_progress_shop_kind(BT_DEVICE BtState* s, int offered, int roll) {
-    if (bt_character_weapon_slots(s->character) <= 0 ||
+    if (bt_weapon_slot_cap(s) <= 0 ||
         s->scalar_effect[BT_ISTR_EFFECT_NO_WEAPON_IN_SHOP] > 0.0f) return BT_SHOP_ITEM;
     int early = s->wave <= BT_WSHOP_MAX_WAVE_TWO_WEAPONS_GUARANTEED;
     if (!early && s->guaranteed_bait_count > 0) return BT_SHOP_ITEM;
@@ -508,7 +508,7 @@ BT_HD static void bt_progress_open_shop(BT_DEVICE BtState* s) {
     for (int i = 0; i < 4; i++) s->shop_locked[i] = 0;
     for (int i = 0; i < 4; i++) s->lvl_offers[i] = 0;
     /* a fresh shop scene: every ItemPopup's preview cache starts empty */
-    for (int k = 0; k < BT_SLOTS; k++) s->wpn_mopt_ok[k] = 0;
+    for (int k = 0; k < BT_WEAPON_CAPACITY; k++) s->wpn_mopt_ok[k] = 0;
     bt_meca_refresh_previews(s);
 }
 
@@ -538,6 +538,7 @@ BT_HD static float bt_progress_choose_upgrade(BT_DEVICE BtState* s, int action) 
         /* RunData.apply_item_effects(weapon_slot_upgrade_data): the single effect
          * is `weapon_slot` +1, a run-level scalar with no core stat id. */
         s->scalar_effect[BT_ISTR_WEAPON_SLOT] += BT_UPGRADE_SLOT_VALUE;
+        s->weapon_slot_limit = (unsigned char)bt_weapon_slot_cap(s);
         bt_recompute_links(s);
         s->pending_upgrades--;
         if (s->pending_upgrades > 0) bt_progress_roll_upgrade(s);

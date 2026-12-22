@@ -79,25 +79,25 @@
  *     wpn_dirty + the starting queue.
  *   WeaponEffects: BtWeaponFxState wfx; float player_lifesteal_cd;
  *   melee runtime (this file):
- *     float          wpn_melee_t[BT_SLOTS];          swing elapsed FRAMES
- *     float          wpn_melee_atk_dur[BT_SLOTS];    shooting_data.atk_duration
- *     float          wpn_melee_back_dur[BT_SLOTS];   shooting_data.back_duration
- *     float          wpn_melee_recoil_dur[BT_SLOTS]; stats.recoil_duration
- *     float          wpn_melee_recoil[BT_SLOTS];     stats.recoil
- *     float          wpn_melee_maxrange[BT_SLOTS];   stats.max_range
- *     float          wpn_melee_atkdist[BT_SLOTS];    sweep atk_distance
- *     float          wpn_melee_rot[BT_SLOTS];        weapon facing angle phi
- *     float          wpn_melee_tdist[BT_SLOTS];      _current_target[1]
- *     unsigned short wpn_target[BT_SLOTS];     live enemy slot, 0xFFFF none
- *     unsigned int   wpn_melee_attack_id[BT_SLOTS];  _get_next_attack_id()
- *     unsigned int   wpn_melee_hit[BT_SLOTS][BT_WPROJ_OBJECT_WORDS];
- *     unsigned short wpn_melee_shots[BT_SLOTS];      _nb_shots_taken
- *     unsigned char  wpn_melee_atk[BT_SLOTS];        next_attack_type
- *     unsigned char  wpn_melee_anim[BT_SLOTS];       0 idle, 1 thrust, 2 sweep
- *     unsigned char  wpn_melee_phase[BT_SLOTS];      0 idle,1 recoil,2 out,3 out2,4 back
- *     unsigned char  wpn_melee_hit_on[BT_SLOTS];     enable_hitbox window
- *     unsigned char  wpn_melee_shooting[BT_SLOTS];   _is_shooting
- *     unsigned char  wpn_melee_pending[BT_SLOTS];    a swing DECIDED this step
+ *     float          wpn_melee_t[BT_WEAPON_CAPACITY];          swing elapsed FRAMES
+ *     float          wpn_melee_atk_dur[BT_WEAPON_CAPACITY];    shooting_data.atk_duration
+ *     float          wpn_melee_back_dur[BT_WEAPON_CAPACITY];   shooting_data.back_duration
+ *     float          wpn_melee_recoil_dur[BT_WEAPON_CAPACITY]; stats.recoil_duration
+ *     float          wpn_melee_recoil[BT_WEAPON_CAPACITY];     stats.recoil
+ *     float          wpn_melee_maxrange[BT_WEAPON_CAPACITY];   stats.max_range
+ *     float          wpn_melee_atkdist[BT_WEAPON_CAPACITY];    sweep atk_distance
+ *     float          wpn_melee_rot[BT_WEAPON_CAPACITY];        weapon facing angle phi
+ *     float          wpn_melee_tdist[BT_WEAPON_CAPACITY];      _current_target[1]
+ *     unsigned short wpn_target[BT_WEAPON_CAPACITY];     live enemy slot, 0xFFFF none
+ *     unsigned int   wpn_melee_attack_id[BT_WEAPON_CAPACITY];  _get_next_attack_id()
+ *     BtUidSet       wpn_melee_hit[BT_WEAPON_CAPACITY][BT_MELEE_HIT_BANKS];
+ *     unsigned short wpn_melee_shots[BT_WEAPON_CAPACITY];      _nb_shots_taken
+ *     unsigned char  wpn_melee_atk[BT_WEAPON_CAPACITY];        next_attack_type
+ *     unsigned char  wpn_melee_anim[BT_WEAPON_CAPACITY];       0 idle, 1 thrust, 2 sweep
+ *     unsigned char  wpn_melee_phase[BT_WEAPON_CAPACITY];      0 idle,1 recoil,2 out,3 out2,4 back
+ *     unsigned char  wpn_melee_hit_on[BT_WEAPON_CAPACITY];     enable_hitbox window
+ *     unsigned char  wpn_melee_shooting[BT_WEAPON_CAPACITY];   _is_shooting
+ *     unsigned char  wpn_melee_pending[BT_WEAPON_CAPACITY];    a swing DECIDED this step
  *                                                    whose two RNG draws
  *                                                    (accuracy spread
  *                                                    weapon.gd:344-346,
@@ -109,8 +109,8 @@
  *                                                    draws -- queued before
  *                                                    iteration -- precede the
  *                                                    swing's)
- *     unsigned char  wpn_melee_ddr[BT_SLOTS];        deal_dmg_on_return
- *     unsigned char  wpn_melee_facing[BT_SLOTS];     player facing sign (idle angle)
+ *     unsigned char  wpn_melee_ddr[BT_WEAPON_CAPACITY];        deal_dmg_on_return
+ *     unsigned char  wpn_melee_facing[BT_WEAPON_CAPACITY];     player facing sign (idle angle)
  *
  * HOOKS (parent)
  *   bt_core_reset: bt_melee_reset(s)
@@ -299,37 +299,16 @@ BT_HD static float bt_melee_elapsed(int frames) {
     return acc;
 }
 
-/* ---------------------------------------------------------------------------
- * Weapon attach offsets (player.tscn Weapons/<count>/Attach<i>.position), the
- * layouts weapons_container.gd update_weapons_positions rebuilds.
- * ------------------------------------------------------------------------- */
-#define BT_MELEE_MAX_ATTACH 6
-typedef struct { float x, y; } BtMeleeAttach;
-BT_TABLE BtMeleeAttach BT_MELEE_ATTACH[7][BT_MELEE_MAX_ATTACH] = {
-    { {0,0},{0,0},{0,0},{0,0},{0,0},{0,0} },
-    { {0,30},{0,0},{0,0},{0,0},{0,0},{0,0} },            /* 1 weapon  */
-    { {40,20},{-40,20},{0,0},{0,0},{0,0},{0,0} },        /* 2 weapons */
-    { {40,20},{-40,20},{0,-45},{0,0},{0,0},{0,0} },      /* 3 weapons */
-    { {40,35},{-40,35},{-40,-30},{40,-30},{0,0},{0,0} }, /* 4 weapons */
-    { {35,35},{-35,35},{-55,-20},{55,-20},{0,-55},{0,0} },/* 5 weapons */
-    { {35,45},{-35,45},{-60,0},{60,0},{-35,-45},{35,-45} }/* 6 weapons */
-};
-#define BT_MELEE_WEAPONS_OX 0.0f
-#define BT_MELEE_WEAPONS_OY (-24.0f)
+#include "brotato_weapon_origin.h"
 
-BT_HD static BT_CONST_PTR(BtMeleeAttach) bt_melee_attach_of(int count, int slot) {
-    int c = count < 1 ? 1 : (count > 6 ? 6 : count);
-    int s = slot < 0 ? 0 : (slot > 5 ? 5 : slot);
-    return &BT_MELEE_ATTACH[c][s];
+BT_HD static void bt_melee_clear_hits(BT_DEVICE BtState* s, int slot) {
+    for (int i = 0; i < BT_MELEE_HIT_BANKS; i++) s->wpn_melee_hit[slot][i].n = 0;
 }
 
-/* weapon.gd attach(): weapon.position = attach_to - _attach.position. */
 BT_HD static void bt_melee_origin(BT_DEVICE const BtState* s, int count, int slot,
                                   BT_CONST_PTR(BtWeaponGeom) G,
                                   BT_THREAD float* ox, BT_THREAD float* oy) {
-    BT_CONST_PTR(BtMeleeAttach) a = bt_melee_attach_of(count, slot);
-    *ox = s->px + BT_MELEE_WEAPONS_OX + a->x - G->attach_x;
-    *oy = s->py + BT_MELEE_WEAPONS_OY + a->y - G->attach_y;
+    bt_weapon_origin(s, count, slot, G, ox, oy);
 }
 
 /* ---------------------------------------------------------------------------
@@ -992,7 +971,7 @@ BT_HD static void bt_melee_begin_swing(BT_DEVICE BtState* s, int slot, int count
         s->wpn_melee_anim[slot] = BT_MELEE_ANIM_THRUST;
     }
 
-    for (int w = 0; w < BT_WPROJ_OBJECT_WORDS; w++) s->wpn_melee_hit[slot][w] = 0u;
+    bt_melee_clear_hits(s, slot);
     s->wpn_melee_t[slot] = 0.0f;
     s->wpn_melee_phase[slot] = 1;
 
@@ -1024,7 +1003,7 @@ BT_HD static void bt_melee_begin_swing(BT_DEVICE BtState* s, int slot, int count
 BT_HD static void bt_melee_flush_slot(BT_DEVICE BtState* s, int slot) {
     unsigned short wid;
     BtPlayerWeaponStats st;
-    if (slot < 0 || slot >= BT_SLOTS) return;
+    if (slot < 0 || slot >= BT_WEAPON_CAPACITY) return;
     if (!s->wpn_melee_pending[slot]) return;
     s->wpn_melee_pending[slot] = 0;
     wid = s->wpn_id[slot];
@@ -1058,7 +1037,7 @@ BT_HD static void bt_melee_flush_slot(BT_DEVICE BtState* s, int slot) {
 BT_HD static void bt_melee_flush(BT_DEVICE BtState* s) {
     int count = (int)s->wpn_count;
     if (count <= 0) return;
-    if (count > BT_SLOTS) count = BT_SLOTS;
+    if (count > BT_WEAPON_CAPACITY) count = BT_WEAPON_CAPACITY;
     for (int slot = 0; slot < count; slot++) bt_melee_flush_slot(s, slot);
 }
 
@@ -1066,7 +1045,7 @@ BT_HD static void bt_melee_flush(BT_DEVICE BtState* s) {
  * reset / hooks / per-wave cooldown reset.
  * ------------------------------------------------------------------------- */
 BT_HD static void bt_melee_reset(BT_DEVICE BtState* s) {
-    for (int i = 0; i < BT_SLOTS; i++) {
+    for (int i = 0; i < BT_WEAPON_CAPACITY; i++) {
         s->wpn_cd[i] = 0.0f;
         s->wpn_melee_t[i] = 0.0f;
         s->wpn_melee_atk_dur[i] = 0.0f;
@@ -1095,7 +1074,7 @@ BT_HD static void bt_melee_reset(BT_DEVICE BtState* s) {
         s->wpn_melee_pending[i] = 0;
         s->wpn_melee_ddr[i] = 0;
         s->wpn_melee_facing[i] = 1;
-        for (int w = 0; w < BT_WPROJ_OBJECT_WORDS; w++) s->wpn_melee_hit[i][w] = 0u;
+        bt_melee_clear_hits(s, i);
     }
 }
 
@@ -1130,7 +1109,7 @@ BT_HD static void bt_melee_create_runtime(BT_DEVICE BtState* s, int slot,
     s->wpn_target[slot] = (unsigned short)BT_MELEE_NO_TARGET;
     s->wpn_melee_attack_id[slot] = 0u;
     s->wpn_melee_shots[slot] = 0;
-    for (int w = 0; w < BT_WPROJ_OBJECT_WORDS; w++) s->wpn_melee_hit[slot][w] = 0u;
+    bt_melee_clear_hits(s, slot);
     s->wpn_cd[slot] = bt_wfx_next_cooldown(s, st->cooldown, st->additional_cd_every,
                                            0, weapon_count, 1, st->additional_cd_multiplier);
     /* reset_cooldown (weapon.gd:324-326 + 349-350): the ONE shared clamp in
@@ -1145,7 +1124,7 @@ BT_HD static void bt_melee_create_runtime(BT_DEVICE BtState* s, int slot,
 /* The copy that just landed in `slot`: Weapon._ready -> init_stats(true) ->
  * get_next_cooldown(true) (ONE rand_range draw) then reset_cooldown. */
 BT_HD static void bt_weapon_melee_slot_reset(BT_DEVICE BtState* s, int slot) {
-    if (slot < 0 || slot >= BT_SLOTS) return;
+    if (slot < 0 || slot >= BT_WEAPON_CAPACITY) return;
     unsigned short wid = s->wpn_id[slot];
     if (wid >= BT_NWEAPONS || BT_WEAPONS[wid].kind != BT_WEAPON_KIND_MELEE) return;
     BtPlayerWeaponStats st;
@@ -1156,7 +1135,7 @@ BT_HD static void bt_weapon_melee_slot_reset(BT_DEVICE BtState* s, int slot) {
 }
 
 BT_HD static void bt_weapon_melee_slot_move(BT_DEVICE BtState* s, int from, int to) {
-    if (from < 0 || from >= BT_SLOTS || to < 0 || to >= BT_SLOTS) return;
+    if (from < 0 || from >= BT_WEAPON_CAPACITY || to < 0 || to >= BT_WEAPON_CAPACITY) return;
     s->wpn_melee_t[to] = s->wpn_melee_t[from];
     s->wpn_melee_atk_dur[to] = s->wpn_melee_atk_dur[from];
     s->wpn_melee_back_dur[to] = s->wpn_melee_back_dur[from];
@@ -1186,11 +1165,12 @@ BT_HD static void bt_weapon_melee_slot_move(BT_DEVICE BtState* s, int from, int 
     s->wpn_melee_pending[to] = s->wpn_melee_pending[from];
     s->wpn_melee_ddr[to] = s->wpn_melee_ddr[from];
     s->wpn_melee_facing[to] = s->wpn_melee_facing[from];
-    for (int w = 0; w < BT_WPROJ_OBJECT_WORDS; w++) s->wpn_melee_hit[to][w] = s->wpn_melee_hit[from][w];
+    for (int i = 0; i < BT_MELEE_HIT_BANKS; i++)
+        s->wpn_melee_hit[to][i] = s->wpn_melee_hit[from][i];
 }
 
 BT_HD static void bt_weapon_melee_slot_erase(BT_DEVICE BtState* s, int slot) {
-    if (slot < 0 || slot >= BT_SLOTS) return;
+    if (slot < 0 || slot >= BT_WEAPON_CAPACITY) return;
     s->wpn_melee_t[slot] = 0.0f;
     s->wpn_melee_atk_dur[slot] = 0.0f;
     s->wpn_melee_back_dur[slot] = 0.0f;
@@ -1221,7 +1201,7 @@ BT_HD static void bt_weapon_melee_slot_erase(BT_DEVICE BtState* s, int slot) {
     s->wpn_melee_pending[slot] = 0;
     s->wpn_melee_ddr[slot] = 0;
     s->wpn_melee_facing[slot] = 1;
-    for (int w = 0; w < BT_WPROJ_OBJECT_WORDS; w++) s->wpn_melee_hit[slot][w] = 0u;
+    bt_melee_clear_hits(s, slot);
 }
 #endif /* BT_WEAPON_MELEE_HOOKS */
 
@@ -1242,7 +1222,7 @@ BT_HD static void bt_weapon_melee_slot_erase(BT_DEVICE BtState* s, int slot) {
  * the first decrement of the fresh cooldown -- is the NEXT tick; the row of the
  * tick that runs this creation reads the draw untouched, like a run's row 0. */
 BT_HD static void bt_weapon_melee_wave_begin_slot(BT_DEVICE BtState* s, int slot) {
-    if (slot < 0 || slot >= BT_SLOTS) return;
+    if (slot < 0 || slot >= BT_WEAPON_CAPACITY) return;
     unsigned short wid = s->wpn_id[slot];
     if (wid >= BT_NWEAPONS || BT_WEAPONS[wid].kind != BT_WEAPON_KIND_MELEE) return;
     BtPlayerWeaponStats st;
@@ -1265,7 +1245,7 @@ BT_HD static int bt_melee_apply_hit(BT_DEVICE BtState* s, int slot, int j, int c
     BT_CONST_PTR(unsigned short) fx_rows;
     int n_effs;
     float ox, oy, phi;
-    if (slot < 0 || slot >= BT_SLOTS) return 0;
+    if (slot < 0 || slot >= BT_WEAPON_CAPACITY) return 0;
     if (wid == BT_WEAPON_NONE || wid >= BT_NWEAPONS) return 0;
     if (BT_WEAPONS[wid].kind != BT_WEAPON_KIND_MELEE) return 0;
     if (!bt_weapon_stats(s, slot, &st)) return 0;
@@ -1302,12 +1282,11 @@ BT_HD static int bt_melee_queue_hit(BT_DEVICE BtState* s, int slot, unsigned int
  * (unit.gd:610-611 defers the Hurtbox handler, so an overlap damages one frame
  * after it is seen).  */
 BT_HD static void bt_melee_mhit_drain(BT_DEVICE BtState* s) {
-    unsigned char n = s->mhit_n;
-    unsigned char kept = 0;
+    int n = s->mhit_n;
+    unsigned short kept = 0;
     int count = (int)s->wpn_count;
-    unsigned char k;
     if (n == 0) return;
-    for (k = 0; k < n; k++) {
+    for (int k = 0; k < n; k++) {
         int slot, j = -1, e;
         unsigned int uid;
         if (s->mhit_stamp[k] >= s->ticks) {          /* queued this frame */
@@ -1362,7 +1341,8 @@ BT_HD static void bt_melee_track(BT_DEVICE BtState* s, int slot, BT_CONST_PTR(Bt
  * so the angle is the frame-START one the source used. */
 BT_HD static void bt_melee_reaim_frame(BT_DEVICE BtState* s) {
     if ((int)s->wpn_count <= 0) return;
-    for (int slot = 0; slot < (int)s->wpn_count && slot < BT_SLOTS; slot++) {
+    BT_WEAPON_LOOP
+    for (int slot = 0; slot < (int)s->wpn_count && slot < BT_WEAPON_CAPACITY; slot++) {
         if (!s->wpn_melee_shooting[slot]) continue;
         unsigned short wid = s->wpn_id[slot];
         if (wid == BT_WEAPON_NONE || wid >= BT_NWEAPONS) continue;
@@ -1393,7 +1373,7 @@ BT_HD static void bt_melee_reaim_frame(BT_DEVICE BtState* s) {
 BT_HD static int bt_melee_scan_slot(BT_DEVICE BtState* s, int slot,
                                     float cx, float cy, float ang,
                                     float ox, float oy, float phi) {
-    if (slot < 0 || slot >= BT_SLOTS) return 0;
+    if (slot < 0 || slot >= BT_WEAPON_CAPACITY) return 0;
     unsigned short wid = s->wpn_id[slot];
     if (wid >= BT_NWEAPONS) return 0;
     if (BT_WEAPONS[wid].kind != BT_WEAPON_KIND_MELEE) return 0;
@@ -1438,8 +1418,6 @@ BT_HD static int bt_melee_scan_slot(BT_DEVICE BtState* s, int slot,
          * while the same node is never hit twice in one swing.  uid 0 is
          * the source-identity-overflow sentinel and cannot be gated. */
         unsigned int eid = bt_object_uid(s, j);
-        if (eid != 0u && (s->wpn_melee_hit[slot][eid >> 5] & (1u << (eid & 31u))))
-            continue;
         BT_CONST_PTR(BtBodyPhysics) B = bt_kgeom(s, j);
         float hx = s->ex[j] + B->hurt_x, hy = s->ey[j] + B->hurt_y;
         int hit;
@@ -1452,7 +1430,13 @@ BT_HD static int bt_melee_scan_slot(BT_DEVICE BtState* s, int slot,
             hit = bt_weapon_rect_hits_circle(cx, cy, ang, half_x, G->hit_rect_hy, hx, hy, B->hurt_radius);
         }
         if (!hit) continue;
-        if (eid != 0u) s->wpn_melee_hit[slot][eid >> 5] |= (1u << (eid & 31u));
+        if (eid != 0u) {
+            unsigned int word = eid >> 5;
+            int added = bt_uidset_set(&s->wpn_melee_hit[slot][word % BT_MELEE_HIT_BANKS],
+                                      word, 1u << (eid & 31u));
+            if (added < 0) s->object_uid_overflow = 1;
+            if (added <= 0) continue;
+        }
         /* unit.gd:610-611 defers the Hurtbox handler, so the damage is
          * delivered by the NEXT frame's flush (bt_melee_mhit_drain), not
          * here.  The per-swing gate above is still set now, so the same
@@ -1473,7 +1457,8 @@ BT_HD static void bt_melee_step(BT_DEVICE BtState* s, int player_moving, float m
     if ((int)s->wpn_count <= 0) return;
     int can_move_attack = bt_melee_can_move_attack(s);
 
-    for (int slot = 0; slot < (int)s->wpn_count && slot < BT_SLOTS; slot++) {
+    BT_WEAPON_LOOP
+    for (int slot = 0; slot < (int)s->wpn_count && slot < BT_WEAPON_CAPACITY; slot++) {
         /* `count` is the CURRENT dense layout: a break_on_hit removal below
          * compacts the tail down, so every later read (attach index, cooldown
          * weapon count) reflects the post-removal inventory of this frame. */
@@ -1648,7 +1633,8 @@ BT_HD static void bt_melee_step(BT_DEVICE BtState* s, int player_moving, float m
  * ------------------------------------------------------------------------- */
 BT_HD static void bt_melee_scan_deferred(BT_DEVICE BtState* s) {
     if ((int)s->wpn_count <= 0) return;
-    for (int slot = 0; slot < (int)s->wpn_count && slot < BT_SLOTS; slot++) {
+    BT_WEAPON_LOOP
+    for (int slot = 0; slot < (int)s->wpn_count && slot < BT_WEAPON_CAPACITY; slot++) {
         if (!s->wpn_melee_scan_pend[slot]) continue;
         s->wpn_melee_scan_pend[slot] = 0;
         int brk = bt_melee_scan_slot(s, slot,
@@ -1677,7 +1663,7 @@ BT_HD static void bt_melee_visual(BT_DEVICE const BtState* s, int slot,
                                   BT_THREAD float* ox, BT_THREAD float* oy,
                                   BT_THREAD float* rot) {
     *ox = 0.0f; *oy = 0.0f; *rot = 0.0f;
-    if (slot < 0 || slot >= BT_SLOTS) return;
+    if (slot < 0 || slot >= BT_WEAPON_CAPACITY) return;
     unsigned short wid = s->wpn_id[slot];
     if (wid == BT_WEAPON_NONE || wid >= BT_NWEAPONS) return;
     if (BT_WEAPONS[wid].kind != BT_WEAPON_KIND_MELEE) return;

@@ -158,7 +158,7 @@ BT_HD static float bt_reward_phi(BT_DEVICE BtState* s, BT_THREAD float* part) {
         part[4] = items;
 
         float pivot = 0.0f;
-        for (int w = 0; w < BT_SLOTS; w++) {
+        for (int w = 0; w < (int)s->wpn_count; w++) {
             unsigned short id = s->wpn_id[w];
             if (id == BT_WEAPON_NONE || id >= BT_NWEAPONS) continue;
             unsigned short fam = BT_WEAPONS[id].family;
@@ -187,7 +187,7 @@ BT_HD static float bt_reward_phi(BT_DEVICE BtState* s, BT_THREAD float* part) {
             if (owned > 0) role_phi += entry->weight * (float)owned;
         }
         if (cr->weapon_class_w > 0.0f) {
-            for (int w = 0; w < BT_SLOTS; w++) {
+            for (int w = 0; w < (int)s->wpn_count; w++) {
                 unsigned short wid = s->wpn_id[w];
                 if (wid == BT_WEAPON_NONE || wid >= BT_NWEAPONS) continue;
                 BT_CONST_PTR(BtWeaponDef) def = &BT_WEAPONS[wid];

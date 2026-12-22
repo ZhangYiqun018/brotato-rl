@@ -57,7 +57,7 @@
  *   profile:
  *     [139] character  (character + 1) / (BT_NCHARACTERS + 1)   (BT_CHARACTERS
  *                      index; Bull = 0 -> 1/(N+1))
- *     [140] slot limit weapon_slot_limit / BT_CHARACTER_SLOT_DEFAULT  (source
+ *     [140] slot limit bt_weapon_slot_cap(s) / BT_CHARACTER_SLOT_DEFAULT  (source
  *                      weapon_slot effect; player_run_data.gd:434 default 6,
  *                      Bull's weapon_slot effect value 0 -> 0.0)
  *
@@ -90,7 +90,7 @@
 #endif
 #define BT_OBS_WEAPON_SIZE (BT_OBS_WEAPONS + BT_OBS_SHOP_EXT + BT_OBS_PROFILE + BT_OBS_SHOP_ACTION)
 
-/* Slot count is BT_WEAPON_SLOTS (brotato_weapon_types.h: six weapon slots, dense
+/* Observed slot count is BT_WEAPON_SLOTS (brotato_weapon_types.h: six weapon slots, dense
  * source order - WeaponInventory owns the wpn_* layout: wpn_id / wpn_tier /
  * wpn_cursed, plus float wpn_cd[] which WeaponStats reads for cooldown_left). */
 #ifndef BT_WEAPON_SLOTS
@@ -164,7 +164,7 @@ BT_HD int bt_weapon_observe_append(BT_DEVICE BtState* s, BT_DEVICE float* o, int
     }
 
     o[b++] = (float)(s->character + 1u);
-    o[b++] = (float)s->weapon_slot_limit / (float)BT_CHARACTER_SLOT_DEFAULT;
+    o[b++] = (float)bt_weapon_slot_cap(s) / (float)BT_CHARACTER_SLOT_DEFAULT;
 
     /* --- actionable shop state (BT_OBS_SHOP_ACTION, base 141) --------------
      * Exact per-offer economics, so a policy can price every purchase without

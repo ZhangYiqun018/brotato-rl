@@ -941,10 +941,10 @@ static void test_wave_begin_draw(void) {
     A.wpn_melee_phase[0] = 3;
     A.wpn_melee_shooting[0] = 1;
     A.wpn_melee_attack_id[0] = 7u;
-    A.wpn_melee_hit[0][0] = 0xFFFFFFFFu;
+    bt_uidset_set(&A.wpn_melee_hit[0][0], 0, 1u);
     bt_weapon_wave_begin(&A);
     check(A.wpn_melee_phase[0] == 0 && A.wpn_melee_shooting[0] == 0 &&
-          A.wpn_melee_attack_id[0] == 0u && A.wpn_melee_hit[0][0] == 0u,
+          A.wpn_melee_attack_id[0] == 0u && A.wpn_melee_hit[0][0].n == 0,
           "wave-begin clears the swing runtime (fresh node, not a clamp)");
     check(A.wpn_melee_atk[0] == st0.attack_type, "wave-begin restores next_attack_type");
     check(bt_weapon_count(&A) == 2, "loadout unchanged by the wave-begin pass");
