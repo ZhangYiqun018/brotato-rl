@@ -1,16 +1,9 @@
 /* Batched GPU policy evaluation engine for Brotato checkpoints.
  *
- * Reuses bt_gpu_init_kernel and bt_gpu_step_kernel from ocean/brotato/brotato.cu
- * so nvcc/ptxas does not emit a second copy of bt_core_step, and runs an FP32
- * forward pass matching ocean/brotato/policy/brotato_enc_cpu.h + src/puffercpu.c
- * regardless of whether the trainer binary was compiled in BF16 or FP32.
- *
- * Evaluation contract:
- *   - Snapshot pool and difficulty curriculum are always disabled.
- *   - Every episode starts from wave 1 with its explicit (character, weapon, seed).
- *   - Each slot executes a single episode and freezes on terminal or max_steps.
- *   - Supports argmax and deterministic fixed-seed xorshift32 sampling matching
- *     ocean/brotato/bridge/eval_game.py (bt_sampler_seed / bt_policy_sample).
+ * Uses dedicated bt_eval_init_kernel and bt_eval_step_kernel so training
+ * kernels (bt_gpu_init_kernel / bt_gpu_step_kernel) stay untouched. Runs an
+ * FP32 forward pass matching ocean/brotato/policy/brotato_enc_cpu.h +
+ * src/puffercpu.c regardless of trainer precision.
  */
 #pragma once
 
@@ -25,6 +18,23 @@
 #define BT_EVAL_MAX_ACTIONS 64
 #define BT_EVAL_MASKED_LOGIT (-1.0e4f)
 #define BT_EVAL_CHECK_STRIDE 64
+
+typedef struct BtEvalEpisodeOut {
+    int done;
+    int truncated;
+    int wave_end;
+    int endless_wave;
+    int waves_reached;
+    int won;
+    int kills;
+    int ticks;
+    int steps;
+    int snap_wave;
+    int snap_level;
+    float snap_hp;
+    float snap_materials;
+    float episode_return;
+} BtEvalEpisodeOut;
 
 typedef struct BtGpuEvalTask {
     int task_index;
@@ -267,6 +277,130 @@ __global__ void bt_eval_count_active_kernel(
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= B) return;
     if (done[i] == 0) atomicAdd(active_count, 1);
+}
+
+__global__ void bt_eval_init_kernel(
+        Env* __restrict__ envs, int num_envs,
+        int zone, int shop_steps, int audio_rng, int particles_rng,
+        struct BtReward rew_cfg, obs_t* __restrict__ observations,
+        float* __restrict__ rewards, float* __restrict__ terminals,
+        int endless, int unlock_all,
+        const unsigned char* __restrict__ diffs,
+        const unsigned short* __restrict__ chars,
+        const unsigned short* __restrict__ weapons,
+        const bt_u64* __restrict__ seeds,
+        unsigned char* __restrict__ masks, int mask_size) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= num_envs) return;
+    unsigned short character = chars[i];
+    unsigned short starting_weapon = weapons[i];
+    unsigned char difficulty = diffs[i];
+    Env* e = &envs[i];
+    e->rng = (unsigned int)i;
+    e->tag = 0;
+    e->boundary_reached = 0;
+    e->num_agents = 1;
+    e->curr_seen_fn = 0.0f;
+    e->curr_seen_fp = 0.0f;
+    e->agents[0].observations = NULL;
+    e->agents[0].actions = NULL;
+    e->agents[0].rewards = NULL;
+    e->agents[0].terminals = NULL;
+    e->agents[0].action_mask = NULL;
+    e->agents[0].policy = 0;
+    if (e->rng == 0) e->rng = 1u + (unsigned int)e->tag;
+    bt_core_init_rng(&e->state, seeds[i], zone, shop_steps, character, starting_weapon,
+                     (unsigned char)(audio_rng ? 1 : 0));
+    e->state.particles_rng = (unsigned char)(particles_rng ? 1 : 0);
+    e->state.invulnerable = 0;
+    e->state.rew = rew_cfg;
+    e->state.start_wave = (unsigned short)1;
+    e->state.endless = (unsigned char)(endless ? 1 : 0);
+    e->state.pending_difficulty = 0;
+    e->state.lock_default_items = (unsigned char)(unlock_all ? 0 : 1);
+    if (difficulty != e->state.difficulty) {
+        e->state.difficulty = difficulty;
+        e->state.rng_ready = 0;
+        bt_core_reset(&e->state);
+    }
+    if (observations) bt_core_observe(&e->state, observations + (long)i * OBS_SIZE);
+    if (rewards) rewards[i] = 0.0f;
+    if (terminals) terminals[i] = 0.0f;
+    if (masks) bt_gpu_write_mask(&e->state, masks + (long)i * mask_size, mask_size);
+    bt_gpu_cap_latch(&e->state, i);
+}
+
+__global__ void bt_eval_step_kernel(
+        Env* __restrict__ envs,
+        const float* __restrict__ actions,
+        obs_t* __restrict__ observations,
+        float* __restrict__ rewards,
+        float* __restrict__ terminals,
+        unsigned char* __restrict__ masks,
+        int mask_size, int count,
+        unsigned char* __restrict__ eval_done,
+        BtEvalEpisodeOut* __restrict__ eval_out) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= count) return;
+    if (eval_done[i] != 0) return;
+    float action = actions[(long)i * NUM_ATNS];
+    rewards[i] = 0.0f;
+    terminals[i] = 0.0f;
+    int snap_w = (int)envs[i].state.wave;
+    int snap_lvl = (int)envs[i].state.level;
+    float snap_hp = envs[i].state.hp;
+    float snap_mat = envs[i].state.materials;
+    int snap_endless = envs[i].state.endless ? 1 : 0;
+    if (snap_w > eval_out[i].waves_reached) {
+        eval_out[i].waves_reached = snap_w;
+    }
+    // Pass global pointers rather than &local to avoid ptxas uniform-register clobbering.
+    bt_core_step(&envs[i].state, (int)action,
+        observations + (long)i * OBS_SIZE, rewards + i, terminals + i);
+    eval_out[i].steps += 1;
+    if (terminals[i] != 0.0f) {
+        int wave_end = (int)(envs[i].state.log.perf + 0.5f);
+        int wave_max = (int)(envs[i].state.log.endless_wave + 0.5f);
+        int wr = eval_out[i].waves_reached;
+        if (wave_end > wr) wr = wave_end;
+        if (wave_max > wr) wr = wave_max;
+        int won = snap_endless ? (wave_end > BT_WAVES)
+                               : (wave_end >= BT_WAVES && snap_hp > 0.0f);
+        eval_out[i].done = 1;
+        eval_out[i].truncated = 0;
+        eval_out[i].wave_end = wave_end;
+        eval_out[i].endless_wave = wave_max;
+        eval_out[i].waves_reached = wr;
+        eval_out[i].won = won;
+        eval_out[i].kills = (int)(envs[i].state.log.score + 0.5f);
+        eval_out[i].ticks = (int)(envs[i].state.log.episode_length + 0.5f);
+        eval_out[i].snap_wave = snap_w;
+        eval_out[i].snap_level = snap_lvl;
+        eval_out[i].snap_hp = snap_hp;
+        eval_out[i].snap_materials = snap_mat;
+        eval_out[i].episode_return = envs[i].state.log.episode_return;
+        eval_done[i] = 1;
+    } else {
+        int cur_w = (int)envs[i].state.wave;
+        if (cur_w > eval_out[i].waves_reached) {
+            eval_out[i].waves_reached = cur_w;
+        }
+    }
+    if (masks) bt_gpu_write_mask(&envs[i].state, masks + (long)i * mask_size, mask_size);
+    bt_gpu_cap_latch(&envs[i].state, i);
+}
+
+static int bt_eval_step_block(int n) {
+    int device = 0, sms = 0, blocks = 0;
+    bt_gpu_check(cudaGetDevice(&device), "eval step device");
+    bt_gpu_check(cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, device), "eval step SM count");
+    bt_gpu_check(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, bt_eval_step_kernel, 32, 0),
+                 "eval step occupancy");
+    int capacity = sms * blocks;
+    if (n <= 4 * capacity) return 4;
+    if (n <= 8 * capacity) return 8;
+    if (n <= 16 * capacity) return 16;
+    return 32;
 }
 
 __global__ void bt_eval_finalize_truncated_kernel(
@@ -523,17 +657,13 @@ static int bt_gpu_eval_run_tasks(
 
     bt_gpu_layout_create(envs_d, chunk_cap);
     struct BtReward rew_cfg = bt_gpu_eval_default_reward();
-    BtEnvRoster dummy_roster = {};
-    dummy_roster.count = 1;
-    BtDiffRoster dummy_diff = {};
-    dummy_diff.count = 1;
-    dummy_diff.diffs[0] = (unsigned char)cfg->danger;
 
     long total_steps = 0;
 
     for (int offset = 0; offset < num_tasks; offset += chunk_cap) {
         int B = num_tasks - offset;
         if (B > chunk_cap) B = chunk_cap;
+        int step_block = bt_eval_step_block(B);
 
         for (int i = 0; i < B; i++) {
             const BtGpuEvalTask* t = &tasks[offset + i];
@@ -554,13 +684,12 @@ static int bt_gpu_eval_run_tasks(
         bt_gpu_check(cudaStreamSynchronize(stream), "eval pre-init sync");
 
         bt_gpu_cap_reset();
-        /* Evaluation contract: always start from wave 1, snapshot pool and curriculum off. */
-        bt_gpu_init_kernel<<<bt_gpu_grid(B), BT_GPU_BLOCK, 0, stream>>>(
-            envs_d, B, cfg->zone, shop_steps, dummy_roster,
-            cfg->audio_rng, cfg->particles_rng, 0, (unsigned short)1,
+        bt_eval_init_kernel<<<bt_gpu_grid(B), BT_GPU_BLOCK, 0, stream>>>(
+            envs_d, B, cfg->zone, shop_steps,
+            cfg->audio_rng, cfg->particles_rng,
             rew_cfg, obs_d, rewards_d, terminals_d,
-            cfg->endless, cfg->unlock_all, dummy_diff, diffs_d,
-            chars_d, weapons_d, seeds_d, masks_d, A, 1);
+            cfg->endless, cfg->unlock_all,
+            diffs_d, chars_d, weapons_d, seeds_d, masks_d, A);
         bt_gpu_check(cudaGetLastError(), "eval init kernel");
         bt_eval_seed_samplers_kernel<<<bt_gpu_grid(B), BT_GPU_BLOCK, 0, stream>>>(
             sampler_rng_d, seeds_d, B);
@@ -598,10 +727,9 @@ static int bt_gpu_eval_run_tasks(
                 dec_out_d, masks_d, done_d, sampler_rng_d, actions_d,
                 B, A, cfg->action_mode, cfg->masked_logit);
 
-            /* Snapshot pool (want_save/want_load) and curriculum (curr_inbox) stay NULL. */
-            bt_gpu_step_kernel<<<bt_gpu_grid(B), BT_GPU_BLOCK, 0, stream>>>(
+            bt_eval_step_kernel<<<(B + step_block - 1) / step_block, step_block, 0, stream>>>(
                 envs_d, actions_d, obs_d, rewards_d, terminals_d, masks_d, A,
-                0, B, NULL, NULL, 0, 0, NULL, done_d, out_d);
+                B, done_d, out_d);
 
             if (((step + 1) % BT_EVAL_CHECK_STRIDE) == 0 || (step + 1) == cfg->max_steps) {
                 bt_gpu_check(cudaMemsetAsync(active_count_d, 0, sizeof(int), stream), "eval active zero");
