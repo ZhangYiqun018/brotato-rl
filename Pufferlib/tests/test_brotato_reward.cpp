@@ -35,6 +35,7 @@
 
 #include "../ocean/brotato/brotato_core.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -119,16 +120,20 @@ int main(void) {
     Log log_off = g_off.log, log_on = g_on.log;
     BtReward rew_off = g_off.rew, rew_on = g_on.rew;
     float ret_off = g_off.episode_return, ret_on = g_on.episode_return;
+    float sh_off = g_off.ep_rew_shaping, sh_on = g_on.ep_rew_shaping;
     memset(&g_off.log, 0, sizeof(g_off.log));
     memset(&g_on.log, 0, sizeof(g_on.log));
     memset(&g_off.rew, 0, sizeof(g_off.rew));
     memset(&g_on.rew, 0, sizeof(g_on.rew));
     g_off.episode_return = 0.0f;
     g_on.episode_return = 0.0f;
+    g_off.ep_rew_shaping = 0.0f;
+    g_on.ep_rew_shaping = 0.0f;
     check(memcmp(&g_off, &g_on, sizeof(BtState)) == 0, "ON vs OFF: BtState bit-identical");
     g_off.log = log_off; g_on.log = log_on;
     g_off.rew = rew_off; g_on.rew = rew_on;
     g_off.episode_return = ret_off; g_on.episode_return = ret_on;
+    g_off.ep_rew_shaping = sh_off; g_on.ep_rew_shaping = sh_on;
 
     printf("[2] the reward delta is the logged shaping total\n");
     check(g_on.log.rw_total != 0.0f, "the ledger moved (wave-end gold->max_hp)");
@@ -188,6 +193,155 @@ int main(void) {
     e->kills = 120;
     bt_core_add_log(e);
     check(e->log.perf == 37.0f, "log.perf == 37 in endless (no saturation)");
+
+    printf("[6] default reward weights keep fixed-seed reward streams bit-identical to pre-F17 baseline\n");
+    {
+        auto fnv_f32 = [](uint64_t h, float v) -> uint64_t {
+            uint32_t bits = 0u;
+            memcpy(&bits, &v, 4);
+            for (int b = 0; b < 4; b++) {
+                h ^= (uint64_t)((bits >> (b * 8)) & 0xFFu);
+                h *= 1099511628211ull;
+            }
+            return h;
+        };
+        auto run_digest = [&](uint64_t seed, unsigned short ch, unsigned short wp,
+                              int diff, int endless, float wave_ovr, int steps) -> uint64_t {
+            BtState* st = &g_scratch;
+            memset(st, 0, sizeof(*st));
+            bt_core_init_rng(st, seed, 0, 1, ch, wp, 0u);
+            st->particles_rng = 0;
+            st->difficulty = (unsigned char)diff;
+            st->endless = (unsigned char)endless;
+            st->wave_ovr = wave_ovr;
+            bt_core_reset(st);
+            uint64_t h = 14695981039346656037ull;
+            for (int t = 0; t < steps; t++) {
+                int act = 1 + (t / 15) % 8;
+                if (st->phase == 2) act = (st->crate_kind != BT_SHOP_NONE) ? BT_ACT_CRATE_TAKE : 0;
+                else if (st->phase == 1) act = (st->shop_actions_used < 4) ? st->shop_actions_used : BT_ACT_SKIP;
+                float r = 0.0f, term = 0.0f;
+                bt_core_step(st, act, g_obs, &r, &term);
+                h = fnv_f32(h, r);
+            }
+            return h;
+        };
+        uint64_t h_demon = run_digest(42ull, BT_CHARACTER_DEMON,
+            (unsigned short)bt_weapon_id_from_name("weapon_ghost_scepter"), 6, 1, 5.0f, 3000);
+        uint64_t h_wr = run_digest(7ull, bt_character_id_from_name("well_rounded"),
+            (unsigned short)bt_weapon_id_from_name("weapon_pistol"), 0, 1, 6.0f, 3000);
+        uint64_t h_bull = run_digest(19ull, BT_CHARACTER_BULL, BT_WEAPON_NONE, 3, 1, 6.0f, 3000);
+        check(h_demon == 0xd5c4fec9a235e696ull, "demon_d6_short reward stream bit-exact with 68df911");
+        // player.gd:384、live_stats.gd:4，68df911 仅按整数移速重放 3000 步，与合入 F17 前的 e1feefb 一致。
+        check(h_wr == 0x7224c5a65eda7f6dull, "well_rounded_d0 奖励序列与 e1feefb 逐位一致");
+        check(h_bull == 0xec59c734cf7a931bull, "bull_d3 reward stream bit-exact with 68df911");
+    }
+
+    printf("[7] configurable base reward weights & per-episode reward breakdown\n");
+    {
+        BtState* c = &g_scratch;
+        setup(c, 55u, 0);
+        c->rew.wave = 0.0f;
+        check_near(bt_reward_wave_bonus(c), 0.0f, 1e-6f, "rw_wave=0 disables wave bonus (no fallback)");
+        c->rew.wave = 8.0f;
+        c->rew.wave_scale = 1.0f;
+        c->wave = 20;
+        check_near(bt_reward_wave_bonus(c), 8.0f, 1e-6f, "rw_wave_scale=1 wave 20 pays 8.0");
+        c->wave = 21;
+        check_near(bt_reward_wave_bonus(c), 8.8f, 1e-5f, "rw_wave_scale=1 wave 21 pays 8.8");
+        c->wave = 30;
+        check_near(bt_reward_wave_bonus(c), 16.0f, 1e-5f, "rw_wave_scale=1 wave 30 pays 16.0");
+        c->wave = 40;
+        check_near(bt_reward_wave_bonus(c), 24.0f, 1e-5f, "rw_wave_scale=1 wave 40 pays 24.0");
+
+        // Shop buy, shop steal, stat upgrade, weapon-slot upgrade honor rw_buy / rw_upgrade.
+        memset(c, 0, sizeof(*c));
+        bt_core_init_rng(c, 77u, 0, 1, bt_character_id_from_name("well_rounded"),
+                         (unsigned short)bt_weapon_id_from_name("weapon_pistol"), 0u);
+        c->particles_rng = 0;
+        c->rew.buy = 0.0f;
+        c->rew.upgrade = 0.0f;
+        c->rew.kill = 0.2f;
+        c->rew.herd = 0.05f;
+        c->rew.dmg = -0.25f;
+        c->rew.regen = 0.0f;
+        c->rew.dodge = 0.0f;
+        c->rew.wave = 8.0f;
+        c->rew.win = 100.0f;
+        c->rew.death = -15.0f;
+        bt_core_reset(c);
+
+        // Stat upgrade pick with rw_upgrade = 0.0f -> 0.0f.
+        c->phase = 2;
+        c->pending_upgrades = 2;
+        bt_progress_roll_upgrade(c);
+        float r = -1.0f, tm = 0.0f;
+        bt_core_step(c, 0, g_obs, &r, &tm);
+        check_near(r, 0.0f, 1e-6f, "stat upgrade with rw_upgrade=0 pays 0");
+        check_near(c->ep_rew_upgrade, 0.0f, 1e-6f, "ep_rew_upgrade stays 0");
+
+        // Weapon-slot upgrade offer with rw_upgrade = 1.25f -> 1.25f.
+        c->rew.upgrade = 1.25f;
+        c->phase = 2;
+        c->pending_upgrades = 1;
+        c->lvl_offers[0] = (unsigned short)BT_UPGRADE_SLOT_OFFER;
+        c->lvl_offers[1] = c->lvl_offers[2] = c->lvl_offers[3] = 0;
+        bt_core_step(c, 0, g_obs, &r, &tm);
+        check_near(r, 1.25f, 1e-6f, "weapon-slot upgrade with rw_upgrade=1.25 pays 1.25");
+        check_near(c->ep_rew_upgrade, 1.25f, 1e-6f, "ep_rew_upgrade tracks 1.25 even after transition to shop");
+
+        // Shop buy with rw_buy = 0.0f -> 0.0f, then rw_buy = 0.75f -> 0.75f, then steal -> 0.75f.
+        check(c->phase == 1, "entered shop after last upgrade");
+        c->materials = 10000.0f;
+        bt_core_step(c, BT_ACT_BUY0, g_obs, &r, &tm);
+        check_near(r, 0.0f, 1e-6f, "shop buy with rw_buy=0 pays 0");
+        c->rew.buy = 0.75f;
+        bt_core_step(c, BT_ACT_BUY0 + 1, g_obs, &r, &tm);
+        check_near(r, 0.75f, 1e-6f, "shop buy with rw_buy=0.75 pays 0.75");
+        c->shop_item_steals = 1;
+        bt_core_step(c, BT_ACT_STEAL0 + 2, g_obs, &r, &tm);
+        check_near(r, 0.75f, 1e-6f, "shop steal with rw_buy=0.75 pays 0.75");
+        check_near(c->ep_rew_buy, 1.50f, 1e-6f, "ep_rew_buy accumulates buy + steal == 1.50");
+
+        // Dodge reward respects rw_dodge, damage respects rw_dmg, death respects rw_death.
+        bt_core_reset(c);
+        c->dodge = 1.0f;
+        c->p_dodge = 1.0f;
+        c->rew.dodge = 0.33f;
+        float dr = 0.0f;
+        (void)bt_player_take_damage(c, 5.0, 1, 1, 1, -1, &dr);
+        check_near(dr, 0.33f, 1e-6f, "dodge pays rw_dodge=0.33");
+        c->rew.dodge = 0.0f;
+        dr = 0.0f;
+        (void)bt_player_take_damage(c, 5.0, 1, 1, 1, -1, &dr);
+        check_near(dr, 0.0f, 1e-6f, "dodge with rw_dodge=0 pays 0");
+
+        // Wave clear + campaign wave-20 win + death breakdown flush into Log.
+        bt_core_reset(c);
+        c->endless = 0;
+        c->wave = BT_WAVES;
+        c->time_left = 0.0f;
+        c->hp = c->p_max_hp;
+        c->rew.wave = 8.0f;
+        c->rew.win = 77.0f;
+        bt_core_step(c, 0, g_obs, &r, &tm);
+        check(tm == 1.0f, "wave 20 campaign clear terminates episode");
+        check_near(r, 85.0f, 1e-4f, "wave 20 clear pays rw_wave(8) + rw_win(77) == 85");
+        check_near(c->log.rew_wave, 8.0f, 1e-5f, "log.rew_wave flushed == 8.0");
+
+        // Death with rw_death = -15.0f flushes log.rew_death == -15.0f.
+        c->endless = 1;
+        bt_core_reset(c);
+        c->log.rew_death = 0.0f;
+        c->hp = 0.0f;
+        c->rew.death = -15.0f;
+        c->rew.regen = 0.0f;
+        bt_core_step(c, 0, g_obs, &r, &tm);
+        check(tm == 1.0f, "hp==0 terminates episode");
+        check_near(r, -15.0f, 1e-5f, "death pays rw_death == -15.0");
+        check_near(c->log.rew_death, -15.0f, 1e-5f, "log.rew_death flushed == -15.0");
+        check_near(c->ep_rew_death, 0.0f, 1e-6f, "ep_rew_death zeroed after autoreset");
+    }
 
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures != 0;

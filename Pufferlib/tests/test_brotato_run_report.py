@@ -468,14 +468,17 @@ def test_f14_extended_and_legacy_csv_schema_compatibility() -> None:
             "loss_entropy,kl,clipfrac,vram_used_gb,vram_total_gb,gpu_percent,"
             "perf_wave1,perf_snapshot,episode_return_wave1,episode_return_snapshot,"
             "snapshot_starts,start_wave_mean,lr,ent_coef,"
-            "shop_actions,shop_budget_hit_rate"
+            "shop_actions,shop_budget_hit_rate,"
+            "rew_kill,rew_wave,rew_death,rew_buy,rew_upgrade,rew_shaping"
         )
         rows_new = [
             header_new,
             "100000000,100,120.0,600000.0,64,2.1,20,25.0,900,2.1,0.3,0.02,0.28,1.9,0.01,0.05,18.0,22.0,95.0,"
-            "2.100000,,25.000000,,0,1.000000,0.001,0.02,14.500000,0.000000",
+            "2.100000,,25.000000,,0,1.000000,0.001,0.02,14.500000,0.000000,"
+            "12.000000,16.000000,-15.000000,0.000000,0.000000,-0.350000",
             "500000000,500,600.0,580000.0,80,3.2,45,44.0,1100,4.0,0.25,0.01,0.24,1.7,0.01,0.04,18.2,22.0,96.0,"
-            "3.200000,7.500000,32.000000,68.000000,20,2.500000,0.0008,0.015,22.250000,0.125000",
+            "3.200000,7.500000,32.000000,68.000000,20,2.500000,0.0008,0.015,22.250000,0.125000,"
+            "28.400000,24.000000,-15.000000,0.000000,0.000000,-0.500000",
         ]
         (logs_dir / f"{new_run}_metrics.csv").write_text("\n".join(rows_new) + "\n", encoding="utf-8")
         (logs_dir / f"{new_run}.ini").write_text(
@@ -532,6 +535,12 @@ def test_f14_extended_and_legacy_csv_schema_compatibility() -> None:
         assert abs(rep_new["stats"]["snapshot_starts_last"] - 20.0) < 1e-6
         assert abs(rep_new["stats"]["shop_actions_last"] - 22.25) < 1e-6
         assert abs(rep_new["stats"]["shop_budget_hit_rate_last"] - 0.125) < 1e-6
+        assert abs(rep_new["stats"]["reward_breakdown_last"]["rew_kill"] - 28.4) < 1e-6
+        assert abs(rep_new["stats"]["reward_breakdown_last"]["rew_wave"] - 24.0) < 1e-6
+        assert abs(rep_new["stats"]["reward_breakdown_last"]["rew_death"] - (-15.0)) < 1e-6
+        assert abs(rep_new["stats"]["reward_breakdown_last"]["rew_buy"] - 0.0) < 1e-6
+        assert abs(rep_new["stats"]["reward_breakdown_last"]["rew_upgrade"] - 0.0) < 1e-6
+        assert abs(rep_new["stats"]["reward_breakdown_last"]["rew_shaping"] - (-0.5)) < 1e-6
         assert "w<=12" in rep_new["config"]["snapshot_pool"]
         for k in (
             "env/perf_wave1",
@@ -542,6 +551,12 @@ def test_f14_extended_and_legacy_csv_schema_compatibility() -> None:
             "env/snapshot_starts",
             "env/shop_actions",
             "env/shop_budget_hit_rate",
+            "env/rew_kill",
+            "env/rew_wave",
+            "env/rew_death",
+            "env/rew_buy",
+            "env/rew_upgrade",
+            "env/rew_shaping",
         ):
             assert k in rep_new["stats"]["breakdown_keys"]
         _assert_valid_png(reports_dir / new_run / "curves.png")
@@ -560,4 +575,6 @@ def test_f14_extended_and_legacy_csv_schema_compatibility() -> None:
         assert rep_old["stats"]["snapshot_starts_last"] is None
         assert rep_old["stats"]["shop_actions_last"] is None
         assert rep_old["stats"]["shop_budget_hit_rate_last"] is None
+        for rk in ("rew_kill", "rew_wave", "rew_death", "rew_buy", "rew_upgrade", "rew_shaping"):
+            assert rep_old["stats"]["reward_breakdown_last"][rk] is None
         _assert_valid_png(reports_dir / old_run / "curves.png")

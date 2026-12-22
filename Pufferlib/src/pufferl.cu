@@ -3562,7 +3562,8 @@ static const char* PUF_METRICS_CSV_HEADER =
     "loss_entropy,kl,clipfrac,vram_used_gb,vram_total_gb,gpu_percent,"
     "perf_wave1,perf_snapshot,episode_return_wave1,episode_return_snapshot,"
     "snapshot_starts,start_wave_mean,lr,ent_coef,"
-    "shop_actions,shop_budget_hit_rate\n";
+    "shop_actions,shop_budget_hit_rate,"
+    "rew_kill,rew_wave,rew_death,rew_buy,rew_upgrade,rew_shaping\n";
 
 static void puf_write_effective_ini(const char* path, Ini* ini) {
     char tmp_path[4128];
@@ -3645,6 +3646,12 @@ static void puf_append_metrics_csv(const char* csv_path, Dict* log) {
     fputc(',', fp); puf_csv_write_opt(fp, log, "train/ent_coef", "%.8g");
     fputc(',', fp); puf_csv_write_opt(fp, log, "env/shop_actions", "%.6f");
     fputc(',', fp); puf_csv_write_opt(fp, log, "env/shop_budget_hit_rate", "%.6f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/rew_kill", "%.6f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/rew_wave", "%.6f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/rew_death", "%.6f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/rew_buy", "%.6f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/rew_upgrade", "%.6f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/rew_shaping", "%.6f");
     fputc('\n', fp);
     fclose(fp);
 }

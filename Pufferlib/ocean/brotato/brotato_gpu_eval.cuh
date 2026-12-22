@@ -547,8 +547,18 @@ static struct BtReward bt_gpu_eval_default_reward(void) {
     struct BtReward rew;
     memset(&rew, 0, sizeof(rew));
     rew.gamma = 0.99f;
+    rew.wave = R_WAVE;
     rew.scale = 1.0f;
     rew.decay_mult = 1.0f;
+    rew.kill = R_KILL;
+    rew.herd = R_HERD;
+    rew.dmg = R_DMG;
+    rew.regen = R_REGEN;
+    rew.win = R_WIN;
+    rew.death = R_DEATH;
+    rew.buy = R_BUY;
+    rew.upgrade = R_UPGRADE;
+    rew.dodge = R_DODGE;
     rew.decay_steps = (bt_u64)0;
     for (int k = 0; k < BT_RW_NPIVOT; k++) rew.pivot_family[k] = 0xFFFFu;
     rew.guide_char = (unsigned short)BT_RW_GUIDE_ALL;
