@@ -121,9 +121,9 @@ def test_demon_emits_current_schema_and_starting_weapon(live_root):
     assert result.returncode == 0, result.stdout + result.stderr
     rows = [json.loads(line) for line in trace.read_text().splitlines()]
     for row in rows:
-        assert row["contract"] == "full_v7"
-        assert row["obs_version"] == 7
-        assert len(row["obs"]) == 737, (row["tick"], len(row["obs"]))
+        assert row["contract"] == "full_v8"
+        assert row["obs_version"] == 8
+        assert len(row["obs"]) == 875, (row["tick"], len(row["obs"]))
         assert row["weapon_count"] == 1, row["tick"]
         assert any(row["obs"][79:87]), row["tick"]
         assert row["obs"][87:127] == [0.0] * 40, row["tick"]
