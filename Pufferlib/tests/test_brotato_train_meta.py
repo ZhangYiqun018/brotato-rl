@@ -232,6 +232,7 @@ class TestBrotatoTrainInfra(unittest.TestCase):
             drive_log.mkdir(parents=True)
 
             (local_log / "run_x_metrics.csv").write_text(csv_header + row1, encoding="utf-8")
+            (local_log / "run_x_chars.csv").write_text("character,episodes\ndemon,2\n", encoding="utf-8")
             (local_log / "run_x.ini").write_text("[env]\ndifficulty = 6\nendless = 1\n", encoding="utf-8")
             (local_ckpt / "0000000001048576.bin").write_bytes(b"ckpt1-weights")
             (local_ckpt / "0000000001048576.bin.state").write_bytes(b"ckpt1-state")
@@ -249,7 +250,7 @@ class TestBrotatoTrainInfra(unittest.TestCase):
             res1 = syncer.sync_to_drive(timeout_sec=15.0, full=False)
             self.assertFalse(res1.timed_out)
             self.assertEqual(res1.warnings, [])
-            self.assertEqual(res1.copied_priority, ["run_x_metrics.csv", "run_x.ini"])
+            self.assertEqual(res1.copied_priority, ["run_x_metrics.csv", "run_x.ini", "run_x_chars.csv"])
             self.assertEqual(
                 res1.copied_checkpoints,
                 ["0000000001048576.bin", "0000000001048576.bin.meta.json", "0000000001048576.bin.state"],
@@ -266,7 +267,7 @@ class TestBrotatoTrainInfra(unittest.TestCase):
 
             res2 = syncer.sync_to_drive(timeout_sec=15.0, full=False)
             self.assertFalse(res2.timed_out)
-            self.assertEqual(res2.copied_priority, ["run_x_metrics.csv", "run_x.ini"])
+            self.assertEqual(res2.copied_priority, ["run_x_metrics.csv", "run_x.ini", "run_x_chars.csv"])
             self.assertEqual(
                 res2.copied_checkpoints,
                 ["0000000002097152.bin", "0000000002097152.bin.meta.json", "0000000002097152.bin.state"],

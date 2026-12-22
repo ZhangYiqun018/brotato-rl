@@ -291,6 +291,107 @@ int main(void) {
         puf_ini_free(&ini);
     }
 
+    printf("[5] source starting weapons, observation and fresh reset bytes\n");
+    {
+        Ini ini = {0};
+        char a[] = "--env.characters=ghost,bull";
+        char b[] = "--env.starting_weapons=auto";
+        char* argv[] = {a, b};
+        puf_ini_load_env_with_config(&ini, "brotato", NULL, 2, argv);
+        Dict* ek = puf_ini_section(&ini, "env", 0);
+        init_env(g_envs, 0, ek);
+        init_env(g_envs + 1, 1, ek);
+        // items/characters/ghost/ghost_data.tres:5,12-14,44
+        const char* names[] = {"weapon_ghost_flint_1", "weapon_ghost_axe_1",
+                               "weapon_ghost_scepter_1", "weapon_rail_gun_1"};
+        int seen[4] = {};
+        for (int t = 0; t < 400; t++) {
+            puf_reset(g_envs);
+            const BtState& s = g_envs->state;
+            for (int i = 0; i < 4; i++) seen[i] += s.starting_weapon == bt_weapon_id_from_name(names[i]);
+            check(s.wpn_id[0] == s.starting_weapon && (int)g_obs_buf[0][79] - 1 +
+                  ((int)g_obs_buf[0][473] << 7) == s.starting_weapon, "v7 equipped weapon");
+        }
+        for (int n : seen) check(n >= 65 && n <= 135, "four uniformly sampled Ghost weapons");
+        // weapons/ranged/rail_gun/1/rail_gun_1_data.tres:15
+        g_envs->state.lock_default_items = 1;
+        for (int t = 0; t < 32; t++) {
+            puf_reset(g_envs);
+            check(g_envs->state.starting_weapon != bt_weapon_id_from_name(names[3]) &&
+                  g_envs->state.starting_weapon != BT_WEAPON_NONE, "fresh save excludes locked rail gun");
+        }
+        puf_reset(g_envs + 1);
+        check(g_envs[1].state.wpn_count == 0 && g_envs[1].state.starting_weapon == BT_WEAPON_NONE,
+              "bull_effect_5.tres: no weapon slots");
+        puf_ini_free(&ini);
+    }
+    printf("[6] adaptive reset vs direct init, completed character, window and floor\n");
+    {
+        Ini ini = {0};
+        char a[] = "--env.characters=ghost,bull";
+        char b[] = "--env.starting_weapons=auto";
+        char c[] = "--env.roster_weighting=adaptive";
+        char d[] = "--env.roster_interval=2";
+        char e[] = "--env.roster_window=1";
+        char f[] = "--env.particles_rng=1";
+        char g[] = "--env.endless=0";
+        char* argv[] = {a,b,c,d,e,f,g};
+        puf_ini_load_env_with_config(&ini, "brotato", NULL, 7, argv);
+        Dict* ek = puf_ini_section(&ini, "env", 0);
+        init_env(g_envs, 0, ek);
+        Env* env = g_envs;
+        BtState& s = env->state;
+        static BtState direct;
+        int changes = 0;
+        for (int i = 0; i < 24; i++) {
+            unsigned short prev = s.character;
+            puf_step(env);
+            std::memset(&s.log, 0, sizeof(s.log));
+            puf_reset(env);
+            if (s.character == prev) continue;
+            changes++;
+            std::memset(&direct, 0, sizeof(direct));
+            bt_core_init_rng(&direct, s.seed, 0, 1, s.character, s.starting_weapon, 0);
+            bt_reward_cfg_init(&direct, ek);
+            check(!std::memcmp(&direct, &s, sizeof(s)), "changed character matches direct init byte for byte");
+        }
+        check(changes > 2, "multiple character switches");
+        BtEnvRoster& cfg = env->roster.config;
+        const unsigned short first = s.character;
+        s.wave = 11;
+        s.hp = 0;
+        s.episode_return = 12;
+        puf_step(env);
+        check(g_term_buf[0][0] == 1, "finished first wave-1 start");
+        float ret = s.log.episode_return;
+        for (int i = 0; i < 32 && s.character == first; i++) puf_reset(env);
+        unsigned short other = s.character;
+        s.ep_from_snapshot = 1;
+        s.ep_start_wave = 8;
+        s.wave = 15;
+        s.hp = 0;
+        puf_step(env);
+        Dict log = {};
+        puf_vec_log_extra(env, 1, &log);
+        check(first != other && env->report[first].wave1_n == 1 && env->report[first].waves == 11 &&
+              env->report[first].returns == ret, "return and wave credited to finished character");
+        check(env->report[other].episodes == 1 && env->report[other].wave1_n == 0, "snapshot excluded");
+        puf_clear_chars(env, 1);
+        std::memset(&s.log, 0, sizeof(s.log));
+        puf_on_step(env, 1, 128);
+        check(cfg.cdf[0] == 2147483648ULL, "interval not reached");
+        puf_on_step(env, 1, 256);
+        double p = cfg.cdf[0] / 4294967296.0;
+        double strong = cfg.chars[0] == first ? p : 1 - p;
+        check_near(strong, 0.1 + 0.8 / (1 + std::exp(5.0)), 1e-6f, "softmax plus floor survives clear");
+        puf_on_step(env, 1, 384);
+        puf_on_step(env, 1, 512);
+        check(cfg.cdf[0] == 2147483648ULL, "expired window clears old samples");
+        dict_clear(&log);
+        puf_close(env);
+        puf_ini_free(&ini);
+    }
+
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

@@ -3580,7 +3580,7 @@ BT_HD void bt_core_init(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_st
     bt_core_init_rng(s, seed, zone, shop_steps, character, starting_weapon, (unsigned char)1);
 }
 #endif
-BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_steps,
+BT_HD void bt_core_configure(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_steps,
         unsigned short character, unsigned short starting_weapon,
         unsigned char audio_rng) {
     /* Init accepts uninitialized storage; subsequent resets only clear slots
@@ -3691,6 +3691,12 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
     s->rew.harvest_max_wave = 0;
     s->rew.late_wave = BT_WAVES;
     s->rew.on = 0;
+}
+
+BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_steps,
+        unsigned short character, unsigned short starting_weapon,
+        unsigned char audio_rng) {
+    bt_core_configure(s, seed, zone, shop_steps, character, starting_weapon, audio_rng);
     bt_core_reset(s);
 }
 
@@ -3909,6 +3915,9 @@ BT_HD static void bt_schedule_run(BT_DEVICE BtState* s) {
     bt_schedule_bosses(s);
 }
 
+#if defined(__CUDACC__)
+__attribute__((noinline))
+#endif
 BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     if (s->pending_difficulty > 0 && s->pending_difficulty <= BT_NDIFFICULTIES) {
         s->difficulty = (unsigned char)(s->pending_difficulty - 1);
@@ -9269,8 +9278,8 @@ BT_HD static void bt_item_callback_pass(BT_DEVICE BtState* s) {
     bt_pet_gold_query(s, player_live);
 }
 
-BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
-                        BT_THREAD float* reward, BT_THREAD float* terminal) {
+BT_HD void bt_core_transition(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
+                        BT_THREAD float* reward, BT_THREAD float* terminal, int defer_reset) {
     float r = 0.0f;
     /* Materials/Consumables containers precede the Player's node walk. Their
      * homing target is its entry pose, not the movement performed below.
@@ -10695,11 +10704,18 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
     if (s->done) {
         BT_SERIAL({
             bt_core_add_log(s);
-            bt_core_reset(s);
-            bt_core_observe(s, obs);
+            if (!defer_reset) {
+                bt_core_reset(s);
+                bt_core_observe(s, obs);
+            }
         });
         *terminal = 1.0f;
     }
+}
+
+BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
+                        BT_THREAD float* reward, BT_THREAD float* terminal) {
+    bt_core_transition(s, action, obs, reward, terminal, 0);
 }
 
 /* Per-id action legality - the SINGLE source of truth for the legality row.
