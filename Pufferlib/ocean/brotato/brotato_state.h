@@ -787,10 +787,41 @@ struct Log {
                     BT_OBS_T_V7_WPN_MECA + BT_OBS_T_V7_CRATE_MECA)
 #error "BT_OBS_T_V7 literal pin disagrees with sum of BT_OBS_T_V7_* blocks"
 #endif
+/* v8 observation extension (F15 M1..M5 + F16 12-proj/bullet-hell + B24 extra
+ * weapons 7..24 + compact M6..M9, +138 floats -> BT_OBS_SIZE == 875):
+ *   M1 structures: 4 counts + nearest 4x4 + 2 structure stats = 22
+ *   M2 economy & difficulty: bonus_gold + wave time_left_s + 6 econ + 4 enemy = 12
+ *   M3 enemy ext & time shift: 6x2 (vuln_pct, hp/(hp+100)) + 4 charmed + 2 time_shift = 18
+ *   M4 stance & real survival: moving, not_moving, materials_as_health, real_hp, half_wave, gold_step = 6
+ *   M5 weapon summary & extra slots 7..24: 5 general + 6 extra (count, avg_tier, melee, ranged, cursed, dps) = 11
+ *   P8 extended projectiles & bullet hell: 9x5 extra enemy shots (slots 3..11) + 4 bh state/intensity = 49
+ *   M6 compact pets: live count + nearest dx/dy/state = 4
+ *   M7a compact dig sites: remaining + nearest dx/dy/progress = 4
+ *   M7b compact poacher zones: zone_state + nearest dx/dy + kill_progress = 4
+ *   M8 DLC2 mutation summary: tumor_mutations, mutated_items, mutatable_copies, camp_lock = 4
+ *   M9 special counters: pending_steal_elites, mapped_cur_wave, map_size_scale, next_wave_extra_groups = 4 */
+#define BT_OBS_T_V8_STRUCT   22
+#define BT_OBS_T_V8_ECON     12
+#define BT_OBS_T_V8_ENEXT    18
+#define BT_OBS_T_V8_STANCE    6
+#define BT_OBS_T_V8_WPNSUM   11
+#define BT_OBS_T_V8_PROJ     49
+#define BT_OBS_T_V8_PET       4
+#define BT_OBS_T_V8_DIG       4
+#define BT_OBS_T_V8_POACHER   4
+#define BT_OBS_T_V8_MUT       4
+#define BT_OBS_T_V8_SPEC      4
+#define BT_OBS_T_V8 138
+#if BT_OBS_T_V8 != (BT_OBS_T_V8_STRUCT + BT_OBS_T_V8_ECON + BT_OBS_T_V8_ENEXT + \
+                    BT_OBS_T_V8_STANCE + BT_OBS_T_V8_WPNSUM + BT_OBS_T_V8_PROJ + \
+                    BT_OBS_T_V8_PET + BT_OBS_T_V8_DIG + BT_OBS_T_V8_POACHER + \
+                    BT_OBS_T_V8_MUT + BT_OBS_T_V8_SPEC)
+#error "BT_OBS_T_V8 literal pin disagrees with sum of BT_OBS_T_V8_* blocks"
+#endif
 #define BT_OBS_TARGET (BT_OBS_T_STATS + BT_OBS_T_LOCKS + BT_OBS_T_CRATE + \
                        BT_OBS_T_LVLRR + BT_OBS_T_ITEMS + BT_OBS_T_BAN + \
                        BT_OBS_T_LVLOFF + BT_OBS_T_ID_HI + BT_OBS_T_STEAL + \
-                       BT_OBS_T_V7)
+                       BT_OBS_T_V7 + BT_OBS_T_V8)
 #define BT_OBS_SIZE (BT_OBS_PLAYER + BT_OBS_ITEMS + BT_OBS_UPGRADES + \
                      BT_OBS_ENEMIES + BT_OBS_WAVE + BT_OBS_PROJ + BT_OBS_CONS + \
                      BT_OBS_WEAPONS + BT_OBS_SHOP_EXT + BT_OBS_PROFILE + \
@@ -800,7 +831,7 @@ struct Log {
  * BT_OBS_SIZE_PINNED, rl_obs.gd asserts its own OBS_SIZE against it, and
  * tests/test_brotato_weapon_observe.cpp asserts BT_OBS_SIZE == this pin, so the
  * bridge can never drift from the sim.  Bump both together. */
-#define BT_OBS_SIZE_PINNED 737
+#define BT_OBS_SIZE_PINNED 875
 
 /* run_data.gd:19 BAN_MAX_TOKEN: the ban-button budget, and the divisor of the
  * BT_OBS_T_BAN observation field (ban_tokens / BT_BAN_MAX_TOKEN). */

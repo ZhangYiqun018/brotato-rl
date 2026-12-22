@@ -2912,10 +2912,16 @@ BT_HD static double bt_meca_dismantle_units(BT_DEVICE BtState* s, int slot);
 BT_HD static int bt_meca_can_dismantle(BT_DEVICE BtState* s, int slot);
 BT_HD static int bt_meca_can_mechanize_option(BT_DEVICE BtState* s, int slot);
 BT_HD static int bt_crate_can_take_weapon(BT_DEVICE BtState* s);
+BT_HD static float bt_get_structure_attack_speed(BT_DEVICE BtState* s);
+BT_HD static int bt_enemy_hit_percent_taken(BT_DEVICE BtState* s, int j);
+BT_HD static int bt_evo_meca_only(BT_DEVICE BtState* s);
+BT_HD static int bt_evo_mutant_only(BT_DEVICE BtState* s);
+BT_HD static int bt_mut_item_copies(BT_DEVICE BtState* s, int it);
+BT_HD static void bt_obs_v8_weapon_summary(BT_DEVICE BtState* s, BT_DEVICE float* out);
 
 /* Shared v7 observation encoders (CPU bt_core_observe + GPU btgo_observe_warp).
  * Sources: docs/brotato_obs_audit.md H1..H13 + P1 + DLC2 Meca (P12/SH11/W13/U07). */
-#define BT_OBS_V7_BASE          (BT_OBS_SIZE - BT_OBS_T_V7)
+#define BT_OBS_V7_BASE          (BT_OBS_SIZE - BT_OBS_T_V7 - BT_OBS_T_V8)
 #define BT_OBS_V7_STATS_BASE    (BT_OBS_V7_BASE)
 #define BT_OBS_V7_CAPS_BASE     (BT_OBS_V7_STATS_BASE + BT_OBS_T_V7_STATS)
 #define BT_OBS_V7_HIT_BASE      (BT_OBS_V7_CAPS_BASE + BT_OBS_T_V7_CAPS)
@@ -2940,6 +2946,20 @@ BT_HD static int bt_crate_can_take_weapon(BT_DEVICE BtState* s);
 #define BT_OBS_V7_SHOPMECA_BASE (BT_OBS_V7_MECARES_BASE + BT_OBS_T_V7_MECA_RES)
 #define BT_OBS_V7_WPNMECA_BASE  (BT_OBS_V7_SHOPMECA_BASE + BT_OBS_T_V7_SHOP_MECA)
 #define BT_OBS_V7_CRATEMECA_BASE (BT_OBS_V7_WPNMECA_BASE + BT_OBS_T_V7_WPN_MECA)
+
+/* Shared v8 observation base offsets (737..874, 138 floats). */
+#define BT_OBS_V8_BASE          (BT_OBS_SIZE - BT_OBS_T_V8)
+#define BT_OBS_V8_STRUCT_BASE   (BT_OBS_V8_BASE)
+#define BT_OBS_V8_ECON_BASE     (BT_OBS_V8_STRUCT_BASE + BT_OBS_T_V8_STRUCT)
+#define BT_OBS_V8_ENEXT_BASE    (BT_OBS_V8_ECON_BASE + BT_OBS_T_V8_ECON)
+#define BT_OBS_V8_STANCE_BASE   (BT_OBS_V8_ENEXT_BASE + BT_OBS_T_V8_ENEXT)
+#define BT_OBS_V8_WPNSUM_BASE   (BT_OBS_V8_STANCE_BASE + BT_OBS_T_V8_STANCE)
+#define BT_OBS_V8_PROJ_BASE     (BT_OBS_V8_WPNSUM_BASE + BT_OBS_T_V8_WPNSUM)
+#define BT_OBS_V8_PET_BASE      (BT_OBS_V8_PROJ_BASE + BT_OBS_T_V8_PROJ)
+#define BT_OBS_V8_DIG_BASE      (BT_OBS_V8_PET_BASE + BT_OBS_T_V8_PET)
+#define BT_OBS_V8_POACHER_BASE  (BT_OBS_V8_DIG_BASE + BT_OBS_T_V8_DIG)
+#define BT_OBS_V8_MUT_BASE      (BT_OBS_V8_POACHER_BASE + BT_OBS_T_V8_POACHER)
+#define BT_OBS_V8_SPEC_BASE     (BT_OBS_V8_MUT_BASE + BT_OBS_T_V8_MUT)
 
 BT_HD static inline float bt_obs_v7_stat(BT_DEVICE BtState* s, int k) {
     switch (k) {
@@ -3150,6 +3170,140 @@ BT_HD static inline int bt_obs_enemy(BT_DEVICE BtState* s, int i) {
     return (s->ealive[i] || s->edying[i]) && !s->eneutral[i] && !s->e_charmed[i];
 }
 
+BT_HD static inline int bt_obs_key_less(float d1, int p1, float d2, int p2) {
+    if (d1 < d2) return 1;
+    if (d1 > d2) return 0;
+    return p1 < p2;
+}
+
+BT_HD static inline int bt_obs_v8_struct_type(BT_DEVICE BtState* s, int p) {
+    unsigned short row = s->pet_row[p];
+    unsigned char op = s->pet_opcode[p];
+    if (row < (unsigned short)BT_NITEM_EFF_ROWS) {
+        BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[row];
+        if (op == BT_ITEMEFF_TURRET && E->is_spawning) return 3;
+        if (E->stats < (unsigned short)BT_NITEM_WSTATS &&
+            BT_ITEM_WSTATS[E->stats].is_healing) return 2;
+    }
+    if (op == BT_ITEMEFF_TURRET || op == BT_ITEMEFF_BUILDER_TURRET) return 1;
+    return 4;
+}
+
+BT_HD static inline float bt_obs_v8_struct_cd(BT_DEVICE BtState* s, int p) {
+    float cd = s->pet_cd[p];
+    if (!(cd > 0.0f) || cd >= 1.0e8f) return 0.0f;
+    return bt_clampf(s->pet_timer[p] / cd, 0.0f, 1.0f);
+}
+
+BT_HD static inline float bt_obs_v8_pet_state(BT_DEVICE BtState* s, int p) {
+    unsigned char op = s->pet_opcode[p];
+    if (op == BT_ITEMEFF_HUNGRY_HUNGRY_DINOSAUR) {
+        unsigned short fx = s->pet_fx[p];
+        if (fx < (unsigned short)BT_MAX_SUMMON_FX)
+            return (float)s->summon_fx[fx].fruits_eaten / 20.0f;
+        return 0.0f;
+    }
+    if (op == BT_ITEMEFF_SCAPEGOAT) {
+        if (s->pet_dead[p]) return 0.0f;
+        if (s->pet_maxhp[p] > 0.0f)
+            return bt_clampf(s->pet_hp[p] / s->pet_maxhp[p], 0.0f, 1.0f);
+        return 1.0f;
+    }
+    float cd = s->pet_cd[p];
+    if (!(cd > 0.0f) || cd >= 1.0e8f) return 0.0f;
+    return bt_clampf(s->pet_timer[p] / cd, 0.0f, 1.0f);
+}
+
+BT_HD static inline float bt_obs_v8_econ(BT_DEVICE BtState* s, int k) {
+    switch (k) {
+    case 0: return (float)s->bonus_gold / 100.0f;
+    case 1: {
+        bt_clock_t t = s->time_left;
+        if (t < (bt_clock_t)0.0f) t = (bt_clock_t)0.0f;
+        return (float)t / 60.0f;
+    }
+    case 2: return s->scalar_effect[BT_ISTR_XP_GAIN] / 100.0f;
+    case 3: return s->scalar_effect[BT_ISTR_GAIN_PCT_GOLD_START_WAVE] / 100.0f;
+    case 4: return s->scalar_effect[BT_ISTR_GOLD_DROPS] / 100.0f;
+    case 5: return s->scalar_effect[BT_ISTR_RECYCLING_GAINS] / 100.0f;
+    case 6: return s->scalar_effect[BT_ISTR_ITEMS_PRICE] / 100.0f;
+    case 7: return s->scalar_effect[BT_ISTR_WEAPONS_PRICE] / 100.0f;
+    case 8: return s->scalar_effect[BT_ISTR_ENEMY_HEALTH] / 100.0f;
+    case 9: return s->scalar_effect[BT_ISTR_ENEMY_DAMAGE] / 100.0f;
+    case 10: return s->scalar_effect[BT_ISTR_ENEMY_SPEED] / 100.0f;
+    default: return s->scalar_effect[BT_ISTR_NUMBER_OF_ENEMIES] / 100.0f;
+    }
+}
+
+BT_HD static inline float bt_obs_v8_enemy_vuln(BT_DEVICE BtState* s, int e) {
+    return (float)bt_enemy_hit_percent_taken(s, e) / 300.0f;
+}
+
+BT_HD static inline float bt_obs_v8_enemy_hp_squash(BT_DEVICE BtState* s, int e) {
+    float hp = s->ehp[e] > 0.0 ? (float)s->ehp[e] : 0.0f;
+    if (hp >= 1.0e30f) return 1.0f;
+    return hp / (hp + 100.0f);
+}
+
+BT_HD static inline float bt_obs_v8_stance(BT_DEVICE BtState* s, int k) {
+    switch (k) {
+    case 0: return s->moving_bonuses_applied ? 1.0f : 0.0f;
+    case 1: return s->not_moving_bonuses_applied ? 1.0f : 0.0f;
+    case 2:
+        if (s->scalar_effect[BT_ISTR_MATERIALS_AS_HEALTH] > 0.0f) return 1.0f;
+        if (s->scalar_effect[BT_ISTR_DAMAGE_TAKEN_ON_MATERIALS] > 0.0f) return 0.5f;
+        return 0.0f;
+    case 3: return s->max_hp > 0.0f ? (s->hp / s->max_hp) : 0.0f;
+    case 4: return s->half_wave_converted ? 1.0f : 0.0f;
+    default:
+        return s->gold_step_interval > 0
+            ? ((float)s->gold_step_count / (float)s->gold_step_interval) : 0.0f;
+    }
+}
+
+BT_HD static inline float bt_obs_v8_bh_intensity(BT_DEVICE BtState* s) {
+    if (s->phase == 1 || !s->bh_active || !(s->bh_spawn_rate > 0.0)) return 0.0f;
+    return (float)s->bh_n / ((float)s->bh_spawn_rate * 20.0f);
+}
+
+BT_HD static inline float bt_obs_v8_evo_camp_lock(BT_DEVICE BtState* s) {
+    if (bt_evo_meca_only(s)) return 1.0f;
+    if (bt_evo_mutant_only(s)) return -1.0f;
+    if (bt_evo_dual(s)) return 0.5f;
+    return 0.0f;
+}
+
+BT_HD static inline float bt_obs_v8_poacher_kill_progress(BT_DEVICE BtState* s) {
+    int ng = s->n_gwb;
+    if (ng < 0) ng = 0;
+    if (ng > 31) ng = 31;
+    for (int g = 0; g < ng; g++) {
+        if (s->gwb_every[g] > 0)
+            return bt_clampf((float)s->gwb_kills[g] / (float)s->gwb_every[g], 0.0f, 1.0f);
+    }
+    return 0.0f;
+}
+
+BT_HD static inline float bt_obs_v8_spec(BT_DEVICE BtState* s, int k) {
+    switch (k) {
+    case 0: return (float)s->pending_steal_elite_count / 4.0f;
+    case 1: return (float)(bt_wave_resource_index(s) + 1) / (float)BT_WAVES;
+    case 2: return 1.0f + (float)s->generation.map_size / 100.0f;
+    default: {
+        int na = s->n_exg_active;
+        if (na < 0) na = 0;
+        if (na > BT_NITEM_EFF_ROWS) na = BT_NITEM_EFF_ROWS;
+        int exg = 0;
+        for (int a = 0; a < na; a++) {
+            unsigned short row = s->exg_active[a];
+            if (row < (unsigned short)BT_NITEM_EFF_ROWS && s->exg_count[row] > 0)
+                exg += s->exg_count[row];
+        }
+        return (float)exg / 10.0f;
+    }
+    }
+}
+
 BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
     if (o == 0) return;
     for (int i = 0; i < BT_OBS_SIZE; i++) o[i] = 0.0f;
@@ -3257,6 +3411,8 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
         int eb = BT_OBS_V7_ENEXT_BASE + 7 * sl;
         for (int f = 0; f < 7; f++) o[eb + f] = bt_obs_v7_enemy_ext(s, e, f);
         o[BT_OBS_V7_ENKIND_BASE + sl] = bt_obs_v7_enemy_kind(s, e);
+        o[BT_OBS_V8_ENEXT_BASE + 2 * sl + 0] = bt_obs_v8_enemy_vuln(s, e);
+        o[BT_OBS_V8_ENEXT_BASE + 2 * sl + 1] = bt_obs_v8_enemy_hp_squash(s, e);
     }
     b += (BT_SLOTS - out) * 5;
     o[b++] = (float)s->wave / (float)BT_WAVES;
@@ -3282,37 +3438,62 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
      * counts (first seen at tick 135, enemy count 5). */
     o[b++] = (float)n / 100.0f;
 
-    for (int slot = 0; slot < 3; slot++) {
-        int best = -1; float bd = 1e18f;
-        for (int i = 0; i < (int)s->pr_used; i++) {
-            /* pralive: 0 free, 1 alive, 2 consumed by an earlier slot in this
-             * same observation (restored below) - a projectile already reported
-             * must not fill a second slot (the bridge consumes each node). */
+    {
+        /* Single pass over live enemy projectiles: maintain top-12 by (d2 asc,
+         * idx asc). First <=3 within BT_OBS_PROJ_MAX_D2 populate v7 slots 0..2;
+         * the next <=9 (full arena) populate v8 slots 3..11. */
+        int pr_n = (int)s->pr_used;
+        if (pr_n < 0) pr_n = 0;
+        if (pr_n > BT_MAX_PROJ) pr_n = BT_MAX_PROJ;
+        int top_i[12];
+        float top_d[12];
+        int top_n = 0, enemy_proj_cnt = 0, bh_proj_cnt = 0;
+        for (int i = 0; i < pr_n; i++) {
             if (s->pralive[i] != 1) continue;
-            /* Enemy-projectile slots only: the game puts enemy shots in the
-             * EnemyProjectiles container (shooting_attack_behavior.gd:203 ->
-             * main.add_enemy_projectile) and everything the player owns - weapon
-             * shots, pet/turret shots, item special projectiles - in
-             * _player_projectiles (weapon_service.gd:392).  A pet/turret shot is
-             * friendly with no source enemy (prsrc 0xFFFF); a charmed enemy's
-             * shot is ALSO friendly (it hits enemies) but keeps its firing
-             * enemy slot, and the game still parents it under EnemyProjectiles,
-             * so it stays in.  bt_player_damage reads the same prsrc. */
             if (s->prfriendly[i] && s->prsrc[i] == 0xFFFFu) continue;
+            enemy_proj_cnt++;
+            if (s->pr_bhgen[i] != BT_BH_NOT_HELL) bh_proj_cnt++;
             float dx = s->prx[i] - s->px, dy = s->pry[i] - s->py;
             float d = dx * dx + dy * dy;
-            if (d < bd) { bd = d; best = i; }
+            if (top_n == 12 && !bt_obs_key_less(d, i, top_d[11], top_i[11])) continue;
+            int pos = top_n < 12 ? top_n++ : 11;
+            while (pos > 0 && bt_obs_key_less(d, i, top_d[pos - 1], top_i[pos - 1])) {
+                top_d[pos] = top_d[pos - 1];
+                top_i[pos] = top_i[pos - 1];
+                pos--;
+            }
+            top_d[pos] = d;
+            top_i[pos] = i;
         }
-        if (best >= 0 && bd < BT_OBS_PROJ_MAX_D2) {
-            o[b++] = (s->prx[best] - s->px) / BT_ARENA_W;
-            o[b++] = (s->pry[best] - s->py) / BT_ARENA_H;
-            o[b++] = s->prdmg[best] / 10.0f;
-            o[BT_OBS_V7_PVEL_BASE + 2 * slot + 0] = s->prvx[best] / 500.0f;
-            o[BT_OBS_V7_PVEL_BASE + 2 * slot + 1] = s->prvy[best] / 500.0f;
-            s->pralive[best] = 2;
-        } else { o[b++] = 0; o[b++] = 0; o[b++] = 0; }
+        int proj_base = b;
+        int k_near = 0;
+        for (int sl = 0; sl < top_n && sl < 3; sl++) {
+            if (!(top_d[sl] < BT_OBS_PROJ_MAX_D2)) break;
+            int best = top_i[sl];
+            o[proj_base + 3 * sl + 0] = (s->prx[best] - s->px) / BT_ARENA_W;
+            o[proj_base + 3 * sl + 1] = (s->pry[best] - s->py) / BT_ARENA_H;
+            o[proj_base + 3 * sl + 2] = s->prdmg[best] / 10.0f;
+            o[BT_OBS_V7_PVEL_BASE + 2 * sl + 0] = s->prvx[best] / 500.0f;
+            o[BT_OBS_V7_PVEL_BASE + 2 * sl + 1] = s->prvy[best] / 500.0f;
+            k_near++;
+        }
+        b += 9;
+        int ex_n = top_n - k_near;
+        if (ex_n > 9) ex_n = 9;
+        for (int sl = 0; sl < ex_n; sl++) {
+            int idx = top_i[k_near + sl];
+            int pb = BT_OBS_V8_PROJ_BASE + 5 * sl;
+            o[pb + 0] = (s->prx[idx] - s->px) / BT_ARENA_W;
+            o[pb + 1] = (s->pry[idx] - s->py) / BT_ARENA_H;
+            o[pb + 2] = s->prvx[idx] / 500.0f;
+            o[pb + 3] = s->prvy[idx] / 500.0f;
+            o[pb + 4] = s->prdmg[idx] / 10.0f;
+        }
+        o[BT_OBS_V8_PROJ_BASE + 45] = (s->phase != 1 && s->bh_active) ? 1.0f : 0.0f;
+        o[BT_OBS_V8_PROJ_BASE + 46] = (float)enemy_proj_cnt / 50.0f;
+        o[BT_OBS_V8_PROJ_BASE + 47] = (float)bh_proj_cnt / 50.0f;
+        o[BT_OBS_V8_PROJ_BASE + 48] = bt_obs_v8_bh_intensity(s);
     }
-    for (int i = 0; i < (int)s->pr_used; i++) if (s->pralive[i] == 2) s->pralive[i] = 1;
 
     {
         int best = -1; float bd = 1e18f;
@@ -3367,10 +3548,22 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
     o[tb++] = s->crate_kind != BT_SHOP_NONE ? 1.0f : 0.0f;
     o[tb++] = (float)s->lvl_reroll_price;
     /* Only write nonzero counts; o[] was zero-filled at entry, avoiding ~280
-     * float divisions per env step on unowned items. */
-    for (int gi = 0; gi < BT_OBS_T_ITEMS; gi++) {
-        int owned = s->item_owned[gi];
-        if (owned) o[tb + gi] = (float)owned / (float)(owned + 4u);
+     * float divisions per env step on unowned items. Also fuse M8 mutation sums. */
+    {
+        int mut_total = 0, mutatable_copies = 0;
+        for (int gi = 0; gi < BT_OBS_T_ITEMS; gi++) {
+            int owned = s->item_owned[gi];
+            if (owned) {
+                o[tb + gi] = (float)owned / (float)(owned + 4u);
+                mutatable_copies += bt_mut_item_copies(s, gi);
+            }
+            int mut = s->item_mutant_owned[gi];
+            if (mut > 0) mut_total += mut;
+        }
+        o[BT_OBS_V8_MUT_BASE + 0] = (float)s->tumor_mutations / 20.0f;
+        o[BT_OBS_V8_MUT_BASE + 1] = (float)mut_total / 20.0f;
+        o[BT_OBS_V8_MUT_BASE + 2] = (float)mutatable_copies / 20.0f;
+        o[BT_OBS_V8_MUT_BASE + 3] = bt_obs_v8_evo_camp_lock(s);
     }
     tb += BT_OBS_T_ITEMS;
     o[tb++] = s->ban_mode ? (float)s->ban_tokens / (float)BT_BAN_MAX_TOKEN : 0.0f;
@@ -3509,18 +3702,25 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
     for (int k = 0; k < BT_OBS_T_V7_WPNCANCOMB; k++)
         o[BT_OBS_V7_CANCOMB_BASE + k] = bt_weapon_can_combine(s, k) ? 1.0f : 0.0f;
     {
-        /* P1 E10 (8-sector live enemy threat density) + T01 (nearest tree & count). */
+        /* P1 E10 (8-sector live enemy threat density) + T01 (nearest tree & count)
+         * + v8 M3 charmed allies summary. */
         int sec[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
         int tbest = -1, tcnt = 0;
         float tbd = 0.0f;
+        int cbest = -1, ccnt = 0;
+        float cbd = 0.0f;
         for (int i = bt_enemy_next(s, 0, 1); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, 1)) {
             float dx = s->ex[i] - s->px, dy = s->ey[i] - s->py;
             if (s->eneutral[i]) {
                 tcnt++;
                 float d = dx * dx + dy * dy;
-                if (tbest < 0 || d < tbd) { tbest = i; tbd = d; }
+                if (tbest < 0 || bt_obs_key_less(d, i, tbd, tbest)) { tbest = i; tbd = d; }
             } else if (!s->e_charmed[i]) {
                 sec[bt_obs_v7_sector(dx, dy)]++;
+            } else {
+                ccnt++;
+                float d = dx * dx + dy * dy;
+                if (cbest < 0 || bt_obs_key_less(d, i, cbd, cbest)) { cbest = i; cbd = d; }
             }
         }
         for (int k = 0; k < 8; k++)
@@ -3530,6 +3730,12 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
             o[BT_OBS_V7_TREES_BASE + 1] = (s->ey[tbest] - s->py) / BT_ARENA_H;
         }
         o[BT_OBS_V7_TREES_BASE + 2] = (float)tcnt / 20.0f;
+        if (ccnt > 0) {
+            o[BT_OBS_V8_ENEXT_BASE + 12] = 1.0f;
+            o[BT_OBS_V8_ENEXT_BASE + 13] = (float)ccnt / 10.0f;
+            o[BT_OBS_V8_ENEXT_BASE + 14] = (s->ex[cbest] - s->px) / BT_ARENA_W;
+            o[BT_OBS_V8_ENEXT_BASE + 15] = (s->ey[cbest] - s->py) / BT_ARENA_H;
+        }
     }
     /* P1 U05: pending level-ups & pending crates. */
     o[BT_OBS_V7_PENDING_BASE + 0] = (s->pending_upgrades > 0 ? (float)s->pending_upgrades : 0.0f) / 5.0f;
@@ -3550,6 +3756,125 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
             o[BT_OBS_V7_WPNMECA_BASE + 8 * i + f] = bt_obs_v7_wpn_meca(s, i, f);
     for (int k = 0; k < BT_OBS_T_V7_CRATE_MECA; k++)
         o[BT_OBS_V7_CRATEMECA_BASE + k] = bt_obs_v7_crate_meca(s, k);
+
+    /* v8 M1 (friendly structures) + M6 (compact pets): single scan over pet_n. */
+    {
+        int pn = s->pet_n;
+        if (pn < 0) pn = 0;
+        if (pn > BT_MAX_PET) pn = BT_MAX_PET;
+        if (pn > 0) {
+            int st_total = 0, st_turrets = 0, st_gardens = 0, st_traps = 0;
+            int st_idx[4];
+            float st_d2[4];
+            int st_n = 0;
+            int pet_cnt = 0, pet_best = -1;
+            float pet_bd = 0.0f;
+            for (int p = 0; p < pn; p++) {
+                if (!s->pet_alive[p]) continue;
+                float dx = s->pet_x[p] - s->px, dy = s->pet_y[p] - s->py;
+                float d = dx * dx + dy * dy;
+                if (s->pet_isstruct[p]) {
+                    if (s->pet_pool_pending[p]) continue;
+                    st_total++;
+                    int ty = bt_obs_v8_struct_type(s, p);
+                    if (ty == 1 || ty == 2) st_turrets++;
+                    else if (ty == 3) st_gardens++;
+                    else st_traps++;
+                    if (st_n == 4 && !bt_obs_key_less(d, p, st_d2[3], st_idx[3])) continue;
+                    int pos = st_n < 4 ? st_n++ : 3;
+                    while (pos > 0 && bt_obs_key_less(d, p, st_d2[pos - 1], st_idx[pos - 1])) {
+                        st_d2[pos] = st_d2[pos - 1];
+                        st_idx[pos] = st_idx[pos - 1];
+                        pos--;
+                    }
+                    st_d2[pos] = d;
+                    st_idx[pos] = p;
+                } else {
+                    pet_cnt++;
+                    if (pet_best < 0 || bt_obs_key_less(d, p, pet_bd, pet_best)) {
+                        pet_best = p;
+                        pet_bd = d;
+                    }
+                }
+            }
+            o[BT_OBS_V8_STRUCT_BASE + 0] = (float)st_total / 20.0f;
+            o[BT_OBS_V8_STRUCT_BASE + 1] = (float)st_turrets / 12.0f;
+            o[BT_OBS_V8_STRUCT_BASE + 2] = (float)st_gardens / 8.0f;
+            o[BT_OBS_V8_STRUCT_BASE + 3] = (float)st_traps / 12.0f;
+            for (int sl = 0; sl < st_n; sl++) {
+                int p = st_idx[sl];
+                int sb = BT_OBS_V8_STRUCT_BASE + 4 + 4 * sl;
+                o[sb + 0] = (float)bt_obs_v8_struct_type(s, p);
+                o[sb + 1] = (s->pet_x[p] - s->px) / BT_ARENA_W;
+                o[sb + 2] = (s->pet_y[p] - s->py) / BT_ARENA_H;
+                o[sb + 3] = bt_obs_v8_struct_cd(s, p);
+            }
+            if (pet_cnt > 0) {
+                o[BT_OBS_V8_PET_BASE + 0] = (float)pet_cnt / 10.0f;
+                o[BT_OBS_V8_PET_BASE + 1] = (s->pet_x[pet_best] - s->px) / BT_ARENA_W;
+                o[BT_OBS_V8_PET_BASE + 2] = (s->pet_y[pet_best] - s->py) / BT_ARENA_H;
+                o[BT_OBS_V8_PET_BASE + 3] = bt_obs_v8_pet_state(s, pet_best);
+            }
+        }
+        o[BT_OBS_V8_STRUCT_BASE + 20] = bt_get_structure_attack_speed(s) / 100.0f;
+        o[BT_OBS_V8_STRUCT_BASE + 21] = bt_structure_range(s) / 200.0f;
+    }
+    /* v8 M2: bonus_gold, wave time_left_s, economy & enemy difficulty scalars. */
+    for (int k = 0; k < BT_OBS_T_V8_ECON; k++)
+        o[BT_OBS_V8_ECON_BASE + k] = bt_obs_v8_econ(s, k);
+    /* v8 M3 tail: global enemy time-shift state. */
+    o[BT_OBS_V8_ENEXT_BASE + 16] = s->enemy_time_factor;
+    o[BT_OBS_V8_ENEXT_BASE + 17] = (float)s->enemy_slow_frames / 300.0f;
+    /* v8 M4: movement stance, real survival resource, half-wave & step progress. */
+    for (int k = 0; k < BT_OBS_T_V8_STANCE; k++)
+        o[BT_OBS_V8_STANCE_BASE + k] = bt_obs_v8_stance(s, k);
+    /* v8 M5: general weapon summary + extra weapon slots 7..24 aggregate. */
+    bt_obs_v8_weapon_summary(s, o + BT_OBS_V8_WPNSUM_BASE);
+    /* v8 M7a: compact dig sites (Archaeologist + Zone 2). */
+    if (s->dig_site_n > 0) {
+        int nd = (int)s->dig_site_n;
+        if (nd > BT_MAX_DIG_SITES) nd = BT_MAX_DIG_SITES;
+        int rem = 0, best = -1;
+        float bd = 0.0f;
+        for (int i = 0; i < nd; i++) {
+            if (!s->dig_sites[i].active || s->dig_sites[i].dug_up) continue;
+            rem++;
+            float dx = s->dig_sites[i].x - s->px, dy = s->dig_sites[i].y - s->py;
+            float d = dx * dx + dy * dy;
+            if (best < 0 || bt_obs_key_less(d, i, bd, best)) { best = i; bd = d; }
+        }
+        if (rem > 0) {
+            o[BT_OBS_V8_DIG_BASE + 0] = (float)rem / 4.0f;
+            o[BT_OBS_V8_DIG_BASE + 1] = (s->dig_sites[best].x - s->px) / BT_ARENA_W;
+            o[BT_OBS_V8_DIG_BASE + 2] = (s->dig_sites[best].y - s->py) / BT_ARENA_H;
+            float dt = s->dig_sites[best].dig_time;
+            o[BT_OBS_V8_DIG_BASE + 3] = dt > 0.0f
+                ? bt_clampf(s->dig_sites[best].progress / dt, 0.0f, 1.0f) : 0.0f;
+        }
+    }
+    /* v8 M7b: compact poacher zones (Poacher). */
+    if (s->poacher_zone_n > 0) {
+        int np = (int)s->poacher_zone_n;
+        if (np > BT_MAX_POACHER_ZONES) np = BT_MAX_POACHER_ZONES;
+        int best = -1, in_zone = 0;
+        float bd = 0.0f;
+        for (int i = 0; i < np; i++) {
+            if (!s->poacher_zones[i].active) continue;
+            float dx = s->poacher_zones[i].x - s->px, dy = s->poacher_zones[i].y - s->py;
+            float d = dx * dx + dy * dy;
+            if (d <= 350.0f * 350.0f) in_zone = 1;
+            if (best < 0 || bt_obs_key_less(d, i, bd, best)) { best = i; bd = d; }
+        }
+        if (best >= 0) {
+            o[BT_OBS_V8_POACHER_BASE + 0] = in_zone ? 1.0f : 0.5f;
+            o[BT_OBS_V8_POACHER_BASE + 1] = (s->poacher_zones[best].x - s->px) / BT_ARENA_W;
+            o[BT_OBS_V8_POACHER_BASE + 2] = (s->poacher_zones[best].y - s->py) / BT_ARENA_H;
+        }
+    }
+    o[BT_OBS_V8_POACHER_BASE + 3] = bt_obs_v8_poacher_kill_progress(s);
+    /* v8 M9: compact special counters (Gangster, Time Shifter, Explorer/Old, Fisherman). */
+    for (int k = 0; k < BT_OBS_T_V8_SPEC; k++)
+        o[BT_OBS_V8_SPEC_BASE + k] = bt_obs_v8_spec(s, k);
 }
 
 /* Per-phase action mask for Agent.action_mask (one byte per id, 1 = legal).

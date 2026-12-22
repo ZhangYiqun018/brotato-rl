@@ -262,6 +262,36 @@ def test_end_to_end_export_fetch_verify_and_eval_table() -> None:
         assert bad_sha.returncode != 0
         assert "sha256" in bad_sha.stderr
 
+        # Old v7 checkpoint (obs_size=737, stale layout_hash) must fail loudly.
+        v7_ckpt = ckpt_dir / "0000000000000737.bin"
+        v7_ckpt.write_bytes(b"\x00" * (16 * 1000 * 4))
+        v7_meta = {
+            "env_name": "brotato",
+            "run_id": "v7_legacy",
+            "base_commit": "4662928",
+            "layout_hash": "36e3ef764e26" + "0" * 52,
+            "obs_size": 737,
+            "actions": 56,
+            "num_atns": 1,
+            "hidden_size": 16,
+            "num_layers": 2,
+            "global_step": 737,
+        }
+        Path(str(v7_ckpt) + ".meta.json").write_text(json.dumps(v7_meta) + "\n", encoding="utf-8")
+        v7_exp = _run_py(
+            POLICY_IO,
+            "--puffer-dir", str(PUFFER_DIR),
+            "export",
+            "--checkpoint", str(v7_ckpt),
+            "--policies-root", str(policies_root),
+            "--run-id", "v7_legacy",
+            "--bin-path", str(sim_bin),
+            check=False,
+        )
+        assert v7_exp.returncode != 0
+        assert "layout_hash" in (v7_exp.stderr + v7_exp.stdout)
+        assert "obs_size" in (v7_exp.stderr + v7_exp.stdout)
+
 
 def test_real_eval_concurrency_and_memory_guards() -> None:
     assert eval_game.MAX_GAME_JOBS == 6
