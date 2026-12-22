@@ -29,6 +29,7 @@ typedef struct BtSnapPreserve {
     unsigned short start_wave;
     int zone;
     int shop_steps;
+    int shop_action_budget;
     unsigned char endless;
     unsigned char difficulty;
     unsigned char pending_difficulty;
@@ -112,6 +113,7 @@ BT_HD static inline void bt_snap_capture_preserve(BT_DEVICE const BtState* s,
     p->start_wave = s->start_wave;
     p->zone = s->zone;
     p->shop_steps = s->shop_steps;
+    p->shop_action_budget = s->shop_action_budget;
     p->endless = s->endless;
     p->difficulty = s->difficulty;
     p->pending_difficulty = s->pending_difficulty;
@@ -134,6 +136,7 @@ BT_HD static inline void bt_snap_post_restore(BT_DEVICE BtState* s,
     s->start_wave = p->start_wave;
     s->zone = p->zone;
     s->shop_steps = p->shop_steps;
+    s->shop_action_budget = p->shop_action_budget;
     s->endless = p->endless;
     s->difficulty = p->difficulty;
     s->pending_difficulty = p->pending_difficulty;
@@ -173,6 +176,10 @@ BT_HD static inline void bt_snap_post_restore(BT_DEVICE BtState* s,
     s->ep_start_wave = w;
     s->snap_last_wave = w;
     s->ep_from_snapshot = 1;
+    s->shop_actions_used = 0;
+    s->ep_shop_actions = 0;
+    s->ep_shop_visits = (s->phase == 1) ? 1 : 0;
+    s->ep_shop_budget_hits = 0;
 }
 
 #if !defined(__CUDA_ARCH__)
