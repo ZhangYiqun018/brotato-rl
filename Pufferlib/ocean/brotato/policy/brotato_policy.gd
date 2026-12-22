@@ -54,7 +54,41 @@ var loaded := false
 var load_error := ""
 var metadata := {}
 
-var _enc := PoolRealArray()      # [hidden * obs_size]
+var _enc := PoolRealArray()      # [hidden * obs_size] (linear encoder)
+var _use_brotato_emb := false
+var _proj_w := PoolRealArray()   # [hidden * packed_dim] (brotato_emb)
+var _char_emb := PoolRealArray()
+var _wpn_emb := PoolRealArray()
+var _item_emb := PoolRealArray()
+var _enemy_emb := PoolRealArray()
+var _cont_map := PoolIntArray()
+var _emb_dim := 0
+var _char_rows := 0
+var _wpn_rows := 0
+var _item_rows := 0
+var _enemy_rows := 0
+var _wpn_base := 0
+var _wpn_stride := 0
+var _weapon_slots := 0
+var _shop_base := 0
+var _shop_stride := 0
+var _shop_slots := 0
+var _char_idx := 0
+var _crate_kind := 0
+var _crate_id := 0
+var _hi_base := 0
+var _hi_count := 0
+var _hi_wpn_base := 0
+var _hi_shop_base := 0
+var _hi_crate_idx := 0
+var _enkind_base := 0
+var _enkind_count := 0
+var _id_hi_shift := 0
+var _shop_item_kind := 0
+var _shop_weapon_kind := 0
+var _cont_dim := 0
+var _packed_raw := 0
+var _packed_dim := 0
 var _dec := PoolRealArray()      # [(actions + 1) * hidden]
 var _mingru := []                # Array of PoolRealArray, each [3*hidden*hidden]
 var _state := PoolRealArray()    # [layers * hidden]
@@ -72,6 +106,13 @@ func load_artifact(path: String) -> int:
 	load_error = ""
 	metadata = {}
 	_enc = PoolRealArray()
+	_use_brotato_emb = false
+	_proj_w = PoolRealArray()
+	_char_emb = PoolRealArray()
+	_wpn_emb = PoolRealArray()
+	_item_emb = PoolRealArray()
+	_enemy_emb = PoolRealArray()
+	_cont_map = PoolIntArray()
 	_dec = PoolRealArray()
 	_mingru = []
 	_state = PoolRealArray()
@@ -162,10 +203,83 @@ func load_artifact(path: String) -> int:
 			return FAILED
 		by_name[tname] = {"shape": shape, "data": values}
 
-	# Encoder weight: [hidden, obs_size].
-	var enc = _require(by_name, "encoder.weight", [h, o])
-	if enc == null:
-		return FAILED
+	var arch_name: String = str(layout.get("arch", ""))
+	var enc_cfg = layout.get("encoder", null)
+	var is_brotato_emb := (arch_name == "brotato_emb") or (typeof(enc_cfg) == TYPE_DICTIONARY and str(enc_cfg.get("type", "")) == "brotato_emb")
+
+	if is_brotato_emb:
+		if typeof(enc_cfg) != TYPE_DICTIONARY:
+			load_error = "brotato_emb artifact is missing layout.encoder"
+			return FAILED
+		_emb_dim = int(enc_cfg.get("emb_dim", 0))
+		_char_rows = int(enc_cfg.get("char_rows", 0))
+		_wpn_rows = int(enc_cfg.get("wpn_rows", 0))
+		_item_rows = int(enc_cfg.get("item_rows", 0))
+		_enemy_rows = int(enc_cfg.get("enemy_rows", 0))
+		_wpn_base = int(enc_cfg.get("wpn_base", 0))
+		_wpn_stride = int(enc_cfg.get("wpn_stride", 0))
+		_weapon_slots = int(enc_cfg.get("weapon_slots", 0))
+		_shop_base = int(enc_cfg.get("shop_base", 0))
+		_shop_stride = int(enc_cfg.get("shop_stride", 0))
+		_shop_slots = int(enc_cfg.get("shop_slots", 0))
+		_char_idx = int(enc_cfg.get("char_idx", 0))
+		_crate_kind = int(enc_cfg.get("crate_kind", 0))
+		_crate_id = int(enc_cfg.get("crate_id", 0))
+		_hi_base = int(enc_cfg.get("hi_base", 0))
+		_hi_count = int(enc_cfg.get("hi_count", 0))
+		_hi_wpn_base = int(enc_cfg.get("hi_wpn_base", 0))
+		_hi_shop_base = int(enc_cfg.get("hi_shop_base", 0))
+		_hi_crate_idx = int(enc_cfg.get("hi_crate_idx", 0))
+		_enkind_base = int(enc_cfg.get("enkind_base", 0))
+		_enkind_count = int(enc_cfg.get("enkind_count", 0))
+		_id_hi_shift = int(enc_cfg.get("id_hi_shift", 0))
+		_shop_item_kind = int(enc_cfg.get("shop_item_kind", 0))
+		_shop_weapon_kind = int(enc_cfg.get("shop_weapon_kind", 0))
+		_cont_dim = int(enc_cfg.get("cont_dim", 0))
+		_packed_raw = int(enc_cfg.get("packed_raw", 0))
+		_packed_dim = int(enc_cfg.get("packed_dim", 0))
+		var expected_slots := 1 + _weapon_slots + _shop_slots + 1 + _enkind_count
+		if _emb_dim <= 0 or _char_rows <= 1 or _wpn_rows <= 1 or _item_rows <= 1 or _enemy_rows <= 1 or _packed_dim < _packed_raw or _packed_raw != _cont_dim + expected_slots * _emb_dim:
+			load_error = "invalid brotato_emb encoder dimensions in layout.encoder"
+			return FAILED
+		var cont_list := []
+		for col in range(o):
+			if not _is_raw_id_col(col):
+				cont_list.append(col)
+		if cont_list.size() != _cont_dim:
+			load_error = "brotato_emb cont_dim %d disagrees with computed %d" % [_cont_dim, cont_list.size()]
+			return FAILED
+		_cont_map.resize(_cont_dim)
+		for ci in range(_cont_dim):
+			_cont_map[ci] = int(cont_list[ci])
+		var proj = _require(by_name, "encoder.proj_w", [h, _packed_dim])
+		if proj == null:
+			return FAILED
+		var c_emb = _require(by_name, "encoder.char_emb", [_char_rows, _emb_dim])
+		if c_emb == null:
+			return FAILED
+		var w_emb = _require(by_name, "encoder.wpn_emb", [_wpn_rows, _emb_dim])
+		if w_emb == null:
+			return FAILED
+		var i_emb = _require(by_name, "encoder.item_emb", [_item_rows, _emb_dim])
+		if i_emb == null:
+			return FAILED
+		var e_emb = _require(by_name, "encoder.enemy_emb", [_enemy_rows, _emb_dim])
+		if e_emb == null:
+			return FAILED
+		_proj_w = proj["data"]
+		_char_emb = c_emb["data"]
+		_wpn_emb = w_emb["data"]
+		_item_emb = i_emb["data"]
+		_enemy_emb = e_emb["data"]
+		_use_brotato_emb = true
+	else:
+		# Encoder weight: [hidden, obs_size].
+		var enc = _require(by_name, "encoder.weight", [h, o])
+		if enc == null:
+			return FAILED
+		_enc = enc["data"]
+
 	# Decoder weight: [actions + 1, hidden].
 	var dec = _require(by_name, "decoder.weight", [a + 1, h])
 	if dec == null:
@@ -177,7 +291,6 @@ func load_artifact(path: String) -> int:
 			return FAILED
 		mingru.append(w["data"])
 
-	_enc = enc["data"]
 	_dec = dec["data"]
 	_mingru = mingru
 	obs_size = o
@@ -287,6 +400,140 @@ func _lerp_f(a: float, b: float, w: float) -> float:
 	return b - diff * (1.0 - w)
 
 
+func _is_raw_id_col(col: int) -> bool:
+	if col >= _hi_base and col < _hi_base + _hi_count:
+		return true
+	if col >= _enkind_base and col < _enkind_base + _enkind_count:
+		return true
+	if col == _char_idx or col == _crate_id:
+		return true
+	if col >= _wpn_base and col < _wpn_base + _weapon_slots * _wpn_stride:
+		if (col - _wpn_base) % _wpn_stride == 0:
+			return true
+	if col >= _shop_base and col < _shop_base + _shop_slots * _shop_stride:
+		if (col - _shop_base) % _shop_stride == 1:
+			return true
+	return false
+
+
+func _decode_single(v: float, max_code: int) -> int:
+	var c := int(floor(v + 0.5))
+	if c <= 0 or c > max_code:
+		return 0
+	return c
+
+
+func _decode_split(vlo: float, vhi: float, max_code: int) -> int:
+	var lo := int(floor(vlo + 0.5))
+	if lo <= 0:
+		return 0
+	var hi := int(floor(vhi + 0.5))
+	if hi < 0:
+		return 0
+	var c := lo + (hi << _id_hi_shift)
+	if c <= 0 or c > max_code:
+		return 0
+	return c
+
+
+func _pack_brotato_obs(obs: PoolRealArray) -> PoolRealArray:
+	# PoolRealArray is copy-on-write in Godot 3, so all writes stay in this scope.
+	var packed := PoolRealArray()
+	packed.resize(_packed_dim)
+	for i in range(_cont_dim):
+		packed[i] = obs[_cont_map[i]]
+
+	var dst := _cont_dim
+	var char_code := _decode_single(obs[_char_idx], _char_rows - 1)
+	if char_code > 0:
+		var src_c := char_code * _emb_dim
+		for d in range(_emb_dim):
+			packed[dst + d] = _char_emb[src_c + d]
+	else:
+		for d in range(_emb_dim):
+			packed[dst + d] = 0.0
+	dst += _emb_dim
+
+	for w in range(_weapon_slots):
+		var wcode := _decode_split(obs[_wpn_base + w * _wpn_stride], obs[_hi_wpn_base + w], _wpn_rows - 1)
+		if wcode > 0:
+			var src_w := wcode * _emb_dim
+			for d in range(_emb_dim):
+				packed[dst + d] = _wpn_emb[src_w + d]
+		else:
+			for d in range(_emb_dim):
+				packed[dst + d] = 0.0
+		dst += _emb_dim
+
+	for s in range(_shop_slots):
+		var skind := int(floor(obs[_shop_base + s * _shop_stride] + 0.5))
+		var svlo: float = obs[_shop_base + s * _shop_stride + 1]
+		var svhi: float = obs[_hi_shop_base + s]
+		if skind == _shop_item_kind:
+			var icode := _decode_split(svlo, svhi, _item_rows - 1)
+			if icode > 0:
+				var src_i := icode * _emb_dim
+				for d in range(_emb_dim):
+					packed[dst + d] = _item_emb[src_i + d]
+			else:
+				for d in range(_emb_dim):
+					packed[dst + d] = 0.0
+		elif skind == _shop_weapon_kind:
+			var swcode := _decode_split(svlo, svhi, _wpn_rows - 1)
+			if swcode > 0:
+				var src_sw := swcode * _emb_dim
+				for d in range(_emb_dim):
+					packed[dst + d] = _wpn_emb[src_sw + d]
+			else:
+				for d in range(_emb_dim):
+					packed[dst + d] = 0.0
+		else:
+			for d in range(_emb_dim):
+				packed[dst + d] = 0.0
+		dst += _emb_dim
+
+	var ckind := int(floor(obs[_crate_kind] + 0.5))
+	var cvlo: float = obs[_crate_id]
+	var cvhi: float = obs[_hi_crate_idx]
+	if ckind == _shop_item_kind:
+		var cicode := _decode_split(cvlo, cvhi, _item_rows - 1)
+		if cicode > 0:
+			var src_ci := cicode * _emb_dim
+			for d in range(_emb_dim):
+				packed[dst + d] = _item_emb[src_ci + d]
+		else:
+			for d in range(_emb_dim):
+				packed[dst + d] = 0.0
+	elif ckind == _shop_weapon_kind:
+		var cwcode := _decode_split(cvlo, cvhi, _wpn_rows - 1)
+		if cwcode > 0:
+			var src_cw := cwcode * _emb_dim
+			for d in range(_emb_dim):
+				packed[dst + d] = _wpn_emb[src_cw + d]
+		else:
+			for d in range(_emb_dim):
+				packed[dst + d] = 0.0
+	else:
+		for d in range(_emb_dim):
+			packed[dst + d] = 0.0
+	dst += _emb_dim
+
+	for e in range(_enkind_count):
+		var ecode := _decode_single(obs[_enkind_base + e], _enemy_rows - 1)
+		if ecode > 0:
+			var src_e := ecode * _emb_dim
+			for d in range(_emb_dim):
+				packed[dst + d] = _enemy_emb[src_e + d]
+		else:
+			for d in range(_emb_dim):
+				packed[dst + d] = 0.0
+		dst += _emb_dim
+
+	for p in range(_packed_raw, _packed_dim):
+		packed[p] = 0.0
+	return packed
+
+
 func _linear(x: PoolRealArray, w: PoolRealArray, in_dim: int, out_dim: int) -> PoolRealArray:
 	var y := PoolRealArray()
 	y.resize(out_dim)
@@ -322,7 +569,12 @@ func step(obs: PoolRealArray, mask := PoolByteArray()) -> Dictionary:
 		if is_nan(v) or is_inf(v):
 			return {"ok": false, "error": "observation[%d] is not finite" % i}
 
-	var x := _linear(obs, _enc, obs_size, hidden)
+	var x: PoolRealArray
+	if _use_brotato_emb:
+		var packed := _pack_brotato_obs(obs)
+		x = _linear(packed, _proj_w, _packed_dim, hidden)
+	else:
+		x = _linear(obs, _enc, obs_size, hidden)
 	var out := PoolRealArray()
 	var combined := PoolRealArray()
 	for l in range(layers):

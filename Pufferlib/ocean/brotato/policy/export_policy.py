@@ -73,6 +73,7 @@ boundary for the trainer to dump and read it back consistently.
 from __future__ import annotations
 
 import argparse
+import ast
 import base64
 import hashlib
 import json
@@ -108,10 +109,11 @@ FLOAT_BYTES = 4  # precision_t == float in PRECISION_FLOAT builds (src/pufferl.c
 DEFAULT_CORE_DIR = Path(__file__).resolve().parents[1]
 # Every header the observation *and action* contract is read from, so the sha256
 # revision and the parsed constants cover the weapon/shop/profile extension.
-CORE_HEADERS = ("brotato.h", "brotato_items.h", "brotato_weapons.h",
-                "brotato_characters.h", "brotato_state.h", "brotato_core.h",
-                "brotato_weapon_observe.h", "brotato_weapon_inventory.h",
-                "brotato_weapon_shop.h", "brotato_progression.h")
+CORE_HEADERS = ("brotato.h", "brotato_waves.h", "brotato_items.h",
+                "brotato_weapons.h", "brotato_characters.h", "brotato_state.h",
+                "brotato_core.h", "brotato_weapon_observe.h",
+                "brotato_weapon_inventory.h", "brotato_weapon_shop.h",
+                "brotato_progression.h", "brotato_net.cu")
 
 # Masked-off action logits.  The trainer substitutes -1e4 (not -inf) before the
 # softmax (``load_logit_masked``, src/algo.cu:1364-1371), so in-game inference
@@ -659,8 +661,8 @@ def build_action_map(actions: int, slots: int, bounds: dict) -> dict:
 # Core-derived observation schema
 # ---------------------------------------------------------------------------
 
-_NUM_F = re.compile(r"(?<=\d)f\b")
-_NUM_OR_EXPR = re.compile(r"^[0-9A-Za-z_\s+\-*/().]+$")
+_NUM_SUFFIX = re.compile(r"(?<=\d)[fFuU]+\b")
+_NUM_OR_EXPR = re.compile(r"^[0-9A-Za-z_\s+\-*/().<>&|]+$")
 _IDENT = re.compile(r"[A-Za-z_]\w*")
 
 
@@ -671,7 +673,47 @@ def _strip_comments(line: str) -> str:
 
 
 def _join_continuations(text: str) -> str:
-    return text.replace("\\\n", " ")
+    return text.replace("\\\r\n", " ").replace("\\\n", " ")
+
+
+def _eval_c_ast(node, ns: dict):
+    if isinstance(node, ast.Expression):
+        return _eval_c_ast(node.body, ns)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+        return node.value
+    if isinstance(node, ast.Name):
+        return ns[node.id]
+    if isinstance(node, ast.UnaryOp):
+        v = _eval_c_ast(node.operand, ns)
+        if isinstance(node.op, ast.UAdd):
+            return +v
+        if isinstance(node.op, ast.USub):
+            return -v
+        raise ValueError("unsupported unary op")
+    if isinstance(node, ast.BinOp):
+        l = _eval_c_ast(node.left, ns)
+        r = _eval_c_ast(node.right, ns)
+        if isinstance(node.op, ast.Add):
+            return l + r
+        if isinstance(node.op, ast.Sub):
+            return l - r
+        if isinstance(node.op, ast.Mult):
+            return l * r
+        if isinstance(node.op, ast.Div):
+            # C integer division truncates toward zero; keep float division when either side is float.
+            if isinstance(l, int) and isinstance(r, int):
+                return int(l / r)
+            return l / r
+        if isinstance(node.op, ast.LShift) and isinstance(l, int) and isinstance(r, int):
+            return l << r
+        if isinstance(node.op, ast.RShift) and isinstance(l, int) and isinstance(r, int):
+            return l >> r
+        if isinstance(node.op, ast.BitAnd) and isinstance(l, int) and isinstance(r, int):
+            return l & r
+        if isinstance(node.op, ast.BitOr) and isinstance(l, int) and isinstance(r, int):
+            return l | r
+        raise ValueError("unsupported binary op")
+    raise ValueError("unsupported AST node")
 
 
 def _parse_defines(text: str, seed: dict | None = None) -> dict:
@@ -690,18 +732,167 @@ def _parse_defines(text: str, seed: dict | None = None) -> dict:
         name, expr = m.group(1), m.group(2).strip()
         if not (name.startswith("BT_") or name.startswith("BTF_")):
             continue
-        expr = _NUM_F.sub("", expr)
+        expr = _NUM_SUFFIX.sub("", expr)
         if not expr or not _NUM_OR_EXPR.match(expr):
             continue
         if not set(_IDENT.findall(expr)) <= set(ns):
             continue
         try:
-            value = eval(expr, {"__builtins__": {}}, dict(ns))  # noqa: S307
+            tree = ast.parse(expr, mode="eval")
+            value = _eval_c_ast(tree, ns)
         except Exception:
             continue
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             ns[name] = value
     return ns
+
+
+def brotato_encoder_cont_map(enc: dict) -> list[int]:
+    """Build dense continuous obs index -> raw obs index map matching brotato_net.cu."""
+    obs_size = int(enc["obs_size"])
+    hi_base = int(enc["hi_base"])
+    hi_count = int(enc["hi_count"])
+    enkind_base = int(enc["enkind_base"])
+    enkind_count = int(enc["enkind_count"])
+    char_idx = int(enc["char_idx"])
+    crate_id = int(enc["crate_id"])
+    wpn_base = int(enc["wpn_base"])
+    wpn_stride = int(enc["wpn_stride"])
+    weapon_slots = int(enc["weapon_slots"])
+    shop_base = int(enc["shop_base"])
+    shop_stride = int(enc["shop_stride"])
+    shop_slots = int(enc["shop_slots"])
+
+    cont = []
+    for col in range(obs_size):
+        if hi_base <= col < hi_base + hi_count:
+            continue
+        if enkind_base <= col < enkind_base + enkind_count:
+            continue
+        if col == char_idx or col == crate_id:
+            continue
+        if wpn_base <= col < wpn_base + weapon_slots * wpn_stride:
+            if (col - wpn_base) % wpn_stride == 0:
+                continue
+        if shop_base <= col < shop_base + shop_slots * shop_stride:
+            if (col - shop_base) % shop_stride == 1:
+                continue
+        cont.append(col)
+    return cont
+
+
+def encode_brotato_encoder_spec(enc: dict) -> str:
+    """Serialize brotato_emb encoder config for bt_enc_parse_spec (brotato_enc_cpu.h)."""
+    fields = (
+        "obs_size", "emb_dim",
+        "char_rows", "wpn_rows", "item_rows", "enemy_rows",
+        "wpn_base", "wpn_stride", "weapon_slots",
+        "shop_base", "shop_stride", "shop_slots",
+        "char_idx", "crate_kind", "crate_id",
+        "hi_base", "hi_count", "hi_wpn_base", "hi_shop_base", "hi_crate_idx",
+        "enkind_base", "enkind_count",
+        "id_hi_shift", "shop_item_kind", "shop_weapon_kind",
+        "ncat_slots", "nraw_id_cols", "cont_dim",
+        "emb_total", "packed_raw", "packed_dim",
+    )
+    return "v1:" + ",".join(str(int(enc[k])) for k in fields)
+
+
+def parse_brotato_encoder(defined: dict, sources: dict) -> dict:
+    """Parse brotato_net.cu encoder layout constants and verify parameter registration order."""
+    net_src = sources.get("brotato_net.cu", "")
+    if not net_src:
+        raise ExportError("brotato_net.cu not loaded; cannot derive embedding encoder layout")
+
+    required = (
+        "BT_OBS_SIZE", "BT_OBS_ID_HI_SHIFT", "BT_OBS_T_ID_HI", "BT_OBS_T_V7_ENKIND",
+        "BT_WEAPON_SLOTS", "BT_SHOP_ITEM", "BT_SHOP_WEAPON",
+        "BT_NCHARACTERS", "BT_NWEAPONS", "BT_NITEMS", "BT_NKINDS",
+        "BT_ENC_EMB_D", "BT_ENC_CHAR_ROWS", "BT_ENC_WPN_ROWS", "BT_ENC_ITEM_ROWS",
+        "BT_ENC_ENEMY_ROWS", "BT_ENC_WPN_BASE", "BT_ENC_WPN_STRIDE",
+        "BT_ENC_SHOP_BASE", "BT_ENC_SHOP_STRIDE", "BT_ENC_CHAR_IDX",
+        "BT_ENC_CRATE_KIND", "BT_ENC_CRATE_ID", "BT_ENC_HI_BASE",
+        "BT_ENC_HI_WPN_BASE", "BT_ENC_HI_SHOP_BASE", "BT_ENC_HI_CRATE_IDX",
+        "BT_ENC_ENKIND_BASE", "BT_ENC_NCAT_SLOTS", "BT_ENC_NRAW_ID_COLS",
+        "BT_ENC_CONT_D", "BT_ENC_EMB_TOTAL", "BT_ENC_PACKED_RAW", "BT_ENC_PACKED_D",
+    )
+    absent = [name for name in required if name not in defined]
+    if absent:
+        raise ExportError(
+            "brotato_net.cu / brotato_state.h missing encoder constants: %s"
+            % ", ".join(absent))
+
+    reg_body = _func_body(net_src, "void bt_encoder_reg_params(")
+    if not reg_body:
+        raise ExportError("brotato_net.cu does not define bt_encoder_reg_params")
+    reg_order = re.findall(r"alloc_register\s*\(\s*alloc\s*,\s*&ew->([A-Za-z_]\w*)\s*\)", reg_body)
+    expected_reg = ["proj_w", "char_emb", "wpn_emb", "item_emb", "enemy_emb"]
+    if reg_order != expected_reg:
+        raise ExportError(
+            "brotato_net.cu bt_encoder_reg_params registration order %r != expected %r"
+            % (reg_order, expected_reg))
+
+    enc = {
+        "type": "brotato_emb",
+        "obs_size": int(defined["BT_OBS_SIZE"]),
+        "emb_dim": int(defined["BT_ENC_EMB_D"]),
+        "char_rows": int(defined["BT_ENC_CHAR_ROWS"]),
+        "wpn_rows": int(defined["BT_ENC_WPN_ROWS"]),
+        "item_rows": int(defined["BT_ENC_ITEM_ROWS"]),
+        "enemy_rows": int(defined["BT_ENC_ENEMY_ROWS"]),
+        "wpn_base": int(defined["BT_ENC_WPN_BASE"]),
+        "wpn_stride": int(defined["BT_ENC_WPN_STRIDE"]),
+        "weapon_slots": int(defined["BT_WEAPON_SLOTS"]),
+        "shop_base": int(defined["BT_ENC_SHOP_BASE"]),
+        "shop_stride": int(defined["BT_ENC_SHOP_STRIDE"]),
+        "shop_slots": 4,
+        "char_idx": int(defined["BT_ENC_CHAR_IDX"]),
+        "crate_kind": int(defined["BT_ENC_CRATE_KIND"]),
+        "crate_id": int(defined["BT_ENC_CRATE_ID"]),
+        "hi_base": int(defined["BT_ENC_HI_BASE"]),
+        "hi_count": int(defined["BT_OBS_T_ID_HI"]),
+        "hi_wpn_base": int(defined["BT_ENC_HI_WPN_BASE"]),
+        "hi_shop_base": int(defined["BT_ENC_HI_SHOP_BASE"]),
+        "hi_crate_idx": int(defined["BT_ENC_HI_CRATE_IDX"]),
+        "enkind_base": int(defined["BT_ENC_ENKIND_BASE"]),
+        "enkind_count": int(defined["BT_OBS_T_V7_ENKIND"]),
+        "id_hi_shift": int(defined["BT_OBS_ID_HI_SHIFT"]),
+        "shop_item_kind": int(defined["BT_SHOP_ITEM"]),
+        "shop_weapon_kind": int(defined["BT_SHOP_WEAPON"]),
+        "ncat_slots": int(defined["BT_ENC_NCAT_SLOTS"]),
+        "nraw_id_cols": int(defined["BT_ENC_NRAW_ID_COLS"]),
+        "cont_dim": int(defined["BT_ENC_CONT_D"]),
+        "emb_total": int(defined["BT_ENC_EMB_TOTAL"]),
+        "packed_raw": int(defined["BT_ENC_PACKED_RAW"]),
+        "packed_dim": int(defined["BT_ENC_PACKED_D"]),
+    }
+
+    cont_map = brotato_encoder_cont_map(enc)
+    if len(cont_map) != enc["cont_dim"]:
+        raise ExportError(
+            "brotato_net.cu BT_ENC_CONT_D=%d disagrees with computed continuous column count %d"
+            % (enc["cont_dim"], len(cont_map)))
+    if enc["obs_size"] - len(cont_map) != enc["nraw_id_cols"]:
+        raise ExportError(
+            "brotato_net.cu BT_ENC_NRAW_ID_COLS=%d disagrees with obs_size - cont_dim = %d"
+            % (enc["nraw_id_cols"], enc["obs_size"] - len(cont_map)))
+    expected_slots = 1 + enc["weapon_slots"] + enc["shop_slots"] + 1 + enc["enkind_count"]
+    if enc["ncat_slots"] != expected_slots:
+        raise ExportError(
+            "brotato_net.cu BT_ENC_NCAT_SLOTS=%d != %d" % (enc["ncat_slots"], expected_slots))
+    if enc["emb_total"] != enc["ncat_slots"] * enc["emb_dim"]:
+        raise ExportError(
+            "brotato_net.cu BT_ENC_EMB_TOTAL=%d != ncat_slots*emb_dim (%d)"
+            % (enc["emb_total"], enc["ncat_slots"] * enc["emb_dim"]))
+    if enc["packed_raw"] != enc["cont_dim"] + enc["emb_total"]:
+        raise ExportError(
+            "brotato_net.cu BT_ENC_PACKED_RAW=%d != cont_dim+emb_total (%d)"
+            % (enc["packed_raw"], enc["cont_dim"] + enc["emb_total"]))
+    expected_packed = ((enc["packed_raw"] + 7) // 8) * 8
+    if enc["packed_dim"] != expected_packed:
+        raise ExportError(
+            "brotato_net.cu BT_ENC_PACKED_D=%d != %d" % (enc["packed_dim"], expected_packed))
+    return enc
 
 
 def _fmt_num(value) -> str:
@@ -1319,6 +1510,8 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
                       weapon_can_combine_field, shop_meca_field, shop_meca_stride,
                       wpn_meca_field, wpn_meca_stride, crate_can_take_opt1_field)
 
+    brotato_encoder = None if is_fast else parse_brotato_encoder(defined, sources)
+
     constants = {
         "arena_w": aw, "arena_h": ah, "max_enemies": max_enemies,
         "slots": slots, "waves": waves,
@@ -1365,6 +1558,8 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
         "is_fast_core": is_fast,
         "default_combat_frame_skip": 4 if is_fast else 1,
     }
+    if brotato_encoder is not None:
+        constants["brotato_encoder"] = brotato_encoder
     return CoreSchema(obs_size, constants, fields, revision, [])
 
 
@@ -1448,13 +1643,41 @@ def build_layout_v46(hidden: int, layers: int):
     return out
 
 
+def build_layout_brotato_emb(hidden: int, layers: int, actions: int,
+                             continuous: bool, encoder_cfg: dict):
+    """Parameter descriptors in exact registration order for ocean/brotato/brotato_net.cu."""
+    emb_d = int(encoder_cfg["emb_dim"])
+    dims = [
+        ("encoder.proj_w", [hidden, int(encoder_cfg["packed_dim"])]),
+        ("encoder.char_emb", [int(encoder_cfg["char_rows"]), emb_d]),
+        ("encoder.wpn_emb", [int(encoder_cfg["wpn_rows"]), emb_d]),
+        ("encoder.item_emb", [int(encoder_cfg["item_rows"]), emb_d]),
+        ("encoder.enemy_emb", [int(encoder_cfg["enemy_rows"]), emb_d]),
+        ("decoder.weight", [actions + 1, hidden]),
+    ]
+    if continuous:
+        dims.append(("decoder.logstd", [1, actions]))
+    for i in range(layers):
+        dims.append(("mingru.%d.weight" % i, [3 * hidden, hidden]))
+    out = []
+    for name, shape in dims:
+        numel = 1
+        for d in shape:
+            numel *= d
+        out.append((name, shape, numel))
+    return out
+
+
 def build_layout(obs_size: int, hidden: int, layers: int, actions: int,
-                 continuous: bool, is_v44: bool = False, is_v46: bool = False):
+                 continuous: bool, is_v44: bool = False, is_v46: bool = False,
+                 encoder_cfg: dict | None = None):
     """Parameter descriptors in exact registration order (name, shape, numel)."""
     if is_v46:
         return build_layout_v46(hidden, layers)
     if is_v44:
         return build_layout_v44(hidden, layers)
+    if encoder_cfg is not None:
+        return build_layout_brotato_emb(hidden, layers, actions, continuous, encoder_cfg)
     dims = [("encoder.weight", [hidden, obs_size]),
             ("decoder.weight", [actions + 1, hidden])]
     if continuous:
@@ -1605,7 +1828,8 @@ def encode_tensor(values) -> str:
 def build_artifact(checkpoint_path, tensors, obs_size, hidden, layers, actions,
                    continuous, core: CoreSchema, checkpoint_obs_size=None,
                    train_revision=None, combat_frame_skip: int = 1,
-                   arch_override=None, is_v46_layout: bool = False):
+                   arch_override=None, is_v46_layout: bool = False,
+                   encoder_cfg: dict | None = None):
     if checkpoint_obs_size is None:
         checkpoint_obs_size = obs_size
     if actions != core.constants["actions"]:
@@ -1655,6 +1879,9 @@ def build_artifact(checkpoint_path, tensors, obs_size, hidden, layers, actions,
             layout_dict["arch"] = "brotato_fast_v44"
         layout_dict["num_atns"] = 6
         layout_dict["act_sizes"] = [18, 4, 4, 4, 4, 6]
+    elif encoder_cfg is not None:
+        layout_dict["arch"] = "brotato_emb"
+        layout_dict["encoder"] = dict(encoder_cfg)
 
     artifact = {
         "format": FORMAT,
@@ -1706,7 +1933,8 @@ def build_artifact(checkpoint_path, tensors, obs_size, hidden, layers, actions,
             "size_bytes": os.path.getsize(checkpoint_path),
             "floats": trainer_checkpoint_floats(
                 build_layout(checkpoint_obs_size, hidden, layers, actions,
-                             continuous, is_v44=is_v44, is_v46=is_v46_layout)),
+                             continuous, is_v44=is_v44, is_v46=is_v46_layout,
+                             encoder_cfg=encoder_cfg)),
             "obs_size": checkpoint_obs_size,
             "sha256": digest,
             "train_time_revision": train_revision,
@@ -1716,9 +1944,16 @@ def build_artifact(checkpoint_path, tensors, obs_size, hidden, layers, actions,
             "trainer_alignment_bytes": TRAINER_ALIGNMENT_BYTES,
         },
         "notes": {
-            "encoder": ("linear, out = x @ W_enc^T (no bias, no activation); "
-                        "encoder_forward, src/algo.cu:575-584, puf_mm at "
-                        "src/algo.cu:137-146"),
+            "encoder": (
+                ("brotato_emb (ocean/brotato/brotato_net.cu): gather cont_dim "
+                 "continuous features, decode 7-bit split categorical IDs, look up "
+                 "char/wpn/item/enemy embeddings (row 0 forced to 0), zero-pad to "
+                 "packed_dim, then project packed @ proj_w^T")
+                if encoder_cfg is not None else
+                ("linear, out = x @ W_enc^T (no bias, no activation); "
+                 "encoder_forward, src/algo.cu:575-584, puf_mm at "
+                 "src/algo.cu:137-146")
+            ),
             "mingru": ("per layer: combined = x @ W^T -> [hidden, gate, proj]; "
                        "gate_sig = sigmoid_f(gate); "
                        "hidden_tilde = hidden >= 0 ? hidden + 0.5 : sigmoid_f(hidden); "
@@ -1743,16 +1978,10 @@ def build_artifact(checkpoint_path, tensors, obs_size, hidden, layers, actions,
                 "every action is legal, which is what the sim env currently "
                 "supplies (ocean/brotato/brotato.h:443)."),
             "checkpoint": (
-                "float32 in registration order "
-                "(encoder.weight, decoder.weight[, decoder.logstd], "
-                "mingru.0.weight .. mingru.L-1.weight; weights_create, "
-                "src/algo.cu:982-990), 8-float aligned (src/puffercpu.c:47-51). "
-                "The file is packed: the registered tensors concatenated "
-                "with no padding (puf_save_weights, src/pufferl.cu), so it is "
-                "independent of the device parameter image's 16-byte "
-                "alignment. The native CPU reader still rounds each tensor to "
-                "8 float32 (src/puffercpu.c:47-51); native_reader_matches() "
-                "reports whether that reader agrees with this file."),
+                "float32 in registration order (%s; weights_create, "
+                "src/algo.cu:982-990), packed with no padding (puf_save_weights, "
+                "src/pufferl.cu), independent of the device parameter image's "
+                "16-byte alignment." % ", ".join(name for name, _, _ in tensors)),
             "weapon_cooldown": (
                 "weapon*.cooldown_frac is 0.0 in the shop phase (phase 1): the "
                 "shop scene has no live weapon attack clock, so every weapon is "
@@ -1774,7 +2003,7 @@ def export(checkpoint_path: str, output_path: str, obs_size, hidden: int,
            core_dir=None, train_revision=None,
            combat_frame_skip=None, fast_v44: bool = False,
            fast_v45: bool = False, fast_v46: bool = False,
-           fast_v47: bool = False) -> dict:
+           fast_v47: bool = False, linear_encoder: bool = False) -> dict:
     if (fast_v44 or fast_v45 or fast_v46 or fast_v47) and core_dir is None:
         core_dir = DEFAULT_CORE_DIR.parent / "brotato_fast"
     core = read_core_schema(core_dir, legacy_obs_size=obs_size)
@@ -1794,6 +2023,9 @@ def export(checkpoint_path: str, output_path: str, obs_size, hidden: int,
     arch_override = ("brotato_fast_v46" if (fast_v46 or fast_v47)
                      else ("brotato_fast_v45" if fast_v45
                            else ("brotato_fast_v44" if fast_v44 else None)))
+    encoder_cfg = None
+    if not is_v44 and not core.constants.get("is_fast_core", False) and not linear_encoder:
+        encoder_cfg = core.constants.get("brotato_encoder")
     if obs_size is None:
         obs_size = core.obs_size
     if combat_frame_skip is None:
@@ -1810,7 +2042,8 @@ def export(checkpoint_path: str, output_path: str, obs_size, hidden: int,
             % (obs_size, core.obs_size))
 
     layout = build_layout(obs_size, hidden, layers, actions, continuous,
-                          is_v44=is_v44, is_v46=use_v46_layout)
+                          is_v44=is_v44, is_v46=use_v46_layout,
+                          encoder_cfg=encoder_cfg)
     tensors = read_checkpoint(checkpoint_path, layout)
     check_finite(tensors)
     artifact = build_artifact(checkpoint_path, tensors, obs_size, hidden,
@@ -1819,7 +2052,8 @@ def export(checkpoint_path: str, output_path: str, obs_size, hidden: int,
                               train_revision=train_revision,
                               combat_frame_skip=combat_frame_skip,
                               arch_override=arch_override,
-                              is_v46_layout=use_v46_layout)
+                              is_v46_layout=use_v46_layout,
+                              encoder_cfg=encoder_cfg)
     if not overwrite and os.path.exists(output_path):
         raise ExportError("output already exists: %s" % output_path)
     tmp = output_path + ".tmp"
@@ -1871,6 +2105,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--combat-frame-skip", type=int, default=None,
                         help="combat action repeat K stamped in layout (default: 4 "
                              "for brotato_fast, 1 for parity brotato)")
+    parser.add_argument("--linear-encoder", action="store_true",
+                        help="read legacy pure-linear encoder.weight [hidden, obs_size] "
+                             "instead of ocean/brotato/brotato_net.cu embedding encoder")
     parser.add_argument("--no-overwrite", action="store_true")
     return parser
 
@@ -1897,7 +2134,8 @@ def main(argv=None) -> int:
                           fast_v44=args.fast_v44,
                           fast_v45=args.fast_v45,
                           fast_v46=args.fast_v46,
-                          fast_v47=args.fast_v47)
+                          fast_v47=args.fast_v47,
+                          linear_encoder=args.linear_encoder)
     except ExportError as exc:
         print("export_policy: %s" % exc, file=sys.stderr)
         return 1

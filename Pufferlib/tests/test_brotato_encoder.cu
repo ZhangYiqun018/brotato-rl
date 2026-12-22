@@ -187,6 +187,7 @@ struct Encoder {
 
 #include "../ocean/brotato/brotato_core.h"
 #include "../ocean/brotato/brotato_net.cu"
+#include "../ocean/brotato/policy/brotato_enc_cpu.h"
 
 static int g_checks = 0;
 static int g_failures = 0;
@@ -382,6 +383,72 @@ int main(void) {
     cudaMemcpy(row0.data(), acts->enemy_emb_grad.data, row0.size() * sizeof(float), cudaMemcpyDeviceToHost);
     for (float v : row0) if (v != 0.0f) row0_zero = 0;
     check(row0_zero, "embedding row 0 (empty sentinel) receives strictly zero gradient");
+
+    printf("[3] CPU brotato_enc_cpu.h bit-parity vs CUDA brotato_net.cu forward\n");
+    {
+        /* Re-run forward after check_param_grad's final minus-eps perturbation restored weights. */
+        enc.forward(w, acts, obs_p, 0);
+        cudaDeviceSynchronize();
+        BtEncSpec spec = {
+            BT_OBS_SIZE, BT_ENC_EMB_D,
+            BT_ENC_CHAR_ROWS, BT_ENC_WPN_ROWS, BT_ENC_ITEM_ROWS, BT_ENC_ENEMY_ROWS,
+            BT_ENC_WPN_BASE, BT_ENC_WPN_STRIDE, BT_WEAPON_SLOTS,
+            BT_ENC_SHOP_BASE, BT_ENC_SHOP_STRIDE, 4,
+            BT_ENC_CHAR_IDX, BT_ENC_CRATE_KIND, BT_ENC_CRATE_ID,
+            BT_ENC_HI_BASE, BT_OBS_T_ID_HI, BT_ENC_HI_WPN_BASE, BT_ENC_HI_SHOP_BASE, BT_ENC_HI_CRATE_IDX,
+            BT_ENC_ENKIND_BASE, BT_OBS_T_V7_ENKIND,
+            BT_OBS_ID_HI_SHIFT, BT_SHOP_ITEM, BT_SHOP_WEAPON,
+            BT_ENC_NCAT_SLOTS, BT_ENC_NRAW_ID_COLS, BT_ENC_CONT_D,
+            BT_ENC_EMB_TOTAL, BT_ENC_PACKED_RAW, BT_ENC_PACKED_D
+        };
+        std::vector<int> cont_map(BT_ENC_CONT_D);
+        check(bt_enc_spec_valid(&spec), "BtEncSpec from brotato_net.cu macros is valid");
+        check(bt_enc_build_cont_map(&spec, cont_map.data()), "bt_enc_build_cont_map matches BT_ENC_CONT_D");
+
+        std::vector<float> proj_h((size_t)H * BT_ENC_PACKED_D);
+        std::vector<float> char_h((size_t)BT_ENC_CHAR_ROWS * BT_ENC_EMB_D);
+        std::vector<float> wpn_h((size_t)BT_ENC_WPN_ROWS * BT_ENC_EMB_D);
+        std::vector<float> item_h((size_t)BT_ENC_ITEM_ROWS * BT_ENC_EMB_D);
+        std::vector<float> enemy_h((size_t)BT_ENC_ENEMY_ROWS * BT_ENC_EMB_D);
+        std::vector<float> packed_gpu((size_t)B * BT_ENC_PACKED_D);
+        std::vector<float> out_gpu((size_t)B * H);
+
+        cudaMemcpy(proj_h.data(), w->proj_w.data, proj_h.size() * sizeof(float), cudaMemcpyDeviceToHost);
+        cudaMemcpy(char_h.data(), w->char_emb.data, char_h.size() * sizeof(float), cudaMemcpyDeviceToHost);
+        cudaMemcpy(wpn_h.data(), w->wpn_emb.data, wpn_h.size() * sizeof(float), cudaMemcpyDeviceToHost);
+        cudaMemcpy(item_h.data(), w->item_emb.data, item_h.size() * sizeof(float), cudaMemcpyDeviceToHost);
+        cudaMemcpy(enemy_h.data(), w->enemy_emb.data, enemy_h.size() * sizeof(float), cudaMemcpyDeviceToHost);
+        cudaMemcpy(packed_gpu.data(), acts->packed.data, packed_gpu.size() * sizeof(float), cudaMemcpyDeviceToHost);
+        cudaMemcpy(out_gpu.data(), acts->out.data, out_gpu.size() * sizeof(float), cudaMemcpyDeviceToHost);
+
+        int packed_exact = 1;
+        double max_out_err = 0.0;
+        std::vector<float> packed_cpu(BT_ENC_PACKED_D);
+        for (int b = 0; b < B; b++) {
+            bt_enc_pack_obs(&spec, cont_map.data(), &obs_h[(size_t)b * BT_OBS_SIZE],
+                            char_h.data(), wpn_h.data(), item_h.data(), enemy_h.data(),
+                            packed_cpu.data());
+            for (int i = 0; i < BT_ENC_PACKED_D; i++) {
+                float gv = packed_gpu[(size_t)b * BT_ENC_PACKED_D + i];
+                if (memcmp(&packed_cpu[i], &gv, sizeof(float)) != 0) {
+                    packed_exact = 0;
+                    printf("  FAIL packed mismatch b=%d i=%d cpu=%.9g gpu=%.9g\n", b, i, packed_cpu[i], gv);
+                    break;
+                }
+            }
+            for (int h = 0; h < H; h++) {
+                double acc = 0.0;
+                for (int i = 0; i < BT_ENC_PACKED_D; i++) {
+                    acc += (double)packed_cpu[i] * (double)proj_h[(size_t)h * BT_ENC_PACKED_D + i];
+                }
+                double err = fabs(acc - (double)out_gpu[(size_t)b * H + h]);
+                if (err > max_out_err) max_out_err = err;
+            }
+        }
+        check(packed_exact, "bt_enc_pack_obs matches CUDA bt_enc_pack_fwd_kernel bit-for-bit");
+        check(max_out_err < 1e-4, "CPU packed projection matches CUDA cuBLAS bt_encoder_forward (<1e-4)");
+        printf("  CPU vs CUDA encoder out max_err=%.6g\n", max_out_err);
+    }
 
     cudaFree(obs_dev);
     cudaFree(d_out_dev);
