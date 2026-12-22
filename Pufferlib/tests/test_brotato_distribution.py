@@ -115,10 +115,22 @@ def test_character_distribution(tmp_path):
     assert results["arsonist"][0]["burning"] > 0
     assert all(w["pets"] == 2 and w["weapon_damage"] == 0 for w in results["beast_master"])
     assert [w["evolution"] for w in results["mad_scientist"]] == [0, 2, 4]
+    # Godot 种子 605，enemy_respawned 时第 2 波 chaser 为 93/31，第 3 波 baby_alien 为 594/54。
+    for index, kind, hp, damage in [(1, "chaser", 3, 3), (2, "baby_alien", 11, 4)]:
+        count, health_sum, damage_sum, first_hp, first_damage = results["mad_scientist"][index]["stats"][kind]
+        assert (health_sum, damage_sum, first_hp, first_damage) == (count * hp, count * damage, hp, damage)
+    assert all(w["direct_damage"] > 0 and w["hits"] == w["damage_taken"] == 0 for w in results["engineer"])
     assert [w["mapped"] for w in results["time_shifter"]] == [1, 2, 6]
     assert results["droid"][0]["parts"] == 0 and results["droid"][1]["parts"] == 1
     assert results["brawler"][0]["weapon_range"] == 125
     assert results["brawler"][0]["weapon_damage"] == 8
+    # Godot 3.7-dev1，种子 701，Engineer 第 1 波，unit.gd:476–490 的 took_damage 含过量伤害。
+    first = json.loads(subprocess.check_output(
+        [str(exe), "701", "12000", "1", "1", "0", "engineer", "weapon_wrench_1"]))
+    assert wave_data(first, 1)[0]["direct_damage"] == 312
+    first["by_wave"]["1"]["damage_taken"] += 1
+    with pytest.raises(ValueError, match="逐波受伤量"):
+        wave_data(first, 1)
     for character, weapon in (("bad_character", "none"), ("engineer", "bad_weapon")):
         assert subprocess.run([str(exe), "601", "12000", "1", "3", "0", character, weapon]).returncode == 2
 

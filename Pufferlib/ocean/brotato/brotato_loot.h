@@ -57,7 +57,7 @@
 #define BT_CONS_FRUIT 0           /* consumable_fruit,            tier 0, heal BT_HEAL */
 #define BT_CONS_ITEM_BOX 1        /* consumable_item_box,         tier 1, heal BT_HEAL */
 #define BT_CONS_LEGENDARY_BOX 2   /* consumable_legendary_item_box, tier 3, heal BT_LEGENDARY_HEAL */
-/* DLC 2 (brotato_enemy_evolution.h): no heal, never magnet-attracted. */
+/* DLC 2 (brotato_enemy_evolution.h): no heal. */
 #define BT_CONS_MECA_FRUIT 3      /* meca_consumable_fruit */
 #define BT_CONS_MUTANT_FRUIT 4    /* mutant_consumable_fruit */
 #define BT_CONS_MUTATION_FRUIT 5  /* mutation_consumable_fruit */
@@ -770,6 +770,19 @@ BT_HD static unsigned int bt_evo_pickup_sounds(int kind);
 BT_HD static void bt_evo_consumable_effects(BT_DEVICE BtState* s, int kind);
 BT_HD static int bt_evo_wave_end_attract(BT_DEVICE BtState* s, int kind);
 BT_HD static int bt_loot_con_ordered_slot(BT_DEVICE BtState* s, int k);
+
+// player.gd:575–577,1178–1201，扣血时重查已有重叠，允许吸取可拾取的突变果实和机械零件。
+BT_HD static void bt_loot_attract_on_damage(BT_DEVICE BtState* s) {
+    float radius = bt_scalar_attract_radius(s);
+    for (int i = 0; i < (int)s->con_used; ++i) {
+        if (!s->conalive[i] || s->con_attr[i] || !s->con_arc[i][BT_LOOT_ARC_MON]) continue;
+        int kind = s->conkind[i];
+        if (kind == BT_CONS_POISONED_FRUIT || kind == BT_CONS_MECA_FRUIT || kind == BT_CONS_MUTANT_FRUIT) continue;
+        if (!bt_evo_can_pick_up(s, kind)) continue;
+        if (bt_loot_player_attract_overlap(s->px, s->py, radius, s->conx[i], s->cony[i], 0.0f))
+            s->con_attr[i] = 1;
+    }
+}
 
 /* ---------------------------------------------------------------------------
  * Consumable pickup effects for dropped consumable `i` (the caller has already
