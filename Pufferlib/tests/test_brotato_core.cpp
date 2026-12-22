@@ -1187,7 +1187,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
         check_near(y, 1515.100830078f, 1e-4f, "accepted position consumes no redraw y");
     }
 
-    printf("[45] original-game seed-1 elite and boss selection order\n");
+    printf("[45] v1.2 seed-1 elite and boss selection order\n");
     {
         /* v1.2.0.7 Godot，bridge/elite_schedule.gd，种子 1，Bull，危险 5。 */
         bt_core_init(&A, 1u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);

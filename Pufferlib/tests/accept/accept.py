@@ -187,12 +187,11 @@ def run_suite(game_root, results, log, passing, extra_env, only=None):
     env["PATH"] = os.path.expanduser("~/.local/bin") + os.pathsep + env.get("PATH", "")
     env.setdefault("BROTATO_TEST_JOBS", str(os.cpu_count() or 4))
     env["BROTATO_CUDA_BUILD_LOCK"] = NVCC_LOCK
+    # A wait-then-try handoff loses the lock to another worktree in between.
+    env["BROTATO_CUDA_LOCK_WAIT"] = "7200"
     if only is None:
         run(["bash", "tests/run_brotato_tests.sh"], log, env)
     for i, name in enumerate(only or ()):
-        # run_cu holds NVCC_LOCK only with flock -n and its ptxas children
-        # keep the descriptor past an nvcc timeout, so wait for the lock here.
-        subprocess.run(["flock", "-w", "7200", NVCC_LOCK, "true"], cwd=REPO)
         with open(log, "a" if i else "w", encoding="utf-8") as fh:
             subprocess.run(["bash", "tests/run_brotato_tests.sh"], cwd=REPO, stdout=fh, stderr=subprocess.STDOUT,
                            env=dict(env, BROTATO_TEST_ONLY="/%s\\.cu$" % name))
@@ -267,8 +266,10 @@ def check_state(report):
 
 
 def check_cuda(game_root, every_test, report):
+    # Colab trains the mid build; the gate measures and checks the same binary.
+    os.environ.setdefault("PTXAS_FAST_COMPILE", "mid")
     log = os.path.join(OUT, "cuda.log")
-    rc = run(["flock", "-w", "7200", NVCC_LOCK,
+    rc = run(["bash", os.path.join(REPO, "tests", "accept", "cuda_lock.sh"),
               "bash", "-lc", ". $HOME/.profile; . /etc/profile.d/cuda.sh; ./build.sh brotato puffer_brotato --cu"], log)
     warnings = sum(1 for ln in open(log, encoding="utf-8", errors="replace") if "warning #" in ln)
     limit = read_int("cuda_warnings.txt")
@@ -374,12 +375,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cuda", action="store_true")
     ap.add_argument("--cuda-all", action="store_true")
+    ap.add_argument("--ptxas-full", action="store_true")
     ap.add_argument("--engine", action="store_true")
     ap.add_argument("--skip-tests", action="store_true")
     ap.add_argument("--base", default="origin/feat/v1.2-core")
     ap.add_argument("--approve-loosened", action="store_true")
     ap.add_argument("--update-baseline", action="store_true")
     args = ap.parse_args()
+    if args.ptxas_full:
+        os.environ["PTXAS_FAST_COMPILE"] = "0"
     game_root = os.environ.get("BROTATO_GAME_ROOT")
     if not game_root or not os.path.isdir(game_root):
         sys.stderr.write("accept: BROTATO_GAME_ROOT must name the recovered v1.2 project\n")
