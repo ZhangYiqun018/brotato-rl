@@ -116,7 +116,7 @@ typedef struct BtgShared {
     BtfScanScratch sc;
     unsigned char  flags[BTG_FLAGS];        /* finished/pick/predicate staging */
     int            list[BTG_FLAGS];         /* compacted ordered index list     */
-    int            prio[BTG_FLAGS];         /* priority-remove append order     */
+    unsigned short plain[BTG_FLAGS], prio[BTG_FLAGS];         /* priority-remove append order     */
     unsigned int   counts[BT_MAX];          /* btf_draw_parallel draw counts    */
     unsigned int   draws[BT_MAX];           /* btf_draw_parallel drawn outputs  */
     int            aux[2];                  /* free-slot reduction sentinel     */
@@ -264,12 +264,12 @@ BT_HD static inline int btg_eligible_cull(BtState* s, int i) {
 }
 
 BT_HD static inline void btg_cull_kill(BtState* s, int pick) {
+    bt_record_slot_loss(s, 0);
     if (pick < 0) return;
     /* Mirrors the live bt_reserve_slot full branch (brotato_core.h:662-680): the
      * safety-net cull is loud and delegates the death to bt_mark_enemy_dead with
      * allow_loot = 0. Keep this tail byte-in-sync with that function. */
-    s->pool_cull_fallback = 1;
-    bt_mark_enemy_dead(s, pick, 0);
+    bt_credit_kill(s, pick, 0);
 }
 
 __device__ int btg_cull_parallel(BtState* s, int mem, BtgShared* sh) {
@@ -322,7 +322,7 @@ __device__ int btg_cull_parallel(BtState* s, int mem, BtgShared* sh) {
 // bt_reserve_slot scheduled: lowest free slot, else the parallel cull.
 __device__ int btg_reserve_slot_par(BtState* s, int mem, BtgShared* sh) {
     BTF_FOR(i, BT_MAX, mem, 32) {
-        if (!s->ealive[i]) {
+        if (!s->ealive[i] && !s->edying[i]) {
 #if defined(__CUDA_ARCH__)
             atomicMin(&sh->aux[0], i);   /* shared reduction of the lowest free slot */
 #endif
@@ -390,8 +390,8 @@ BT_HD static inline int btg_plain_live(BtState* s, int i) {
 
 __device__ void btg_group_perf_cull_par(BtState* s, int mem, BtgShared* sh) {
     unsigned char* pl = sh->flags;          /* plain-live flags               */
-    int* ord = sh->list;                    /* all-plain append order         */
-    int* ordp = sh->prio;                   /* priority-subset append order   */
+    unsigned short* ord = sh->plain;                    /* all-plain append order         */
+    unsigned short* ordp = sh->prio;                   /* priority-subset append order   */
     BTF_FOR(i, BT_MAX, mem, 32) pl[i] = (unsigned char)(btg_plain_live(s, i) ? 1 : 0);
     btf_group_sync(32);
     int chunk = (BT_MAX + 31) / 32;
@@ -430,39 +430,7 @@ __device__ void btg_group_perf_cull_par(BtState* s, int mem, BtgShared* sh) {
     }
     btf_group_sync(32);
 
-    /* The removal loop is RNG-order-coupled, so lane 0 replays the exact serial
-     * loop (brotato_core.h bt_group_perf_cull == entity_spawner.gd:150-165 +
-     * _on_enemy_died): pick from `ordp` while it is non-empty, else from `ord`;
-     * each removal erases the node from BOTH lists. */
-    if (mem == 0) {
-        int nn = n, npr = np;
-        int over = n - (int)s->wave_max_enemies;
-        for (int i = 0; i < over; i++) {
-            int slot;
-            if (npr > 0) {
-                int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)npr);
-                slot = ordp[pick];
-                for (int q = pick + 1; q < npr; q++) ordp[q - 1] = ordp[q];
-                npr--;
-                /* entity_spawner.gd:450-452 erases the died node from BOTH lists;
-                 * `n` only drops when the node is actually found in `ord`. */
-                for (int q = 0; q < nn; q++) {
-                    if (ord[q] != slot) continue;
-                    for (int z = q + 1; z < nn; z++) ord[z - 1] = ord[z];
-                    nn--;
-                    break;
-                }
-            } else {
-                if (nn <= 0) break;
-                int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)nn);
-                slot = ord[pick];
-                for (int q = pick + 1; q < nn; q++) ord[q - 1] = ord[q];
-                nn--;
-            }
-            if (!s->ealive[slot]) continue;
-            bt_mark_enemy_dead(s, slot, 0);          /* can_drop_loot = false */
-        }
-    }
+    if (mem == 0) bt_cull_plain(s, ord, n, ordp, np);
     btf_group_sync(32);
 }
 
@@ -588,7 +556,7 @@ btg_deaths_kernel(BtState* __restrict__ base, size_t stride, int n,
     for (int i = 0; i < BT_MAX; i++) {
         if (!mk[i]) continue;
         if (!s->ealive[i]) continue;
-        bt_mark_enemy_dead(s, i, (int)mk[i] == 2 ? 0 : 1);
+        bt_mark_enemy_dead(s, i, (int)mk[i] == 2 ? 0 : 1, 0);
     }
 }
 

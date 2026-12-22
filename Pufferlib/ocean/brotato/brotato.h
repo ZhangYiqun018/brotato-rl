@@ -722,6 +722,11 @@ void puf_log(Log* log, Dict* out) {
     dict_set(out, "endless_wave", log->endless_wave);
     dict_set(out, "start_wave_mean", log->start_wave);
     dict_set(out, "snapshot_starts", log->snapshot_starts);
+    dict_set(out, "entity_truncations", log->entity_truncations);
+    dict_set(out, "elite_slot_warnings", log->elite_slot_warnings);
+    dict_set(out, "projectile_truncations", log->projectile_truncations);
+    dict_set(out, "enemy_queue_wraps", log->enemy_queue_wraps);
+    dict_set(out, "summon_queue_wraps", log->summon_queue_wraps);
     dict_set(out, "rw_total", log->rw_total);
     for (int i = 0; i < BT_RW_NTERMS; i++) dict_set(out, BT_RW_TERM_NAME[i], log->rw[i]);
 }

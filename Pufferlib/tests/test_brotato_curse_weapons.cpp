@@ -455,7 +455,7 @@ int main(void) {
                            "the shot carries the spawn-time damage (no per-shot percent multiply)");
                 check(A.prdmg[pj] != 2.0f * want,
                       "the player's stat_percent_damage is not applied a second time on the shot");
-                check_near(A.prburn_chance[pj], A.pet_burn_chance[0], 1e-6f,
+                check_near(A.pr_data[pj].shot.burn_chance, A.pet_burn_chance[0], 1e-6f,
                            "a non-burning structure's shot carries no burning");
             }
         }
@@ -535,17 +535,17 @@ int main(void) {
         int pj = bt_spawn_projectile(&A, A.px, A.py, 0.0f, 100.0f, 1.0f, BT_SHAPE_CIRCLE,
                                      BT_PROJ_R_DEFAULT, 0.0f, 0.0f, 0.0f, 0);
         check(pj >= 0, "bt_spawn_projectile returns the slot index (-1 when full)");
-        check_near(A.prburn_chance[pj], 0.0f, 0.0f, "a fresh slot has no burning chance");
+        check_near(A.pr_data[pj].shot.burn_chance, 0.0f, 0.0f, "a fresh slot has no burning chance");
         /* pretend a burning pet shot occupied it, then reuse the slot */
-        A.prburn_chance[pj] = 1.0f; A.prburn_dmg[pj] = 7.0f; A.prburn_dur[pj] = 8.0f;
+        A.pr_data[pj].shot.burn_chance = 1.0f; A.pr_data[pj].shot.burn_dmg = 7.0f; A.pr_data[pj].shot.burn_dur = 8.0f;
         A.prfriendly[pj] = 1;
         A.pralive[pj] = 0;
         int pj2 = bt_spawn_projectile(&A, A.px, A.py, 0.0f, 100.0f, 1.0f, BT_SHAPE_CIRCLE,
                                       BT_PROJ_R_DEFAULT, 0.0f, 0.0f, 0.0f, 0);
         check(pj2 == pj, "the freed slot is the next one allocated");
-        check_near(A.prburn_chance[pj2], 0.0f, 0.0f, "a recycled slot does not keep a stale burning chance");
-        check_near(A.prburn_dmg[pj2], 0.0f, 0.0f, "a recycled slot does not keep a stale burning damage");
-        check_near(A.prburn_dur[pj2], 0.0f, 0.0f, "a recycled slot does not keep a stale burning duration");
+        check_near(A.pr_data[pj2].shot.burn_chance, 0.0f, 0.0f, "a recycled slot does not keep a stale burning chance");
+        check_near(A.pr_data[pj2].shot.burn_dmg, 0.0f, 0.0f, "a recycled slot does not keep a stale burning damage");
+        check_near(A.pr_data[pj2].shot.burn_dur, 0.0f, 0.0f, "a recycled slot does not keep a stale burning duration");
     }
 
     printf("[10] per-entity burning survives entity compaction\n");

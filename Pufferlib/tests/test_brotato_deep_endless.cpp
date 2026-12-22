@@ -69,15 +69,28 @@ static void play(int wave) {
     assert(obs[65] == (float)(wave / 20.0));
     assert(obs[BT_OBS_SIZE - BT_OBS_TARGET + 2] == (float)(factor(wave) / (1.0 + factor(wave))));
     assert(obs[BT_OBS_SIZE - BT_OBS_TARGET + 3] == (float)(wave / 50.0));
-    if (wave != 1000) return;
+    if (wave != 1000 && wave != 200) return;
     // zone_service.gd:141-148, entity_spawner.gd:161-174
     assert(run.wave_max_enemies == 144);
+    int peak_elites = 0, peak_bosses = 0;
     for (int i = 90; i < 60 * 60; ++i) {
         float reward, terminal;
         bt_core_step(&run, 0, obs, &reward, &terminal);
         assert(!terminal && run.wave == wave);
         assert(!run.pend_drop_enemy && !run.pend_drop_summons && !run.pr_dropped);
+        int elite = 0, boss = 0;
+        for (int j = 0; j < run.e_used; j++) {
+            if (!run.ealive[j]) continue;
+            elite += run.eelite[j] == 1;
+            boss += run.eelite[j] == 2;
+        }
+        if (elite > peak_elites) peak_elites = elite;
+        if (boss > peak_bosses) peak_bosses = boss;
+        if (wave == 200) assert(!run.entity_truncations && !run.elite_slot_warnings);
     }
+    // run_data.gd:1406-1418, entity_spawner.gd:438-450
+    assert(peak_bosses == 2 && peak_elites == (wave == 200 ? 18 : 98));
+    assert(!run.elite_slot_warnings);
 }
 
 static void pending_order() {
@@ -88,6 +101,8 @@ static void pending_order() {
     for (int i = 1; i <= 70000; ++i) bt_queue_enemy(&run, 0, (float)i, 0);
     for (int i = 1; i <= 6000; ++i) bt_queue_summon_src(&run, 0, (float)i, 0, 0, -1);
     assert(!run.pend_overflow);
+    assert(run.enemy_queue_wraps == 70000 - BT_PEND_ENEMY_SLOTS);
+    assert(run.summon_queue_wraps == 6000 - BT_PEND_SUMMON_SLOTS);
     // entity_spawner.gd:21-22,124-151,283
     for (int i = 0; i < 60 * 60 / 3; ++i) {
         run.n_births = 0;
@@ -173,7 +188,7 @@ static void counters() {
 }
 
 int main() {
-    const int waves[] = {254, 255, 256, 300, 500, 661, 999, 1000};
+    const int waves[] = {200, 254, 255, 256, 300, 500, 661, 999, 1000};
     for (int wave : waves) play(wave);
     economy();
     pending_order();

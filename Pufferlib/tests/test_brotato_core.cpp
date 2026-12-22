@@ -85,7 +85,6 @@ int main(void) {
     bt_core_init(&A, 1234u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
     check_near(BT_ARENA_W, 2048.0f, 0.0f, "arena width 2048");
     check_near(BT_ARENA_H, 1536.0f, 0.0f, "arena height 1536");
-    check(BT_MAX == 192, "BT_MAX 192 (144 plain + 12 transient + 2 bosses + 19 elites + 6 trees = 183)");
     check(BT_PHYS_MAX_BODIES >= BT_MAX + 4, "the contact world holds BT_MAX enemies + 4 arena walls");
     check(A.wave_max_enemies == 100, "authored wave cap 100 (entity_spawner.gd:152 max_enemies)");
     check_near(A.max_hp, 30.0f, 0.0f, "player max hp 10 + Bull 20 = 30");
@@ -1218,8 +1217,12 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
         check(pj == -1, "a full pool rejects the spawn");
         check(A.pr_overflow == 1, "and flags pr_overflow (loud, never silent)");
         check(A.pr_dropped == 1, "and counts the dropped spawn (pr_dropped)");
-        A.pr_overflow = 1;
+        check(bt_capacity_mask(&A) & (1ull << BT_CAP_PROJ), "early projectile loss invalidates the episode");
+        A.wave = 201;
+        check(!(bt_capacity_mask(&A) & (1ull << BT_CAP_PROJ)), "late projectile loss remains observable");
+        bt_core_add_log(&A);
         bt_core_reset(&A);
+        check(A.log.projectile_truncations == 1 && !A.projectile_truncations, "projectile loss logged once");
         check(A.pr_overflow == 0, "reset clears pr_overflow");
         check(A.pr_dropped == 0, "reset clears pr_dropped");
     }
@@ -1721,14 +1724,14 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
             step1(&A, 0, obs, &rew, &term);
         }
         check((int)A.zone_n[b] == 3, "three bodies are in the BoostZone list");
-        check((int)A.zone_mem[b][0] == m[0] && (int)A.zone_mem[b][1] == m[1] &&
-              (int)A.zone_mem[b][2] == m[2], "members are in body_entered order");
+        check((int)A.zone_mem[A.zone_offset[b] + 0] == m[0] && (int)A.zone_mem[A.zone_offset[b] + 1] == m[1] &&
+              (int)A.zone_mem[A.zone_offset[b] + 2] == m[2], "members are in body_entered order");
         /* the timeout shuffles the WHOLE list (n-1 draws) then boosts the first
          * eligible member; member 0 is already boosted (ineligible but still in
          * the list, buffer.gd:46). */
         A.eboosted[m[0]] = 1;
         unsigned char shuffled[3];
-        for (int k = 0; k < 3; k++) shuffled[k] = A.zone_mem[b][k];
+        for (int k = 0; k < 3; k++) shuffled[k] = A.zone_mem[A.zone_offset[b] + k];
         B = A;
         for (int k = 2; k > 0; k--) {
             unsigned int j = bt_rng_next(&B.rng) % (unsigned int)(k + 1);
@@ -1755,7 +1758,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
          * move: bt_core_step refreshes ex/ey from the physics world. */
         int n_before = (int)A.zone_n[b];
         unsigned char order_before[BT_MAX];
-        for (int k = 0; k < n_before; k++) order_before[k] = A.zone_mem[b][k];
+        for (int k = 0; k < n_before; k++) order_before[k] = A.zone_mem[A.zone_offset[b] + k];
         A.ex[m[1]] = A.ex[b] + 5000.0f;
         A.ey[m[1]] = A.ey[b];
         A.phys.bodies[m[1]].pos = bt_v2(A.ex[m[1]], A.ey[m[1]]);
@@ -1766,7 +1769,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
             int k2 = 0, ok = 1;
             for (int k = 0; k < n_before; k++) {
                 if ((int)order_before[k] == m[1]) continue;
-                if ((int)A.zone_mem[b][k2] != (int)order_before[k]) ok = 0;
+                if ((int)A.zone_mem[A.zone_offset[b] + k2] != (int)order_before[k]) ok = 0;
                 k2++;
             }
             check(ok && k2 == (int)A.zone_n[b],
@@ -1776,7 +1779,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
         A.ealive[m[0]] = 0;
         A.ebtimer[b] = bt_timer_frames((float)BT_KIND_BOOST[bk].cooldown);
         step1(&A, 0, obs, &rew, &term);
-        check((int)A.zone_n[b] == 1 && (int)A.zone_mem[b][0] == m[2],
+        check((int)A.zone_n[b] == 1 && (int)A.zone_mem[A.zone_offset[b] + 0] == m[2],
               "a dead member is erased");
     }
 
@@ -1885,18 +1888,10 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
 
     printf("[53] capacity: the supported endless ranges are explicit and fail LOUD\n");
     {
-        /* Slot side: BT_MAX holds 144 plain + 12 transient + 2 bosses + 6 trees,
-         * leaving 28 concurrently live elites.  A single endless elite event
-         * carries 1 + ceil((wave-20)/10) units (run_data.gd:785-788). */
-        const int elite_headroom = BT_MAX - 144 - 12 - 2 - 6;
-        check(elite_headroom == 28, "BT_MAX leaves 28 slots for live elites");
+        // run_data.gd:1406-1418
         check(bt_endless_extra_elites(20) == 0, "wave 20 has no extra endless elites");
-        check(bt_endless_extra_elites(1000) == 98,
-              "the endless extra-elite term grows without bound (wave 1000 -> 98)");
-        check(1 + bt_endless_extra_elites(290) <= elite_headroom,
-              "one elite event per wave is exact through wave 290");
-        check(1 + bt_endless_extra_elites(300) > elite_headroom,
-              "and overflows the inline slots from wave 300 (capacity layer's job)");
+        check(bt_endless_extra_elites(200) == 18, "wave 200 has 18 extra elites");
+        check(bt_endless_extra_elites(1000) == 98, "wave 1000 has 98 extra elites");
 
         /* Group side: nb = int(w*0.2) fits BT_MAX_DYNGROUPS through
          * BT_ENDLESS_WAVE_BOUND and is DROPPED LOUDLY beyond it. */
@@ -1958,9 +1953,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
         A.pool_cull_fallback = 0;
         check(A.pool_cull_fallback == 0, "the net starts clear");
 
-        /* The two fallback causes must be DISTINCT: a plain spawn evicting is
-         * the source's cull shape; a BOSS/ELITE spawn evicting is pure
-         * implementation-capacity loss (elite_slot_pressure). */
+
         {
             int plain = -1, bk = -1;
             for (int i = 0; i < BT_NKINDS && plain < 0; i++)
@@ -1976,7 +1969,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
             check(A.pool_cull_fallback == 0 && A.elite_slot_pressure == 0, "no fallback yet");
             (void)bt_spawn_kind(&A, plain, 10.0f, 10.0f);
             check(A.pool_cull_fallback == 1 && A.elite_slot_pressure == 0,
-                  "a plain spawn's eviction is the game-defined pool_cull_fallback");
+                  "a plain spawn records its own capacity loss");
             /* boss/elite spawn evicting -> elite_slot_pressure only */
             bt_core_init(&A, 53u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
             A.wave = 3; A.n_live_groups = 0;
@@ -2125,14 +2118,14 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
             step1(&A, 0, obs, &rew, &term);
         }
         check((int)A.zone_n[b] == 3, "three bodies are in the BoostZone list");
-        check((int)A.zone_mem[b][0] == m[0] && (int)A.zone_mem[b][1] == m[1] &&
-              (int)A.zone_mem[b][2] == m[2], "members are in body_entered order");
+        check((int)A.zone_mem[A.zone_offset[b] + 0] == m[0] && (int)A.zone_mem[A.zone_offset[b] + 1] == m[1] &&
+              (int)A.zone_mem[A.zone_offset[b] + 2] == m[2], "members are in body_entered order");
         /* the timeout shuffles the WHOLE list (n-1 draws) then boosts the first
          * eligible member; member 0 is already boosted (ineligible but still in
          * the list, buffer.gd:46). */
         A.eboosted[m[0]] = 1;
         unsigned char shuffled[3];
-        for (int k = 0; k < 3; k++) shuffled[k] = A.zone_mem[b][k];
+        for (int k = 0; k < 3; k++) shuffled[k] = A.zone_mem[A.zone_offset[b] + k];
         B = A;
         for (int k = 2; k > 0; k--) {
             unsigned int j = bt_rng_next(&B.rng) % (unsigned int)(k + 1);
@@ -2159,7 +2152,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
          * move: bt_core_step refreshes ex/ey from the physics world. */
         int n_before = (int)A.zone_n[b];
         unsigned char order_before[BT_MAX];
-        for (int k = 0; k < n_before; k++) order_before[k] = A.zone_mem[b][k];
+        for (int k = 0; k < n_before; k++) order_before[k] = A.zone_mem[A.zone_offset[b] + k];
         A.ex[m[1]] = A.ex[b] + 5000.0f;
         A.ey[m[1]] = A.ey[b];
         A.phys.bodies[m[1]].pos = bt_v2(A.ex[m[1]], A.ey[m[1]]);
@@ -2170,7 +2163,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
             int k2 = 0, ok = 1;
             for (int k = 0; k < n_before; k++) {
                 if ((int)order_before[k] == m[1]) continue;
-                if ((int)A.zone_mem[b][k2] != (int)order_before[k]) ok = 0;
+                if ((int)A.zone_mem[A.zone_offset[b] + k2] != (int)order_before[k]) ok = 0;
                 k2++;
             }
             check(ok && k2 == (int)A.zone_n[b],
@@ -2180,7 +2173,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
         A.ealive[m[0]] = 0;
         A.ebtimer[b] = bt_timer_frames((float)BT_KIND_BOOST[bk].cooldown);
         step1(&A, 0, obs, &rew, &term);
-        check((int)A.zone_n[b] == 1 && (int)A.zone_mem[b][0] == m[2],
+        check((int)A.zone_n[b] == 1 && (int)A.zone_mem[A.zone_offset[b] + 0] == m[2],
               "a dead member is erased");
     }
 

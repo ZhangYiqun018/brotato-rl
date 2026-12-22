@@ -88,7 +88,7 @@ static float pet_gap(const BtState* s, int a, int b) {
 static int same_contact_state(const BtPhysWorld* a, const BtPhysWorld* b) {
     if (a->active_pair_count != b->active_pair_count) return 0;
     if (a->pool_free_n != b->pool_free_n) return 0;
-    for (int i = 0; i < BT_PHYS_PAIR_CAPACITY; i++)
+    for (int i = 0; i < BT_PHYS_PAIR_BUCKETS; i++)
         if (a->pair_map[i] != b->pair_map[i]) return 0;
     return 1;
 }

@@ -21,7 +21,7 @@ BT_HD static int bt_enemy_init_find(BT_DEVICE BtState* s, int slot, int dest, in
     for (int i = 0; i < (int)BT_KIND_INIT_FRESH_N[kind]; i++) {
         BT_CONST_PTR(BtEnemyInitOp) op = &BT_ENEMY_INIT_OPS[first + i];
         if ((int)op->dest == dest && (int)op->state == state) {
-            *value = bt_pool_val(s, id)[i];
+            *value = *bt_pool_val(s, id, i);
             return 1;
         }
     }
@@ -44,9 +44,9 @@ BT_HD static void bt_enemy_init_run(BT_DEVICE BtState* s, int slot, int kind,
             shots = 0;
         } else {
             bt_u64 lo = op->lo_ref == BT_INIT_NO_REF ? bt_init_bits(op->lo_low, op->lo_high) :
-                bt_pool_val(s, id)[storage + (int)op->lo_ref - first];
+                *bt_pool_val(s, id, storage + (int)op->lo_ref - first);
             bt_u64 hi = op->hi_ref == BT_INIT_NO_REF ? bt_init_bits(op->hi_low, op->hi_high) :
-                bt_pool_val(s, id)[storage + (int)op->hi_ref - first];
+                *bt_pool_val(s, id, storage + (int)op->hi_ref - first);
             if (op->flags & BT_INITFLAG_NEG_LO) lo ^= (bt_u64)1 << 63;
             if (op->flags & BT_INITFLAG_NEG_HI) hi ^= (bt_u64)1 << 63;
             bt_enemy_init_scene_extra(s, slot, kind, (unsigned char)op->site, (unsigned char)op->dest,
@@ -57,7 +57,7 @@ BT_HD static void bt_enemy_init_run(BT_DEVICE BtState* s, int slot, int kind,
                 value = bt_rng_f64_add_bits(bt_init_bits(op->add_low, op->add_high), value);
             if (op->flags & BT_INITFLAG_TRUNC) value = bt_rng_f64_trunc_bits(value);
         }
-        bt_pool_val(s, id)[storage + i] = value;
+        *bt_pool_val(s, id, storage + i) = value;
         if (op->state == BT_INIT_ROOT_STATE) {
             if (op->dest == BT_INITDEST_SPEED_RAND)
                 s->espeed_rand[slot] = bt_rng_f64_to_float_bits(value);

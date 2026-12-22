@@ -246,7 +246,6 @@ int main(void) {
         check(A.pend_struct[0].kind == 0xFFFFu, "runtime spawn (no summon_fx instance)");
         check(A.pend_struct[0].row == BT_ITEM_EFF_ROW_TREE_TURRET,
               "the queued row is turret_effect_1.tres (BT_ITEM_EFF_ROW_TREE_TURRET)");
-        check(A.pend_struct[0].neutral == 0, "a turret is a structure, not a neutral");
         /* the turret spawns at a random point within 200 of the tree
          * (entity_spawner.gd:468-476). */
         {
@@ -258,7 +257,7 @@ int main(void) {
         /* the emulated EntityBirth lifecycle activates it with its real WeaponStats */
         bt_spawn_poll(&A);
         check(A.n_pend_struct == 0 && A.n_births == 1, "queue entry became one birth");
-        check(A.births[0].bclass == 1, "the birth is a STRUCTURE");
+        check(A.births[0].bclass == 1 && !A.births[0].neutral, "the birth is a STRUCTURE");
         check(A.births[0].row == BT_ITEM_EFF_ROW_TREE_TURRET, "birth carries the turret row");
         A.births[0].active = 2;              /* birth timer elapsed */
         bt_birth_flush(&A);

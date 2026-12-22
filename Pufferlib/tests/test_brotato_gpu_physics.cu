@@ -35,15 +35,6 @@
 // Environment knobs: BTGP_STEPS=N (default 10000), BTGP_ONLY=<substr> to run a
 // single config, BTGP_NO_BISECT=1.
 
-/* Capacity override: this harness needs 144-body crowds, and it also steps a
- * whole BtState whose enemy world is indexed by the state header's BT_MAX (the
- * arena walls live at BT_MAX..BT_MAX+3) and whose pet world runs to
- * BT_PET_BODY_BASE + BT_MAX_PET.  Sized generously so a growing BT_MAX (owned
- * by StateCompact) cannot write past bodies[].  The value is also capped by the
- * device's per-block shared-memory limit, because each test block keeps its
- * BtgpScratch in dynamic shared: 4*C(200,2) + ~10 KB = 89 KB, under sm_120's
- * ~99 KB opt-in limit. */
-#define BT_PHYS_MAX_BODIES 200
 #define BT_PHYS_PAIR_POOL  4096  /* dense synthetic blobs go far past the 190 the
                                   * game's 100-enemy cap reaches */
 #define BTGP_KEEP_MEASUREMENT_HOOK
@@ -470,7 +461,7 @@ static void describe_offset(size_t off) {
     r[0].name = "bodies";       r[0].lo = o; o += sizeof(BtPhysicsBody) * BT_PHYS_MAX_BODIES; r[0].hi = o;
     r[1].name = "body_count";   r[1].lo = o; o += sizeof(int); r[1].hi = o;
     r[2].name = "pairs(pool)";  r[2].lo = o; o += sizeof(BtPhysPair) * (BT_PHYS_PAIR_POOL + 1); r[2].hi = o;
-    r[3].name = "pair_map";     r[3].lo = o; o += sizeof(unsigned short) * BT_PHYS_PAIR_CAPACITY; r[3].hi = o;
+    r[3].name = "pair_map";     r[3].lo = o; o += sizeof(unsigned short) * BT_PHYS_PAIR_BUCKETS; r[3].hi = o;
     r[4].name = "pool_free";    r[4].lo = o; o += sizeof(unsigned short) * BT_PHYS_PAIR_POOL; r[4].hi = o;
     r[5].name = "pool_free_n";  r[5].lo = o; o += sizeof(unsigned short); r[5].hi = o;
     r[6].name = "active_pairs"; r[6].lo = o; o += sizeof(((BtPhysWorld *)0)->active_pairs); r[6].hi = o;
@@ -615,7 +606,7 @@ static void dump_diff(const BtPhysWorld *a, const BtPhysWorld *b, int steps) {
         }
     }
     d = 0;
-    for (k = 0; k < BT_PHYS_PAIR_CAPACITY && d < 6; k++) {
+    for (k = 0; k < BT_PHYS_PAIR_BUCKETS && d < 6; k++) {
         if (a->pair_map[k] != b->pair_map[k]) {
             std::fprintf(stderr, "  pair_map[%d]: A=%d B=%d\n", k, (int)a->pair_map[k],
                          (int)b->pair_map[k]);

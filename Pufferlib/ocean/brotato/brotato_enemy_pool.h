@@ -110,19 +110,6 @@ BT_HD static void bt_enemy_pool_reset(BT_DEVICE BtState* s) {
     s->pool_val_overflow = 0;
 }
 
-/* Dense placement is id*BT_MAX_KIND_INIT_OPS: descriptors are allocated in id
- * order and a recycled descriptor retains its run. Do not change that stride:
- * a reuse op can read bits left by a previous wave. A deliberately undersized
- * value pool still raises the same loud flag and uses the shared scratch run. */
-BT_HD static void bt_pool_val_ensure(BT_DEVICE BtState* s, unsigned short id) {
-    if (id >= (unsigned short)BT_POOL_ID_CAP) {
-        s->pool_overflow = 1;
-        return;
-    }
-    if (((unsigned int)id + 1u) * BT_MAX_KIND_INIT_OPS > (unsigned int)BT_POOL_VAL_WORDS)
-        s->pool_val_overflow = 1;
-}
-
 /* Take a never-used instance id for `kind`; NO_INST + pool_overflow once the
  * shared BT_POOL_ID_CAP storage space is exhausted (explicit, never a drop; the
  * source-side BT_POOL_INST_MAX id space is larger, see its comment). */
@@ -143,7 +130,6 @@ BT_HD static unsigned short bt_pool_alloc_inst(BT_DEVICE BtState* s, int kind) {
         s->pool_kind[id] = (unsigned char)kind;
         s->pool_mv_state[id] = bt_enemy_pool_poolable(kind)
             ? (unsigned short)BT_POOL_NO_INST : s->pool_mv_state_n++;
-        bt_pool_val_ensure(s, id);
         return id;
     }
 }
@@ -155,6 +141,12 @@ BT_HD static unsigned short bt_pool_alloc_inst(BT_DEVICE BtState* s, int kind) {
  *     only the reuse draws (respawn/reset) and none of the fresh-only ones.
  * Returns the instance id backing the spawn (BT_POOL_NO_INST only on overflow). */
 BT_HD static unsigned short bt_enemy_pool_acquire(BT_DEVICE BtState* s, int kind, BT_THREAD int* fresh) {
+    int width = BT_KIND_INIT_FRESH_N[kind] + BT_KIND_INIT_REUSE_N[kind];
+    if (width > (bt_enemy_pool_poolable(kind) ? BT_POOL_INLINE_OPS : BT_MAX_KIND_INIT_OPS)) {
+        s->pool_val_overflow = 1;
+        *fresh = 0;
+        return (unsigned short)BT_POOL_NO_INST;
+    }
     if (!bt_enemy_pool_poolable(kind)) {
         /* Boss/elite: scene.instance() every time (boss.gd:81 queue_free). Reuse a
          * recycled descriptor if one is free, but the caller still runs the fresh
@@ -164,7 +156,6 @@ BT_HD static unsigned short bt_enemy_pool_acquire(BT_DEVICE BtState* s, int kind
             unsigned short id = s->pool_np_free;
             s->pool_np_free = s->pool_next[id];
             s->pool_kind[id] = (unsigned char)kind;
-            bt_pool_val_ensure(s, id);   /* a recycled descriptor already has one */
             return id;
         }
         return bt_pool_alloc_inst(s, kind);

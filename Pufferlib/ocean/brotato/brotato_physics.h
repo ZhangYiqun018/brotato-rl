@@ -165,49 +165,19 @@
 /* capacities and engine defaults                                      */
 /* ------------------------------------------------------------------ */
 
-/* BT_MAX live enemies + 4 generated arena walls (my_tile_map_limits.gd:12-43)
- * + 128 pet bodies.  The player is NOT one of these bodies: it is a kinematic
- * body whose body contacts are all discarded by the engine, and it is driven
- * through bt_phys_test_body_motion() with a caller-owned BtPhysicsBody.
- *
- * The pet bodies sit in their OWN BtPhysWorld (brotato_pet_motion.h): a pet's
- * collision filter (512/640, 0/128 or 0/0 per scene) never overlaps the enemy
- * layer, so the pet island is disjoint from the enemy island and the two can be
- * stepped independently with identical results (the arena walls are STATIC and
- * absorb no impulse).  Both worlds therefore share this capacity: the enemy
- * world keeps body indices 0..BT_MAX+3, the pet world puts its copies of the
- * four walls at 0..3 and the pet slots at 4..131, with body_count set each step
- * to the walls plus the live pet prefix.  C(BT_PHYS_MAX_BODIES,2) pair slots
- * covers every body pair either world can address, so no contact is ever
- * dropped.  brotato_state.h defines BT_MAX *after* including this header, so the
- * value is the literal BT_MAX + 4 = 196 and state.h re-checks it with an
- * #error (a standalone include of this header keeps the same bound). */
 #ifndef BT_PHYS_MAX_BODIES
-#define BT_PHYS_MAX_BODIES 228   /* BT_MAX + 4 walls + BT_MAX_HOLES */
+#define BT_PHYS_MAX_BODIES 388
 #endif
-#if BT_PHYS_MAX_BODIES > 256
-#error "physics body indices must fit the byte-sized pair endpoints"
+#if BT_PHYS_MAX_BODIES > 65535
+#error "physics body indices must fit unsigned short"
 #endif
+#define BT_PHYS_PAIR_BUCKETS 1024
 
-/* One pair slot per unordered body index pair.  This is the exact worst case:
- * C(BT_PHYS_MAX_BODIES, 2) slots at the 196-body capacity, so the table
- * can never overflow and no contact is ever silently dropped.  Override
- * BT_PHYS_MAX_BODIES to trade memory; a smaller table is detected and reported
- * by bt_phys_overflow(). */
 #define BT_PHYS_PAIR_CAPACITY ((BT_PHYS_MAX_BODIES * (BT_PHYS_MAX_BODIES - 1)) / 2)
 
-/* Live contact-cache pool size.  A BodyPair2DSW (and therefore its cached
- * contacts) exists only while the broadphase keeps it, so the cache is held in
- * a compact pool of BT_PHYS_PAIR_POOL live slots rather than the dense
- * C(BT_PHYS_MAX_BODIES,2) table (which is ~99% permanent zeros).  A pair that
- * stops being live frees its slot, so no impulse is ever inherited.  A live pair
- * with no free slot sets pair_overflow -- an EXPLICIT, loud failure, never a
- * silent dropped contact.  Measured peak over long Demon/kite and Demon/swarm
- * runs at the 100-enemy cap: 180 live pairs (see tests/brotato_state_size.cpp);
- * the live plain-enemy count stays capped at 144 even after the BT_MAX raise, so
- * 1024 still carries >3x headroom. */
+/* The hash chains index the existing pool. Bucket collisions consume no extra slots. */
 #ifndef BT_PHYS_PAIR_POOL
-#define BT_PHYS_PAIR_POOL 1536
+#define BT_PHYS_PAIR_POOL 960
 #endif
 #if BT_PHYS_PAIR_POOL > 65534
 #error "physics pool slots must fit the unsigned-short active/free lists"
@@ -317,7 +287,7 @@ typedef struct BtPhysContact {
 typedef struct BtPhysPair {
     BtVec2 sep_axis;            /* cached separating axis (early-out) */
     BtPhysContact contacts[BT_PHYS_MAX_CONTACTS];
-    unsigned char a, b;          /* source body indices 0..195, a < b */
+    unsigned short a, b, next;
     unsigned char contact_count; /* 0..BT_PHYS_MAX_CONTACTS */
     unsigned char collided;     /* narrowphase found overlap in setup() */
     /* Creation stamp: the solver iterates live pairs NEWEST-FIRST, reproducing the
@@ -342,14 +312,14 @@ typedef struct BtPhysWorld {
     int body_count;
     unsigned int born_counter;  /* monotone source of BtPhysPair::born */
     /* Compact contact-cache pool (see BT_PHYS_PAIR_POOL):
-     *   pair_map[pair_index]   pool slot of a live pair, or BT_PHYS_PAIR_FREE
+     *   pair_map[bucket]       chain of live pairs sharing a bucket
      *   pool_free[pool_free_n-1] LIFO of unused slots (deterministic order)
      *   pairs[slot]            the live record; pairs[BT_PHYS_PAIR_POOL] is a
      *                          shared always-empty record returned by
      *                          bt_phys_pair() for a pair with no live cache
      *   active_pairs[k]        live pool slots, ascending pair-index order */
     BtPhysPair pairs[BT_PHYS_PAIR_POOL + 1];
-    unsigned short pair_map[BT_PHYS_PAIR_CAPACITY];
+    unsigned short pair_map[BT_PHYS_PAIR_BUCKETS];
     unsigned short pool_free[BT_PHYS_PAIR_POOL];
     unsigned short pool_free_n;
     unsigned short active_pairs[BT_PHYS_PAIR_POOL]; /* pool slot < 65535 */
@@ -409,7 +379,7 @@ BT_HD static inline void bt_phys_world_init(BT_AS_WORLD BtPhysWorld *w, float st
     w->pair_overflow = 0;
     w->unsupported = 0;
     w->pool_free_n = (unsigned short)BT_PHYS_PAIR_POOL;
-    for (i = 0; i < BT_PHYS_PAIR_CAPACITY; i++) w->pair_map[i] = (unsigned short)BT_PHYS_PAIR_FREE;
+    for (i = 0; i < BT_PHYS_PAIR_BUCKETS; i++) w->pair_map[i] = (unsigned short)BT_PHYS_PAIR_FREE;
     for (i = 0; i < BT_PHYS_PAIR_POOL; i++) {
         /* free_stack[i] = POOL-1-i, popped from the end, hands out slot 0 first */
         w->pool_free[i] = (unsigned short)(BT_PHYS_PAIR_POOL - 1 - i);
@@ -608,18 +578,33 @@ BT_HD static inline int bt_phys_pair_index(int a, int b) {
     return (a * (2 * BT_PHYS_MAX_BODIES - a - 1)) / 2 + (b - a - 1);
 }
 
+BT_HD static inline int bt_phys_pair_slot(BT_AS_WORLD const BtPhysWorld *w, int pi) {
+    int slot = w->pair_map[pi % BT_PHYS_PAIR_BUCKETS];
+    while (slot != BT_PHYS_PAIR_FREE) {
+        BT_AS_PAIRS const BtPhysPair *p = &w->pairs[slot];
+        if (bt_phys_pair_index(p->a, p->b) == pi) break;
+        slot = p->next;
+    }
+    return slot;
+}
+
 /* The live cache record for pair (a,b), or a shared always-empty record when
  * the pair has no live body-pair (retired, or never created). */
 BT_HD static inline BT_AS_PAIRS BtPhysPair *bt_phys_pair(BT_AS_WORLD BtPhysWorld *w, int a, int b) {
     int slot;
     if (a > b) { int t = a; a = b; b = t; }
-    slot = (int)w->pair_map[bt_phys_pair_index(a, b)];
+    slot = bt_phys_pair_slot(w, bt_phys_pair_index(a, b));
     if (slot == (int)BT_PHYS_PAIR_FREE) return &w->pairs[BT_PHYS_PAIR_POOL];
     return &w->pairs[slot];
 }
 
 /* Release a pool slot and drop its cached contacts (the BodyPair2DSW destroy). */
 BT_HD static inline void bt_phys_pool_free(BT_AS_WORLD BtPhysWorld *w, int slot) {
+    BT_AS_PAIRS BtPhysPair *p = &w->pairs[slot];
+    int bucket = bt_phys_pair_index(p->a, p->b) % BT_PHYS_PAIR_BUCKETS;
+    BT_AS_WORLD unsigned short *link = &w->pair_map[bucket];
+    while (*link != slot) link = &w->pairs[*link].next;
+    *link = p->next;
     w->pairs[slot].contact_count = 0;
     w->pairs[slot].collided = 0;
     w->pairs[slot].sep_axis = bt_v2zero();
@@ -1519,7 +1504,6 @@ BT_HD static inline int bt_phys_body_pair_live(BT_AS_WORLD BtPhysWorld *w, int i
 BT_HD static inline void bt_phys_pair_retire(BT_AS_WORLD BtPhysWorld *w, int slot, int n) {
     BT_AS_PAIRS BtPhysPair *p = &w->pairs[slot];
     if (p->a >= n || p->b >= n) {
-        w->pair_map[bt_phys_pair_index(p->a, p->b)] = (unsigned short)BT_PHYS_PAIR_FREE;
         bt_phys_pool_free(w, slot);
     }
 }
@@ -1530,9 +1514,8 @@ BT_HD static inline void bt_phys_pair_retire(BT_AS_WORLD BtPhysWorld *w, int slo
  * live cache is left alone.  Order-sensitive within the ascending scan, because
  * the released slots go onto the LIFO free stack the claims pop. */
 BT_HD static inline void bt_phys_pair_release(BT_AS_WORLD BtPhysWorld *w, int pi) {
-    int slot = (int)w->pair_map[pi];
+    int slot = bt_phys_pair_slot(w, pi);
     if (slot != (int)BT_PHYS_PAIR_FREE) {
-        w->pair_map[pi] = (unsigned short)BT_PHYS_PAIR_FREE;
         bt_phys_pool_free(w, slot);
     }
 }
@@ -1545,13 +1528,15 @@ BT_HD static inline void bt_phys_pair_release(BT_AS_WORLD BtPhysWorld *w, int pi
  * exhausted (loud pair_overflow, pair left out of the live set, as the engine
  * would leave a contact unsolved rather than silently mis-place an impulse). */
 BT_HD static inline int bt_phys_pool_claim(BT_AS_WORLD BtPhysWorld *w, int i, int j, int pi) {
-    int slot = (int)w->pair_map[pi];
+    int slot = bt_phys_pair_slot(w, pi);
     BT_AS_PAIRS BtPhysPair *p;
     if (slot == (int)BT_PHYS_PAIR_FREE) {
         slot = bt_phys_pool_alloc(w);
         if (slot >= 0) w->pairs[slot].born = ++w->born_counter;
         if (slot < 0) { w->pair_overflow = 1; return 0; } /* loud */
-        w->pair_map[pi] = (unsigned short)slot;
+        int bucket = pi % BT_PHYS_PAIR_BUCKETS;
+        w->pairs[slot].next = w->pair_map[bucket];
+        w->pair_map[bucket] = (unsigned short)slot;
         p = &w->pairs[slot];
         p->a = i;
         p->b = j;
@@ -1601,7 +1586,7 @@ BT_HD static inline void bt_phys_update_pairs(BT_AS_WORLD BtPhysWorld *w) {
      * are active now or both held a live pair last step (the previous
      * active_pairs list is the ONLY source of persistent pair_map entries, and
      * every entry was live then, so both its bodies were active then).  For any
-     * other pair the scan's two branches are strict no-ops: pair_map[pi] is
+     * other pair the scan's two branches are strict no-ops: the pair lookup returns
      * BT_PHYS_PAIR_FREE (so bt_phys_pair_release changes nothing) and the pair
      * predicate is false (a body that is inactive now can never be live).  The
      * scan below therefore visits exactly the pairs with both bodies in this

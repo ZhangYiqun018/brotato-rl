@@ -65,7 +65,7 @@
  * the kill is queued and drained at the top of the tick. */
 BT_HD static void bt_enemy_lifecycle_kill_lung(BT_DEVICE BtState* s, int lung_slot) {
     if (s->n_lk_q >= BT_MAX) return;
-    s->lk_q[s->n_lk_q++] = (unsigned char)lung_slot;
+    s->lk_q[s->n_lk_q++] = (unsigned short)lung_slot;
 }
 
 /* stargazer.gd:69-79 get_angry: switch to the OnTriggered follow_target and

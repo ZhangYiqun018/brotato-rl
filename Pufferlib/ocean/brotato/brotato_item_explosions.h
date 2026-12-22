@@ -950,8 +950,8 @@ BT_HD static int bt_item_expl_projectile_hit(BT_DEVICE BtState* s, int pj, int j
     unsigned short row = s->pr_expl[pj];
     if (row == BT_ITEM_EFF_NONE) return 0;
     (void)bt_item_expl_spawn(s, row, s->ex[j], s->ey[j], s->prdmg[pj],
-                             s->prcrit_chance[pj], s->prcrit_dmg[pj],
-                             s->prburn_chance[pj], s->prburn_dmg[pj], s->prburn_dur[pj]);
+                             s->pr_data[pj].shot.crit_chance, s->pr_data[pj].shot.crit_dmg,
+                             s->pr_data[pj].shot.burn_chance, s->pr_data[pj].shot.burn_dmg, s->pr_data[pj].shot.burn_dur);
     return 1;
 }
 
