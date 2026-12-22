@@ -814,8 +814,7 @@ BT_HD static int bt_melee_hit_enemy(BT_DEVICE BtState* s, int slot, unsigned sho
          * (line 294, before take_damage's hurt/crit pick at 298) -- i.e. BEFORE
          * the shared primitive, which owns that pick. */
         if (one_shot) bt_combat_audio_one_shot(s);
-        float factor = (bt_kind_class(s->ekind[enemy]) == 2) ? 1000.0f : 100.0f;
-        float cur_hp_dmg = bt_wfx_current_health_damage(s, enemy, rows, n_rows, factor, 1.0f);
+        double cur_hp_dmg = bt_wfx_current_health_damage(s, enemy, rows, n_rows);
 
         BtEnemyHitContext ctx;
         ctx.rows = rows;

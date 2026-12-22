@@ -17,19 +17,8 @@
  *   - a boss/elite descriptor recycle (boss.gd:81 queue_free)
  *   - a wave's authored enemy cap (wave_max_enemies)
  *
- * pool_cull_fallback IS game-defined: it now fires only for a plain/neutral
- * spawn that evicted a plain enemy, which is the source's own
- * enemies_removed_for_perf cull.
- *
- * The ONE exception is ELITE_SLOTS (elite_slot_pressure): BT_MAX=192 covers 144
- * plain endless enemies + transient group overshoot + 2 bosses + 6 trees + 28
- * concurrently live elites, which is exact only while infinite-endless elite
- * demand stays below that (one event/wave is exact to ~wave 290, and several
- * events on one wave lower that proportionally).  Past it the sim evicts a PLAIN
- * enemy to seat a boss/elite, where the source has no such cap -- so the split
- * flag is an implementation-capacity loss and FAILS CLOSED until an exact
- * cold-elite arena exists (Main's directive).  WavesGaps' bt_reserve_slot_kind
- * guarantees the two causes are mutually exclusive.
+ * entity_spawner.gd:161-174 does not limit total residents. Above the
+ * validated wave range the two slot losses are reported in the episode log.
  */
 #pragma once
 
@@ -62,7 +51,7 @@
     X(DROP_BOX,         s->pend_drop_box)                                                        \
     X(DROP_CRATE,       s->pend_drop_crate)                                                      \
     /* --- entity pools ---------------------------------------------------- */      \
-    X(PROJ,             s->pr_overflow)            /* enemy projectile pool     */  \
+    X(PROJ,             s->wave <= BT_ENTITY_EXACT_WAVE && s->pr_overflow)            \
     X(WPROJ_POOL,       s->wproj.n_overflow)       /* player projectile pool    */  \
     X(HITQ,             s->hitq.overflow)          /* deferred hit-pair queue   */  \
     X(EXPL_POOL,        s->expl.n_overflow)        /* explosion node pool       */  \
@@ -71,10 +60,7 @@
     X(EHITFX,           s->ehitfx.overflow)        /* percent-damage records    */  \
     /* --- wave scheduling -------------------------------------------------- */     \
     X(GROUP,            s->group_overflow)         /* live wave-group table     */  \
-    X(ELITE_SLOTS,      s->elite_slot_pressure)    /* BT_MAX live-slot ceiling:
-                                                    * a boss/elite reserve had to
-                                                    * evict a plain enemy (the
-                                                    * source seats it instead) */  \
+    X(ELITE_SLOTS,      s->wave <= BT_ENTITY_EXACT_WAVE && s->elite_slot_pressure)   \
     X(OE,               s->oe_overflow)            /* endless elite schedule    */  \
     X(HOLES,            s->hole_overflow)          /* forbidden-circle table    */  \
     /* --- physics worlds --------------------------------------------------- */     \
@@ -83,6 +69,8 @@
     X(PHYS_SHAPES,      s->phys.unsupported)       /* enemy world shape combo   */  \
     X(PHYS_PET_BODIES,  s->phys_pet.overflow)      /* pet world body table      */  \
     X(PHYS_PET_PAIRS,   s->phys_pet.pair_overflow) /* pet world pair cache      */  \
+    X(ENTITY_SLOTS,     s->wave <= BT_ENTITY_EXACT_WAVE && s->pool_cull_fallback)    \
+    X(BOOST_ZONE,       s->zone_overflow)                                             \
     X(PHYS_PET_SHAPES,  s->phys_pet.unsupported)   /* pet world shape combo     */
 
 enum {

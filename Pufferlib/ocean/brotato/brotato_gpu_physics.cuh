@@ -107,6 +107,9 @@
 #define BTGP_CLS_ALLOC 2  /* live, no slot: claim one                            */
 #define BTGP_CLS_FREE  3  /* not live but still holding a slot: release it       */
 
+/* Keep shared memory and event offsets bounded across large body counts. */
+#define BTGP_TILE_PAIRS 16384
+
 typedef struct BtgpScratch {
     unsigned char *cls;
     unsigned short *events;
@@ -144,7 +147,7 @@ BT_HD static inline size_t btgp_align_up(size_t v, size_t a) {
 }
 
 BT_HD static inline size_t btgp_scratch_bytes(void) {
-    size_t np = (size_t)btgp_scan_space(BT_PHYS_MAX_BODIES);
+    size_t np = BTGP_TILE_PAIRS;
     size_t P = (size_t)BT_PHYS_PAIR_POOL;
     size_t b = np * sizeof(unsigned char);
     b = btgp_align_up(b, 2) + np * sizeof(unsigned short);
@@ -160,7 +163,7 @@ BT_HD static inline size_t btgp_scratch_bytes(void) {
 BT_HD static inline BtgpScratch btgp_scratch_carve(void *base) {
     BtgpScratch s;
     size_t off = 0;
-    size_t np = (size_t)btgp_scan_space(BT_PHYS_MAX_BODIES);
+    size_t np = BTGP_TILE_PAIRS;
     size_t P = (size_t)BT_PHYS_PAIR_POOL;
     char *p = (char *)base;
     s.cls = (unsigned char *)(p + off); off = btgp_align_up(off + np, 2);
@@ -215,7 +218,7 @@ BT_HD static inline int btgp_classify(BtPhysWorld *w, int k, int *hint, int *cac
         *ra = bt_phys_shape_aabb(w->bodies[i], w->bodies[i].pos);
     }
     live = bt_phys_body_pair_live(w, i, j, *ra);
-    slot = (int)w->pair_map[bt_phys_pair_index(i, j)];
+    slot = (int)bt_phys_pair_slot(w, bt_phys_pair_index(i, j));
     if (live) return slot == (int)BT_PHYS_PAIR_FREE ? BTGP_CLS_ALLOC : BTGP_CLS_KEEP;
     return slot == (int)BT_PHYS_PAIR_FREE ? BTGP_CLS_NONE : BTGP_CLS_FREE;
 }
@@ -246,17 +249,19 @@ BT_HD static inline int btgp_compact_events(BtgpScratch *sc, int np, int mem, in
  * the slot of each dead pair that still holds one.  `nev` entries of events[]
  * are exactly the pairs with a non-zero class, already ordered. */
 BT_HD static inline void btgp_broadphase_walk(BtPhysWorld *w, BtgpScratch *sc, int n,
-                                              int prev_count, int nev) {
+                                              int prev_count, int offset, int nev) {
     int hint = 0, e, k;
-    for (k = 0; k < prev_count; k++)
-        bt_phys_pair_retire(w, w->active_pairs[k], n);
-    w->active_pair_count = 0;
+    if (offset == 0) {
+        for (k = 0; k < prev_count; k++)
+            bt_phys_pair_retire(w, w->active_pairs[k], n);
+        w->active_pair_count = 0;
+    }
     for (e = 0; e < nev; e++) {
-        int k2 = (int)sc->events[e];
+        int k2 = offset + (int)sc->events[e];
         int i = btgp_pair_row(k2, &hint, n);
         int j = i + 1 + (k2 - btgp_scan_row_start(i, n));
         int pi = bt_phys_pair_index(i, j);
-        if (sc->cls[k2] == BTGP_CLS_FREE) bt_phys_pair_release(w, pi);
+        if (sc->cls[k2 - offset] == BTGP_CLS_FREE) bt_phys_pair_release(w, pi);
         else bt_phys_pool_claim(w, i, j, pi);
     }
 }
@@ -367,11 +372,16 @@ BT_HD static inline void btf_phys_wavefront_world(BtPhysWorld *w, BtgpScratch *s
     np = btgp_scan_space(n);
     hint = 0; cache_i = -1; ra = bt_phys_rect(0.0f, 0.0f, 0.0f, 0.0f);
     if (pmask & 2) {
-        BTF_FOR(i, np, mem, bp)
-            sc->cls[i] = (unsigned char)btgp_classify(w, i, &hint, &cache_i, &ra, n);
-        btf_group_sync(bp);
-        nev = btgp_compact_events(sc, np, mem, slot, bp);
-        if (mem == 0) btgp_broadphase_walk(w, sc, n, prev_count, nev);
+        for (int offset = 0; offset == 0 || offset < np; offset += BTGP_TILE_PAIRS) {
+            int count = np - offset;
+            if (count > BTGP_TILE_PAIRS) count = BTGP_TILE_PAIRS;
+            BTF_FOR(i, count, mem, bp)
+                sc->cls[i] = (unsigned char)btgp_classify(w, offset + i, &hint, &cache_i, &ra, n);
+            btf_group_sync(bp);
+            nev = btgp_compact_events(sc, count, mem, slot, bp);
+            if (mem == 0) btgp_broadphase_walk(w, sc, n, prev_count, offset, nev);
+            btf_group_sync(bp);
+        }
     }
     btf_group_sync(bp);
 

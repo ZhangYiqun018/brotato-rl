@@ -621,7 +621,7 @@ int main(void) {
         check_eq_int(bt_item_expl_projectile_hit(&A, pj, e), 0,
                      "no carried explosion: the caller keeps the direct hit");
         A.pr_expl[pj] = (unsigned short)g_row_rocket_expl;
-        A.prcrit_dmg[pj] = 2.0f;
+        A.pr_data[pj].shot.crit_dmg = 2.0f;
         check_eq_int(bt_item_expl_projectile_hit(&A, pj, e), 1,
                      "a carried ExplodingEffect replaces the direct hit (is_exploding)");
         int slot = -1;

@@ -195,12 +195,12 @@ BT_HD int bt_weapon_observe_append(BT_DEVICE BtState* s, BT_DEVICE float* o, int
      *                 price, base_shop.gd:400-410). */
     o[b++] = s->phase == 1 && bt_character_hp_shop(s->character) ? 1.0f : 0.0f;
     {
-        float currency = s->phase == 1 ? bt_wshop_currency(s) : 0.0f;
+        double currency = s->phase == 1 ? bt_wshop_currency(s) : 0.0f;
         for (int i = 0; i < 4; i++) {
             unsigned char kind = s->phase == 1 ? s->shop_kind[i] : BT_SHOP_NONE;
             unsigned short id = s->shop_id[i];
             int present = 0, eligible = 0;
-            float price = 0.0f;
+            double price = 0.0f;
             if (kind == BT_SHOP_ITEM && (int)id < BT_NITEMS) {
                 present = 1; eligible = 1;
                 price = bt_shop_slot_price(s, i);
@@ -221,7 +221,7 @@ BT_HD int bt_weapon_observe_append(BT_DEVICE BtState* s, BT_DEVICE float* o, int
         /* Reroll is ALWAYS paid in gold, even for Demon: base_shop.gd:406-410
          * tests/removes get_player_gold, never get_player_currency.  The price
          * mirrors bt_progress_shop_action's action 4 exactly. */
-        float rr_price = 0.0f;
+        double rr_price = 0.0f;
         int rr_free = 0, rr_avail = 0;
         if (s->phase == 1) {
             rr_free = (s->free_rerolls_remaining > 0 || s->has_bonus_free_reroll) ? 1 : 0;
@@ -229,7 +229,7 @@ BT_HD int bt_weapon_observe_append(BT_DEVICE BtState* s, BT_DEVICE float* o, int
              * recomputation: it is refreshed at the shop open, after a reroll, a
              * purchase and a ban, all before GO's current_wave bump, so the
              * trailing shop frame keeps the pre-bump value. */
-            rr_price = rr_free ? 0.0f : (float)s->shop_reroll_price;
+            rr_price = rr_free ? 0.0 : s->shop_reroll_price;
             /* No buy-delay term: the container's 0.05 s timer gates BUYS/STEALS
              * only (shop_items_container.gd:57-73,80-94), so the reroll button
              * stays enabled while it runs (v5 s1 row 306: reroll available 1 one

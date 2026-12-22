@@ -346,7 +346,7 @@ BT_HD static int bt_character_wants_item(unsigned short character, unsigned shor
  *   - gold pickups, harvesting and gold-on-kill still credit `materials`
  *     (add_gold), they never become max HP directly -- only the end-of-wave
  *     conversion below turns gold into Max HP. */
-BT_HD static float bt_character_currency(BT_DEVICE BtState* s) {
+BT_HD static double bt_character_currency(BT_DEVICE BtState* s) {
     if (BT_CHARACTERS[bt_character_index(s->character)].hp_shop)
         return (float)(int)(s->stat_raw[0] * s->stat_gain[0]);
     return s->materials;
@@ -354,7 +354,7 @@ BT_HD static float bt_character_currency(BT_DEVICE BtState* s) {
 
 /* remove_currency: remove_stat(stat_max_hp) under hp_shop, remove_gold (clamped
  * to >= 0, run_data.gd:821-823) otherwise. */
-BT_HD static void bt_character_currency_remove(BT_DEVICE BtState* s, float value) {
+BT_HD static void bt_character_currency_remove(BT_DEVICE BtState* s, double value) {
     if (BT_CHARACTERS[bt_character_index(s->character)].hp_shop) {
         bt_core_stat_add(s, 0, -value);
     } else {
@@ -392,17 +392,16 @@ BT_HD static void bt_character_convert(BT_DEVICE BtState* s, int half_wave) {
     int value = half_wave ? (int)d->half_convert_value : (int)d->convert_value;
     int to_value = half_wave ? (int)d->half_convert_to_value : (int)d->convert_to_value;
     if (value <= 0 || pct == 0) return;
-    float src = (from == BT_CHARACTER_STAT_NONE) ? s->materials : bt_core_stat_read(s, from);
-    float chunks_f = bt_floorf((src * ((float)pct * 0.01f)) / (float)value);
-    int chunks = (int)chunks_f;
+    double src = (from == BT_CHARACTER_STAT_NONE) ? s->materials : bt_core_stat_read(s, from);
+    long long chunks = (long long)(src * (pct / 100.0) / value);
     if (chunks < 0) chunks = 0;
     if (chunks == 0) return;
     float removed_gain = (from == BT_CHARACTER_STAT_NONE) ? 1.0f : s->stat_gain[from];
     float added_gain = (to == BT_CHARACTER_STAT_NONE) ? 1.0f : s->stat_gain[to];
-    float base_remove = (float)chunks * (float)value;
-    float base_add = (float)to_value * (float)chunks;
-    float actual_remove = removed_gain > 0.0f ? bt_roundf(base_remove / removed_gain) : base_remove;
-    float actual_add = added_gain > 0.0f ? bt_roundf(base_add / added_gain) : base_add;
+    double base_remove = (double)chunks * value;
+    double base_add = (double)to_value * chunks;
+    double actual_remove = removed_gain > 0.0f ? (long long)(base_remove / removed_gain + 0.5) : base_remove;
+    double actual_add = added_gain > 0.0f ? (long long)(base_add / added_gain + 0.5) : base_add;
     if (from == BT_CHARACTER_STAT_NONE) {
         s->materials -= actual_remove;                 /* remove_gold (clamped) */
         if (s->materials < 0.0f) s->materials = 0.0f;

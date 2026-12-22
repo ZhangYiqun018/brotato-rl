@@ -121,9 +121,8 @@ BT_HD static int bt_wfx_weapon_explode(BT_DEVICE BtState* s, unsigned short row,
                                        float curse_mod);
 BT_HD static int bt_wfx_one_shot(BT_DEVICE BtState* s,
                                  BT_CONST_PTR(unsigned short) rows, int n_rows);
-BT_HD static float bt_wfx_current_health_damage(BT_DEVICE BtState* s, int enemy_slot,
-                                                BT_CONST_PTR(unsigned short) rows, int n_rows,
-                                                float factor, float endless_factor);
+BT_HD static double bt_wfx_current_health_damage(BT_DEVICE BtState* s, int enemy_slot,
+                                                 BT_CONST_PTR(unsigned short) rows, int n_rows);
 BT_HD static float bt_wfx_lifesteal(BT_DEVICE BtState* s, BT_DEVICE float* cd_seconds,
                                     float lifesteal);
 
@@ -425,7 +424,7 @@ BT_HD static int bt_wproj_spawn_impl(BT_DEVICE BtState* s, BtWProjArgs a,
     if (i >= (int)s->wproj.used) s->wproj.used = (unsigned short)(i + 1);
     /* the shot's creation ordinal: close enough to a Godot instance id for the
      * (victim creation, hitbox creation) resolution order. */
-    s->wproj.cre[i] = (unsigned short)(++s->wproj.cre_next);
+    s->wproj.cre[i] = ++s->wproj.cre_next;
     s->wproj.n_spawned++;
     s->wproj.n_live++;
     if (ignore_slot >= 0) {
@@ -948,8 +947,7 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
         /* unit.gd:288-294: the OneShotOnHitEffect sound precedes
          * take_damage's hurt/crit pick (inside the shared primitive). */
         if (one_shot) bt_combat_audio_one_shot(s);
-        float factor = (bt_kind_class(s->ekind[j]) == 2) ? 1000.0f : 100.0f;
-        float chd = bt_wfx_current_health_damage(s, j, rows, n_rows, factor, 1.0f);
+        double chd = bt_wfx_current_health_damage(s, j, rows, n_rows);
         BtEnemyHitContext ctx;
         ctx.rows = rows;
         ctx.count = n_rows;
@@ -969,7 +967,7 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
          * crit.  burning is rolled+applied by the caller above
          * (unit.gd:581 before unit.gd:285), so burn args are 0 here. */
 #ifdef BT_WPROJ_HIT_OBSERVER
-        float hp_before = s->ehp[j];
+        double hp_before = s->ehp[j];
 #endif
         taken = bt_item_expl_hit_enemy(s, j, p->dmg, is_crit, p->crit_dmg,
                                        0.0f, 0.0f, 0.0f,
@@ -1257,7 +1255,7 @@ BT_HD static int bt_wproj_flush_hits(BT_DEVICE BtState* s, BT_THREAD float* rewa
             b--;
         }
         s->hitq.b[b + 1] = ba; s->hitq.b_uid[b + 1] = bu;
-        s->hitq.a[b + 1] = aa; s->hitq.a_uid[b + 1] = au; s->hitq.a_cre[b + 1] = (unsigned short)ac;
+        s->hitq.a[b + 1] = aa; s->hitq.a_uid[b + 1] = au; s->hitq.a_cre[b + 1] = ac;
     }
     /* horned_fly.gd:6–11 在进入时判定反击。unit.gd:676–678 在后续伤害回调才检查子弹是否已停止。 */
     unsigned int reactions[(BT_HITQ_CAP + 31) / 32] = {0};

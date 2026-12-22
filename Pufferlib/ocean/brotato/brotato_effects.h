@@ -43,7 +43,7 @@ BT_HD static inline float bt_cap_apply(float value, float cap) {
  * nb_stat_scaled is a real SIGNED denominator (Esty'sCouch uses -1, "regen per
  * negative speed"): with speed=-10 and nb=-1 this is int(2*10)=+20, not -20.
  * Only nb == 0 is invalid (no divide); there is no abs()/sentinel clamping. */
-BT_HD static inline float bt_stat_link_gain(float value, float src, float nb) {
+BT_HD static inline float bt_stat_link_gain(float value, double src, float nb) {
     if (nb == 0.0f) return 0.0f;
-    return (float)(int)(value * (src / nb));
+    return (float)(long long)(value * (src / nb));
 }

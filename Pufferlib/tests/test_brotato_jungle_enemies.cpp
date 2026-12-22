@@ -903,7 +903,7 @@ int main(void) {
             A.hitq.np = 0;
             int pj = bt_spawn_projectile(&A, 400.0f, 700.0f, 0.0f, 0.0f, 7.0f, shapes[c], 2000.0f,
                                          2000.0f, 15.0f, 0.0f, 0);
-            A.prsrc[pj] = 0; A.pr_lox[pj] = 0.0f; A.pr_loy[pj] = 0.0f;
+            A.prsrc[pj] = 0; A.pr_data[pj].laser.x = 0.0f; A.pr_data[pj].laser.y = 0.0f;
             int first = -1;
             for (int k = 1; k <= 60 && first < 0; k++) {
                 if (c == 0) A.ex[0] += 1.0f;
@@ -920,7 +920,7 @@ int main(void) {
         A.hitq.np = 0;
         int pj = bt_spawn_projectile(&A, 400.0f, 700.0f, 0.0f, 0.0f, 7.0f, BT_SHAPE_LASER, 2000.0f,
                                      2000.0f, 15.0f, 0.0f, 0);
-        A.prsrc[pj] = 0; A.pr_lox[pj] = 0.0f; A.pr_loy[pj] = 0.0f;
+        A.prsrc[pj] = 0; A.pr_data[pj].laser.x = 0.0f; A.pr_data[pj].laser.y = 0.0f;
         int gone = -1;
         for (int k = 1; k <= 60 && gone < 0; k++) {
             bt_eproj_phase(&A, &r, 0);
@@ -935,7 +935,7 @@ int main(void) {
             A.hitq.np = 0;
             pj = bt_spawn_projectile(&A, 1400.0f, 700.0f, 0.0f, 0.0f, 7.0f,
                                      c ? BT_SHAPE_LASER_CENTER : BT_SHAPE_LASER, 2000.0f, 2000.0f, 15.0f, 0.0f, 0);
-            A.prsrc[pj] = 0; A.pr_lox[pj] = 0.0f; A.pr_loy[pj] = 0.0f;
+            A.prsrc[pj] = 0; A.pr_data[pj].laser.x = 0.0f; A.pr_data[pj].laser.y = 0.0f;
             for (int k = 1; k <= 31; k++) bt_eproj_phase(&A, &r, 0);
             check((A.hitq.np > 0) == (c == 1), c ? "the centred beam hits behind" : "the forward beam misses behind");
         }

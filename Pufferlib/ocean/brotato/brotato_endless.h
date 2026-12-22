@@ -56,26 +56,26 @@
 /* run_data.gd:775-783 get_endless_factor, defined in brotato_loot.h (included
  * by brotato_core.h before this header).  Declared here so this header is
  * self-contained. */
-BT_HD static float bt_loot_endless_factor(int wave);
+BT_HD static double bt_loot_endless_factor(int wave);
 
 /* E(wave) == get_endless_factor(wave).  Named alias for the run-level factor the
  * endless consumers below share. */
-BT_HD static float bt_endless_factor(int wave) {
+BT_HD static double bt_endless_factor(int wave) {
     return bt_loot_endless_factor(wave);
 }
 
 /* entity_service.gd:14-31 get_final_enemy_health's endless factor
  * (single player, no curse): max(0.01, 1 + E*2.25).  Exactly 1.0 for waves <= 20
  * (E == 0), so the campaign numbers are unchanged bit-for-bit. */
-BT_HD static float bt_endless_enemy_health_mult(int wave) {
-    float f = 1.0f + bt_loot_endless_factor(wave) * 2.25f;
+BT_HD static double bt_endless_enemy_health_mult(int wave) {
+    double f = 1.0 + bt_loot_endless_factor(wave) * 2.25f;
     return f > 0.01f ? f : 0.01f;
 }
 
 /* entity_service.gd:35-53 get_final_enemy_damage's endless factor:
  * max(0.01, 1 + E). */
-BT_HD static float bt_endless_enemy_damage_mult(int wave) {
-    float f = 1.0f + bt_loot_endless_factor(wave);
+BT_HD static double bt_endless_enemy_damage_mult(int wave) {
+    double f = 1.0 + bt_loot_endless_factor(wave);
     return f > 0.01f ? f : 0.01f;
 }
 
@@ -91,8 +91,8 @@ BT_HD static float bt_endless_enemy_speed_mult(int wave) {
  * max(1.0, E * 0.2).  This is the Giant Belt nerf (integer division of the
  * bonus by this factor), and the same divisor the burning Greek Fire bonus and
  * bonus_current_health_damage use. */
-BT_HD static float bt_endless_hp_pct_divisor(int wave) {
-    float d = bt_loot_endless_factor(wave) * 0.2f;
+BT_HD static double bt_endless_hp_pct_divisor(int wave) {
+    double d = bt_loot_endless_factor(wave) * 0.2;
     return d > 1.0f ? d : 1.0f;
 }
 

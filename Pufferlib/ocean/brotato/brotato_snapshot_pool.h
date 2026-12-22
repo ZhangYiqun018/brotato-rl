@@ -164,6 +164,8 @@ BT_HD static inline void bt_snap_post_restore(BT_DEVICE BtState* s,
     s->won = 0;
     s->cleared_game = 0;
     s->pr_dropped = 0;
+    s->entity_truncations = s->elite_slot_warnings = 0;
+    s->projectile_truncations = s->enemy_queue_wraps = s->summon_queue_wraps = 0;
     s->endless_max_wave = s->endless ? s->wave : 0;
     for (int d = 0; d < 4; d++) s->draw_site[d] = 0u;
 
