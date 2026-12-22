@@ -335,6 +335,10 @@ __device__ __forceinline__ void block_reduce_sum(
 
 // Algo + sweeps only depend on basic tensor types and utilities
 #include "algo.cu"
+
+#if defined(PUFFER_BROTATO) && (PUF_BACKEND == PUF_GPU)
+#include "../ocean/brotato/brotato_gpu_eval.cuh"
+#endif
 #include "protein.cu"
 
 typedef struct {
@@ -4218,7 +4222,7 @@ int main(int argc, char** argv) {
     setbuf(stderr, NULL);
     if (argc < 2) {
         fprintf(stderr,
-            "usage: %s train|eval|match|sweep|layout [latest|MODEL.bin] [--headless] [--config=PATH] [--section.key=value ...]\n",
+            "usage: %s train|eval|eval-table|match|sweep|layout [latest|MODEL.bin] [--headless] [--config=PATH] [--section.key=value ...]\n",
             argv[0]);
         exit(1);
     }
@@ -4232,6 +4236,17 @@ int main(int argc, char** argv) {
         printf("env=%s obs_size=%d num_atns=%d act_n=%d\n",
             PUFFER_ENV_NAME, (int)OBS_SIZE, (int)NUM_ATNS, act_n);
         return 0;
+    }
+    if (strcmp(mode, "eval-table") == 0) {
+#if defined(PUFFER_BROTATO) && (PUF_BACKEND == PUF_GPU)
+        int total_gpus = 0;
+        assert(cudaGetDeviceCount(&total_gpus) == cudaSuccess && total_gpus >= 1
+            && "no CUDA devices available");
+        return bt_gpu_eval_cli(argc, argv);
+#else
+        fprintf(stderr, "eval-table requires a Brotato GPU build (./build.sh brotato puffer_brotato --cu)\n");
+        return 2;
+#endif
     }
     // Train forks DP workers; CUDA before that fork SIGSEGVs the children.
     if (strcmp(mode, "train") != 0) {

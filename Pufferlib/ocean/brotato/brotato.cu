@@ -255,6 +255,23 @@ __global__ void bt_gpu_reset_kernel(Env* __restrict__ envs,
     bt_gpu_cap_latch(s, i);
 }
 
+typedef struct BtEvalEpisodeOut {
+    int done;
+    int truncated;
+    int wave_end;
+    int endless_wave;
+    int waves_reached;
+    int won;
+    int kills;
+    int ticks;
+    int steps;
+    int snap_wave;
+    int snap_level;
+    float snap_hp;
+    float snap_materials;
+    float episode_return;
+} BtEvalEpisodeOut;
+
 // One env tick. bt_core_step writes obs, reward and terminal in place and, on
 // episode end, accumulates envs[i].log and autoreresets the state exactly like
 // the CPU puf_step.
@@ -263,10 +280,13 @@ __global__ void bt_gpu_step_kernel(Env* __restrict__ envs,
         float* __restrict__ rewards, float* __restrict__ terminals,
         unsigned char* __restrict__ masks, int mask_size, int start, int count,
         unsigned char* __restrict__ want_save, unsigned char* __restrict__ want_load,
-        int snap_min_wave, int snap_every_waves, float* __restrict__ curr_inbox) {
+        int snap_min_wave, int snap_every_waves, float* __restrict__ curr_inbox,
+        unsigned char* __restrict__ eval_done = NULL,
+        BtEvalEpisodeOut* __restrict__ eval_out = NULL) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= count) return;
     int idx = start + i;
+    if (eval_done != NULL && eval_done[idx] != 0) return;
     float action = actions[(long)idx * NUM_ATNS];
     rewards[idx] = 0.0f;
     terminals[idx] = 0.0f;
@@ -282,12 +302,55 @@ __global__ void bt_gpu_step_kernel(Env* __restrict__ envs,
         prev_sw = envs[idx].state.ep_start_wave;
         prev_snap = envs[idx].state.ep_from_snapshot;
     }
+    int snap_w = 0, snap_lvl = 0, snap_endless = 0;
+    float snap_hp = 0.0f, snap_mat = 0.0f;
+    if (eval_out != NULL) {
+        snap_w = (int)envs[idx].state.wave;
+        snap_lvl = (int)envs[idx].state.level;
+        snap_hp = envs[idx].state.hp;
+        snap_mat = envs[idx].state.materials;
+        snap_endless = envs[idx].state.endless ? 1 : 0;
+        if (snap_w > eval_out[idx].waves_reached) {
+            eval_out[idx].waves_reached = snap_w;
+        }
+    }
     // Pass the global outputs, never &local: ptxas 13.3 (sm_120) kept &reward in
     // a uniform register that bt_core_observe reuses, so lanes that returned
     // early clobbered the pointer for a lane still on a divergent path (illegal
     // local write).  Per-lane global pointers cannot live in uniform registers.
     bt_core_step(&envs[idx].state, (int)action,
         observations + (long)idx * OBS_SIZE, rewards + idx, terminals + idx);
+    if (eval_out != NULL) {
+        eval_out[idx].steps += 1;
+        if (terminals[idx] != 0.0f) {
+            int wave_end = (int)(envs[idx].state.log.perf + 0.5f);
+            int wave_max = (int)(envs[idx].state.log.endless_wave + 0.5f);
+            int wr = eval_out[idx].waves_reached;
+            if (wave_end > wr) wr = wave_end;
+            if (wave_max > wr) wr = wave_max;
+            int won = snap_endless ? (wave_end > BT_WAVES)
+                                   : (wave_end >= BT_WAVES && snap_hp > 0.0f);
+            eval_out[idx].done = 1;
+            eval_out[idx].truncated = 0;
+            eval_out[idx].wave_end = wave_end;
+            eval_out[idx].endless_wave = wave_max;
+            eval_out[idx].waves_reached = wr;
+            eval_out[idx].won = won;
+            eval_out[idx].kills = (int)(envs[idx].state.log.score + 0.5f);
+            eval_out[idx].ticks = (int)(envs[idx].state.log.episode_length + 0.5f);
+            eval_out[idx].snap_wave = snap_w;
+            eval_out[idx].snap_level = snap_lvl;
+            eval_out[idx].snap_hp = snap_hp;
+            eval_out[idx].snap_materials = snap_mat;
+            eval_out[idx].episode_return = envs[idx].state.log.episode_return;
+            if (eval_done != NULL) eval_done[idx] = 1;
+        } else {
+            int cur_w = (int)envs[idx].state.wave;
+            if (cur_w > eval_out[idx].waves_reached) {
+                eval_out[idx].waves_reached = cur_w;
+            }
+        }
+    }
     if (curr_inbox != NULL) {
         float cur_fn = envs[idx].state.log.n - envs[idx].state.log.snapshot_starts;
         float cur_fp = envs[idx].state.log.perf - envs[idx].state.log.perf_snapshot;
@@ -448,12 +511,21 @@ __global__ void bt_gpu_init_kernel(Env* __restrict__ envs, int num_envs,
         int audio_rng, int particles_rng, int invulnerable, unsigned short start_wave, struct BtReward rew_cfg, obs_t* __restrict__ observations,
         float* __restrict__ rewards, float* __restrict__ terminals,
         int endless, int unlock_all, BtDiffRoster diff_roster,
-        const unsigned char* __restrict__ override_diffs) {
+        const unsigned char* __restrict__ override_diffs,
+        const unsigned short* __restrict__ override_chars = NULL,
+        const unsigned short* __restrict__ override_weapons = NULL,
+        const bt_u64* __restrict__ override_seeds = NULL,
+        unsigned char* __restrict__ masks = NULL,
+        int mask_size = 0,
+        int exact_reset = 0) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= num_envs) return;
-    int rslot = i % roster.count;
-    unsigned short character = roster.chars[rslot];
-    unsigned short starting_weapon = roster.weapons[rslot];
+    unsigned short character = (override_chars != NULL)
+        ? override_chars[i]
+        : roster.chars[i % roster.count];
+    unsigned short starting_weapon = (override_weapons != NULL)
+        ? override_weapons[i]
+        : roster.weapons[i % roster.count];
     unsigned char difficulty = (override_diffs != NULL)
         ? override_diffs[i]
         : diff_roster.diffs[i % diff_roster.count];
@@ -471,19 +543,29 @@ __global__ void bt_gpu_init_kernel(Env* __restrict__ envs, int num_envs,
     e->agents[0].action_mask = NULL;
     e->agents[0].policy = 0;
     if (e->rng == 0) e->rng = 1u + (unsigned int)e->tag;
-    bt_core_init_rng(&e->state, (bt_u64)e->rng, zone, shop_steps, character, starting_weapon,
+    bt_u64 seed_val = (override_seeds != NULL) ? override_seeds[i] : (bt_u64)e->rng;
+    bt_core_init_rng(&e->state, seed_val, zone, shop_steps, character, starting_weapon,
                  (unsigned char)(audio_rng ? 1 : 0));
     e->state.particles_rng = (unsigned char)(particles_rng ? 1 : 0);
     e->state.invulnerable = (unsigned char)(invulnerable ? 1 : 0);
     e->state.rew = rew_cfg;
     e->state.start_wave = start_wave;
     e->state.endless = (unsigned char)(endless ? 1 : 0);
-    e->state.difficulty = difficulty;
     e->state.pending_difficulty = 0;
     e->state.lock_default_items = (unsigned char)(unlock_all ? 0 : 1);
+    if (exact_reset) {
+        if (start_wave > 1 || difficulty != e->state.difficulty) {
+            e->state.difficulty = difficulty;
+            e->state.rng_ready = 0;
+            bt_core_reset(&e->state);
+        }
+    } else {
+        e->state.difficulty = difficulty;
+    }
     if (observations) bt_core_observe(&e->state, observations + (long)i * OBS_SIZE);
     if (rewards) rewards[i] = 0.0f;
     if (terminals) terminals[i] = 0.0f;
+    if (masks) bt_gpu_write_mask(&e->state, masks + (long)i * mask_size, mask_size);
     bt_gpu_cap_latch(&e->state, i);
 }
 
