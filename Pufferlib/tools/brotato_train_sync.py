@@ -186,6 +186,7 @@ class DriveSyncer:
         return [
             (self.local_log_dir / f"{self.run_id}_metrics.csv", self.drive_log_dir / f"{self.run_id}_metrics.csv"),
             (self.local_log_dir / f"{self.run_id}.ini", self.drive_log_dir / f"{self.run_id}.ini"),
+            (self.local_log_dir / f"{self.run_id}_chars.csv", self.drive_log_dir / f"{self.run_id}_chars.csv"),
         ]
 
     def sync_startup_ini(

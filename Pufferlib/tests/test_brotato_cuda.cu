@@ -778,6 +778,12 @@ static double dense_batch(int n, int offset, int warmup, int steps, int wave) {
     return wall;
 }
 
+__global__ void d3_release_last_slot(Env* envs) {
+    BtState* s = &envs[threadIdx.x].state;
+    bt_enemy_set_alive(s, BT_MAX - 1, 1);
+    bt_enemy_set_alive(s, BT_MAX - 1, 0);
+}
+
 int main(int argc, char **argv) {
     (void)argc;
     (void)argv;
@@ -1518,6 +1524,126 @@ int main(int argc, char **argv) {
     }
 
     // -----------------------------------------------------------------------
+#if !defined(__CUDA_ARCH__)
+    for (int mode = 0; mode < 4; mode++) {
+        const int n = 12;
+        Dict* kw = make_kwargs(ZONE, SHOP_STEPS, "demon", "weapon_ghost_scepter_1", 0, 0);
+        dict_set_str(kw, "characters", "demon,bull,knight,ghost,engineer,ranger,brawler,mage,baby,one_arm,speedy,captain");
+        const char* weapons[] = {"", "none", "auto", "auto"};
+        dict_set_str(kw, "starting_weapons", weapons[mode]);
+        dict_set_str(kw, "roster_weighting", mode == 3 ? "adaptive" : "uniform");
+        dict_set(kw, "roster_interval", 1);
+        dict_set(kw, "shop_action_budget", 7);
+        dict_set(kw, "rw_kill", 0.2);
+        dict_set(kw, "rw_death", -15.0);
+        dict_set(kw, "rw_buy", 0.0);
+        dict_set(kw, "rw_upgrade", 0.0);
+        float *obs, *act, *rew, *term;
+        ck(cudaMalloc(&obs, n * BT_OBS_SIZE * sizeof(float)), "D3 obs");
+        ck(cudaMalloc(&act, n * sizeof(float)), "D3 act");
+        ck(cudaMalloc(&rew, n * sizeof(float)), "D3 rew");
+        ck(cudaMalloc(&term, n * sizeof(float)), "D3 term");
+        ck(cudaMemset(act, 0, n * sizeof(float)), "D3 hold");
+        Env* dev = puf_vec_create(n, kw, obs, act, rew, term);
+        std::vector<Env> host(n), gpu(n);
+        BtRosterDraw draws[n] = {}, device_draws[n];
+        std::vector<float> expected(n * BT_OBS_SIZE), actual(n * BT_OBS_SIZE);
+        BtRosterBatch batch = {};
+        BtRosterWindow window = {};
+        bt_env_roster_resolve(kw, &batch.config);
+        for (int i = 0; i < n; i++) {
+            BtState* s = &host[i].state;
+            bt_roster_seed(&draws[i], i);
+            bt_roster_select(s, &batch.config, &draws[i]);
+            bt_core_init_rng(s, seed_for(i), ZONE, SHOP_STEPS, s->character, s->starting_weapon, 0);
+            s->shop_action_budget = 7;
+            bt_reward_cfg_init(s, kw);
+            bt_core_observe(s, expected.data() + i * BT_OBS_SIZE);
+        }
+        int switches = 0;
+        for (int t = 0; t < 6; t++) {
+            if (t == 1 || t == 5) puf_reset(dev);
+            if (t == 3) {
+                d3_release_last_slot<<<1, n>>>(dev);
+                ck(cudaGetLastError(), "D3 release highest enemy slot");
+                for (int i = 0; i < n; i++) {
+                    bt_enemy_set_alive(&host[i].state, BT_MAX - 1, 1);
+                    bt_enemy_set_alive(&host[i].state, BT_MAX - 1, 0);
+                    host[i].state.hp = 0;
+                    host[i].state.wave = i + 1;
+                    ck(cudaMemcpy(&dev[i].state.hp, &host[i].state.hp, sizeof(host[i].state.hp),
+                                  cudaMemcpyHostToDevice), "D3 hp");
+                    ck(cudaMemcpy(&dev[i].state.wave, &host[i].state.wave, sizeof(host[i].state.wave),
+                                  cudaMemcpyHostToDevice), "D3 wave");
+                }
+            }
+            bool step = t >= 2 && t <= 4;
+            if (step) puf_step(dev);
+            bt_gpu_layout_pack(dev, 0, n);
+            ck(cudaMemcpy(gpu.data(), dev, n * sizeof(Env), cudaMemcpyDeviceToHost), "D3 state");
+            ck(cudaMemcpy(actual.data(), obs, actual.size() * sizeof(float), cudaMemcpyDeviceToHost), "D3 obs");
+            ck(cudaMemcpy(device_draws, g_gpu.draws_d, sizeof(device_draws), cudaMemcpyDeviceToHost), "D3 streams");
+            float rewards[n], terminals[n];
+            ck(cudaMemcpy(rewards, rew, sizeof(rewards), cudaMemcpyDeviceToHost), "D3 rewards");
+            ck(cudaMemcpy(terminals, term, sizeof(terminals), cudaMemcpyDeviceToHost), "D3 terminals");
+            for (int i = 0; i < n; i++) {
+                BtState* s = &host[i].state;
+                float* o = expected.data() + i * BT_OBS_SIZE;
+                unsigned short old = s->character;
+                if (step) {
+                    float r = 0, done = 0;
+                    bt_roster_step(s, 0, o, &r, &done, &batch, &draws[i]);
+                    require(!std::memcmp(&r, rewards + i, sizeof(float)) && done == terminals[i], "D3 reward/terminal", i);
+                    if (t == 3 && done && old != s->character) {
+                        switches++;
+                        const BtState& fresh = gpu[i].state;
+                        require(fresh.shop_action_budget == 7 && !fresh.shop_actions_used,
+                                "D3 switched character retains shop budget", i);
+                        require(fresh.rew.kill == 0.2f && fresh.rew.death == -15.0f &&
+                                !fresh.rew.buy && !fresh.rew.upgrade && !fresh.ep_rew_death,
+                                "D3 switched character retains v2 rewards and clears counters", i);
+                        require(fresh.phys.gap_end == BT_MAX && fresh.phys.gap_begin == fresh.e_used &&
+                                fresh.e_used < BT_MAX &&
+                                bt_phys_next_body(&fresh.phys, fresh.e_used) == BT_MAX,
+                                "D3 switched character resets physics bounds", i);
+                    }
+                } else if (t) {
+                    bt_roster_reset(s, &batch.config, &draws[i]);
+                    bt_core_observe(s, o);
+                }
+                // baby/effects/baby_effect_3.tres:7-11 and one_arm/one_arm_effect_3.tres:7-11
+                if (!step && (s->character == BT_CHARACTER_BABY || s->character == BT_CHARACTER_ONE_ARM)) {
+                    require(s->weapon_slot_limit == 1, "D3 single initial slot", i);
+                    if (mode >= 2) require(s->wpn_count == 1, "D3 auto fills single slot", i);
+                }
+                std::string bad = compare_state_bytes(*s, gpu[i].state, nullptr);
+                if (!bad.empty()) fail("D3 mode " + std::to_string(mode) + " t=" + std::to_string(t) + " " + bad, i);
+                require(!std::memcmp(o, actual.data() + i * BT_OBS_SIZE, BT_OBS_SIZE * sizeof(float)), "D3 obs", i);
+                require(!std::memcmp(&draws[i].rng, &device_draws[i].rng, sizeof(BtRng)) &&
+                        draws[i].index == device_draws[i].index, "D3 RNG", i);
+            }
+            if (t == 3 && mode == 3) {
+                require(switches > 0, "D3 autoreset switches character");
+                Dict extra = {};
+                puf_vec_log_extra(dev, n, &extra);
+                require(!std::memcmp(batch.stats, g_gpu.roster.stats, sizeof(batch.stats)), "D3 terminal attribution");
+                dict_clear(&extra);
+                puf_clear_chars(dev, n);
+                puf_on_step(dev, n, 128);
+                bt_roster_update(&batch.config, &window, batch.inbox);
+                BtEnvRoster device_cfg;
+                ck(cudaMemcpy(&device_cfg, &g_gpu.roster_d->config, sizeof(device_cfg), cudaMemcpyDeviceToHost), "D3 cdf");
+                require(!std::memcmp(device_cfg.cdf, batch.config.cdf, sizeof(device_cfg.cdf)), "D3 weight upload");
+            }
+        }
+        free(window.history);
+        puf_close(dev);
+        cudaFree(obs); cudaFree(act); cudaFree(rew); cudaFree(term);
+        dict_clear(kw); free(kw);
+        std::printf("D3. CPU/CUDA 12-character parity mode=%d switches=%d PASS\n", mode, switches);
+    }
+#endif
+
     // E. the device math port against this host's libm
     // -----------------------------------------------------------------------
     {
@@ -1841,6 +1967,9 @@ int main(int argc, char **argv) {
         {
             Dict *dk = make_kwargs(ZONE, SHOP_STEPS, "demon", "weapon_ghost_scepter_1", 1, 0, 0, 0, 0, 1, 1);
             dict_set(dk, "snapshot_pool_size", (double)POOL_SZ);
+            dict_set(dk, "shop_action_budget", 7);
+            dict_set(dk, "rw_kill", 0.2);
+            dict_set(dk, "rw_death", -15.0);
             dict_set(dk, "snapshot_min_wave", (double)MIN_W);
             dict_set(dk, "snapshot_max_wave", (double)MAX_W);
             dict_set(dk, "snapshot_start_prob", (double)PROB);
@@ -1966,6 +2095,13 @@ int main(int argc, char **argv) {
             for (int i = 0; i < NS; i++) {
                 std::string bad = compare_state_bytes(host_envs[i].state, dev_envs[i].state, nullptr);
                 if (!bad.empty()) fail("I2 restored BtState CPU/CUDA parity: " + bad, i);
+                require(dev_envs[i].state.shop_action_budget == 7 && !dev_envs[i].state.shop_actions_used,
+                        "I2 restored episode keeps shop budget and clears usage", i);
+                const BtState& restored = dev_envs[i].state;
+                require(restored.rew.kill == 0.2f && restored.rew.death == -15.0f &&
+                        !restored.ep_rew_kill && !restored.ep_rew_wave && !restored.ep_rew_death &&
+                        !restored.ep_rew_buy && !restored.ep_rew_upgrade && !restored.ep_rew_shaping,
+                        "I2 restored episode keeps v2 rewards and clears six counters", i);
                 require(dev_envs[i].state.ep_from_snapshot == 1 && dev_envs[i].state.ep_start_wave >= MIN_W,
                         "I2: restored env marks ep_from_snapshot and ep_start_wave", i);
                 require(dev_envs[i].state.episode_return == 0.0f && dev_envs[i].state.ticks == 0 &&

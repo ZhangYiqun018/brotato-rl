@@ -2631,10 +2631,15 @@ BT_HD static void bt_bullet_hell_start(BT_DEVICE BtState* s);
 
 /* player.gd:236 get_move_speed with the core's player terms: the DEFERRED
  * LiveStats speed and player.gd:1416-1424 petrol divisor. */
-BT_HD static float bt_player_move_speed(BT_DEVICE BtState* s) {
+BT_HD static float bt_player_live_speed(float speed_pct) {
     // player.gd:384、live_stats.gd:4，写入整数速度后再应用减速。
-    float speed = (float)(BT_PLAYER_SPEED * (1.0 + (double)s->p_speed_pct / 100.0));
-    return bt_maxf(0.0f, bt_floorf(speed) / (1.0f + s->petrol_malus));
+    if (speed_pct == 0.0f) return BT_PLAYER_SPEED;
+    float speed = (float)(BT_PLAYER_SPEED * (1.0 + (double)speed_pct / 100.0));
+    return bt_maxf(0.0f, bt_floorf(speed));
+}
+
+BT_HD static float bt_player_move_speed(BT_DEVICE BtState* s) {
+    return bt_player_live_speed(s->p_speed_pct) / (1.0f + s->petrol_malus);
 }
 
 /* main.gd:295-311 resolves permanent fog before starting any bullet hell. */
@@ -3568,7 +3573,7 @@ BT_HD void bt_core_init(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_st
     bt_core_init_rng(s, seed, zone, shop_steps, character, starting_weapon, (unsigned char)1);
 }
 #endif
-BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_steps,
+BT_HD void bt_core_configure(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_steps,
         unsigned short character, unsigned short starting_weapon,
         unsigned char audio_rng) {
     /* Init accepts uninitialized storage; subsequent resets only clear slots
@@ -3654,6 +3659,7 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
      * clears it, like `endless`. */
     s->difficulty = BT_RUN_DIFFICULTY;
     s->pending_difficulty = 0;
+    s->defer_reset = 0;
     s->log.perf = 0.0f; s->log.score = 0.0f; s->log.episode_return = 0.0f;
     s->log.episode_length = 0.0f; s->log.n = 0.0f;
     s->log.endless_wave = 0.0f;
@@ -3701,6 +3707,12 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
     s->rew.harvest_max_wave = 0;
     s->rew.late_wave = BT_WAVES;
     s->rew.on = 0;
+}
+
+BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_steps,
+        unsigned short character, unsigned short starting_weapon,
+        unsigned char audio_rng) {
+    bt_core_configure(s, seed, zone, shop_steps, character, starting_weapon, audio_rng);
     bt_core_reset(s);
 }
 
@@ -3923,6 +3935,9 @@ BT_HD static void bt_schedule_run(BT_DEVICE BtState* s) {
     bt_schedule_bosses(s);
 }
 
+#if defined(__CUDACC__)
+__attribute__((noinline))
+#endif
 BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->entity_truncations = s->elite_slot_warnings = 0;
     s->projectile_truncations = s->enemy_queue_wraps = s->summon_queue_wraps = 0;
@@ -9547,7 +9562,8 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         }
     }
     });
-    /* --- player movement: RigidBody2D KINEMATIC, two test_motion calls --- */
+    // player.gd:384,805–807，帧内基础移速固定，油污减速在移动后可能改变。
+    float live_speed = 0.0f;
     BT_SERIAL({
         /* player.gd:807-822 _clean_up() (run from main.gd clean_up_room's
          * player.on_room_cleanup(), i.e. the expiry frame, for the frame AFTER
@@ -9565,7 +9581,8 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * player moves at the DEFERRED LiveStats speed (p_speed_pct), which
          * lags a stat_speed change by the stat-sync pipeline. */
         bt_player_update_petrol(s);
-        float spd = bt_player_move_speed(s);
+        live_speed = bt_player_live_speed(s->p_speed_pct);
+        float spd = live_speed / (1.0f + s->petrol_malus);
         BtVec2 vel = s->end_wave_active ? bt_v2(0.0f, 0.0f)
                                         : bt_v2mul(bt_v2(BT_MOVE_X[action], BT_MOVE_Y[action]), spd);
         /* get_move_input_without_bonus_speed (unit.gd:262-269): the player has no
@@ -9683,7 +9700,11 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
     });
 
     /* player.gd:805-807 the puddle pairs, the acid DOT and the petrol malus */
-    BT_SERIAL({ bt_puddle_step(s, &r); });
+    float updated_speed = 0.0f;
+    BT_SERIAL({
+        bt_puddle_step(s, &r);
+        updated_speed = live_speed / (1.0f + s->petrol_malus);
+    });
     BT_SERIAL({ bt_item_fire_puddle_step(s); });
 
     /* Player-node interval effects run after the player's movement callback. */
@@ -10146,7 +10167,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         float base_spd = s->espd[i];
         if (BT_KIND_SPEED_CAP[kind] > 0.0f) {
             /* baby_trex.gd:5-21: min(speed + bonus_speed, player speed * cap) */
-            float cap = bt_player_move_speed(s) * BT_KIND_SPEED_CAP[kind];
+            float cap = updated_speed * BT_KIND_SPEED_CAP[kind];
             if (base_spd + bonus > cap) { base_spd = cap; bonus = 0.0f; }
         }
         BtVec2 mv = can_move ? bt_v2mul(bt_move_input(movement, base_spd, bonus, s->edecay[i]), time_factor) : bt_v2zero();
@@ -10725,7 +10746,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
 
     int visual_steps = bt_player_visual_step(s,
         BT_MOVE_X[action] != 0.0f || BT_MOVE_Y[action] != 0.0f,
-        bt_player_move_speed(s) / BT_PLAYER_SPEED);
+        updated_speed / BT_PLAYER_SPEED);
     bt_character_step_gold(s, visual_steps);
     bt_player_visual_emit_steps(s, visual_steps);
     });
@@ -10781,8 +10802,10 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
     if (s->done) {
         BT_SERIAL({
             bt_core_add_log(s);
-            bt_core_reset(s);
-            bt_core_observe(s, obs);
+            if (!s->defer_reset) {
+                bt_core_reset(s);
+                bt_core_observe(s, obs);
+            }
         });
         *terminal = 1.0f;
     }

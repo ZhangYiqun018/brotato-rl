@@ -109,6 +109,12 @@ def _build_fixture_drive(root: Path) -> None:
             f"{lr:.6f},{ent:.6f},{perf:.4f},{perf + 0.6:.4f},{perf + 1.2:.4f},{perf - 0.2:.4f},"
             f"{perf + 0.1:.4f},{perf - 0.3:.4f},19.120,22.034"
         )
+    (logs_dir / f"{run_a}_chars.csv").write_text(
+        "epoch,agent_steps,character,episodes,wave1_episodes,perf_wave1,episode_return,weight\n"
+        "1,500000000,demon,0,0,,,0.5\n1,500000000,bull,2,1,9,2.25,0.5\n"
+        "2,1000000000,demon,2,2,4,1.5,0.8\n2,1000000000,bull,1,0,,1.75,0.2\n",
+        encoding="utf-8",
+    )
     (logs_dir / f"{run_a}_metrics.csv").write_text("\n".join(csv_a_lines) + "\n", encoding="utf-8")
     (logs_dir / f"{run_a}.ini").write_text(
         "\n".join(
@@ -314,11 +320,14 @@ def test_list_show_compare_local_end_to_end() -> None:
             str(drive_root),
             "--reports-dir",
             str(reports_dir),
+            "--chars",
             "--json",
         )
         rep_a = json.loads(res_show_a.stdout)
         out_a = reports_dir / "run_full_resume"
         _assert_valid_png(out_a / "curves.png")
+        _assert_valid_png(out_a / "characters_01.png")
+        assert str(out_a / "characters_01.png") in rep_a["plots"]
         _assert_valid_png(out_a / "perf_breakdown.png")
         assert (out_a / "summary.md").is_file()
         assert len(rep_a["samples"]) == 6

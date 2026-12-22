@@ -107,9 +107,12 @@ static void profile(const BtCharacterDef& d, Lists& lists) {
     printf(",\"name\":\"%s\",\"complete\":%d", d.name, d.complete);
     printf(",\"restrictions\":%s", row(d.no_melee_weapons, d.no_ranged_weapons,
             d.min_weapon_tier, d.max_weapon_tier, d.hp_shop, d.next_level_xp_pct).c_str());
-    for (int i = 0; i < d.start_count; ++i)
-        lists["starting_weapons"].push_back(row(bt_character_start_name(S.character, i),
-                                                bt_character_start_type(S.character, i)));
+    for (int i = 0; i < d.start_count; ++i) {
+        auto id = BT_CHARACTER_START_IDS[d.start_first + i];
+        if (id >= BT_NWEAPONS || strcmp(BT_WEAPONS[id].my_id, bt_character_start_name(S.character, i)))
+            exit(4);
+        lists["starting_weapons"].push_back(row(BT_WEAPONS[id].my_id, bt_character_start_type(S.character, i)));
+    }
     for (int i = 0; i < d.stat_count; ++i) {
         const auto& r = BT_CHARACTER_STATS[d.stat_first + i];
         lists["mods"].push_back(row(stat(r.stat), r.kind, r.value));
@@ -298,10 +301,9 @@ static void changed_fields() {
 }
 
 static void start(unsigned short ch, unsigned short wp, int seed) {
-    bt_core_init(&S, seed, 0, 1, ch, wp);
+    bt_core_configure(&S, seed, 0, 1, ch, wp, 1);
     S.difficulty = 6;
     S.invulnerable = 1;
-    S.rng_ready = 0;
     bt_core_reset(&S);
 }
 

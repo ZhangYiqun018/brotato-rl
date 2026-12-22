@@ -2427,6 +2427,7 @@ typedef struct BtState {
     unsigned char ep_from_snapshot;
     /* Deferred difficulty transition for auto curriculum (0 = none, d + 1 = apply d on next reset). */
     unsigned char pending_difficulty;
+    unsigned char defer_reset;
 } BtState;
 
 /* Keep membership and the source-compatible byte flags together. Callers that
