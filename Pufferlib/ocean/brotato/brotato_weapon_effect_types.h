@@ -24,12 +24,15 @@
  * The shared countdown is kept in SECONDS and advanced once per step. */
 #define BT_WFX_LIFESTEAL_SECONDS 0.1f
 
-/* Weapon slots. brotato_state.h defines BT_SLOTS; when this header is parsed
- * before it (the state-embed case) the fallback is the shared contract's six. */
-#if defined(BT_SLOTS)
-#define BT_WFX_SLOTS BT_SLOTS
+/* baby/effects/baby_effect_1.tres:9. v7 retains six observed slots. */
+#define BT_WEAPON_CAPACITY 24
+#define BT_WFX_SLOTS BT_WEAPON_CAPACITY
+
+/* nvcc would inline a full weapon simulation for each of the 24 slots. */
+#if defined(__CUDA_ARCH__)
+#define BT_WEAPON_LOOP _Pragma("unroll 1")
 #else
-#define BT_WFX_SLOTS 6
+#define BT_WEAPON_LOOP
 #endif
 
 /* One per-weapon attack tally: weapon.gd keeps `_hit_count_by_attack_id` /
@@ -60,7 +63,7 @@ typedef struct {
 #define BT_WFX_UID_FREE BT_WEAPON_UID_NONE
 
 /* Per-run / per-wave weapon event state: ONE full 20-entry history per weapon
- * copy (BT_WFX_SLOTS x 20, matching the source's six Weapon nodes), plus the
+ * copy (BT_WFX_SLOTS x 20), plus the
  * per-slot `_enemies_killed_this_wave_count`.
  *   log[i]        copy i's (uid, hit, kill) history; the block moves with its
  *                 copy through Inventory densification (bt_wfx_slot_move) and is

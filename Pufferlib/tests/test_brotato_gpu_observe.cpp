@@ -173,9 +173,12 @@ static void randomize(BtState* s, int allow_ties) {
     s->pending_mutations = rndi(5);
     s->scalar_effect[BT_ISTR_DISMANTLE_PRICE] = rndf(-50.0f, 50.0f);
     s->character = (unsigned short)rndi(BT_NCHARACTERS);
-    s->weapon_slot_limit = (unsigned char)(1 + rndi(6));
-    s->wpn_count = (unsigned char)rndi(BT_SLOTS + 1);
-    for (int i = 0; i < BT_SLOTS; i++) {
+    s->weapon_slot_limit = (unsigned char)rndi(BT_WEAPON_CAPACITY + 1);
+    s->scalar_effect[BT_ISTR_WEAPON_SLOT] = s->weapon_slot_limit;
+    s->scalar_effect[BT_ISTR_MATERIALS_AS_HEALTH] = (float)rndi(2);
+    s->enemy_time_factor = rndi(2) ? 1.0f : 0.25f;
+    s->wpn_count = (unsigned char)rndi(s->weapon_slot_limit + 1);
+    for (int i = 0; i < BT_WEAPON_CAPACITY; i++) {
         s->wpn_id[i] = (rnd() & 7u) == 0 ? BT_WEAPON_NONE
                                          : (unsigned short)rndi(BT_NWEAPONS);
         s->wpn_tier[i] = (unsigned char)rndi(6);
@@ -245,6 +248,8 @@ static void randomize(BtState* s, int allow_ties) {
         s->eburn[i] = (rnd() & 3u) == 0 ? rndf(1.0f, 200.0f) : 0.0f;
         s->eevo[i] = (unsigned char)rndi(3);
         s->edecay[i] = (rnd() & 3u) == 0 ? -rndf(1.0f, 100.0f) : rndf(0.0f, 50.0f);
+        s->e_charmed[i] = (unsigned char)(rndi(5) == 0);
+        s->e_cmd_factor[i] = rndi(2) ? 1.0f : 0.25f;
         s->e_cmdvx[i] = rndf(-600.0f, 600.0f);
         s->e_cmdvy[i] = rndf(-600.0f, 600.0f);
         s->edvx[i] = rndf(-600.0f, 600.0f);

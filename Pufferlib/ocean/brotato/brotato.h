@@ -613,7 +613,7 @@ void puf_render(Brotato* env) {
     /* Equipped weapons: real extracted art along a bottom slot strip, a cooldown
      * bar per slot, and the melee swing surface (exact source tween geometry via
      * bt_melee_visual) highlighted while the hit window is open. */
-    for (int i = 0; i < (int)s->wpn_count && i < BT_SLOTS; i++) {
+    for (int i = 0; i < (int)s->wpn_count && i < BT_WEAPON_CAPACITY; i++) {
         unsigned short wid = s->wpn_id[i];
         if (s->wpn_melee_shooting[i]) {
             float ox = 0.0f, oy = 0.0f, rot = 0.0f, rx, ry;

@@ -1031,6 +1031,8 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     } else {
         s->e_cmdvx[slot] = 0.0f; s->e_cmdvy[slot] = 0.0f;
     }
+    s->e_cmd_factor[slot] = 1.0f;
+    s->e_cmd_kbx[slot] = s->e_cmd_kby[slot] = 0.0f;
     s->epend_die[slot] = 0;
     s->eelite[slot] = (unsigned char)(cls == 0 ? 0 : (cls == 1 ? 1 : 2));
     s->ekind[slot] = (unsigned char)kind;
@@ -2896,6 +2898,7 @@ BT_HD static float bt_shop_steal_caught_chance(BT_DEVICE BtState* s, int slot);
 BT_HD static int bt_weapon_can_combine(BT_DEVICE BtState* s, int slot);
 BT_HD static int bt_obs_v7_crate_recycle_value(BT_DEVICE BtState* s);
 BT_HD static int bt_weapon_valid(unsigned short id);
+BT_HD static int bt_weapon_slot_cap(BT_DEVICE BtState* s);
 BT_HD static int bt_weapon_slot_available(BT_DEVICE BtState* s, unsigned short id);
 BT_HD static int bt_meca_offer_live(BT_DEVICE BtState* s, int slot);
 BT_HD static double bt_meca_dismantle_units(BT_DEVICE BtState* s, int slot);
@@ -2989,8 +2992,16 @@ BT_HD static inline float bt_obs_v7_enemy_ext(BT_DEVICE BtState* s, int e, int f
     if (f == 2) return s->eburn[e] > 0.0f ? 1.0f : 0.0f;
     if (f == 3) return s->eevo[e] == 1 ? 1.0f : (s->eevo[e] == 2 ? -1.0f : 0.0f);
     if (f == 4) return s->edecay[e] < (bt_decay_t)0.0 ? 1.0f : 0.0f;
-    if (f == 5) return (s->ealive[e] ? s->e_cmdvx[e] : s->edvx[e]) / 500.0f;
-    return (s->ealive[e] ? s->e_cmdvy[e] : s->edvy[e]) / 500.0f;
+    if (!s->ealive[e]) return (f == 5 ? s->edvx[e] : s->edvy[e]) / 500.0f;
+    float v = f == 5 ? s->e_cmdvx[e] : s->e_cmdvy[e];
+    /* enemy.gd:157-162: a hit can change time after movement. Only rescale
+     * the movement component, never knockback or an already scaled command. */
+    float applied = s->e_cmd_factor[e] > 0.0f ? s->e_cmd_factor[e] : 1.0f;
+    if (applied != s->enemy_time_factor) {
+        float kb = f == 5 ? s->e_cmd_kbx[e] : s->e_cmd_kby[e];
+        v = (v - kb) * (s->enemy_time_factor / applied) + kb;
+    }
+    return v / 500.0f;
 }
 
 /* conkind codes match BT_CONS_FRUIT=0, ITEM_BOX=1, LEGENDARY_BOX=2,
@@ -3121,6 +3132,17 @@ BT_HD static inline float bt_obs_v7_crate_meca(BT_DEVICE BtState* s, int k) {
     return (float)s->crate_mopt_val[1] / 20.0f;
 }
 
+BT_HD static inline float bt_obs_health(BT_DEVICE BtState* s) {
+    /* player.gd:481-492, run_data.gd:646. Gold has no maximum. */
+    if (s->scalar_effect[BT_ISTR_MATERIALS_AS_HEALTH] > 0.0f)
+        return s->materials / BT_START_MATERIALS;
+    return (s->phase == 1 ? s->max_hp : s->hp) / s->max_hp;
+}
+
+BT_HD static inline int bt_obs_enemy(BT_DEVICE BtState* s, int i) {
+    return (s->ealive[i] || s->edying[i]) && !s->eneutral[i] && !s->e_charmed[i];
+}
+
 BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
     if (o == 0) return;
     for (int i = 0; i < BT_OBS_SIZE; i++) o[i] = 0.0f;
@@ -3134,7 +3156,7 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
      * (core phase 1) always observes full health.  s->hp is the deferred
      * players_data.current_health; s->max_hp is the immediate stat layer both
      * here and in the denominator. */
-    o[b++] = (s->phase == 1 ? s->max_hp : s->hp) / s->max_hp;
+    o[b++] = bt_obs_health(s);
     o[b++] = s->max_hp * 0.015625f;     /* /64 */
     o[b++] = s->regen / 30.0f;     /* /30 */
     /* armor / 20 with the ARMOR STAT (Utils.get_stat(stat_armor_hash, 0)), the
@@ -3197,8 +3219,7 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
          * death animation is still playing (health 0, still drifting) is
          * reported exactly like a live one: its ratio reads 0 and the enemy
          * count feature below counts it too (the trace's `enemy_nodes`). */
-        if (!s->ealive[i] && s->edying[i] == 0) continue;
-        if (s->eneutral[i]) continue; /* Neutral trees are not Enemy nodes. */
+        if (!bt_obs_enemy(s, i)) continue;
         float dx = s->ex[i] - s->px, dy = s->ey[i] - s->py;
         cd[n] = dx * dx + dy * dy; ci[n] = i; n++;
     }
@@ -3382,7 +3403,7 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
             int best = -1, best_pr = 2;
             float bd = 1e18f;
             for (int i = bt_enemy_next(s, 0, 1); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, 1)) {
-                if (i == chosen0 || s->eneutral[i]) continue;
+                if (i == chosen0 || s->eneutral[i] || s->e_charmed[i]) continue;
                 unsigned char el = s->eelite[i];
                 if (el != 1u && el != 2u) continue;
                 int pr = el == 2u ? 0 : 1;
@@ -3491,7 +3512,7 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
                 tcnt++;
                 float d = dx * dx + dy * dy;
                 if (tbest < 0 || d < tbd) { tbest = i; tbd = d; }
-            } else {
+            } else if (!s->e_charmed[i]) {
                 sec[bt_obs_v7_sector(dx, dy)]++;
             }
         }
@@ -3819,7 +3840,7 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
     bt_zero_u8(s->ecurse, s->e_used);
     s->epend = -1;                     /* no deferred contact survives a reset */
     bt_zero_u8(s->e_contact, s->e_used); /* nor a reported-contact set */
-    bt_zero_u8(s->wrng_pend, BT_SLOTS);  /* nor a decided-but-unfired shot */
+    bt_zero_u8(s->wrng_pend, BT_WEAPON_CAPACITY);  /* nor a decided-but-unfired shot */
     s->mhit_n = 0;                       /* nor a detected-but-undelivered hit */
     for (int i = 0; i < (int)s->e_used; i++) {
         s->phys.bodies[i].active = 0;
@@ -5893,7 +5914,7 @@ BT_HD static float bt_link_special_source(BT_DEVICE BtState* s, unsigned short k
         return missing > 0.0f ? (float)bt_roundf(missing * 100.0f) : 0.0f;
     }
     if (key == BT_ISTR_FREE_WEAPON_SLOTS)
-        return (float)((int)bt_character_weapon_slots(s->character) - (int)s->wpn_count);
+        return (float)(bt_weapon_slot_cap(s) - (int)s->wpn_count);
     if (key == BT_ISTR_ITEM_BAIT) return (float)s->item_owned[BT_ITEM_IDX_BAIT];
     if (key == BT_ISTR_DUPLICATE_ITEM) {
         int n = 0;
@@ -8456,7 +8477,8 @@ BT_HD static void bt_ammosaurus_weapon(BT_DEVICE BtState* s, int p, int ai, BT_T
     int best = -1, best_tier = -1;
     float best_dps = -1.0f;
 
-    for (int q = 0; q < (int)s->wpn_count && q < BT_SLOTS; q++) {
+    BT_WEAPON_LOOP
+    for (int q = 0; q < (int)s->wpn_count && q < BT_WEAPON_CAPACITY; q++) {
         BtPlayerWeaponStats current;
         if (!bt_weapon_stats(s, q, &current)) continue;
         float dps = (float)current.damage * (float)(current.nb_projectiles > 0 ? current.nb_projectiles : 1) /
@@ -10100,6 +10122,9 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                 s->edecay[i] = bt_decay_minf(s->edecay[i] + (bt_decay_t)BT_DECAY_STEP_NEG, (bt_decay_t)0.0);
             }
         }
+        s->e_cmd_factor[i] = time_factor;
+        s->e_cmd_kbx[i] = tick.velocity.x;
+        s->e_cmd_kby[i] = tick.velocity.y;
         s->e_cmdvx[i] = vel.x; s->e_cmdvy[i] = vel.y;   /* Unit._integrate_forces_velocity */
         s->phys.bodies[i].active = 1;
         /* the deferred death boundary has already queued the spawned child, so
@@ -10494,16 +10519,15 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
      * single MessageQueue does.  Serial: it draws from the global stream and
      * mutates the weapon world. */
     BT_SERIAL({
-    int fcount = (int)s->wpn_count;
-    if (fcount > BT_SLOTS) fcount = BT_SLOTS;
     /* The flush's FIRST queued calls are the deferred timeouts and the deferred
      * hurt handlers queued before this frame's _physics_process; the weapon-hit
      * deliveries queued during the PREVIOUS frame's physics (unit.gd:610-611)
      * come next, and this frame's own deferred shots last.  Draining here is
      * what makes a melee overlap damage exactly one frame later. */
     bt_melee_mhit_drain(s);
-    fcount = (int)s->wpn_count;
-    if (fcount > BT_SLOTS) fcount = BT_SLOTS;
+    int fcount = (int)s->wpn_count;
+    if (fcount > BT_WEAPON_CAPACITY) fcount = BT_WEAPON_CAPACITY;
+    BT_WEAPON_LOOP
     for (int fslot = 0; fslot < fcount; fslot++) {
         bt_ranged_flush_slot(s, fslot);
         bt_melee_flush_slot(s, fslot);

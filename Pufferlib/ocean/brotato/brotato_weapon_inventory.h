@@ -15,20 +15,20 @@
  *   The identity arrays live in BtState because CPU/CUDA/Metal all step the same
  *   POD; the exact fields this file reads and writes are:
  *
- *     #define BT_WEAPON_SLOTS 6            (brotato_weapon_types.h)
+ *     #define BT_WEAPON_CAPACITY 24           (brotato_weapon_effect_types.h)
  *     #define BT_WEAPON_START_MAX 8
  *     #define BT_WEAPON_UID_NONE 0xFFFFFFFFu
- *     unsigned short wpn_id[BT_WEAPON_SLOTS];       dense 0..wpn_count-1, BT_WEAPON_NONE = empty
- *     unsigned char  wpn_tier[BT_WEAPON_SLOTS];     per-copy BT_WEAPONS[id].tier (kept as real per-instance state)
- *     unsigned char  wpn_cursed[BT_WEAPON_SLOTS];   per-copy WeaponData.is_cursed
- *     float          wpn_curse[BT_WEAPON_SLOTS];    per-copy AGGREGATE curse_factor (max over the
+ *     unsigned short wpn_id[BT_WEAPON_CAPACITY];       dense 0..wpn_count-1, BT_WEAPON_NONE = empty
+ *     unsigned char  wpn_tier[BT_WEAPON_CAPACITY];     per-copy BT_WEAPONS[id].tier (kept as real per-instance state)
+ *     unsigned char  wpn_cursed[BT_WEAPON_CAPACITY];   per-copy WeaponData.is_cursed
+ *     float          wpn_curse[BT_WEAPON_CAPACITY];    per-copy AGGREGATE curse_factor (max over the
  *                                                   weapon-stats draw and every effect draw)
- *     float          wpn_wmod[BT_WEAPON_SLOTS];     per-copy weapon-stats curse modifier (draw 1)
- *     float          wpn_fxcurse[BT_WEAPON_SLOTS][BT_WEAPON_FX_CURSE_MAX];
+ *     float          wpn_wmod[BT_WEAPON_CAPACITY];     per-copy weapon-stats curse modifier (draw 1)
+ *     float          wpn_fxcurse[BT_WEAPON_CAPACITY][BT_WEAPON_FX_CURSE_MAX];
  *                                                   per top-level effect curse modifier, effects order
- *     float          wpn_cd[BT_WEAPON_SLOTS];       remaining attack cooldown, TICKS (Melee/Ranged own it)
- *     int            wpn_tracked[BT_WEAPON_SLOTS];  WeaponData.tracked_value
- *     unsigned int   wpn_uid[BT_WEAPON_SLOTS];      stable per-instance uid (BT_WEAPON_UID_NONE = empty)
+ *     float          wpn_cd[BT_WEAPON_CAPACITY];       remaining attack cooldown, TICKS (Melee/Ranged own it)
+ *     int            wpn_tracked[BT_WEAPON_CAPACITY];  WeaponData.tracked_value
+ *     unsigned int   wpn_uid[BT_WEAPON_CAPACITY];      stable per-instance uid (BT_WEAPON_UID_NONE = empty)
  *     unsigned int   wpn_uid_next;                  next uid to mint (monotonic from 0; reset only in bt_core_reset)
  *     unsigned char  wpn_set_tier[BT_NWEAPON_SETS]; applied class-set tier per set, 0xFF = none (WeaponStats owns it)
  *     unsigned char  wpn_count, wpn_overflow, wpn_dirty;
@@ -100,9 +100,6 @@
  *     which the combine floor consumes. No shipped weapon template is cursed (0
  *     of 270 weapon resources carry is_cursed = true), so curse_item never takes
  *     its early-return branch.
- *   * Slot capacity is clamped to BT_WEAPON_SLOTS(6): characters whose
- *     weapon_slot exceeds 6 (e.g. Multitasker) are outside the shared 6-record
- *     observation contract.
  *   * Price/recycle: for waves <= BT_WAVES (20) the source's endless factor is 0,
  *     so the campaign/Abyss path never sees it; the term is implemented anyway
  *     for waves past 20.
@@ -117,7 +114,7 @@
 /* Starting-weapon queue bound. The source adds starting weapons from the
  * character's `starting_weapon` KEY_VALUE effects plus one chosen from the
  * character's pool, each exactly once per shipped profile (7 such effect rows
- * exist, all value 1), and a usable loadout is at most `weapon_slot` (<= 6). 8
+ * exist, all value 1). 8
  * is a genuine bound for the shipped data; exceeding it sets wpn_start_overflow
  * (explicit, never a silently lost equip). */
 #ifndef BT_WEAPON_START_MAX
@@ -134,7 +131,7 @@
 #define BT_WEAPON_FX_CURSE_MAX 2
 #endif
 
-/* BtState declares wpn_fxcurse[BT_WEAPON_SLOTS][<dim>]; this module's
+/* BtState declares wpn_fxcurse[BT_WEAPON_CAPACITY][<dim>]; this module's
  * BT_WEAPON_FX_CURSE_MAX must be that same dimension. A mismatch is a compile
  * error here rather than a silent truncation of a copy's effect modifiers. */
 typedef char bt_weapon_fxcurse_dim_check
@@ -162,7 +159,7 @@ typedef char bt_weapon_fxcurse_dim_check
  * Each module keeps its own per-slot runtime arrays (melee swing/animation/hit
  * masks, ranged burst/cooldown state, weapon-effect per-wave kill counters)
  * indexed by the SAME dense slot index; Melee and Ranged also own the shared
- * wpn_cd[BT_WEAPON_SLOTS] array (float TICKS) for their own kind, so a hook must
+ * wpn_cd[BT_WEAPON_CAPACITY] array (float TICKS) for their own kind, so a hook must
  * no-op when `bt_weapon_kind(s->wpn_id[slot])` is not its kind.
  *
  *   slot_reset(s, slot)  the copy that just landed in `slot` gets its runtime
@@ -313,7 +310,8 @@ BT_HD static void bt_ranged_wave_begin_slot(BT_DEVICE BtState* s, int slot);
  * Both kinds are per-slot now: a mixed loadout draws melee and ranged copies in
  * the same slot order the node creation loop has. */
 BT_HD static void bt_weapon_wave_begin(BT_DEVICE BtState* s) {
-    for (int slot = 0; slot < (int)s->wpn_count && slot < BT_SLOTS; slot++) {
+    BT_WEAPON_LOOP
+    for (int slot = 0; slot < (int)s->wpn_count && slot < BT_WEAPON_CAPACITY; slot++) {
         unsigned short wid = s->wpn_id[slot];
         if (wid == BT_WEAPON_NONE || wid >= BT_NWEAPONS) continue;
         if (BT_WEAPONS[wid].kind == BT_WEAPON_KIND_MELEE) {
@@ -359,7 +357,7 @@ BT_HD static unsigned short bt_weapon_family(unsigned short id) {
 BT_HD static int bt_weapon_slot_cap(BT_DEVICE BtState* s) {
     int v = (int)s->scalar_effect[BT_ISTR_WEAPON_SLOT];
     if (v < 0) v = 0;
-    if (v > BT_WEAPON_SLOTS) v = BT_WEAPON_SLOTS;   /* 6-record observation contract */
+    if (v > BT_WEAPON_CAPACITY) v = BT_WEAPON_CAPACITY;
     return v;
 }
 BT_HD static int bt_weapon_min_tier(BT_DEVICE BtState* s) {
@@ -653,7 +651,7 @@ BT_HD static float bt_weapon_fx_curse(BT_DEVICE BtState* s, int slot, int index)
  * identity and the curse state rolled by bt_weapon_curse_roll (`c`, may be NULL
  * for an uncursed copy) -- the only place a copy is created, so the only writer
  * of wpn_id/_tier/_cursed/_curse/_wmod/_fxcurse/_tracked/_uid. Returns the slot,
- * or -1 when the id is invalid or the hard BT_WEAPON_SLOTS bound is hit (sets
+ * or -1 when the id is invalid or the hard BT_WEAPON_CAPACITY bound is hit (sets
  * wpn_overflow). Order: identity -> curse -> class sets -> runtime state.
  * wpn_cd starts at 0: weapon.gd `_current_cooldown = 0` at creation; the
  * wave-begin get_next_cooldown() belongs to Melee/Ranged. */
@@ -661,7 +659,7 @@ BT_HD static int bt_weapon_insert(BT_DEVICE BtState* s, int at, unsigned short i
                                   BT_THREAD const BtWeaponCurse* c,
                                   BT_THREAD const BtWeaponMeca* m) {
     if (!bt_weapon_valid(id)) { s->wpn_overflow = 1; return -1; }
-    if ((int)s->wpn_count >= BT_WEAPON_SLOTS) { s->wpn_overflow = 1; return -1; }
+    if ((int)s->wpn_count >= BT_WEAPON_CAPACITY) { s->wpn_overflow = 1; return -1; }
     /* Uid exhaustion is an explicit error, never a wrap onto the sentinel or an
      * ABA reuse: 0xFFFFFFFF-1 acquisitions are needed to reach it. */
     if (s->wpn_uid_next == BT_WEAPON_UID_NONE) { s->wpn_overflow = 1; return -1; }
@@ -831,7 +829,7 @@ BT_HD static void bt_weapon_remove_all(BT_DEVICE BtState* s) {
 /* Full reset (bt_core_reset hook). Identity arrays + the starting queue + the
  * uid allocator; the runtime arrays are re-zeroed through the hook. */
 BT_HD static void bt_weapon_reset(BT_DEVICE BtState* s) {
-    for (int i = 0; i < BT_WEAPON_SLOTS; i++) {
+    for (int i = 0; i < BT_WEAPON_CAPACITY; i++) {
         s->wpn_id[i] = BT_WEAPON_NONE;
         s->wpn_tier[i] = 0;
         s->wpn_cursed[i] = 0;
@@ -1032,10 +1030,10 @@ BT_HD static int bt_weapon_upgrade(BT_DEVICE BtState* s, int slot) {
 /* base_shop.gd:602-615 buy_weapon: buy into a free slot when the source
  * eligibility rule passes; otherwise, when an owned same-id copy can still
  * upgrade, consume it and buy the upgraded variant instead (full-slot
- * auto-combination). The source pushes the 7th weapon onto the unbounded Array
+ * auto-combination). The source pushes an extra weapon onto the unbounded Array
  * and then combines; the net mutation is implemented directly (consume the
- * duplicate, insert upgrades_into) so the fixed 6-slot record never needs a
- * temporary 7th slot. Returns the resulting slot, or -1 when the weapon cannot
+ * duplicate, insert upgrades_into) so the fixed record never needs a
+ * temporary extra slot. Returns the resulting slot, or -1 when the weapon cannot
  * be bought at all (no free slot and no auto-combine; sets wpn_overflow). */
 BT_HD static int bt_weapon_buy_meca(BT_DEVICE BtState* s, unsigned short id, int cursed,
                                     float curse_mod, BT_THREAD const BtWeaponMeca* m) {
@@ -1230,7 +1228,7 @@ BT_HD static void bt_weapon_gold_pickup_reload(BT_DEVICE BtState* s) {
  * records the resolved canonical ids (the profile/selection resolution belongs
  * to the host + WeaponCharacters), and (2) `apply`, called once per run after
  * the profile is applied. Exceeding BT_WEAPON_START_MAX sets wpn_start_overflow;
- * exceeding the 6-slot bound during apply sets wpn_overflow -- both explicit.
+ * exceeding the storage bound during apply sets wpn_overflow -- both explicit.
  * ------------------------------------------------------------------------- */
 BT_HD static void bt_weapon_starting_enqueue(BT_DEVICE BtState* s, unsigned short id, int cursed) {
     if (!bt_weapon_valid(id)) { s->wpn_start_overflow = 1; return; }

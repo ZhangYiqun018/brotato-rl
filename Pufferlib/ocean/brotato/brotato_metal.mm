@@ -624,7 +624,7 @@ BrotatoMetalState brotato_metal_state(BrotatoMetal *batch, int index) {
     out.wpn_count = s->wpn_count;
     out.wpn_overflow = s->wpn_overflow;
     out.wpn_uid_next = s->wpn_uid_next;
-    for (int i = 0; i < BT_SLOTS; ++i) {
+    for (int i = 0; i < BT_WEAPON_CAPACITY; ++i) {
         out.wpn_id[i] = s->wpn_id[i];
         out.wpn_tier[i] = s->wpn_tier[i];
         out.wpn_cursed[i] = s->wpn_cursed[i];

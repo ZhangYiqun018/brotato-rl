@@ -149,8 +149,8 @@ int main(void) {
     s->item_owned[BT_ITEM_IDX_PADDING] += 2;
     bt_reward_phi(s, part);
     check(part[4] > 0.0f, "item counts pay (Padding)");
-    s->wpn_id[1] = (unsigned short)bt_weapon_index_from_id("weapon_pruner");
-    s->wpn_tier[1] = 3;
+    check(bt_weapon_add(s, (unsigned short)bt_weapon_index_from_id("weapon_pruner"), 0, 0.0f) >= 0,
+          "equip pivot weapon");
     bt_reward_phi(s, part);
     check(part[5] > 0.0f, "owned pivot weapon pays, by tier");
     s->materials = 100.0f;
