@@ -470,6 +470,8 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
 BT_HD static void bt_progress_open_shop(BT_DEVICE BtState* s) {
     s->phase = 1;
     s->shop_timer = 0;
+    s->shop_actions_used = 0;
+    s->ep_shop_visits++;
     s->reroll_count = 0;
     s->paid_rerolls = 0;
     /* base_shop.gd:48-51: _initial_free_rerolls and _free_rerolls both start at
@@ -1158,6 +1160,12 @@ BT_HD static float bt_progress_shop_action_core(BT_DEVICE BtState* s, int action
 
 /* Every shop action, then the previews of the copies the action created. */
 BT_HD static float bt_progress_shop_action(BT_DEVICE BtState* s, int action) {
+    if (s->shop_action_budget > 0 && s->shop_actions_used >= s->shop_action_budget) {
+        action = BT_ACT_SKIP;
+        s->ep_shop_budget_hits++;
+    }
+    s->shop_actions_used++;
+    s->ep_shop_actions++;
     float r = bt_progress_shop_action_core(s, action);
     bt_meca_refresh_previews(s);
     return r;

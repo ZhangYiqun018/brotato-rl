@@ -309,8 +309,10 @@ __global__ void bt_gpu_step_kernel(Env* __restrict__ envs,
     // a uniform register that bt_core_observe reuses, so lanes that returned
     // early clobbered the pointer for a lane still on a divergent path (illegal
     // local write).  Per-lane global pointers cannot live in uniform registers.
-    bt_core_transition(&envs[idx].state, (int)action,
-        observations + (long)idx * OBS_SIZE, rewards + idx, terminals + idx, defer_reset);
+    if (defer_reset) envs[idx].state.defer_reset = 1;
+    bt_core_step(&envs[idx].state, (int)action,
+        observations + (long)idx * OBS_SIZE, rewards + idx, terminals + idx);
+    if (defer_reset) envs[idx].state.defer_reset = 0;
     if (curr_inbox != NULL) {
         float cur_fn = envs[idx].state.log.n - envs[idx].state.log.snapshot_starts;
         float cur_fp = envs[idx].state.log.perf - envs[idx].state.log.perf_snapshot;
@@ -483,7 +485,7 @@ static int bt_gpu_step_block(int n) {
 // enemy/pet contact worlds and owned effects; avoid materialising a second
 // batch on the host. Seeds/zone/shop_steps/profile match brotato.h puf_init.
 __global__ void bt_gpu_init_kernel(Env* __restrict__ envs, int num_envs,
-        int zone, int shop_steps, BtEnvRoster roster, BtRosterDraw* draws,
+        int zone, int shop_steps, int shop_action_budget, BtEnvRoster roster, BtRosterDraw* draws,
         int audio_rng, int particles_rng, int invulnerable, unsigned short start_wave, struct BtReward rew_cfg, obs_t* __restrict__ observations,
         float* __restrict__ rewards, float* __restrict__ terminals,
         int endless, int unlock_all, BtDiffRoster diff_roster,
@@ -512,6 +514,7 @@ __global__ void bt_gpu_init_kernel(Env* __restrict__ envs, int num_envs,
     bt_roster_select(&e->state, &roster, &draws[i]);
     bt_core_init_rng(&e->state, (bt_u64)e->rng, zone, shop_steps, e->state.character, e->state.starting_weapon,
                  (unsigned char)(audio_rng ? 1 : 0));
+    e->state.shop_action_budget = shop_action_budget;
     e->state.particles_rng = (unsigned char)(particles_rng ? 1 : 0);
     e->state.invulnerable = (unsigned char)(invulnerable ? 1 : 0);
     e->state.rew = rew_cfg;
@@ -673,6 +676,12 @@ Env* puf_vec_create(int n, Dict* env_kwargs,
     const int was_live = (g_gpu.envs != NULL);
 #endif
     int shop_steps = (int)dict_get(env_kwargs, "shop_steps");
+    int shop_action_budget = 0;
+    {
+        DictItem* it_budget = dict_find(env_kwargs, "shop_action_budget");
+        if (it_budget != NULL && it_budget->value > 0.0)
+            shop_action_budget = (int)it_budget->value;
+    }
     BtEnvRoster roster;
 #if defined(__CUDA_ARCH__)
     roster = (BtEnvRoster){};
@@ -796,7 +805,7 @@ Env* puf_vec_create(int n, Dict* env_kwargs,
     /* Argument order must match the kernel signature exactly:
      * (..., character, starting_weapon, audio_rng, particles_rng, invulnerable, start_wave, rew_cfg, ...). */
     bt_gpu_cap_reset();   // clean latch before the init kernels write it
-    bt_gpu_init_kernel<<<bt_gpu_grid(n), BT_GPU_BLOCK>>>(envs, n, zone, shop_steps, roster, g_gpu.draws_d,
+    bt_gpu_init_kernel<<<bt_gpu_grid(n), BT_GPU_BLOCK>>>(envs, n, zone, shop_steps, shop_action_budget, roster, g_gpu.draws_d,
         audio_rng, particles_rng, invulnerable, start_wave, rew_cfg, observations, rewards,
         terminals, endless, unlock_all, diff_roster, g_gpu.curr_diff_d);
     bt_gpu_check(cudaGetLastError(), "init kernel launch");
@@ -1116,6 +1125,9 @@ void puf_log(Log* log, Dict* out) {
     dict_set(out, "projectile_truncations", log->projectile_truncations);
     dict_set(out, "enemy_queue_wraps", log->enemy_queue_wraps);
     dict_set(out, "summon_queue_wraps", log->summon_queue_wraps);
+    dict_set(out, "shop_actions", log->shop_actions);
+    dict_set(out, "shop_budget_hit_rate",
+             log->shop_visits > 0.0f ? (log->shop_budget_hits / log->shop_visits) : 0.0f);
 #ifndef __CUDA_ARCH__
     dict_set(out, "rw_total", log->rw_total);
     for (int i = 0; i < BT_RW_NTERMS; i++) dict_set(out, BT_RW_TERM_NAME[i], log->rw[i]);

@@ -801,6 +801,9 @@ void puf_log(Log* log, Dict* out) {
     dict_set(out, "projectile_truncations", log->projectile_truncations);
     dict_set(out, "enemy_queue_wraps", log->enemy_queue_wraps);
     dict_set(out, "summon_queue_wraps", log->summon_queue_wraps);
+    dict_set(out, "shop_actions", log->shop_actions);
+    dict_set(out, "shop_budget_hit_rate",
+             log->shop_visits > 0.0f ? (log->shop_budget_hits / log->shop_visits) : 0.0f);
     dict_set(out, "rw_total", log->rw_total);
     for (int i = 0; i < BT_RW_NTERMS; i++) dict_set(out, BT_RW_TERM_NAME[i], log->rw[i]);
 }
@@ -1020,6 +1023,12 @@ void puf_init(Env* env, Dict* kwargs) {
     env->agents[0].action_mask = NULL;
     env->agents[0].policy = 0;
     int shop_steps = (int)dict_get(kwargs, "shop_steps");
+    int shop_action_budget = 0;
+    {
+        DictItem* it_budget = dict_find(kwargs, "shop_action_budget");
+        if (it_budget != NULL && it_budget->value > 0.0)
+            shop_action_budget = (int)it_budget->value;
+    }
     int zone = (int)dict_get(kwargs, "zone");
     /* Capture the env index before applying the rng==0 seed fallback so env i
      * deterministically maps to roster entry i % K (matching bt_gpu_init_kernel). */
@@ -1071,6 +1080,7 @@ void puf_init(Env* env, Dict* kwargs) {
     }
     bt_core_init_rng(&env->state, (bt_u64)env->rng, zone, shop_steps, env->state.character, env->state.starting_weapon,
                  (unsigned char)audio_rng);
+    env->state.shop_action_budget = shop_action_budget;
     /* Set after bt_core_init (whose arity stays unchanged); bt_core_reset
      * preserves it, and the prologue draws no particle randomness. */
     env->state.particles_rng = (unsigned char)(particles_rng ? 1 : 0);

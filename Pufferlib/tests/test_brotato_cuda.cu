@@ -1533,6 +1533,7 @@ int main(int argc, char **argv) {
         dict_set_str(kw, "starting_weapons", weapons[mode]);
         dict_set_str(kw, "roster_weighting", mode == 3 ? "adaptive" : "uniform");
         dict_set(kw, "roster_interval", 1);
+        dict_set(kw, "shop_action_budget", 7);
         float *obs, *act, *rew, *term;
         ck(cudaMalloc(&obs, n * BT_OBS_SIZE * sizeof(float)), "D3 obs");
         ck(cudaMalloc(&act, n * sizeof(float)), "D3 act");
@@ -1551,6 +1552,7 @@ int main(int argc, char **argv) {
             bt_roster_seed(&draws[i], i);
             bt_roster_select(s, &batch.config, &draws[i]);
             bt_core_init_rng(s, seed_for(i), ZONE, SHOP_STEPS, s->character, s->starting_weapon, 0);
+            s->shop_action_budget = 7;
             bt_reward_cfg_init(s, kw);
             bt_core_observe(s, expected.data() + i * BT_OBS_SIZE);
         }
@@ -1591,6 +1593,8 @@ int main(int argc, char **argv) {
                     if (t == 3 && done && old != s->character) {
                         switches++;
                         const BtState& fresh = gpu[i].state;
+                        require(fresh.shop_action_budget == 7 && !fresh.shop_actions_used,
+                                "D3 switched character retains shop budget", i);
                         require(fresh.phys.gap_end == BT_MAX && fresh.phys.gap_begin == fresh.e_used &&
                                 fresh.e_used < BT_MAX &&
                                 bt_phys_next_body(&fresh.phys, fresh.e_used) == BT_MAX,
@@ -1956,6 +1960,7 @@ int main(int argc, char **argv) {
         {
             Dict *dk = make_kwargs(ZONE, SHOP_STEPS, "demon", "weapon_ghost_scepter_1", 1, 0, 0, 0, 0, 1, 1);
             dict_set(dk, "snapshot_pool_size", (double)POOL_SZ);
+            dict_set(dk, "shop_action_budget", 7);
             dict_set(dk, "snapshot_min_wave", (double)MIN_W);
             dict_set(dk, "snapshot_max_wave", (double)MAX_W);
             dict_set(dk, "snapshot_start_prob", (double)PROB);
@@ -2081,6 +2086,8 @@ int main(int argc, char **argv) {
             for (int i = 0; i < NS; i++) {
                 std::string bad = compare_state_bytes(host_envs[i].state, dev_envs[i].state, nullptr);
                 if (!bad.empty()) fail("I2 restored BtState CPU/CUDA parity: " + bad, i);
+                require(dev_envs[i].state.shop_action_budget == 7 && !dev_envs[i].state.shop_actions_used,
+                        "I2 restored episode keeps shop budget and clears usage", i);
                 require(dev_envs[i].state.ep_from_snapshot == 1 && dev_envs[i].state.ep_start_wave >= MIN_W,
                         "I2: restored env marks ep_from_snapshot and ep_start_wave", i);
                 require(dev_envs[i].state.episode_return == 0.0f && dev_envs[i].state.ticks == 0 &&
@@ -2394,6 +2401,129 @@ int main(int argc, char **argv) {
         dict_clear(dkc); std::free(dkc);
         std::printf("J. multi-difficulty (0,3,6) CPU/CUDA parity (%d steps), perf_d<k>, and auto curriculum save/load PASS\n",
                     JSTEPS);
+    }
+
+    // K. Shop action budget (shop_action_budget=4): CPU-vs-CUDA bit-exact parity
+    //    on forced leave during lock/unlock oscillation, action mask, and Log metrics.
+    {
+        constexpr int NK = 4;
+        constexpr int KBUDGET = 4;
+        constexpr int KSTEPS = 320;
+        Dict *dk = make_kwargs(0, 1, "well_rounded", "weapon_pistol", 1, 0, 0, 0, 0, 1, 1);
+        dict_set(dk, "shop_action_budget", (double)KBUDGET);
+
+        obs_t *obs_d = nullptr;
+        float *act_d = nullptr, *rew_d = nullptr, *term_d = nullptr;
+        unsigned char *mask_d = nullptr;
+        ck(cudaMalloc(&obs_d, (size_t)NK * BT_OBS_SIZE * sizeof(obs_t)), "k obs");
+        ck(cudaMalloc(&act_d, (size_t)NK * NUM_ATNS * sizeof(float)), "k act");
+        ck(cudaMalloc(&rew_d, (size_t)NK * sizeof(float)), "k rew");
+        ck(cudaMalloc(&term_d, (size_t)NK * sizeof(float)), "k term");
+        ck(cudaMalloc(&mask_d, (size_t)NK * BT_ACTIONS), "k mask");
+        ck(cudaMemset(mask_d, 1, (size_t)NK * BT_ACTIONS), "k mask init");
+
+        Env *kenvs_d = puf_vec_create(NK, dk, obs_d, act_d, rew_d, term_d);
+        puf_bind_action_mask(mask_d, BT_ACTIONS);
+
+        std::vector<Env> kdev(NK);
+        std::vector<BtState> khost(NK);
+        std::vector<float> khobs((size_t)NK * BT_OBS_SIZE, 0.0f);
+        std::vector<float> kdobs((size_t)NK * BT_OBS_SIZE, 0.0f);
+        std::vector<unsigned char> khmask((size_t)NK * BT_ACTIONS, 0);
+        std::vector<unsigned char> kdmask((size_t)NK * BT_ACTIONS, 0);
+        std::vector<float> kact(NK, 0.0f);
+
+        unsigned short kch = bt_character_id_from_name("well_rounded");
+        unsigned short kwp = (unsigned short)bt_weapon_id_from_name("weapon_pistol");
+        ck(cudaMemcpy(kdev.data(), kenvs_d, (size_t)NK * sizeof(Env), cudaMemcpyDeviceToHost), "k d2h init");
+        for (int i = 0; i < NK; i++) {
+            std::memset(&khost[i], 0, sizeof(BtState));
+            bt_core_init_rng(&khost[i], seed_for(i), 0, 1, kch, kwp, 0u);
+            khost[i].particles_rng = 0;
+            khost[i].invulnerable = 1;
+            khost[i].endless = 1;
+            khost[i].difficulty = 5;
+            khost[i].shop_action_budget = KBUDGET;
+            khost[i].wave_ovr = 2.0f;
+#if !defined(__CUDA_ARCH__)
+            bt_reward_cfg_init(&khost[i], dk);
+#endif
+            bt_core_reset(&khost[i]);
+            kdev[i].state.wave_ovr = 2.0f;
+            require(kdev[i].state.shop_action_budget == KBUDGET, "K CUDA init shop_action_budget", i);
+        }
+        ck(cudaMemcpy(kenvs_d, kdev.data(), (size_t)NK * sizeof(Env), cudaMemcpyHostToDevice), "k h2d ovr");
+        puf_reset(kenvs_d);
+        ck(cudaDeviceSynchronize(), "k reset");
+
+        int saw_budget_mask = 0;
+        for (int t = 0; t < KSTEPS; t++) {
+            for (int i = 0; i < NK; i++) {
+                int a = 0;
+                if (khost[i].phase == 2) {
+                    a = (khost[i].crate_kind != BT_SHOP_NONE) ? BT_ACT_CRATE_RECYCLE : 0;
+                } else if (khost[i].phase == 1) {
+                    // Deliberately oscillate LOCK0 forever; budget=4 must break it cleanly.
+                    a = BT_ACT_LOCK0;
+                }
+                kact[i] = (float)a;
+                float r = 0.0f, tm = 0.0f;
+                bt_core_step(&khost[i], a, &khobs[(size_t)i * BT_OBS_SIZE], &r, &tm);
+                bt_action_mask(&khost[i], &khmask[(size_t)i * BT_ACTIONS]);
+                if (khost[i].phase == 1 && khost[i].shop_actions_used >= KBUDGET && !khost[i].shop_go_pending) {
+                    saw_budget_mask = 1;
+                    require(khmask[(size_t)i * BT_ACTIONS + BT_ACT_SKIP] == 1 &&
+                            khmask[(size_t)i * BT_ACTIONS + BT_ACT_LOCK0] == 0,
+                            "K host mask locks to SKIP at budget", i);
+                }
+            }
+            ck(cudaMemcpy(act_d, kact.data(), (size_t)NK * sizeof(float), cudaMemcpyHostToDevice), "k h2d act");
+            puf_step(kenvs_d);
+            ck(cudaDeviceSynchronize(), "k step");
+            if (saw_budget_mask) {
+                ck(cudaMemcpy(kdmask.data(), mask_d, (size_t)NK * BT_ACTIONS, cudaMemcpyDeviceToHost), "k d2h mask");
+                for (int i = 0; i < NK; i++) {
+                    for (int a = 0; a < BT_ACTIONS; a++) {
+                        if (kdmask[(size_t)i * BT_ACTIONS + a] != khmask[(size_t)i * BT_ACTIONS + a]) {
+                            fail("K action_mask CPU/CUDA mismatch at action " + std::to_string(a), i);
+                        }
+                    }
+                }
+            }
+        }
+        bt_gpu_layout_pack(kenvs_d, 0, NK);
+        ck(cudaMemcpy(kdev.data(), kenvs_d, (size_t)NK * sizeof(Env), cudaMemcpyDeviceToHost), "k d2h final");
+        ck(cudaMemcpy(kdobs.data(), obs_d, (size_t)NK * BT_OBS_SIZE * sizeof(float), cudaMemcpyDeviceToHost), "k d2h obs");
+        require(saw_budget_mask == 1, "K reached shop_action_budget mask gate");
+        for (int i = 0; i < NK; i++) {
+            require(khost[i].wave >= 2 && khost[i].ep_shop_budget_hits >= 1 && khost[i].ep_shop_actions >= KBUDGET + 1,
+                    "K forced leave advanced wave and recorded budget hit", i);
+            std::string bad = compare_state_bytes(khost[i], kdev[i].state, nullptr);
+            if (!bad.empty()) fail("K shop_action_budget CPU/CUDA parity: " + bad, i);
+            for (int j = 0; j < BT_OBS_SIZE; j++) {
+                if (kdobs[(size_t)i * BT_OBS_SIZE + j] != khobs[(size_t)i * BT_OBS_SIZE + j]) {
+                    fail("K obs CPU/CUDA mismatch at " + std::to_string(j), i);
+                }
+            }
+        }
+
+        // Verify CUDA puf_log reports shop_actions and shop_budget_hit_rate.
+        Log klog;
+        std::memset(&klog, 0, sizeof(klog));
+        klog.n = 1.0f;
+        klog.shop_actions = 5.0f;
+        klog.shop_visits = 2.0f;
+        klog.shop_budget_hits = 1.0f;
+        Dict kout = {0};
+        puf_log(&klog, &kout);
+        require(feq((float)dict_get(&kout, "shop_actions"), 5.0f), "K CUDA puf_log shop_actions == 5.0");
+        require(feq((float)dict_get(&kout, "shop_budget_hit_rate"), 0.5f), "K CUDA puf_log shop_budget_hit_rate == 0.5");
+        dict_clear(&kout);
+
+        puf_close(kenvs_d);
+        cudaFree(obs_d); cudaFree(act_d); cudaFree(rew_d); cudaFree(term_d); cudaFree(mask_d);
+        dict_clear(dk); std::free(dk);
+        std::printf("K. shop_action_budget (%d) CPU/CUDA parity, mask gate, and Log export PASS\n", KBUDGET);
     }
 
     std::printf("PASS: device kernel is bit-exact with the host core over every compared field\n");

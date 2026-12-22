@@ -335,8 +335,9 @@ int main(void) {
         char e[] = "--env.roster_window=1";
         char f[] = "--env.particles_rng=1";
         char g[] = "--env.endless=0";
-        char* argv[] = {a,b,c,d,e,f,g};
-        puf_ini_load_env_with_config(&ini, "brotato", NULL, 7, argv);
+        char h[] = "--env.shop_action_budget=7";
+        char* argv[] = {a,b,c,d,e,f,g,h};
+        puf_ini_load_env_with_config(&ini, "brotato", NULL, 8, argv);
         Dict* ek = puf_ini_section(&ini, "env", 0);
         init_env(g_envs, 0, ek);
         Env* env = g_envs;
@@ -352,6 +353,7 @@ int main(void) {
             changes++;
             std::memset(&direct, 0, sizeof(direct));
             bt_core_init_rng(&direct, s.seed, 0, 1, s.character, s.starting_weapon, 0);
+            direct.shop_action_budget = 7;
             bt_reward_cfg_init(&direct, ek);
             check(!std::memcmp(&direct, &s, sizeof(s)), "changed character matches direct init byte for byte");
         }
@@ -366,6 +368,7 @@ int main(void) {
         s.episode_return = 12;
         puf_step(env);
         check(g_term_buf[0][0] == 1, "finished first wave-1 start");
+        check(s.shop_action_budget == 7 && !s.shop_actions_used, "autoreset preserves configured shop budget");
         check(s.e_used == 0 && s.phys.gap_begin == 0 && s.phys.gap_end == BT_MAX &&
               bt_phys_next_body(&s.phys, 0) == BT_MAX, "terminal reset clears prior physics bounds");
         bt_enemy_set_alive(&s, 9, 1);

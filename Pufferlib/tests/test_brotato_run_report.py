@@ -476,14 +476,15 @@ def test_f14_extended_and_legacy_csv_schema_compatibility() -> None:
             "episode_length,endless_wave,loss_total,loss_policy,loss_value,"
             "loss_entropy,kl,clipfrac,vram_used_gb,vram_total_gb,gpu_percent,"
             "perf_wave1,perf_snapshot,episode_return_wave1,episode_return_snapshot,"
-            "snapshot_starts,start_wave_mean,lr,ent_coef"
+            "snapshot_starts,start_wave_mean,lr,ent_coef,"
+            "shop_actions,shop_budget_hit_rate"
         )
         rows_new = [
             header_new,
             "100000000,100,120.0,600000.0,64,2.1,20,25.0,900,2.1,0.3,0.02,0.28,1.9,0.01,0.05,18.0,22.0,95.0,"
-            "2.100000,,25.000000,,0,1.000000,0.001,0.02",
+            "2.100000,,25.000000,,0,1.000000,0.001,0.02,14.500000,0.000000",
             "500000000,500,600.0,580000.0,80,3.2,45,44.0,1100,4.0,0.25,0.01,0.24,1.7,0.01,0.04,18.2,22.0,96.0,"
-            "3.200000,7.500000,32.000000,68.000000,20,2.500000,0.0008,0.015",
+            "3.200000,7.500000,32.000000,68.000000,20,2.500000,0.0008,0.015,22.250000,0.125000",
         ]
         (logs_dir / f"{new_run}_metrics.csv").write_text("\n".join(rows_new) + "\n", encoding="utf-8")
         (logs_dir / f"{new_run}.ini").write_text(
@@ -538,6 +539,8 @@ def test_f14_extended_and_legacy_csv_schema_compatibility() -> None:
         assert abs(rep_new["stats"]["episode_return_snapshot_last"] - 68.0) < 1e-6
         assert abs(rep_new["stats"]["start_wave_mean_last"] - 2.5) < 1e-6
         assert abs(rep_new["stats"]["snapshot_starts_last"] - 20.0) < 1e-6
+        assert abs(rep_new["stats"]["shop_actions_last"] - 22.25) < 1e-6
+        assert abs(rep_new["stats"]["shop_budget_hit_rate_last"] - 0.125) < 1e-6
         assert "w<=12" in rep_new["config"]["snapshot_pool"]
         for k in (
             "env/perf_wave1",
@@ -546,6 +549,8 @@ def test_f14_extended_and_legacy_csv_schema_compatibility() -> None:
             "env/episode_return_snapshot",
             "env/start_wave_mean",
             "env/snapshot_starts",
+            "env/shop_actions",
+            "env/shop_budget_hit_rate",
         ):
             assert k in rep_new["stats"]["breakdown_keys"]
         _assert_valid_png(reports_dir / new_run / "curves.png")
@@ -562,4 +567,6 @@ def test_f14_extended_and_legacy_csv_schema_compatibility() -> None:
         assert rep_old["stats"]["episode_return_snapshot_last"] is None
         assert rep_old["stats"]["start_wave_mean_last"] is None
         assert rep_old["stats"]["snapshot_starts_last"] is None
+        assert rep_old["stats"]["shop_actions_last"] is None
+        assert rep_old["stats"]["shop_budget_hit_rate_last"] is None
         _assert_valid_png(reports_dir / old_run / "curves.png")

@@ -112,7 +112,9 @@ BT_HD static inline void bt_roster_record(const BtState* s, BtRosterBatch* batch
 
 static inline void bt_roster_step(BtState* s, int action, float* obs, float* reward,
         float* terminal, BtRosterBatch* batch, BtRosterDraw* draw) {
-    bt_core_transition(s, action, obs, reward, terminal, batch->config.dynamic);
+    s->defer_reset = (unsigned char)batch->config.dynamic;
+    bt_core_step(s, action, obs, reward, terminal);
+    s->defer_reset = 0;
     if (*terminal == 0.0f || !batch->config.dynamic) return;
     bt_roster_record(s, batch);
     bt_roster_reset(s, &batch->config, draw);
