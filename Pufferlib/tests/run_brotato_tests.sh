@@ -305,9 +305,13 @@ run_cu() {
         return
     fi
 
-    out=$( cd "$REPO" && timeout -k 5 "$cap" "$bin" 2>&1 )
+    out=$( cd "$REPO" && bash tests/accept/gpu_lock.sh timeout -k 5 "$cap" "$bin" 2>&1 )
     rc=$?
     printf '%s\n' "$out" >> "$log"
+    if [ "$rc" = 75 ]; then
+        emit "$name" SKIP - - - "GPU lock not acquired (another CUDA run holds the card)"
+        return
+    fi
     local checks fails detail
     checks=$(cpp_checks "$log"); fails=$(cpp_fails "$log"); detail=$(mac_path_note "$log")
     case $rc in
