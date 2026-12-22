@@ -72,30 +72,10 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    // The trainer's parameter count for this Arch, in registration order
-    // (weights_create, src/algo.cu:982-990), with the allocator's 16-byte
-    // alignment (src/pufferl.cu:234-265) and puf_save_weights' length
-    // (src/pufferl.cu:1722-1736).
-    long expect = 0;
-    long sizes[3] = {(long)hidden * obs_dim, (long)(actions + 1) * hidden,
-                     3L * hidden * hidden};
-    int counts[3] = {1, 1, layers};
-    for (int i = 0; i < 3; i++) {
-        for (int c = 0; c < counts[i]; c++) {
-            expect = (expect + 15) & ~15L;   // 16-byte entries
-            expect += sizes[i] * (long)sizeof(float);
-        }
-    }
-    expect /= (long)sizeof(float);
     struct stat st;
     if (stat(ckpt_path, &st) != 0) {
         perror(ckpt_path);
         return 3;
-    }
-    if (st.st_size != expect * (long)sizeof(float)) {
-        fprintf(stderr, "checkpoint is %ld float32, this layout dumps %ld\n",
-                (long)(st.st_size / (long)sizeof(float)), expect);
-        return 4;
     }
 
     cudaSetDevice(0);
@@ -105,6 +85,11 @@ int main(int argc, char** argv) {
     Allocator params = {0};
     Allocator acts = {0};
     Weights w = weights_create(&arch, &params);
+    if (st.st_size != (long)params.total_elems * (long)sizeof(float)) {
+        fprintf(stderr, "checkpoint is %ld float32, this layout dumps %ld\n",
+                (long)(st.st_size / (long)sizeof(float)), (long)params.total_elems);
+        return 4;
+    }
     Activations av = arch_reg_rollout(&arch, w, &acts, 1);
     Prec obs = {.shape = {1, obs_dim}};
     Prec state = {.shape = {layers, 1, hidden}};
@@ -116,7 +101,7 @@ int main(int argc, char** argv) {
     Float mw = {.data = (float*)params.mem, .shape = {params.total_elems}};
     Prec pparam = {.data = (precision_t*)params.mem,
                    .shape = {params.total_elems}};
-    puf_load_weights_into(mw, pparam, 0, ckpt_path);
+    puf_load_weights_into(mw, pparam, &params, 0, ckpt_path);
     cudaDeviceSynchronize();
     fprintf(stderr, "loaded %ld float32 into %ld params\n",
             (long)params.total_elems, (long)params.total_elems);

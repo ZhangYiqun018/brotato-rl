@@ -67,6 +67,102 @@ def linear(x, w, in_dim: int, out_dim: int):
     return y
 
 
+def decode_single_id(v: float, max_code: int) -> int:
+    c = int(math.floor(f32(v) + 0.5))
+    if c <= 0 or c > max_code:
+        return 0
+    return c
+
+
+def decode_split_id(vlo: float, vhi: float, shift: int, max_code: int) -> int:
+    lo = int(math.floor(f32(vlo) + 0.5))
+    if lo <= 0:
+        return 0
+    hi = int(math.floor(f32(vhi) + 0.5))
+    if hi < 0:
+        return 0
+    c = lo + (hi << shift)
+    if c <= 0 or c > max_code:
+        return 0
+    return c
+
+
+def pack_brotato_obs(obs, enc_cfg: dict, cont_map: list[int],
+                     char_emb, wpn_emb, item_emb, enemy_emb) -> list[float]:
+    """Pack raw obs -> [BT_ENC_PACKED_D] matching ocean/brotato/brotato_net.cu."""
+    emb_d = int(enc_cfg["emb_dim"])
+    shift = int(enc_cfg["id_hi_shift"])
+    char_max = int(enc_cfg["char_rows"]) - 1
+    wpn_max = int(enc_cfg["wpn_rows"]) - 1
+    item_max = int(enc_cfg["item_rows"]) - 1
+    enemy_max = int(enc_cfg["enemy_rows"]) - 1
+    wpn_base = int(enc_cfg["wpn_base"])
+    wpn_stride = int(enc_cfg["wpn_stride"])
+    weapon_slots = int(enc_cfg["weapon_slots"])
+    shop_base = int(enc_cfg["shop_base"])
+    shop_stride = int(enc_cfg["shop_stride"])
+    shop_slots = int(enc_cfg["shop_slots"])
+    char_idx = int(enc_cfg["char_idx"])
+    crate_kind = int(enc_cfg["crate_kind"])
+    crate_id = int(enc_cfg["crate_id"])
+    hi_wpn_base = int(enc_cfg["hi_wpn_base"])
+    hi_shop_base = int(enc_cfg["hi_shop_base"])
+    hi_crate_idx = int(enc_cfg["hi_crate_idx"])
+    enkind_base = int(enc_cfg["enkind_base"])
+    enkind_count = int(enc_cfg["enkind_count"])
+    shop_item_kind = int(enc_cfg["shop_item_kind"])
+    shop_weapon_kind = int(enc_cfg["shop_weapon_kind"])
+    packed_dim = int(enc_cfg["packed_dim"])
+    zeros = [0.0] * emb_d
+
+    packed = [f32(obs[c]) for c in cont_map]
+
+    def append_row(table, code: int) -> None:
+        if code > 0:
+            base = code * emb_d
+            packed.extend(table[base:base + emb_d])
+        else:
+            packed.extend(zeros)
+
+    append_row(char_emb, decode_single_id(obs[char_idx], char_max))
+
+    for w in range(weapon_slots):
+        code = decode_split_id(
+            obs[wpn_base + w * wpn_stride],
+            obs[hi_wpn_base + w],
+            shift, wpn_max)
+        append_row(wpn_emb, code)
+
+    for s in range(shop_slots):
+        kind = int(math.floor(f32(obs[shop_base + s * shop_stride]) + 0.5))
+        vlo = obs[shop_base + s * shop_stride + 1]
+        vhi = obs[hi_shop_base + s]
+        if kind == shop_item_kind:
+            append_row(item_emb, decode_split_id(vlo, vhi, shift, item_max))
+        elif kind == shop_weapon_kind:
+            append_row(wpn_emb, decode_split_id(vlo, vhi, shift, wpn_max))
+        else:
+            packed.extend(zeros)
+
+    ckind = int(math.floor(f32(obs[crate_kind]) + 0.5))
+    cvlo = obs[crate_id]
+    cvhi = obs[hi_crate_idx]
+    if ckind == shop_item_kind:
+        append_row(item_emb, decode_split_id(cvlo, cvhi, shift, item_max))
+    elif ckind == shop_weapon_kind:
+        append_row(wpn_emb, decode_split_id(cvlo, cvhi, shift, wpn_max))
+    else:
+        packed.extend(zeros)
+
+    for e in range(enkind_count):
+        append_row(enemy_emb, decode_single_id(obs[enkind_base + e], enemy_max))
+
+    pad = packed_dim - len(packed)
+    if pad > 0:
+        packed.extend([0.0] * pad)
+    return packed
+
+
 class Reference:
     """Recurrent reference policy loaded from an artifact dict."""
 
@@ -82,7 +178,28 @@ class Reference:
             raw = _b64(tensors[name]["data"])
             return list(struct.unpack("<%df" % (len(raw) // 4), raw))
 
-        self.enc = decode("encoder.weight")
+        enc_cfg = layout.get("encoder")
+        self.use_brotato_emb = (
+            layout.get("arch") == "brotato_emb"
+            or (isinstance(enc_cfg, dict) and enc_cfg.get("type") == "brotato_emb")
+        )
+        if self.use_brotato_emb:
+            if not isinstance(enc_cfg, dict):
+                raise ValueError("brotato_emb artifact is missing layout.encoder")
+            self.enc_cfg = enc_cfg
+            self.cont_map = export_policy.brotato_encoder_cont_map(enc_cfg)
+            self.packed_dim = int(enc_cfg["packed_dim"])
+            self.proj_w = decode("encoder.proj_w")
+            self.char_emb = decode("encoder.char_emb")
+            self.wpn_emb = decode("encoder.wpn_emb")
+            self.item_emb = decode("encoder.item_emb")
+            self.enemy_emb = decode("encoder.enemy_emb")
+            self.enc = None
+        else:
+            self.enc_cfg = None
+            self.cont_map = None
+            self.packed_dim = self.obs_size
+            self.enc = decode("encoder.weight")
         self.dec = decode("decoder.weight")
         self.mingru = [decode("mingru.%d.weight" % i) for i in range(self.layers)]
         self.reset()
@@ -97,7 +214,13 @@ class Reference:
         if mask is not None and len(mask) != self.actions:
             raise ValueError("action mask length %d, expected %d"
                              % (len(mask), self.actions))
-        x = linear(obs, self.enc, self.obs_size, self.hidden)
+        if self.use_brotato_emb:
+            packed = pack_brotato_obs(
+                obs, self.enc_cfg, self.cont_map,
+                self.char_emb, self.wpn_emb, self.item_emb, self.enemy_emb)
+            x = linear(packed, self.proj_w, self.packed_dim, self.hidden)
+        else:
+            x = linear(obs, self.enc, self.obs_size, self.hidden)
         for l in range(self.layers):
             combined = linear(x, self.mingru[l], self.hidden, 3 * self.hidden)
             out = []
@@ -140,6 +263,47 @@ def _write_checkpoint(path: str, layout, rng: random.Random) -> None:
         path, layout, lambda _name, _i: f32(rng.uniform(-0.5, 0.5)))
 
 
+def _populate_brotato_emb_ids(obs: list[float], enc_cfg: dict, rng: random.Random) -> None:
+    """Populate realistic and edge-case categorical IDs (including 7-bit split >127 and row-0 empty)."""
+    shift = int(enc_cfg["id_hi_shift"])
+    lo_mask = (1 << shift) - 1
+    char_max = int(enc_cfg["char_rows"]) - 1
+    wpn_max = int(enc_cfg["wpn_rows"]) - 1
+    item_max = int(enc_cfg["item_rows"]) - 1
+    enemy_max = int(enc_cfg["enemy_rows"]) - 1
+
+    def set_split(lo_idx: int, hi_idx: int, raw_id: int) -> None:
+        if raw_id < 0:
+            obs[lo_idx] = 0.0
+            obs[hi_idx] = 0.0
+        else:
+            obs[lo_idx] = float((raw_id & lo_mask) + 1)
+            obs[hi_idx] = float(raw_id >> shift)
+
+    obs[int(enc_cfg["char_idx"])] = float(rng.choice([0, 1, 3, char_max, char_max + 5]))
+    for w in range(int(enc_cfg["weapon_slots"])):
+        rid = rng.choice([-1, 0, 127, 128, 257, wpn_max - 1])
+        set_split(int(enc_cfg["wpn_base"]) + w * int(enc_cfg["wpn_stride"]),
+                  int(enc_cfg["hi_wpn_base"]) + w, rid)
+    for s in range(int(enc_cfg["shop_slots"])):
+        kind = rng.choice([0, int(enc_cfg["shop_item_kind"]), int(enc_cfg["shop_weapon_kind"])])
+        obs[int(enc_cfg["shop_base"]) + s * int(enc_cfg["shop_stride"])] = float(kind)
+        if kind == int(enc_cfg["shop_item_kind"]):
+            rid = rng.choice([-1, 0, 127, 256, item_max - 1])
+        elif kind == int(enc_cfg["shop_weapon_kind"]):
+            rid = rng.choice([-1, 0, 128, wpn_max - 1])
+        else:
+            rid = -1
+        set_split(int(enc_cfg["shop_base"]) + s * int(enc_cfg["shop_stride"]) + 1,
+                  int(enc_cfg["hi_shop_base"]) + s, rid)
+    ckind = rng.choice([0, int(enc_cfg["shop_item_kind"]), int(enc_cfg["shop_weapon_kind"])])
+    obs[int(enc_cfg["crate_kind"])] = float(ckind)
+    crid = rng.choice([-1, 0, 130, item_max - 1]) if ckind else -1
+    set_split(int(enc_cfg["crate_id"]), int(enc_cfg["hi_crate_idx"]), crid)
+    for e in range(int(enc_cfg["enkind_count"])):
+        obs[int(enc_cfg["enkind_base"]) + e] = float(rng.choice([0, 1, 35, enemy_max]))
+
+
 def _fixture_dict(artifact: dict, artifact_name: str, seq_lens, seed: int) -> dict:
     ref = Reference(artifact)
     rng = random.Random(seed)
@@ -147,6 +311,9 @@ def _fixture_dict(artifact: dict, artifact_name: str, seq_lens, seed: int) -> di
     for seq_i, seq_len in enumerate(seq_lens):
         obs_seq = [[f32(rng.uniform(-1.0, 1.0)) for _ in range(ref.obs_size)]
                    for _ in range(seq_len)]
+        if ref.use_brotato_emb:
+            for row in obs_seq:
+                _populate_brotato_emb_ids(row, ref.enc_cfg, rng)
         # Exercise the action mask: the odd-numbered sequences carry a mask with
         # at least one legal and one masked action per step (the trainer's
         # -1e4 substitution, src/algo.cu:1364-1371), the even ones omit it.
@@ -193,7 +360,9 @@ def make_fixture(out_dir: str, obs_size: int | None, hidden: int, layers: int,
         actions = core.constants["actions"]
     os.makedirs(out_dir, exist_ok=True)
     rng = random.Random(seed)
-    layout = export_policy.build_layout(obs_size, hidden, layers, actions, False)
+    encoder_cfg = core.constants.get("brotato_encoder")
+    layout = export_policy.build_layout(obs_size, hidden, layers, actions, False,
+                                        encoder_cfg=encoder_cfg)
     checkpoint = os.path.join(out_dir, "fixture_checkpoint.bin")
     _write_checkpoint(checkpoint, layout, rng)
     artifact_path = os.path.join(out_dir, "policy.json")

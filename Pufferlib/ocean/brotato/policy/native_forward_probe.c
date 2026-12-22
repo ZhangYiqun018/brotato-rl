@@ -45,6 +45,7 @@
 #include <string.h>
 
 #include "../../../src/puffercpu.c"
+#include "brotato_enc_cpu.h"
 
 static void* read_all(const char* path, size_t want, size_t elem) {
     FILE* file = fopen(path, "rb");
@@ -65,26 +66,57 @@ static void* read_all(const char* path, size_t want, size_t elem) {
 }
 
 int main(int argc, char** argv) {
-    if (argc != 9 && argc != 11) {
-        fprintf(stderr, "usage: %s CKPT OBS OUT SEQ OBS_DIM HIDDEN LAYERS "
+    const char* enc_spec_arg = NULL;
+    char* pos[16];
+    int npos = 0;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "--encoder-spec") == 0 && i + 1 < argc) {
+            enc_spec_arg = argv[++i];
+        } else if (npos < 16) {
+            pos[npos++] = argv[i];
+        } else {
+            fprintf(stderr, "too many arguments\n");
+            return 2;
+        }
+    }
+    if (npos != 8 && npos != 10) {
+        fprintf(stderr, "usage: %s [--encoder-spec SPEC] CKPT OBS OUT SEQ OBS_DIM HIDDEN LAYERS "
                         "ACTIONS [MASK.u8 ARGMAX.f32]\n", argv[0]);
         return 2;
     }
-    const char* ckpt_path = argv[1];
-    const char* obs_path = argv[2];
-    const char* out_path = argv[3];
-    int seq = atoi(argv[4]);
-    int obs_dim = atoi(argv[5]);
-    int hidden = atoi(argv[6]);
-    int layers = atoi(argv[7]);
-    int actions = atoi(argv[8]);
+    const char* ckpt_path = pos[0];
+    const char* obs_path = pos[1];
+    const char* out_path = pos[2];
+    int seq = atoi(pos[3]);
+    int obs_dim = atoi(pos[4]);
+    int hidden = atoi(pos[5]);
+    int layers = atoi(pos[6]);
+    int actions = atoi(pos[7]);
     /* Optional action-legality mask: seq * actions bytes (1 = legal), one row
      * per step, plus the masked argmax the native multidiscrete layer picks. */
-    const char* mask_path = argc == 11 ? argv[9] : NULL;
-    const char* argmax_path = argc == 11 ? argv[10] : NULL;
+    const char* mask_path = npos == 10 ? pos[8] : NULL;
+    const char* argmax_path = npos == 10 ? pos[9] : NULL;
     if (seq <= 0 || obs_dim <= 0 || hidden <= 0 || layers <= 0 || actions <= 0) {
         fprintf(stderr, "all dimensions must be positive\n");
         return 2;
+    }
+
+    int use_brotato_emb = 0;
+    BtEncSpec enc_spec;
+    int* cont_map = NULL;
+    float* packed = NULL;
+    if (enc_spec_arg) {
+        if (!bt_enc_parse_spec(enc_spec_arg, &enc_spec) || enc_spec.obs_size != obs_dim) {
+            fprintf(stderr, "invalid --encoder-spec: %s\n", enc_spec_arg);
+            return 2;
+        }
+        cont_map = (int*)malloc((size_t)enc_spec.cont_dim * sizeof(int));
+        packed = (float*)malloc((size_t)enc_spec.packed_dim * sizeof(float));
+        if (!cont_map || !packed || !bt_enc_build_cont_map(&enc_spec, cont_map)) {
+            fprintf(stderr, "failed to initialize brotato_emb encoder tables\n");
+            return 3;
+        }
+        use_brotato_emb = 1;
     }
 
     /* The checkpoint's real float count, read independently of the loader's
@@ -110,9 +142,23 @@ int main(int argc, char** argv) {
         file_floats = bytes / (long)sizeof(float);
     }
 
-    /* Trainer weight order: encoder, decoder, mingru[0..L-1]. */
+    /* Trainer weight order: encoder (proj_w + 4 emb tables or linear weight),
+     * decoder, mingru[0..L-1]. */
     Weights* weights = load_weights(ckpt_path);
-    Linear* encoder = make_linear(weights, 1, obs_dim, hidden);
+    Linear* encoder = NULL;
+    float* char_emb = NULL;
+    float* wpn_emb = NULL;
+    float* item_emb = NULL;
+    float* enemy_emb = NULL;
+    if (use_brotato_emb) {
+        encoder = make_linear(weights, 1, enc_spec.packed_dim, hidden);
+        char_emb = get_weights(weights, enc_spec.char_rows * enc_spec.emb_dim);
+        wpn_emb = get_weights(weights, enc_spec.wpn_rows * enc_spec.emb_dim);
+        item_emb = get_weights(weights, enc_spec.item_rows * enc_spec.emb_dim);
+        enemy_emb = get_weights(weights, enc_spec.enemy_rows * enc_spec.emb_dim);
+    } else {
+        encoder = make_linear(weights, 1, obs_dim, hidden);
+    }
     Linear* decoder = make_linear(weights, 1, hidden, actions + 1);
     MinGRU* gru = make_mingru(weights, 1, hidden, layers);
 
@@ -162,7 +208,13 @@ int main(int argc, char** argv) {
 
     for (int t = 0; t < seq; t++) {
         float* row = obs + (size_t)t * obs_dim;
-        linear(encoder, row);
+        if (use_brotato_emb) {
+            bt_enc_pack_obs(&enc_spec, cont_map, row,
+                            char_emb, wpn_emb, item_emb, enemy_emb, packed);
+            linear(encoder, packed);
+        } else {
+            linear(encoder, row);
+        }
         mingru(gru, encoder->output);
         linear(decoder, gru->output);
         memcpy(out + (size_t)t * (actions + 1), decoder->output,
@@ -196,6 +248,8 @@ int main(int argc, char** argv) {
         }
         fprintf(stderr, "wrote %d masked argmax\n", seq);
     }
+    free(cont_map);
+    free(packed);
     free(obs);
     free(out);
     return 0;

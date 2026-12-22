@@ -236,6 +236,7 @@ SIM_GLUE_SRC = r"""
 #include <string.h>
 
 #include "src/puffercpu.c"
+#include "ocean/brotato/policy/brotato_enc_cpu.h"
 
 /* Largest action count the sampler's probability scratch holds (the live
  * contract's BT_ACTIONS is 31; the artifact declares its own count). */
@@ -247,9 +248,33 @@ typedef struct {
     Linear* decoder;
     MinGRU* gru;
     int actions;
+    int use_brotato_emb;
+    BtEncSpec enc_spec;
+    int* cont_map;
+    float* packed;
+    float* char_emb;
+    float* wpn_emb;
+    float* item_emb;
+    float* enemy_emb;
 } BtPolicy;
 
+static void bt_policy_forward(BtPolicy* policy, const float* obs) {
+    if (policy->use_brotato_emb) {
+        bt_enc_pack_obs(&policy->enc_spec, policy->cont_map, obs,
+                        policy->char_emb, policy->wpn_emb,
+                        policy->item_emb, policy->enemy_emb,
+                        policy->packed);
+        linear(policy->encoder, policy->packed);
+    } else {
+        linear(policy->encoder, (float*)obs);
+    }
+    mingru(policy->gru, policy->encoder->output);
+    linear(policy->decoder, policy->gru->output);
+}
+
 /* Load the artifact's weights (raw float32, trainer registration order).
+ * When a sibling `<path>.enc` sidecar exists, loads the brotato_net.cu
+ * embedding encoder layout; otherwise loads the legacy linear encoder.
  * Returns NULL and fills `err` when the file's float count does not match the
  * declared layout, so a mismatched artifact can never run half-loaded. */
 BtPolicy* bt_policy_load(const char* path, int obs, int hidden, int layers,
@@ -267,8 +292,34 @@ BtPolicy* bt_policy_load(const char* path, int obs, int hidden, int layers,
         return NULL;
     }
     long file_floats = bytes / (long)sizeof(float);
-    long expect = (long)obs * hidden + (long)(actions + 1) * hidden
-                  + (long)layers * 3 * hidden * hidden;
+
+    int use_brotato_emb = 0;
+    BtEncSpec enc_spec;
+    memset(&enc_spec, 0, sizeof(enc_spec));
+    char enc_path[4096];
+    snprintf(enc_path, sizeof(enc_path), "%s.enc", path);
+    FILE* efile = fopen(enc_path, "r");
+    if (efile) {
+        char spec_buf[512];
+        size_t nr = fread(spec_buf, 1, sizeof(spec_buf) - 1, efile);
+        fclose(efile);
+        spec_buf[nr] = '\0';
+        while (nr > 0 && (spec_buf[nr - 1] == '\n' || spec_buf[nr - 1] == '\r' || spec_buf[nr - 1] == ' ')) {
+            spec_buf[--nr] = '\0';
+        }
+        if (nr > 0) {
+            if (!bt_enc_parse_spec(spec_buf, &enc_spec) || enc_spec.obs_size != obs) {
+                snprintf(err, (size_t)err_len, "invalid brotato_emb encoder spec in %s", enc_path);
+                return NULL;
+            }
+            use_brotato_emb = 1;
+        }
+    }
+
+    long expect = use_brotato_emb
+        ? bt_enc_total_floats(&enc_spec, hidden, layers, actions)
+        : ((long)obs * hidden + (long)(actions + 1) * hidden
+           + (long)layers * 3 * hidden * hidden);
     if (file_floats != expect) {
         snprintf(err, (size_t)err_len,
                  "weights hold %ld float32 but layout obs=%d hidden=%d layers=%d "
@@ -278,7 +329,26 @@ BtPolicy* bt_policy_load(const char* path, int obs, int hidden, int layers,
     BtPolicy* policy = (BtPolicy*)calloc(1, sizeof(BtPolicy));
     if (!policy) { snprintf(err, (size_t)err_len, "out of memory"); return NULL; }
     policy->weights = load_weights(path);
-    policy->encoder = make_linear(policy->weights, 1, obs, hidden);
+    policy->use_brotato_emb = use_brotato_emb;
+    if (use_brotato_emb) {
+        policy->enc_spec = enc_spec;
+        policy->cont_map = (int*)malloc((size_t)enc_spec.cont_dim * sizeof(int));
+        policy->packed = (float*)malloc((size_t)enc_spec.packed_dim * sizeof(float));
+        if (!policy->cont_map || !policy->packed || !bt_enc_build_cont_map(&enc_spec, policy->cont_map)) {
+            free(policy->cont_map);
+            free(policy->packed);
+            free(policy);
+            snprintf(err, (size_t)err_len, "failed to initialize brotato_emb tables");
+            return NULL;
+        }
+        policy->encoder = make_linear(policy->weights, 1, enc_spec.packed_dim, hidden);
+        policy->char_emb = get_weights(policy->weights, enc_spec.char_rows * enc_spec.emb_dim);
+        policy->wpn_emb = get_weights(policy->weights, enc_spec.wpn_rows * enc_spec.emb_dim);
+        policy->item_emb = get_weights(policy->weights, enc_spec.item_rows * enc_spec.emb_dim);
+        policy->enemy_emb = get_weights(policy->weights, enc_spec.enemy_rows * enc_spec.emb_dim);
+    } else {
+        policy->encoder = make_linear(policy->weights, 1, obs, hidden);
+    }
     policy->decoder = make_linear(policy->weights, 1, hidden, actions + 1);
     policy->gru = make_mingru(policy->weights, 1, hidden, layers);
     policy->actions = actions;
@@ -286,6 +356,9 @@ BtPolicy* bt_policy_load(const char* path, int obs, int hidden, int layers,
         snprintf(err, (size_t)err_len,
                  "weights consumed %zu of %ld float32: layout mismatch",
                  policy->weights->idx, file_floats);
+        free(policy->cont_map);
+        free(policy->packed);
+        free(policy);
         return NULL;
     }
     return policy;
@@ -298,9 +371,7 @@ BtPolicy* bt_policy_load(const char* path, int obs, int hidden, int layers,
  * like the trainer.  A NULL mask means every action is legal. */
 int bt_policy_act(BtPolicy* policy, const float* obs, const unsigned char* mask,
                   float masked_logit, float* value) {
-    linear(policy->encoder, (float*)obs);
-    mingru(policy->gru, policy->encoder->output);
-    linear(policy->decoder, policy->gru->output);
+    bt_policy_forward(policy, obs);
     float* out = policy->decoder->output;
     int best = 0;
     float best_logit = 0.0f;
@@ -350,9 +421,7 @@ void bt_sampler_seed(unsigned int* state, unsigned long long seed) {
 int bt_policy_sample(BtPolicy* policy, const float* obs, const unsigned char* mask,
                      float masked_logit, unsigned int* rng_state, float* value) {
     double probs[BT_SAMPLE_MAX_ACTIONS];
-    linear(policy->encoder, (float*)obs);
-    mingru(policy->gru, policy->encoder->output);
-    linear(policy->decoder, policy->gru->output);
+    bt_policy_forward(policy, obs);
     float* out = policy->decoder->output;
     int n = policy->actions;
     if (n <= 0 || n > BT_SAMPLE_MAX_ACTIONS) return 0;
@@ -389,7 +458,11 @@ void bt_policy_reset(BtPolicy* policy) {
 }
 
 void bt_policy_free(BtPolicy* policy) {
-    if (policy) free(policy);
+    if (policy) {
+        free(policy->cont_map);
+        free(policy->packed);
+        free(policy);
+    }
 }
 """
 
@@ -1086,6 +1159,9 @@ def build_sim_driver(root: Path, quiet: bool, include: Path | None = None) -> Pa
     puffer = include / "src" / "puffercpu.c"
     if puffer.is_file():
         stamp.update(puffer.read_bytes())
+    enc_hdr = include / "ocean" / "brotato" / "policy" / "brotato_enc_cpu.h"
+    if enc_hdr.is_file():
+        stamp.update(enc_hdr.read_bytes())
     stamp_hex = stamp.hexdigest()
     if (binary.is_file() and object_file.is_file() and stamp_file.is_file()
             and stamp_file.read_text().strip() == stamp_hex):
@@ -1511,40 +1587,86 @@ class ScriptPolicy:
 # ---------------------------------------------------------------------------
 def write_policy_weights(artifact: dict, root: Path) -> tuple[Path, tuple]:
     """Materialise the artifact's weights as the float32 stream puffernet's
-    ``load_weights`` consumes (registration order, no padding: the arch is
-    packable, which export_policy.check_trainer_packable proves at export time).
+    ``load_weights`` consumes (registration order, no padding). For brotato_emb
+    artifacts, also writes a sibling ``.enc`` sidecar with the serialized encoder
+    layout spec consumed by ``eval_sim_policy.c``.
 
     Returns (path, (obs, hidden, layers, actions))."""
     import base64
     import hashlib
-    import struct
 
     layout = artifact["layout"]
     dims = (int(layout["obs_size"]), int(layout["hidden"]), int(layout["layers"]),
             int(layout["actions"]))
     obs, hidden, layers, actions = dims
+    enc_cfg = layout.get("encoder")
+    is_brotato_emb = (
+        layout.get("arch") == "brotato_emb"
+        or (isinstance(enc_cfg, dict) and enc_cfg.get("type") == "brotato_emb")
+    )
     order = artifact.get("weight_order")
     tensors = {t["name"]: t for t in artifact["tensors"]}
     if not order:
-        order = ["encoder.weight", "decoder.weight"] + \
-                ["mingru.%d.weight" % i for i in range(layers)]
+        if is_brotato_emb:
+            order = [
+                "encoder.proj_w", "encoder.char_emb", "encoder.wpn_emb",
+                "encoder.item_emb", "encoder.enemy_emb", "decoder.weight",
+            ] + ["mingru.%d.weight" % i for i in range(layers)]
+        else:
+            order = ["encoder.weight", "decoder.weight"] + \
+                    ["mingru.%d.weight" % i for i in range(layers)]
     blob = bytearray()
     for name in order:
         entry = tensors.get(name)
         if entry is None:
             raise EvalError("artifact is missing tensor %r" % name)
         blob += base64.b64decode(entry["data"])
-    expect = obs * hidden + (actions + 1) * hidden + layers * 3 * hidden * hidden
+
+    enc_spec_line = ""
+    if is_brotato_emb:
+        if not isinstance(enc_cfg, dict):
+            raise EvalError("brotato_emb artifact is missing layout.encoder")
+        emb_d = int(enc_cfg["emb_dim"])
+        emb_floats = (
+            int(enc_cfg["char_rows"]) + int(enc_cfg["wpn_rows"])
+            + int(enc_cfg["item_rows"]) + int(enc_cfg["enemy_rows"])
+        ) * emb_d
+        expect = (
+            int(enc_cfg["packed_dim"]) * hidden + emb_floats
+            + (actions + 1) * hidden + layers * 3 * hidden * hidden
+        )
+        spec_fields = (
+            "obs_size", "emb_dim",
+            "char_rows", "wpn_rows", "item_rows", "enemy_rows",
+            "wpn_base", "wpn_stride", "weapon_slots",
+            "shop_base", "shop_stride", "shop_slots",
+            "char_idx", "crate_kind", "crate_id",
+            "hi_base", "hi_count", "hi_wpn_base", "hi_shop_base", "hi_crate_idx",
+            "enkind_base", "enkind_count",
+            "id_hi_shift", "shop_item_kind", "shop_weapon_kind",
+            "ncat_slots", "nraw_id_cols", "cont_dim",
+            "emb_total", "packed_raw", "packed_dim",
+        )
+        enc_spec_line = "v1:" + ",".join(str(int(enc_cfg[k])) for k in spec_fields) + "\n"
+    else:
+        expect = obs * hidden + (actions + 1) * hidden + layers * 3 * hidden * hidden
+
     if len(blob) != expect * 4:
         raise EvalError("artifact weights are %d float32, layout obs=%d hidden=%d "
                         "layers=%d actions=%d needs %d"
                         % (len(blob) // 4, obs, hidden, layers, actions, expect))
-    digest = hashlib.sha256(bytes(blob)).hexdigest()[:16]
+    digest = hashlib.sha256(bytes(blob) + enc_spec_line.encode("ascii")).hexdigest()[:16]
     build = root / "build"
     build.mkdir(parents=True, exist_ok=True)
     path = build / ("policy_%s.f32" % digest)
     if not path.is_file():
         path.write_bytes(bytes(blob))
+    enc_path = Path(str(path) + ".enc")
+    if is_brotato_emb:
+        if not enc_path.is_file() or enc_path.read_text(encoding="ascii") != enc_spec_line:
+            enc_path.write_text(enc_spec_line, encoding="ascii")
+    elif enc_path.is_file():
+        enc_path.unlink()
     return path, dims
 
 
