@@ -110,6 +110,32 @@ static int find_enemy_slot(BtState* s, int kind, int neutral) {
 int main(void) {
     float obs[BT_OBS_SIZE], rew, term;
 
+    {
+        // ratzilla.gd:58-73，ratzilla_weapon_stats.tres:7-8,13，ratzilla.tscn:227-228,348-356。
+        bt_core_init(&A, 604u, 0, 1, BT_CHARACTER_BEAST_MASTER, BT_WEAPON_NONE);
+        A.n_live_groups = 0;
+        int p = bt_spawn_summon_row(&A, eff_row(BT_ITEMEFF_RATZILLA), 400, 400, 0, 0, 0, 0, 0);
+        check(p == 0, "Ratzilla spawned");
+        for (int frame = 1; frame <= 25; ++frame) {
+            step1(&A, 0, obs, &rew, &term);
+            check(A.pet_melee[0] == (frame == 25), "Ratzilla enables its hitbox even without a target");
+        }
+        int enemy = kind_by_substr("chaser");
+        for (int j = 0; j < 3; ++j) {
+            int slot = bt_reserve_slot(&A);
+            check(slot == j, "three separate enemies");
+            bt_spawn_kind_at(&A, slot, enemy, A.pet_x[0] + (j == 2 ? 125 : j * 10),
+                             A.pet_y[0] + 10, 0);
+            A.ehp[slot] = A.emax[slot] = 30;
+        }
+        step1(&A, 0, obs, &rew, &term);
+        // ratzilla_weapon_stats.tres:8,19，player_run_data.gd:4。
+        check(A.ehp[0] == 25 && A.ehp[1] == 25, "one swing hits both overlapping enemies");
+        check(A.ehp[2] == 30, "the 150 range stat does not enlarge the hitbox");
+        step1(&A, 0, obs, &rew, &term);
+        check(!A.pet_melee[0] && A.ehp[0] == 25 && A.ehp[1] == 25, "no repeat during cooldown");
+    }
+
     printf("[1] DocMoth patrol: circles the map centre at radius_factor * half-height\n");
     {
         bt_core_init(&A, 21u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);

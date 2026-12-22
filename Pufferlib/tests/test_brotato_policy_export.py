@@ -56,13 +56,17 @@ ALIGN = export.ALIGNMENT_FLOATS
 CORE = export.read_core_schema()
 OBS = CORE.obs_size
 ACTIONS = CORE.constants["actions"]
+ENC = CORE.constants["brotato_encoder"]
+ENC_SPEC = export.encode_brotato_encoder_spec(ENC)
 # OBS * hidden need not be a multiple of the 8-float boundary.
 HID = 8
 HID_BIG = 16
 
 
-def _layout(obs, hidden, layers, actions, continuous=False):
-    return export.build_layout(obs, hidden, layers, actions, continuous)
+def _layout(obs, hidden, layers, actions, continuous=False, linear=False):
+    enc_cfg = None if (linear or obs != OBS) else ENC
+    return export.build_layout(obs, hidden, layers, actions, continuous,
+                               encoder_cfg=enc_cfg)
 
 
 def _write_checkpoint(path: Path, layout, fill):
@@ -111,14 +115,20 @@ def test_export_roundtrip_preserves_values_and_metadata(tmp_path):
         "obs_size": OBS, "hidden": HID, "layers": 2, "actions": ACTIONS,
         "continuous": False, "num_heads": 1, "head_sizes": [ACTIONS],
         "mask_size": ACTIONS, "masked_logit": export.MASKED_LOGIT,
-        "combat_frame_skip": 1,
+        "combat_frame_skip": 1, "arch": "brotato_emb", "encoder": ENC,
     }
     assert artifact["weight_order"] == [
-        "encoder.weight", "decoder.weight", "mingru.0.weight", "mingru.1.weight",
+        "encoder.proj_w", "encoder.char_emb", "encoder.wpn_emb",
+        "encoder.item_emb", "encoder.enemy_emb", "decoder.weight",
+        "mingru.0.weight", "mingru.1.weight",
     ]
 
     by_name = {t["name"]: t for t in artifact["tensors"]}
-    assert by_name["encoder.weight"]["shape"] == [HID, OBS]
+    assert by_name["encoder.proj_w"]["shape"] == [HID, ENC["packed_dim"]]
+    assert by_name["encoder.char_emb"]["shape"] == [ENC["char_rows"], ENC["emb_dim"]]
+    assert by_name["encoder.wpn_emb"]["shape"] == [ENC["wpn_rows"], ENC["emb_dim"]]
+    assert by_name["encoder.item_emb"]["shape"] == [ENC["item_rows"], ENC["emb_dim"]]
+    assert by_name["encoder.enemy_emb"]["shape"] == [ENC["enemy_rows"], ENC["emb_dim"]]
     assert by_name["decoder.weight"]["shape"] == [ACTIONS + 1, HID]
     assert by_name["mingru.0.weight"]["shape"] == [3 * HID, HID]
     assert by_name["mingru.1.weight"]["shape"] == [3 * HID, HID]
@@ -142,21 +152,24 @@ def test_alignment_boundary_keeps_tensors_separated(tmp_path):
     assert offsets[1][2] == 16  # 15 rounded up to the next multiple of 8
     assert export.layout_floats(layout) == 59
 
-    # A real artifact at the live core width: OBS * HID is already a multiple of
-    # the boundary, so encoder and decoder are contiguous and the values written
-    # by the trainer land in the tensors the consumer reads.
-    enc_numel = OBS * HID
-    dec_off = (enc_numel + ALIGN - 1) // ALIGN * ALIGN
+    # A real artifact at the live core width: every encoder tensor is 8-float
+    # aligned (brotato_net.cu static_asserts), so tensors are contiguous and the
+    # values written by the trainer land in the tensors the consumer reads.
+    proj_numel = ENC["packed_dim"] * HID
     artifact = _export_core(tmp_path / "ckpt.bin", tmp_path / "p.json", HID, 1,
                             ACTIONS)
     by_name = {t["name"]: t for t in artifact["tensors"]}
     assert artifact["layout"]["obs_size"] == OBS
-    enc = _decode(by_name["encoder.weight"])
+    proj = _decode(by_name["encoder.proj_w"])
+    char_emb = _decode(by_name["encoder.char_emb"])
     dec = _decode(by_name["decoder.weight"])
-    assert len(enc) == enc_numel
-    assert enc[-1] == _good_fill("encoder.weight", enc_numel - 1)
+    assert len(proj) == proj_numel
+    assert proj[-1] == _good_fill("encoder.proj_w", proj_numel - 1)
+    assert char_emb[0] == _good_fill("encoder.char_emb", 0)
     assert dec[0] == _good_fill("decoder.weight", 0)
-    assert export.tensor_offsets(_layout(OBS, HID, 1, ACTIONS))[1][2] == dec_off
+    live_layout = _layout(OBS, HID, 1, ACTIONS)
+    dec_off = sum(n for name, _s, n in live_layout if name.startswith("encoder."))
+    assert export.tensor_offsets(live_layout)[5][2] == dec_off
 
 
 # ---------------------------------------------------------------------------
@@ -226,8 +239,10 @@ def test_continuous_requires_single_action(tmp_path):
                       OBS, HID, 1, ACTIONS, continuous=True)
     # actions == 1 is the only continuous layout; it adds a logstd row.
     layout = _layout(OBS, HID, 1, 1, continuous=True)
-    assert [n for n, _, _ in layout][:3] == [
-        "encoder.weight", "decoder.weight", "decoder.logstd",
+    assert [n for n, _, _ in layout][:7] == [
+        "encoder.proj_w", "encoder.char_emb", "encoder.wpn_emb",
+        "encoder.item_emb", "encoder.enemy_emb", "decoder.weight",
+        "decoder.logstd",
     ]
     # The packed file round-trips any shape, but this layout can never be a live
     # artifact: the core's action count is not 1.  The 1-wide logstd row is still
@@ -645,25 +660,56 @@ def test_trainer_checkpoint_layout_is_derived_from_the_native_sources():
     independent of the device image's 16-byte alignment."""
     layout = _layout(OBS, 256, 2, ACTIONS)
     offsets = export.trainer_tensor_offsets(layout)
-    enc_bytes = OBS * 256 * 4
+    emb_d = ENC["emb_dim"]
+    proj_bytes = ENC["packed_dim"] * 256 * 4
+    char_bytes = ENC["char_rows"] * emb_d * 4
+    wpn_bytes = ENC["wpn_rows"] * emb_d * 4
+    item_bytes = ENC["item_rows"] * emb_d * 4
+    enemy_bytes = ENC["enemy_rows"] * emb_d * 4
+    enc_total_bytes = proj_bytes + char_bytes + wpn_bytes + item_bytes + enemy_bytes
     dec_bytes = (ACTIONS + 1) * 256 * 4
     gru_bytes = 3 * 256 * 256 * 4
-    assert offsets == [("encoder.weight", 0), ("decoder.weight", enc_bytes),
-                       ("mingru.0.weight", enc_bytes + dec_bytes),
-                       ("mingru.1.weight", enc_bytes + dec_bytes + gru_bytes)]
-    expected_floats = OBS * 256 + (ACTIONS + 1) * 256 + 2 * 3 * 256 * 256
+    assert offsets == [
+        ("encoder.proj_w", 0),
+        ("encoder.char_emb", proj_bytes),
+        ("encoder.wpn_emb", proj_bytes + char_bytes),
+        ("encoder.item_emb", proj_bytes + char_bytes + wpn_bytes),
+        ("encoder.enemy_emb", proj_bytes + char_bytes + wpn_bytes + item_bytes),
+        ("decoder.weight", enc_total_bytes),
+        ("mingru.0.weight", enc_total_bytes + dec_bytes),
+        ("mingru.1.weight", enc_total_bytes + dec_bytes + gru_bytes),
+    ]
+    expected_floats = (
+        ENC["packed_dim"] * 256
+        + (ENC["char_rows"] + ENC["wpn_rows"] + ENC["item_rows"] + ENC["enemy_rows"]) * emb_d
+        + (ACTIONS + 1) * 256
+        + 2 * 3 * 256 * 256
+    )
+    assert expected_floats == 676928
     assert export.trainer_checkpoint_floats(layout) == expected_floats
     assert export.layout_floats(layout) == expected_floats
 
     odd = _layout(OBS, 2, 2, ACTIONS)
-    odd_enc = OBS * 2 * 4
+    odd_proj = ENC["packed_dim"] * 2 * 4
+    odd_enc = odd_proj + char_bytes + wpn_bytes + item_bytes + enemy_bytes
     odd_dec = (ACTIONS + 1) * 2 * 4
     odd_gru = 3 * 2 * 2 * 4
     assert export.trainer_tensor_offsets(odd) == [
-        ("encoder.weight", 0), ("decoder.weight", odd_enc),
+        ("encoder.proj_w", 0),
+        ("encoder.char_emb", odd_proj),
+        ("encoder.wpn_emb", odd_proj + char_bytes),
+        ("encoder.item_emb", odd_proj + char_bytes + wpn_bytes),
+        ("encoder.enemy_emb", odd_proj + char_bytes + wpn_bytes + item_bytes),
+        ("decoder.weight", odd_enc),
         ("mingru.0.weight", odd_enc + odd_dec),
-        ("mingru.1.weight", odd_enc + odd_dec + odd_gru)]
-    assert export.trainer_checkpoint_floats(odd) == (OBS * 2 + (ACTIONS + 1) * 2 + 2 * 3 * 2 * 2)
+        ("mingru.1.weight", odd_enc + odd_dec + odd_gru),
+    ]
+    assert export.trainer_checkpoint_floats(odd) == (
+        ENC["packed_dim"] * 2
+        + (ENC["char_rows"] + ENC["wpn_rows"] + ENC["item_rows"] + ENC["enemy_rows"]) * emb_d
+        + (ACTIONS + 1) * 2
+        + 2 * 3 * 2 * 2
+    )
 
 
 def test_export_accepts_the_trainer_format_for_the_trained_arch(tmp_path):
@@ -712,11 +758,13 @@ def test_packed_checkpoint_with_unaligned_tensors_exports(tmp_path):
     # forward as the artifact's reference.
     rng = random.Random(20261110)
     obs = [[_good_fill("obs", i) for i in range(OBS)]]
+    reference._populate_brotato_emb_ids(obs[0], ENC, rng)
     obs_path = tmp_path / "obs.f32"
     obs_path.write_bytes(struct.pack("<%df" % OBS, *obs[0]))
     out_path = tmp_path / "native_out.f32"
     probe = _compile_native_probe(tmp_path)
-    proc = subprocess.run([str(probe), str(checkpoint), str(obs_path),
+    proc = subprocess.run([str(probe), "--encoder-spec", ENC_SPEC,
+                           str(checkpoint), str(obs_path),
                            str(out_path), "1", str(OBS), "2", "2", str(ACTIONS)],
                           capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
@@ -758,12 +806,15 @@ def test_native_cpu_forward_matches_the_exported_artifact(tmp_path):
 
     obs = [[reference.f32(rng.uniform(-1.0, 1.0)) for _ in range(OBS)]
            for _ in range(seq)]
+    for row in obs:
+        reference._populate_brotato_emb_ids(row, ENC, rng)
     obs_path = tmp_path / "obs.f32"
     obs_path.write_bytes(struct.pack("<%df" % (seq * OBS),
                                      *[v for row in obs for v in row]))
     out_path = tmp_path / "native_out.f32"
     probe = _compile_native_probe(tmp_path)
-    proc = subprocess.run([str(probe), str(checkpoint), str(obs_path),
+    proc = subprocess.run([str(probe), "--encoder-spec", ENC_SPEC,
+                           str(checkpoint), str(obs_path),
                            str(out_path), str(seq), str(OBS), str(hidden),
                            str(layers), str(ACTIONS)],
                           capture_output=True, text=True)
@@ -810,8 +861,8 @@ def _nvcc_build(probe_src: Path, binary: Path) -> bool:
             "-lcudart", "-lnccl", "-lnvidia-ml", "-lcublas", "-lcusolver",
             "-lcurand", "-lm", "-Xlinker=-lpthread", "-lomp5", "-lGL",
             "-o", str(binary)]
-    # Host rule: one CUDA compile at a time (the box runs many agents).
-    lock = Path(__file__).resolve().parents[1] / "build" / ".nvcc.lock"
+    # Host rule: one CUDA compile at a time across all worktrees (shared host lock).
+    lock = Path(os.environ.get("BROTATO_CUDA_BUILD_LOCK", "/tmp/brotato-nvcc.lock"))
     if shutil.which("flock") and lock.parent.is_dir():
         lock.touch(exist_ok=True)
         cmd = ["flock", str(lock)] + cmd
@@ -873,6 +924,8 @@ def test_native_cuda_forward_matches_the_exported_artifact(tmp_path):
 
     obs = [[reference.f32(rng.uniform(-1.0, 1.0)) for _ in range(OBS)]
            for _ in range(seq)]
+    for row in obs:
+        reference._populate_brotato_emb_ids(row, ENC, rng)
     obs_path = tmp_path / "obs.f32"
     obs_path.write_bytes(struct.pack("<%df" % (seq * OBS),
                                      *[v for row in obs for v in row]))
@@ -940,7 +993,8 @@ def test_action_mask_is_applied_exactly_like_the_trainer(tmp_path):
     out_path = tmp_path / "native_out.f32"
     argmax_path = tmp_path / "native_argmax.f32"
     probe = _compile_native_probe(tmp_path)
-    proc = subprocess.run([str(probe), str(checkpoint), str(obs_path),
+    proc = subprocess.run([str(probe), "--encoder-spec", ENC_SPEC,
+                           str(checkpoint), str(obs_path),
                            str(out_path), str(seq), str(OBS), str(hidden),
                            str(layers), str(ACTIONS), str(mask_path),
                            str(argmax_path)],
@@ -1112,9 +1166,13 @@ def test_export_reads_a_checkpoint_written_by_the_trainer(tmp_path):
     assert artifact["source_checkpoint"]["size_bytes"] == match.stat().st_size
     assert artifact["source_checkpoint"]["packed"] is True
     assert artifact["source_checkpoint"]["floats"] == match.stat().st_size // 4
-    assert len(artifact["tensors"]) == 2 + layers
+    assert len(artifact["tensors"]) == 6 + layers
     by_name = {t["name"]: t for t in artifact["tensors"]}
-    assert by_name["encoder.weight"]["shape"] == [hidden, OBS]
+    assert by_name["encoder.proj_w"]["shape"] == [hidden, ENC["packed_dim"]]
+    assert by_name["encoder.char_emb"]["shape"] == [ENC["char_rows"], ENC["emb_dim"]]
+    assert by_name["encoder.wpn_emb"]["shape"] == [ENC["wpn_rows"], ENC["emb_dim"]]
+    assert by_name["encoder.item_emb"]["shape"] == [ENC["item_rows"], ENC["emb_dim"]]
+    assert by_name["encoder.enemy_emb"]["shape"] == [ENC["enemy_rows"], ENC["emb_dim"]]
     assert by_name["decoder.weight"]["shape"] == [ACTIONS + 1, hidden]
 
     # Strongest available check on a real file: the trainer's own CUDA forward
@@ -1313,3 +1371,394 @@ def test_demon_trace_observations_drive_the_exported_policy(tmp_path):
             if max(range(ACTIONS), key=lambda a: row[a]) == step["action"]:
                 agree += 1
         assert agree == len(obs_seq)
+
+
+# ---------------------------------------------------------------------------
+# brotato_net.cu embedding encoder: dynamic header parsing, semantics, bridge
+# ---------------------------------------------------------------------------
+
+def test_brotato_emb_encoder_layout_parsed_from_sources_and_invariants(tmp_path):
+    """Encoder constants must be parsed directly from brotato_net.cu and
+    brotato_state.h so changing a macro in the source automatically updates
+    the export layout."""
+    assert ENC["emb_dim"] == 16
+    assert ENC["char_rows"] == 75
+    assert ENC["wpn_rows"] == 321
+    assert ENC["item_rows"] == 295
+    assert ENC["enemy_rows"] == 129
+    assert ENC["ncat_slots"] == 18
+    assert ENC["nraw_id_cols"] == 29
+    assert ENC["cont_dim"] == 708
+    assert ENC["emb_total"] == 288
+    assert ENC["packed_raw"] == 996
+    assert ENC["packed_dim"] == 1000
+    assert export.trainer_checkpoint_floats(_layout(OBS, 256, 2, ACTIONS)) == 676928
+
+    # Mutate BT_ENC_EMB_D in an isolated copy of the core headers to prove
+    # packed_dim and embedding shapes are derived from source, not hardcoded.
+    core_dir = tmp_path / "core"
+    core_dir.mkdir()
+    for header in export.CORE_HEADERS:
+        (core_dir / header).write_bytes(
+            (export.DEFAULT_CORE_DIR / header).read_bytes())
+    net_cu = core_dir / "brotato_net.cu"
+    net_cu.write_text(net_cu.read_text().replace("#define BT_ENC_EMB_D       16",
+                                                 "#define BT_ENC_EMB_D       8"))
+    mutated = export.read_core_schema(str(core_dir))
+    m_enc = mutated.constants["brotato_encoder"]
+    assert m_enc["emb_dim"] == 8
+    assert m_enc["emb_total"] == 18 * 8 == 144
+    assert m_enc["packed_raw"] == 708 + 144 == 852
+    assert m_enc["packed_dim"] == 856
+    m_layout = export.build_layout(OBS, 16, 1, ACTIONS, False, encoder_cfg=m_enc)
+    assert m_layout[0] == ("encoder.proj_w", [16, 856], 16 * 856)
+    assert m_layout[1] == ("encoder.char_emb", [75, 8], 75 * 8)
+
+
+def test_brotato_emb_split_id_row0_zero_and_padding_semantics(tmp_path):
+    """Verify 7-bit lo/hi ID reconstruction, row-0 forced zeroing even with
+    non-zero table row-0 weights, zero-padding to packed_dim, and parity across
+    policy_reference, native C probe (brotato_enc_cpu.h), and policy_server."""
+    hidden, layers = 16, 2
+    layout = _layout(OBS, hidden, layers, ACTIONS)
+    rng = random.Random(20261222)
+    base_weights = {
+        name: [reference.f32(rng.uniform(-0.3, 0.3)) for _ in range(numel)]
+        for name, _s, numel in layout
+    }
+
+    def write_and_export(tag: str, weights_map: dict):
+        ckpt = tmp_path / f"{tag}.bin"
+        out = tmp_path / f"{tag}.json"
+        export.write_trainer_checkpoint(str(ckpt), layout,
+                                        lambda n, i: weights_map[n][i])
+        return ckpt, export.export(str(ckpt), str(out), OBS, hidden, layers, ACTIONS)
+
+    # 1. Poison row 0 of all 4 embedding tables and the 4 padding columns (996..999)
+    # of proj_w with huge sentinels; valid empty/out-of-range lookups must ignore them.
+    poisoned = {k: list(v) for k, v in base_weights.items()}
+    for emb_name in ("encoder.char_emb", "encoder.wpn_emb",
+                     "encoder.item_emb", "encoder.enemy_emb"):
+        for d in range(ENC["emb_dim"]):
+            poisoned[emb_name][d] = 777.0
+    for h in range(hidden):
+        for p in range(ENC["packed_raw"], ENC["packed_dim"]):
+            poisoned["encoder.proj_w"][h * ENC["packed_dim"] + p] = 999.0
+
+    ckpt_base, art_base = write_and_export("base", base_weights)
+    ckpt_pois, art_pois = write_and_export("poisoned", poisoned)
+
+    # Build an observation with empty/out-of-range categorical slots (row 0).
+    obs_empty = [reference.f32(rng.uniform(-0.5, 0.5)) for _ in range(OBS)]
+    obs_empty[ENC["char_idx"]] = 0.0
+    for w in range(ENC["weapon_slots"]):
+        obs_empty[ENC["wpn_base"] + w * ENC["wpn_stride"]] = 0.0 if w % 2 == 0 else -3.0
+        obs_empty[ENC["hi_wpn_base"] + w] = 2.0  # lo<=0 must still map to row 0
+    for s in range(ENC["shop_slots"]):
+        obs_empty[ENC["shop_base"] + s * ENC["shop_stride"]] = float(ENC["shop_item_kind"])
+        obs_empty[ENC["shop_base"] + s * ENC["shop_stride"] + 1] = 128.0
+        obs_empty[ENC["hi_shop_base"] + s] = 5.0  # > item_rows-1 -> row 0
+    obs_empty[ENC["crate_kind"]] = 0.0
+    obs_empty[ENC["crate_id"]] = 5.0
+    obs_empty[ENC["hi_crate_idx"]] = 0.0
+    for e in range(ENC["enkind_count"]):
+        obs_empty[ENC["enkind_base"] + e] = 0.0 if e < 3 else float(ENC["enemy_rows"] + 10)
+
+    r_base = reference.Reference(art_base).step(obs_empty)
+    r_pois = reference.Reference(art_pois).step(obs_empty)
+    assert r_pois["logits"] == r_base["logits"]
+    assert r_pois["value"] == r_base["value"]
+
+    # 2. Build observations exercising 7-bit split IDs across [0, 127, 128, 256, 293, 319].
+    obs_split = list(obs_empty)
+    obs_split[ENC["char_idx"]] = 74.0  # max character code
+    wpn_ids = [0, 127, 128, 256, 293, 319]
+    for w, wid in enumerate(wpn_ids):
+        obs_split[ENC["wpn_base"] + w * ENC["wpn_stride"]] = float((wid & 127) + 1)
+        obs_split[ENC["hi_wpn_base"] + w] = float(wid >> 7)
+    # Shop slot 0: item 293 (max item), slot 1: weapon 319 (max weapon)
+    obs_split[ENC["shop_base"] + 0 * ENC["shop_stride"]] = float(ENC["shop_item_kind"])
+    obs_split[ENC["shop_base"] + 0 * ENC["shop_stride"] + 1] = float((293 & 127) + 1)
+    obs_split[ENC["hi_shop_base"] + 0] = float(293 >> 7)
+    obs_split[ENC["shop_base"] + 1 * ENC["shop_stride"]] = float(ENC["shop_weapon_kind"])
+    obs_split[ENC["shop_base"] + 1 * ENC["shop_stride"] + 1] = float((319 & 127) + 1)
+    obs_split[ENC["hi_shop_base"] + 1] = float(319 >> 7)
+    # Crate: item 256 (lo=1, hi=2 -> code 257)
+    obs_split[ENC["crate_kind"]] = float(ENC["shop_item_kind"])
+    obs_split[ENC["crate_id"]] = float((256 & 127) + 1)
+    obs_split[ENC["hi_crate_idx"]] = float(256 >> 7)
+    for e, eid in enumerate([1, 35, 64, 100, 127, 128]):
+        obs_split[ENC["enkind_base"] + e] = float(eid)
+
+    obs_seq = [obs_empty, obs_split]
+    # Verify padding columns still ignored when active IDs are present.
+    ref_b = reference.Reference(art_base)
+    ref_p = reference.Reference(art_pois)
+    for row in obs_seq:
+        sb = ref_b.step(row)
+        sp = ref_p.step(row)
+        assert sp["logits"] == sb["logits"]
+        assert sp["value"] == sb["value"]
+
+    # Compare against native_forward_probe.c (shared brotato_enc_cpu.h)
+    obs_path = tmp_path / "split_obs.f32"
+    obs_path.write_bytes(struct.pack("<%df" % (len(obs_seq) * OBS),
+                                     *[v for row in obs_seq for v in row]))
+    out_path = tmp_path / "split_out.f32"
+    probe = _compile_native_probe(tmp_path)
+    proc = subprocess.run([str(probe), "--encoder-spec", ENC_SPEC,
+                           str(ckpt_pois), str(obs_path), str(out_path),
+                           str(len(obs_seq)), str(OBS), str(hidden),
+                           str(layers), str(ACTIONS)],
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    got_c = struct.unpack("<%df" % (len(obs_seq) * (ACTIONS + 1)), out_path.read_bytes())
+
+    ref_chk = reference.Reference(art_pois)
+    for t, row in enumerate(obs_seq):
+        exp = ref_chk.step(row)
+        got = got_c[t * (ACTIONS + 1):(t + 1) * (ACTIONS + 1)]
+        for a in range(ACTIONS):
+            assert got[a] == pytest.approx(exp["logits"][a], rel=1e-4, abs=1e-4)
+        assert got[ACTIONS] == pytest.approx(exp["value"], rel=1e-4, abs=1e-4)
+
+    # Also compile and verify policy_server.cpp over real TCP on the same artifact.
+    cxx = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
+    if cxx is not None:
+        import socket
+        srv_bin = tmp_path / "policy_server"
+        build = subprocess.run(
+            [cxx, "-O2", "-std=c++17", str(_POLICY_DIR / "policy_server.cpp"),
+             "-o", str(srv_bin), "-lm"],
+            capture_output=True, text=True,
+        )
+        assert build.returncode == 0, build.stderr
+        srv = subprocess.Popen(
+            [str(srv_bin), "--artifact", str(tmp_path / "poisoned.json"), "--port", "0"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        try:
+            ready = srv.stdout.readline().strip().split()
+            assert len(ready) == 4 and ready[0] == "READY", ready
+            port = int(ready[1])
+            assert int(ready[2]) == OBS and int(ready[3]) == ACTIONS
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+                sock.sendall(b"\x00")
+                assert sock.recv(1) == b"\x01"
+                ref_srv = reference.Reference(art_pois)
+                for row in obs_seq:
+                    exp = ref_srv.step(row)
+                    sock.sendall(b"\x01" + struct.pack("<%df" % OBS, *row))
+                    need = (ACTIONS + 1) * 4
+                    buf = bytearray()
+                    while len(buf) < need:
+                        chunk = sock.recv(need - len(buf))
+                        assert chunk
+                        buf.extend(chunk)
+                    got = struct.unpack("<%df" % (ACTIONS + 1), bytes(buf))
+                    for a in range(ACTIONS):
+                        assert got[a] == pytest.approx(exp["logits"][a], rel=1e-4, abs=1e-4)
+                    assert got[ACTIONS] == pytest.approx(exp["value"], rel=1e-4, abs=1e-4)
+        finally:
+            srv.terminate()
+            srv.wait(timeout=5)
+
+
+def test_rl_policy_gd_bridge_matches_reference_action_distribution(tmp_path):
+    """Bridge rl_policy.gd (loading brotato_policy.gd + action_mask + softmax
+    sampler) must produce the same logits, masked_logits, value, softmax
+    probability distribution, and sampled/argmax actions as policy_reference.py
+    on a brotato_emb artifact across combat, shop, level-up, and crate phases."""
+    import math
+
+    engine = _godot3()
+    bridge_mod_dir = (
+        Path(__file__).resolve().parents[1]
+        / "ocean" / "brotato" / "bridge" / "mod" / "res"
+        / "mods-unpacked" / "rlbridge-headlessrl"
+    )
+    project = tmp_path / "bridge_proj"
+    mod_dst = project / "mods-unpacked" / "rlbridge-headlessrl"
+    mod_dst.mkdir(parents=True)
+    shutil.copy(bridge_mod_dir / "rl_policy.gd", mod_dst / "rl_policy.gd")
+    shutil.copy(_POLICY_DIR / "brotato_policy.gd", mod_dst / "brotato_policy.gd")
+    (project / "project.godot").write_text(
+        'config_version=4\n\n[application]\n\nconfig/name="rl_policy_validate"\n')
+
+    hidden, layers = 32, 2
+    rng = random.Random(20261223)
+    layout = _layout(OBS, hidden, layers, ACTIONS)
+    ckpt = tmp_path / "bridge_ckpt.bin"
+    _write_checkpoint(ckpt, layout,
+                      lambda _n, _i: reference.f32(rng.uniform(-0.4, 0.4)))
+    art_path = tmp_path / "bridge_policy.json"
+    artifact = export.export(str(ckpt), str(art_path), OBS, hidden, layers, ACTIONS)
+
+    # Construct 4 phase-distinct observations with valid 7-bit split IDs > 128.
+    def make_obs(phase: int, crate_open: bool = False):
+        row = [reference.f32(rng.uniform(-0.3, 0.3)) for _ in range(OBS)]
+        reference._populate_brotato_emb_ids(row, ENC, rng)
+        row[7] = float(phase)
+        row[8] = 1.5  # materials/100 = 150 gold
+        row[169] = float(ENC["shop_weapon_kind"]) if crate_open else 0.0
+        row[170] = float((257 & 127) + 1) if crate_open else 0.0
+        row[ENC["hi_crate_idx"]] = float(257 >> 7) if crate_open else 0.0
+        row[173] = 20.0  # level_up.reroll_price
+        row[468] = 0.5   # ban_tokens/8
+        for i in range(4):
+            row[145 + i * 4] = 1.0 if i < 2 else 0.0
+            row[469 + i] = 1.0 if i < 3 else 0.0
+        row[160] = 1.0  # shop.reroll_available
+        return row
+
+    obs_seq = [make_obs(0), make_obs(1), make_obs(2, False), make_obs(2, True)]
+    sample_seed = 777
+    in_path = tmp_path / "bridge_in.json"
+    out_path = tmp_path / "bridge_out.json"
+    in_path.write_text(json.dumps({
+        "artifact": str(art_path),
+        "sample_seed": sample_seed,
+        "obs": obs_seq,
+    }))
+
+    harness_gd = project / "validate_rl_policy.gd"
+    harness_gd.write_text("""extends SceneTree
+
+const RLPolicy := preload("res://mods-unpacked/rlbridge-headlessrl/rl_policy.gd")
+
+func _init() -> void:
+	var opts := {}
+	for arg in OS.get_cmdline_args():
+		var s := str(arg)
+		if s.begins_with("--") and s.find("=") > 2:
+			var eq := s.find("=")
+			opts[s.substr(2, eq - 2)] = s.substr(eq + 1)
+	var f := File.new()
+	if f.open(opts["in"], File.READ) != OK:
+		quit(2)
+		return
+	var cfg = JSON.parse(f.get_as_text()).result
+	f.close()
+
+	var rp = RLPolicy.new()
+	var loaded = rp.load_artifact(cfg["artifact"])
+	if not loaded.get("ok", false):
+		printerr("rl_policy load failed: ", loaded.get("error", ""))
+		quit(1)
+		return
+
+	var out := {"arch": loaded.get("arch", ""), "argmax": [], "sample": []}
+	for mode in ["argmax", "sample"]:
+		rp.reset()
+		rp.configure(mode, int(cfg["sample_seed"]))
+		for raw_obs in cfg["obs"]:
+			var obs := PoolRealArray()
+			obs.resize(raw_obs.size())
+			for i in range(raw_obs.size()):
+				obs[i] = float(raw_obs[i])
+			var mask: PoolByteArray = rp.legal_mask_for(obs)
+			var res: Dictionary = rp.step(obs)
+			if not res.get("ok", false):
+				printerr("rl_policy step failed: ", res.get("error", ""))
+				quit(1)
+				return
+			var logits := []
+			var mlogits := []
+			var mlist := []
+			for a in range(res["logits"].size()):
+				logits.append(float(res["logits"][a]))
+				mlogits.append(float(res["masked_logits"][a]))
+			for a in range(mask.size()):
+				mlist.append(int(mask[a]))
+			out[mode].append({
+				"action": int(res["action"]),
+				"value": float(res["value"]),
+				"logits": logits,
+				"masked_logits": mlogits,
+				"mask": mlist,
+			})
+
+	var wf := File.new()
+	if wf.open(opts["out"], File.WRITE) != OK:
+		quit(2)
+		return
+	wf.store_string(JSON.print(out))
+	wf.close()
+	quit(0)
+""")
+
+    cmd = [str(engine), "--path", str(project), "--no-window",
+           "--disable-audio", "--fixed-fps", "60",
+           "--script", "res://validate_rl_policy.gd", "--",
+           "--in=%s" % in_path, "--out=%s" % out_path]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    if "X11 Display is not available" in (proc.stdout + proc.stderr):
+        if shutil.which("xvfb-run"):
+            proc = subprocess.run(
+                ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24"] + cmd,
+                capture_output=True, text=True, timeout=300)
+        else:
+            pytest.skip("Godot 3.x engine is X11-only and no DISPLAY/xvfb is available")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    got = json.loads(out_path.read_text())
+    assert got["arch"] == "brotato_emb"
+
+    def softmax(vals):
+        hi = max(vals)
+        exps = [math.exp(v - hi) for v in vals]
+        s = sum(exps)
+        return [e / s for e in exps]
+
+    # Exact xorshift32 sampler matching rl_policy.gd:294-332.
+    rng_state = (sample_seed + 0x9E3779B9) & 0xFFFFFFFF
+    if rng_state == 0:
+        rng_state = 1
+
+    def xorshift32():
+        nonlocal rng_state
+        x = rng_state
+        x = (x ^ ((x << 13) & 0xFFFFFFFF)) & 0xFFFFFFFF
+        x = (x ^ (x >> 17)) & 0xFFFFFFFF
+        x = (x ^ ((x << 5) & 0xFFFFFFFF)) & 0xFFFFFFFF
+        rng_state = x
+        return x
+
+    xorshift32()
+    xorshift32()
+
+    ref_arg = reference.Reference(artifact)
+    ref_smp = reference.Reference(artifact)
+    for t, obs in enumerate(obs_seq):
+        g_arg = got["argmax"][t]
+        g_smp = got["sample"][t]
+        mask = g_arg["mask"]
+        assert len(mask) == ACTIONS
+        exp_arg = ref_arg.step(obs, mask)
+        exp_smp = ref_smp.step(obs, mask)
+
+        # Argmax mode: logits, masked_logits, value, action, and softmax distribution match.
+        assert g_arg["action"] == exp_arg["action"]
+        assert mask[g_arg["action"]] == 1
+        assert g_arg["value"] == pytest.approx(exp_arg["value"], rel=1e-5, abs=1e-4)
+        for a in range(ACTIONS):
+            assert g_arg["logits"][a] == pytest.approx(exp_arg["logits"][a], rel=1e-5, abs=1e-4)
+            assert g_arg["masked_logits"][a] == pytest.approx(exp_arg["masked_logits"][a], rel=1e-5, abs=1e-4)
+
+        p_got = softmax(g_smp["masked_logits"])
+        p_exp = softmax(exp_smp["masked_logits"])
+        for a in range(ACTIONS):
+            assert p_got[a] == pytest.approx(p_exp[a], rel=1e-5, abs=1e-5)
+            if mask[a] == 0:
+                assert p_got[a] == 0.0
+
+        # Sample mode: same PRNG draw produces the exact same sampled action.
+        u = (float(xorshift32()) / 4294967296.0)
+        acc = 0.0
+        exp_drawn = ACTIONS - 1
+        for a, p in enumerate(p_exp):
+            acc += p
+            if u < acc:
+                exp_drawn = a
+                break
+        assert g_smp["action"] == exp_drawn
+        assert mask[g_smp["action"]] == 1

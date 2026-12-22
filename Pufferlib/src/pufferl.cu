@@ -3126,7 +3126,8 @@ EvalResult run_eval(Ini* ini, TrainContext* ctx, int mode, int verbose,
 
 #define PUF_STATE_MAGIC 0x50554653u
 #define PUF_STATE_VERSION_V1 1u
-#define PUF_STATE_VERSION 2u
+#define PUF_STATE_VERSION_V2 2u
+#define PUF_STATE_VERSION 3u
 
 typedef struct {
     unsigned int magic;
@@ -3167,6 +3168,31 @@ typedef struct {
     float saved_lr;
     float saved_ent_coef;
     unsigned long long rng_payload_bytes;
+} PufTrainStateHeaderV2;
+
+typedef struct {
+    unsigned int magic;
+    unsigned int version;
+    int obs_size;
+    int act_n;
+    int num_atns;
+    int hidden_size;
+    int num_layers;
+    int world_size;
+    long total_elems;
+    long global_step;
+    long epoch;
+    double elapsed_sec;
+    char layout_hash[65];
+    char git_commit[65];
+    int rng_num_buffers;
+    int rng_agents_per_buf;
+    int rng_state_sizeof;
+    int reserved_flags;
+    float saved_lr;
+    float saved_ent_coef;
+    unsigned long long rng_payload_bytes;
+    unsigned long long env_state_payload_bytes;
 } PufTrainStateHeader;
 
 static volatile sig_atomic_t g_puf_stop = 0;
@@ -3247,6 +3273,14 @@ void puf_save_train_state(Ini* ini, PuffeRL* p, const char* ckpt_path) {
             p->rng_states[i], (size_t)rng_buf_bytes, cudaMemcpyDeviceToHost);
     }
 
+    void* env_state_buf = NULL;
+    size_t env_state_bytes = 0;
+#ifdef PUF_HAS_ENV_STATE_HOOK
+    env_state_bytes = puf_env_state_save(p->vec->envs,
+        PUF_BACKEND == PUF_GPU ? p->vec->total_agents : p->vec->size, &env_state_buf);
+#endif
+    hdr.env_state_payload_bytes = (unsigned long long)env_state_bytes;
+
     char state_path[4128];
     char tmp_path[4160];
     snprintf(state_path, sizeof(state_path), "%s.state", ckpt_path);
@@ -3259,9 +3293,14 @@ void puf_save_train_state(Ini* ini, PuffeRL* p, const char* ckpt_path) {
         && "failed to write optimizer momentum");
     assert(fwrite(rng_buf, 1, (size_t)rng_payload_bytes, fp) == (size_t)rng_payload_bytes
         && "failed to write trainer RNG states");
+    if (env_state_bytes > 0) {
+        assert(env_state_buf && fwrite(env_state_buf, 1, env_state_bytes, fp) == env_state_bytes
+            && "failed to write env state payload");
+    }
     assert(fflush(fp) == 0 && "failed to flush train state");
     fsync(fileno(fp));
     fclose(fp);
+    free(env_state_buf);
     free(rng_buf);
     free(buf);
     assert(rename(tmp_path, state_path) == 0 && "failed to publish train state");
@@ -3276,6 +3315,8 @@ void puf_save_train_state(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     DictItem* it_char = dict_find(env_sec, "character");
     DictItem* it_wpn = dict_find(env_sec, "starting_weapon");
     DictItem* it_diff = dict_find(env_sec, "difficulty");
+    DictItem* it_diffs = dict_find(env_sec, "difficulties");
+    DictItem* it_curr = dict_find(env_sec, "curriculum");
     DictItem* it_endless = dict_find(env_sec, "endless");
     DictItem* it_decay = dict_find(env_sec, "rw_decay_steps");
     fprintf(mfp,
@@ -3316,6 +3357,12 @@ void puf_save_train_state(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     if (it_diff) {
         fprintf(mfp, ",\n  \"difficulty\": %d", (int)it_diff->value);
     }
+    if (it_diffs && it_diffs->str && it_diffs->str[0]) {
+        fprintf(mfp, ",\n  \"difficulties\": \"%s\"", it_diffs->str);
+    }
+    if (it_curr && it_curr->str && it_curr->str[0]) {
+        fprintf(mfp, ",\n  \"curriculum\": \"%s\"", it_curr->str);
+    }
     if (it_endless) {
         fprintf(mfp, ",\n  \"endless\": %d", (int)it_endless->value);
     }
@@ -3355,15 +3402,23 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     assert(fread(&hdr_v1, sizeof(hdr_v1), 1, fp) == 1
         && "failed to read train state header");
     assert(hdr_v1.magic == PUF_STATE_MAGIC
-        && (hdr_v1.version == PUF_STATE_VERSION_V1 || hdr_v1.version == PUF_STATE_VERSION)
+        && (hdr_v1.version == PUF_STATE_VERSION_V1
+            || hdr_v1.version == PUF_STATE_VERSION_V2
+            || hdr_v1.version == PUF_STATE_VERSION)
         && "unsupported train state format");
 
     PufTrainStateHeader hdr = {0};
     memcpy(&hdr, &hdr_v1, sizeof(hdr_v1));
-    if (hdr.version == PUF_STATE_VERSION) {
+    if (hdr.version == PUF_STATE_VERSION_V2) {
+        PufTrainStateHeaderV2 hdr_v2 = {0};
+        assert(fseek(fp, 0, SEEK_SET) == 0 && "failed to rewind train state");
+        assert(fread(&hdr_v2, sizeof(hdr_v2), 1, fp) == 1
+            && "failed to read v2 train state header");
+        memcpy(&hdr, &hdr_v2, sizeof(hdr_v2));
+    } else if (hdr.version == PUF_STATE_VERSION) {
         assert(fseek(fp, 0, SEEK_SET) == 0 && "failed to rewind train state");
         assert(fread(&hdr, sizeof(hdr), 1, fp) == 1
-            && "failed to read v2 train state header");
+            && "failed to read v3 train state header");
     }
     hdr.layout_hash[64] = 0;
     hdr.git_commit[64] = 0;
@@ -3419,7 +3474,8 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     unsigned long long expected_rng_bytes = (unsigned long long)num_buffers * rng_buf_bytes;
     const char* rng_mode = "reseeded_v1";
 
-    if (hdr.version == PUF_STATE_VERSION
+    int has_rng_hdr = (hdr.version == PUF_STATE_VERSION_V2 || hdr.version == PUF_STATE_VERSION);
+    if (has_rng_hdr
             && hdr.rng_num_buffers == num_buffers
             && hdr.rng_agents_per_buf == agents_per_buf
             && hdr.rng_state_sizeof == rng_sizeof
@@ -3435,6 +3491,10 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
         free(rng_buf);
         rng_mode = "exact";
     } else {
+        if (has_rng_hdr && hdr.rng_payload_bytes > 0) {
+            assert(fseek(fp, (long)hdr.rng_payload_bytes, SEEK_CUR) == 0
+                && "failed to skip resized RNG payload");
+        }
         // When world geometry changes across sessions (e.g. L4 6144 -> A100 8192) or
         // loading legacy v1 state, advance RNG seed deterministically by step/epoch so
         // resumed rollouts never replay step-0 action noise.
@@ -3445,7 +3505,16 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
             rng_init<<<grid_size(agents_per_buf), BLOCK_SIZE>>>(
                 p->rng_states[i], derived_seed + (ulong)i, agents_per_buf);
         }
-        rng_mode = (hdr.version == PUF_STATE_VERSION) ? "reseeded_shape_changed" : "reseeded_v1";
+        rng_mode = has_rng_hdr ? "reseeded_shape_changed" : "reseeded_v1";
+    }
+    void* env_state_buf = NULL;
+    size_t env_state_bytes = 0;
+    if (hdr.version == PUF_STATE_VERSION && hdr.env_state_payload_bytes > 0) {
+        env_state_bytes = (size_t)hdr.env_state_payload_bytes;
+        env_state_buf = malloc(env_state_bytes);
+        assert(env_state_buf && "failed to allocate env state restore buffer");
+        assert(fread(env_state_buf, 1, env_state_bytes, fp) == env_state_bytes
+            && "failed to read env state payload");
     }
     fclose(fp);
 
@@ -3457,6 +3526,17 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     p->start_time = now - hdr.elapsed_sec;
 
     puf_sync_schedules(p, p->default_stream);
+#ifdef PUF_HAS_ENV_STATE_HOOK
+    if (env_state_buf != NULL && env_state_bytes > 0) {
+        if (PUF_BACKEND == PUF_GPU && p->streams != NULL) {
+            puf_bind_stream(p->streams[0]);
+        }
+        puf_env_state_load(p->vec->envs,
+            PUF_BACKEND == PUF_GPU ? p->vec->total_agents : p->vec->size,
+            env_state_buf, env_state_bytes);
+    }
+#endif
+    free(env_state_buf);
     puf_sync_env_step(p);
     cudaDeviceSynchronize();
 

@@ -11,6 +11,7 @@ TESTS = Path(__file__).resolve().parent
 BRIDGE = TESTS.parent / "ocean/brotato/bridge"
 sys.path.insert(0, str(BRIDGE))
 from compare_distribution import compile_sim, method_lines, simulate
+from character_distribution import ROSTER
 from distribution_stats import Comparison
 from eval_game import MIN_GAME_MEMORY_KIB, available_kib, game_parallel
 from wave_distribution import reach_comparison, reach_interval, wave_data
@@ -100,6 +101,26 @@ def test_real_core_against_recording(tmp_path):
         with pytest.raises(ValueError, match="未完整覆盖"):
             wave_data(episode, 31)
     assert completed >= 1
+
+
+def test_character_distribution(tmp_path):
+    exe = compile_sim(tmp_path)
+    results = {}
+    for seed, (character, weapon) in enumerate(ROSTER.items(), 601):
+        data = subprocess.check_output([str(exe), str(seed), "12000", "1", "3", "0", character, weapon])
+        results[character] = wave_data(json.loads(data), 3)
+    # v1.2.0.7、Godot 3.7-dev1，危险 6 无尽无敌脚本，种子 601–608 的战斗观测与逐波摘要。
+    assert [w["steals"] for w in results["gangster"]] == [1, 1, 0]
+    assert all(w["structures"] == 1 for w in results["engineer"])
+    assert results["arsonist"][0]["burning"] > 0
+    assert all(w["pets"] == 2 and w["weapon_damage"] == 0 for w in results["beast_master"])
+    assert [w["evolution"] for w in results["mad_scientist"]] == [0, 2, 4]
+    assert [w["mapped"] for w in results["time_shifter"]] == [1, 2, 6]
+    assert results["droid"][0]["parts"] == 0 and results["droid"][1]["parts"] == 1
+    assert results["brawler"][0]["weapon_range"] == 125
+    assert results["brawler"][0]["weapon_damage"] == 8
+    for character, weapon in (("bad_character", "none"), ("engineer", "bad_weapon")):
+        assert subprocess.run([str(exe), "601", "12000", "1", "3", "0", character, weapon]).returncode == 2
 
 
 def test_focused_distribution(tmp_path):

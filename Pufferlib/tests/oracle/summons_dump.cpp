@@ -17,8 +17,8 @@ static void horde(std::istream& in) {
     for (auto& w : s.elite_wave) w = 0;
     while (in >> wave) s.elite_wave[at++] = wave;
     int start = at;
-    bt_add_more_horde_waves(&s, 9, 10, 1, &at);
-    bt_add_more_horde_waves(&s, 11, 19, 2, &at);
+    bt_add_more_horde_waves(&s, 9, 10, 1, &at, s.elite_wave, s.elite_type, s.elite_kind);
+    bt_add_more_horde_waves(&s, 11, 19, 2, &at, s.elite_wave, s.elite_type, s.elite_kind);
     assert(utils == s.utils_rng.state);
     cout << "[[";
     for (int i = start; i < at; ++i) {

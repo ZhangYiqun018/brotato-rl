@@ -364,6 +364,34 @@ static void burning_character_effects(void) {
           "fire puddle burns an enemy inside its area");
 }
 
+static void arsonist_death_triggers() {
+    // main.gd:543,603–616,801–816，arsonist_effect_burning_death_puddle.tres:17。
+    init(BT_CHARACTER_ARSONIST);
+    bt_apply_item(&A, BT_ITEM_IDX_WILL_O_THE_WISP);
+    A.character_fire_puddle_chance = 100;
+    int cold = spawn_test_enemy(400, 500, 1);
+    bt_credit_kill(&A, cold, 1);
+    int clear = spawn_test_enemy(500, 500, 1);
+    bt_apply_enemy_burn(&A, clear, 4, 4);
+    bt_mark_enemy_dead(&A, clear, 0, 1);
+    check(A.fire_pud_count == 0 && A.gwb_kills[0] == 0, "no puddle for cold kill or room cleanup");
+    int hot = spawn_test_enemy(600, 500, 1);
+    bt_apply_enemy_burn(&A, hot, 4, 4);
+    bt_credit_kill(&A, hot, 1);
+    check(A.fire_pud_count == 1 && A.gwb_kills[0] == 1, "direct hit on burning enemy counts once");
+    int last = spawn_test_enemy(700, 500, 1);
+    bt_queue_burn_kill(&A, last);
+    bt_drain_kill_q(&A);
+    check(A.fire_pud_count == 2 && A.gwb_kills[0] == 2, "last burn tick still counts after timer expiry");
+
+    // arsonist_explosion_burning_data.tres:8–11，weapon_service.gd:307–313,355–361,529–531。
+    init(BT_CHARACTER_ARSONIST);
+    bt_core_stat_add(&A, 8, 2);
+    bt_core_stat_add(&A, 5, 50);
+    bt_item_fire_puddle_spawn(&A, 500, 500, A.character_fire_puddle_burning, 1.6f, 1.6f);
+    check(A.fire_pud_dmg[0] == 9, "fire damage applies percent bonus after elemental scaling");
+}
+
 static void explosive_character_effects(void) {
     printf("[19] explosion character effects\n");
     static float obs[BT_OBS_SIZE];
@@ -1284,6 +1312,7 @@ int main(void) {
     demon_episode();
     burning_character_effects();
     explosive_character_effects();
+    arsonist_death_triggers();
     material_pickup_effects();
 
     printf("\n%d checks, %d failures\n", g_checks, g_failures);

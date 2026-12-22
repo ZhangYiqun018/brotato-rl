@@ -93,6 +93,27 @@ static void tree_drops() {
     }
 }
 
+static void fire_body_entry() {
+    // fire_puddle.tscn:43–49、fire_puddle.gd:35–45,84–94、chaser.tscn:8,22–24。
+    bt_core_init(&state, 603, 0, 1, BT_CHARACTER_ARSONIST, BT_WEAPON_NONE);
+    bt_item_fire_puddle_spawn(&state, 500, 500, state.character_fire_puddle_burning, 1, 1);
+    for (int i = 0; i < 12; ++i) bt_item_fire_puddle_step(&state);
+    int k = kind("chaser");
+    for (int i = 0; i < 4; ++i) {
+        int offset = i % 2 + (i < 2 ? 59 : 47);
+        bt_spawn_kind_at(&state, i, k, 500 + (i < 2 ? offset : 0), 499 + (i >= 2 ? offset : 0), 0);
+    }
+    bt_item_fire_puddle_step(&state);
+    assert(state.eburn[0] > 0 && state.eburn[1] == 0);
+    assert(state.eburn[2] > 0 && state.eburn[3] == 0);
+    bt_item_fire_puddle_reset(&state);
+    bt_item_fire_puddle_spawn(&state, 510, 500, state.character_fire_puddle_burning, 1, 1);
+    bt_item_fire_puddle_step(&state);
+    assert(state.eburn[1] == 0);
+    for (int i = 1; i < 12; ++i) bt_item_fire_puddle_step(&state);
+    assert(state.eburn[1] > 0);
+}
+
 static void charge_puddle(int evolution, int type) {
     bt_core_init_rng(&state, 101, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE, 0);
     state.invulnerable = 1;
@@ -180,6 +201,7 @@ int main() {
     overlapping_shot(1, 2);
     overlapping_shot(2, 0);
     tree_drops();
+    fire_body_entry();
     charge_puddle(BT_EVO_MUTANT, BT_PUDDLE_ACID);
     charge_puddle(BT_EVO_MECA, BT_PUDDLE_PETROL);
     int winners = 0;

@@ -32,8 +32,7 @@
  * _physics_process after the structure is instantiated; the animation's method
  * frame calls shoot() (the sound + the wanted_to_spawn_fruit signal), and only
  * turret.gd:155-157 _on_AnimationPlayer_animation_finished rolls
- * _cooldown = _get_next_cooldown().  This core models no animation for any
- * turret, so both waits are constants measured against the oracle: on
+ * _cooldown = _get_next_cooldown().  Garden waits were measured on
  * v5_demon_s1 the game's garden becomes a live pet at tick 1974 and its fruit
  * draws (sound + tier pick + dist + destination = 11 draws) land at tick 1987 --
  * 13 frames later.  The roll then draws 3 more after the 0.1 s (6 frame)
@@ -1537,7 +1536,7 @@ typedef struct BtState {
     unsigned short pet_row[BT_MAX_PET];     /* BT_ITEM_EFF_ROWS row instantiated */
     float pet_double[BT_MAX_PET];           /* LootwormEffect.double_chance in force */
     float pet_lm_cd[BT_MAX_PET];            /* BotOMineEffect landmine cadence (s) */
-    float pet_lm_timer[BT_MAX_PET];         /* BotOMineEffect landmine countdown (s) */
+    float pet_lm_timer[BT_MAX_PET];         /* 地雷倒计时、花园阶段或普通炮塔射击动画帧 */
     /* per-pet burning carried by the pet's own shots (turret_flame /
      * Blazemander); written at spawn, read by the friendly-projectile hit. */
     float pet_burn_chance[BT_MAX_PET];
@@ -1607,9 +1606,9 @@ typedef struct BtState {
     unsigned short pet_ai_row[BT_MAX_PET];  /* pet_row this AI state was built from */
     unsigned char pet_ai_init[BT_MAX_PET];  /* 1 = per-slot state initialised */
     unsigned char pet_dead[BT_MAX_PET];     /* Scapegoat: unit dead (reviving) */
-    unsigned char pet_zone_in[BT_MAX_PET];  /* DocMoth: boost zone covers the player */
+    unsigned char pet_zone_in[BT_MAX_PET];  /* DocMoth 玩家入区，Ratzilla 上帧范围内有敌人 */
     unsigned char pet_tree_in[BT_MAX_PET];  /* Lootworm: TreeArea2D holds >=1 tree */
-    unsigned char pet_melee[BT_MAX_PET];    /* Lootworm swing flag or Bonk Dog charge frames */
+    unsigned char pet_melee[BT_MAX_PET];    /* Lootworm、Ratzilla 挥击标志或 Bonk Dog 蓄力帧数 */
     unsigned char pet_mad[BT_MAX_PET];      /* CatlingGun: player/pet inside PlayerTriggerZone */
     unsigned char pet_subclass[BT_MAX_PET]; /* Pet subclass behaviour selector */
     unsigned char pet_weapon_ready[BT_MAX_PET]; /* Ammosaurus copied weapon initialised */
@@ -1623,11 +1622,11 @@ typedef struct BtState {
     float pet_revive_dur[BT_MAX_PET];       /* Scapegoat revive_duration (this instance) */
     float pet_melee_cd[BT_MAX_PET];         /* Lootworm cooldown / Mosquitor phase (s), secondary attack wait (ticks) */
     float pet_hit_dmg[BT_MAX_PET];          /* Lootworm _hitbox.damage (persists within a wave) */
-    short pet_melee_tgt[BT_MAX_PET];        /* Lootworm: tree slot for the deferred hit (-1 none) */
+    short pet_melee_tgt[BT_MAX_PET];        /* Lootworm 待命中的树或 Ratzilla 当前敌人，-1 表示无目标 */
     float pet_wb_dist[BT_MAX_PET];          /* WanderingBot: class-init `distance` (rand_range 100..200) */
     float pet_wb_rots[BT_MAX_PET];          /* WanderingBot: class-init `rotation_speed` (2..2.5) */
     float pet_wb_angle[BT_MAX_PET];         /* WanderingBot: class-init `_angle` (0..2*PI) */
-    float pet_tx[BT_MAX_PET], pet_ty[BT_MAX_PET];  /* movement target */
+    float pet_tx[BT_MAX_PET], pet_ty[BT_MAX_PET];  /* 移动目标，普通炮塔以 pet_tx 保存上次射击角度 */
     float pet_pangle[BT_MAX_PET];           /* DocMoth patrol angle */
     float pet_pphase[BT_MAX_PET];           /* DocMoth patrol phase */
     float pet_pradius[BT_MAX_PET];          /* DocMoth patrol radius */
@@ -1783,7 +1782,7 @@ typedef struct BtState {
     unsigned short crate_dig[BT_MAX];
     unsigned char pr_summon[BT_MAX_PROJ];
     float burn_chance, burn_dmg, burn_dur;   /* player's burn chance/damage/ticks */
-    unsigned char fire_pud_alive[40];
+    unsigned char fire_pud_alive[40];       /* 0 空闲，1–12 生成动画帧，12 保持最终尺寸 */
     unsigned int fire_pud_source[40], fire_pud_inside[40][(BT_MAX + 31) / 32];
     float fire_pud_x[40], fire_pud_y[40], fire_pud_t[40];
     float fire_pud_dmg[40], fire_pud_dur[40];
@@ -2477,6 +2476,8 @@ typedef struct BtState {
     unsigned short ep_start_wave;
     unsigned short snap_last_wave;
     unsigned char ep_from_snapshot;
+    /* Deferred difficulty transition for auto curriculum (0 = none, d + 1 = apply d on next reset). */
+    unsigned char pending_difficulty;
 } BtState;
 
 /* Keep membership and the source-compatible byte flags together. Callers that

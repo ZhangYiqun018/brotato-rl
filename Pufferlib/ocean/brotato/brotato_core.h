@@ -2262,15 +2262,14 @@ BT_HD static void bt_fire_groups(BT_DEVICE BtState* s, float elapsed) {
                                                     : &BT_GROUPS[s->live_group[g]];
         float timing = (dyn != 0) ? (float)s->lg_timing[g] : (float)grp->timing;
         float interval = (dyn == 1) ? s->lg_interval[g] : grp->repeat_interval;
-        if (grp->is_neutral && s->generation.trees_start_wave > 0) timing = 0.0f;
+        int early_tree = grp->is_neutral && s->generation.trees_start_wave > 0 && elapsed <= 5.0f;
         /* wave_manager.gd:192-196 gate every group, the generated ones included. */
         if (!bt_group_enabled(grp, s->difficulty, elite_wave, horde_wave)) continue;
         if (dyn == 0 && grp->unit_count == 0) continue;
         int fire = 0, first = 0;
-        /* trees_start_wave is Explorer-only; Bull uses the group's own timing. */
         if (pass == 0) {
             if (s->group_fired[g]) continue;
-            if (timing <= elapsed || grp->is_boss) {
+            if (timing <= elapsed || grp->is_boss || early_tree) {
                 s->group_fired[g] = 1;
                 fire = 1;
                 first = 1;
@@ -2338,17 +2337,16 @@ BT_HD static int bt_roll_elite_wave(BT_DEVICE BtState* s, int base, int event) {
 }
 
 BT_HD static void bt_add_more_horde_waves(BT_DEVICE BtState* s, int from_wave,
-                                          int to_wave, int count, int* at) {
-    // run_data.gd:1193,1219-1225. The candidate window can exceed the event count.
-    enum { window = 9 };
-    int free_waves[window];
-    int nfree = 0;
+                                          int to_wave, int count, BT_THREAD int* at,
+                                          BT_DEVICE unsigned char* waves, BT_DEVICE unsigned char* types,
+                                          BT_DEVICE unsigned short* kinds) {
+    int free_waves[9], nfree = 0;
     for (int wave = from_wave; wave <= to_wave; wave++) {
         if (wave % 10 == 0) continue;
         int used = 0;
-        for (int i = 0; i < BT_ELITE_EVENTS; i++)
-            if ((int)s->elite_wave[i] == wave) { used = 1; break; }
-        if (!used && nfree < window) free_waves[nfree++] = wave;
+        for (int i = 0; i < *at; i++)
+            if ((int)waves[i] == wave) { used = 1; break; }
+        if (!used && nfree < 9) free_waves[nfree++] = wave;
     }
     for (int i = nfree - 1; i > 0; i--) {
         int j = (int)bt_rng_bounded(&s->rng, (unsigned int)(i + 1));
@@ -2356,41 +2354,50 @@ BT_HD static void bt_add_more_horde_waves(BT_DEVICE BtState* s, int from_wave,
     }
     int add = count < nfree ? count : nfree;
     for (int i = 0; i < add && *at < BT_ELITE_EVENTS; i++, (*at)++) {
-        s->elite_wave[*at] = (unsigned char)free_waves[i];
-        s->elite_type[*at] = 1;
-        s->elite_kind[*at] = 0;
+        waves[*at] = (unsigned char)(free_waves[i] > 255 ? 255 : free_waves[i]);
+        types[*at] = 1;
+        kinds[*at] = 0;
     }
 }
 
-/* --- elite/horde schedule (run_data.gd:1126-1163, D5): elites from the zone's
- * NEUTRAL camp list --- */
+BT_HD static int bt_elite_batch(BT_DEVICE BtState* s, int base, float chance,
+                                BT_DEVICE unsigned char* waves, BT_DEVICE unsigned char* types,
+                                BT_DEVICE unsigned short* kinds) {
+    unsigned short available[BT_MAX_ELITES];
+    int remaining = bt_zone_elites_by_camp(s, 0, 1, available);
+    int n = (int)BT_ELITE_NB_BY_DIFFICULTY[s->difficulty];
+    for (int i = 0; i < n; i++) {
+        int horde = bt_roll_horde(s, i, chance);
+        int wave = bt_roll_elite_wave(s, base, i);
+        waves[i] = (unsigned char)(wave > 255 ? 255 : wave);
+        types[i] = (unsigned char)horde;
+        kinds[i] = 0;
+        if (horde || !remaining) continue;
+        int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)remaining);
+        kinds[i] = available[pick];
+        for (int j = pick + 1; j < remaining; j++) available[j - 1] = available[j];
+        remaining--;
+    }
+    if (s->scalar_effect[BT_ISTR_MORE_HORDE] == 0.0f) return n;
+    if (base == 10) bt_add_more_horde_waves(s, 9, 10, 1, &n, waves, types, kinds);
+    bt_add_more_horde_waves(s, base + 1, base + 9, 2, &n, waves, types, kinds);
+    for (int i = 1; i < n; ++i) {
+        for (int j = i; j > 0 && waves[j] < waves[j - 1]; --j) {
+            unsigned char w = waves[j], t = types[j];
+            unsigned short k = kinds[j];
+            waves[j] = waves[j - 1]; types[j] = types[j - 1]; kinds[j] = kinds[j - 1];
+            waves[j - 1] = w; types[j - 1] = t; kinds[j - 1] = k;
+        }
+    }
+    return n;
+}
+
 BT_HD static void bt_schedule_elites(BT_DEVICE BtState* s) {
     for (int i = 0; i < BT_ELITE_EVENTS; i++) {
         s->elite_wave[i] = 0; s->elite_type[i] = 0; s->elite_kind[i] = 0; s->elite_fired[i] = 0;
         s->elite_evo[i] = 0;
     }
-    int nb = (int)BT_ELITE_NB_BY_DIFFICULTY[s->difficulty];
-    unsigned short available[BT_MAX_ELITES];
-    int remaining = bt_zone_elites_by_camp(s, 0, 1, available);
-    for (int i = 0; i < nb && i < BT_ELITE_EVENTS; i++) {
-        int horde = bt_roll_horde(s, i, BT_ELITE_HORDE_CHANCE);
-        int wave = bt_roll_elite_wave(s, BT_ELITE_BASE_WAVE, i);
-        s->elite_wave[i] = (unsigned char)wave;
-        s->elite_type[i] = (unsigned char)horde;
-        if (!horde) {
-            int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)remaining);
-            s->elite_kind[i] = available[pick];
-            for (int j = pick + 1; j < remaining; j++) available[j - 1] = available[j];
-            remaining--;
-        }
-    }
-    if (s->scalar_effect[BT_ISTR_MORE_HORDE] != 0.0f) {
-        int at = nb;
-        if (BT_ELITE_BASE_WAVE == 10)
-            bt_add_more_horde_waves(s, 9, 10, 1, &at);
-        bt_add_more_horde_waves(s, BT_ELITE_BASE_WAVE + 1,
-                                BT_ELITE_BASE_WAVE + 9, 2, &at);
-    }
+    bt_elite_batch(s, BT_ELITE_BASE_WAVE, BT_ELITE_HORDE_CHANCE, s->elite_wave, s->elite_type, s->elite_kind);
 }
 
 /* run_data.gd:603-621: the final wave samples `bosses_spawn` without
@@ -2478,12 +2485,6 @@ BT_HD static void bt_spawn_elite_group(BT_DEVICE BtState* s, int kind) {
 /* brotato_enemy_evolution.h: the wave's elite camp roll */
 BT_HD static void bt_elite_evo_apply(BT_DEVICE BtState* s);
 
-/* run_data.gd:629-679 init_elites_spawn(base_wave, horde_chance) for the endless
- * reschedule (main.gd:931-933 clean_up_room: init_elites_spawn(current_wave + 10,
- * 0.0) every 10th wave at wave >= 10).  Appends up to BT_ELITE_EVENTS events into
- * the rolling oe_* buffer, compacting already-fired entries first (the source
- * list only grows; dropping fired events is equivalent and keeps the buffer
- * bounded to the two live decades). */
 BT_HD static void bt_schedule_nightmare(BT_DEVICE BtState* s, int base_wave);
 
 BT_HD static void bt_schedule_elites_endless(BT_DEVICE BtState* s, int base_wave, float horde_chance) {
@@ -2498,9 +2499,9 @@ BT_HD static void bt_schedule_elites_endless(BT_DEVICE BtState* s, int base_wave
      * source list only grows and its entries are harmless there, but this buffer
      * is bounded, so a scheduled wave that was never visited (a skippable /
      * jumped wave, or the 255 clamp of oe_wave) must still be reclaimable or
-     * oe_n would grow 3 per decade and trip oe_overflow at deep waves.  With the
+     * oe_n would grow every decade and trip oe_overflow at deep waves.  With the
      * predicate, the live entries are exactly those scheduled ahead of s->wave;
-     * schedules are 10 waves apart and span base+1..base+8, so at most two
+     * schedules are 10 waves apart and span base+1..base+9, so at most two
      * decades (2*BT_ELITE_EVENTS) are ever outstanding. */
     int w = 0;
     for (int i = 0; i < (int)s->oe_n; i++) {
@@ -2513,28 +2514,16 @@ BT_HD static void bt_schedule_elites_endless(BT_DEVICE BtState* s, int base_wave
         w++;
     }
     s->oe_n = (unsigned char)w;
-
-    int nb = (int)BT_ELITE_NB_BY_DIFFICULTY[s->difficulty];
-    unsigned short available[BT_MAX_ELITES];
-    int remaining = bt_zone_elites_by_camp(s, 0, 1, available);
-    for (int i = 0; i < nb && i < BT_ELITE_EVENTS; i++) {
-        int horde = bt_roll_horde(s, i, horde_chance);
-        int wave = bt_roll_elite_wave(s, base_wave, i);
-        if ((int)s->oe_n >= BT_ENDLESS_ELITE_SLOTS) { s->oe_overflow = 1; break; }
-        int k = (int)s->oe_n;
-        s->oe_wave[k] = (unsigned char)(wave > 255 ? 255 : (wave < 0 ? 0 : wave));
-        s->oe_type[k] = (unsigned char)horde;
-        s->oe_kind[k] = 0;
-        s->oe_fired[k] = 0;
-        s->oe_evo[k] = 0;
-        if (!horde) {
-            int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)remaining);
-            s->oe_kind[k] = available[pick];
-            for (int j = pick + 1; j < remaining; j++) available[j - 1] = available[j];
-            remaining--;
-        }
-        s->oe_n++;
+    if (w + BT_ELITE_EVENTS > BT_ENDLESS_ELITE_SLOTS) {
+        s->oe_overflow = 1;
+        return;
     }
+    int n = bt_elite_batch(s, base_wave, horde_chance, s->oe_wave + w, s->oe_type + w, s->oe_kind + w);
+    for (int i = w; i < w + n; ++i) {
+        s->oe_fired[i] = 0;
+        s->oe_evo[i] = 0;
+    }
+    s->oe_n = (unsigned char)(w + n);
     bt_schedule_nightmare(s, base_wave);
 }
 
@@ -3673,6 +3662,7 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
      * (BT_RUN_DIFFICULTY) unless a harness overrides it; bt_core_reset never
      * clears it, like `endless`. */
     s->difficulty = BT_RUN_DIFFICULTY;
+    s->pending_difficulty = 0;
     s->log.perf = 0.0f; s->log.score = 0.0f; s->log.episode_return = 0.0f;
     s->log.episode_length = 0.0f; s->log.n = 0.0f;
     s->log.endless_wave = 0.0f;
@@ -3904,7 +3894,24 @@ BT_HD static void bt_apply_difficulty(BT_DEVICE BtState* s) {
         ? (float)((1.0 + (double)D->inflation_modifier / 100.0) / 10.0) : 0.1f;
 }
 
+BT_HD static void bt_schedule_run(BT_DEVICE BtState* s) {
+    // run_data.gd:895,957,1037–1042，默认背景与初始首领会消耗随机数，固定首领除外。
+    (void)bt_rng_next(&s->rng);
+    if (BT_ZONE_SINGLE_BOSS[s->zone] < 0)
+        (void)bt_rng_bounded(&s->rng, (unsigned int)BT_ZONE_NBOSSES[s->zone]);
+    bt_schedule_elites(s);
+    s->oe_n = 0; s->oe_overflow = 0; s->oe_last_base = 0;
+    s->nm_fog_mask = s->nm_bh_mask = 0u;
+    s->nm_origin = 0; s->nm_last_base = 0;
+    bt_schedule_nightmare(s, BT_ELITE_BASE_WAVE);
+    bt_schedule_bosses(s);
+}
+
 BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
+    if (s->pending_difficulty > 0 && s->pending_difficulty <= BT_NDIFFICULTIES) {
+        s->difficulty = (unsigned char)(s->pending_difficulty - 1);
+        s->pending_difficulty = 0;
+    }
     bt_apply_difficulty(s);
     if (!s->rng_ready) {
         bt_rng_seed(&s->rng, s->seed);
@@ -4200,22 +4207,10 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
 
     bt_phys_world_init(&s->phys, BT_DT, BT_PHYS_SOLVER_ITERATIONS);
     bt_phys_walls(s);
-    /* Default background=0 selects a background in RunData.reset_background
-     * before the default-difficulty boss is chosen (run_data.gd:477,1388). */
-    (void)bt_rng_next(&s->rng);
-    /* Title-screen RunData.reset first selects one default-difficulty boss;
-     * difficulty selection then replaces that unused choice (rl_run.gd). */
-    (void)bt_rng_bounded(&s->rng, (unsigned int)BT_ZONE_NBOSSES[s->zone]);
-    bt_schedule_elites(s);
-    s->oe_n = 0; s->oe_overflow = 0;
-    s->oe_last_base = 0;   /* bases are >= 20, so 0 never matches a real base */
-    s->nm_fog_mask = s->nm_bh_mask = 0u;
+    bt_schedule_run(s);
     s->burned_weapon = 0;
     for (int i = 0; i < BT_WAVES; i++) s->time_shifter_wave_mapping[i] = 0;
-    s->nm_origin = 0; s->nm_last_base = 0;
-    bt_schedule_nightmare(s, BT_ELITE_BASE_WAVE);   /* run_data.gd:955-956 */
     s->endless_max_wave = 0;
-    bt_schedule_bosses(s);
     /* RunData.reset() enters the configured starting wave (run_data.gd:549);
      * campaign boots have start_wave == 1, so this is the historical call. */
     bt_enter_wave(s, s->start_wave > 0 ? (int)s->start_wave : 1);
@@ -4472,7 +4467,10 @@ BT_HD static void bt_enemy_death_shot(BT_DEVICE BtState* s, int j, int cleaning_
         s->e_death_shot_delay[j] = BT_KIND_DEATH_DELAY_FRAMES[kind];
 }
 
-BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot, int cleaning_up) {
+BT_HD static void bt_burning_kill_stats(BT_DEVICE BtState* s);
+
+BT_HD static void bt_resolve_enemy_death(BT_DEVICE BtState* s, int j, int allow_loot, int cleaning_up,
+                                          int burn_kill) {
     if (!s->ealive[j]) return;
     bt_enemy_death_shot(s, j, cleaning_up);
     if (!s->eneutral[j]) bt_orbit_free(s, j);
@@ -4482,9 +4480,7 @@ BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot
      * is synchronized back to its Node. Keep the corpse's integrated ex/ey,
      * but originate loot, death explosions and children at that Node pose. */
     float x = s->ehx[j], y = s->ehy[j];
-    if (s->character_fire_puddle_chance > 0 &&
-        bt_chance_pct(s, (int)s->character_fire_puddle_chance))
-        bt_item_fire_puddle_spawn(s, x, y, s->character_fire_puddle_burning, 1.6f, 1.6f);
+    int burning = burn_kill || s->eburn[j] > 0.0f;
     /* enemy.gd:25 `_idle_playback_speed = rand_range(1, 3)` is drawn ONCE per
      * NODE (the member initializer), so it lives in the slot's pool ledger row,
      * not in a per-life field.  Sample it here -- the only consumer is the
@@ -4602,6 +4598,12 @@ BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot
         (void)bt_item_expl_on_key(s, BT_ISTR_EXPLODE_ON_DEATH, x, y);
         /* main.gd:599-601: then explode_on_evolved_death for a meca/mutant one */
         if (s->eevo[j]) (void)bt_item_expl_on_key(s, BT_ISTR_EXPLODE_ON_EVOLVED_DEATH, x, y);
+        // main.gd:543,603–615，最后一次燃烧伤害结算时，燃烧计时器可能已经归零。
+        if (!cleaning_up && burning) {
+            if (bt_chance_pct(s, (int)s->character_fire_puddle_chance))
+                bt_item_fire_puddle_spawn(s, x, y, s->character_fire_puddle_burning, 1.6f, 1.6f);
+            bt_burning_kill_stats(s);
+        }
     }
     if (K->can_drop_consumables) {
         double item_chance = bt_loot_item_chance(s, K, s->items_spawned_this_wave, s->wave);
@@ -4702,6 +4704,10 @@ BT_HD static void bt_enemy_clean_up_room(BT_DEVICE BtState* s) {
     s->n_pend_boss = pb; s->n_pend_summons = ps;
 }
 
+BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot, int cleaning_up) {
+    bt_resolve_enemy_death(s, j, allow_loot, cleaning_up, 0);
+}
+
 BT_HD static void bt_credit_kill(BT_DEVICE BtState* s, int j, int allow_loot) {
     bt_mark_enemy_dead(s, j, allow_loot, 0);
     bt_drain_death_events(s);
@@ -4729,10 +4735,6 @@ BT_HD static void bt_queue_kill(BT_DEVICE BtState* s, int j) {
     s->ekill_q[s->n_kill_q++] = (unsigned char)j;
 }
 
-/* bt_burning_kill_stats is defined with the kill-stat helpers far below; the
- * Timer rank of bt_drain_kill_q needs it early. */
-BT_HD static void bt_burning_kill_stats(BT_DEVICE BtState* s);
-
 /* unit.tscn's BurningTimer (unit.gd:661-707) fires in SceneTree::iteration's
  * "physics_process_internal" group, which runs BEFORE the "physics_process"
  * group and before that iteration's MessageQueue::flush (scene_tree.cpp:603-609).
@@ -4757,8 +4759,7 @@ BT_HD static void bt_drain_kill_q(BT_DEVICE BtState* s) {
     s->n_kill_tq = 0;
     for (int i = 0; i < tn; i++) {
         int j = (int)s->ekill_tq[i];
-        bt_mark_enemy_dead(s, j, 1, 0);
-        if (!s->eneutral[j]) bt_burning_kill_stats(s);
+        bt_resolve_enemy_death(s, j, 1, 0, 1);
         bt_drain_death_events(s);
     }
     int n = s->n_kill_q;
@@ -5506,8 +5507,7 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
     s->pet_crit_chance[p] = crit;
     s->pet_crit_dmg[p] = crit_dmg;
     /* Turret.gd: `var _cooldown: float = 0.0` -- a FRESH turret starts ready and
-     * fires the moment a target is in range (the animation only delays the shot,
-     * which this core does not model).  `_cooldown` is a class-member
+     * starts shooting when a target is in range.  `_cooldown` is a class-member
      * initializer, so a REUSED node keeps whatever its previous life left there
      * (turret.gd:39 decrements it every frame it lives, so it is still <= 0 and
      * still ready -- the carry matters only for the value itself).  A non-turret
@@ -5549,6 +5549,7 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
     s->pet_double[p] = double_chance;
     s->pet_lm_cd[p] = lm_cd;
     s->pet_lm_timer[p] = lm_cd;
+    if (op == BT_ITEMEFF_TURRET) s->pet_tx[p] = 0.0f;
     /* Pet.init/Unit.init at instantiation (see the inert path above): resolve the
      * owned instance's curse-transformed fields BEFORE deriving health/patrol. */
     {
@@ -8056,7 +8057,6 @@ BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dod
  * evil_mob gold).  Included last: it uses bt_enemy_final_health/damage/speed
  * from brotato_enemy_modifiers.h and the movement helpers. */
 #include "brotato_enemy_lifecycle.h"
-#include "brotato_pet_attacks.h"
 
 BT_HD static float bt_enemy_death_gold_value(BT_DEVICE BtState* s, int slot, float base) {
     if (!s->eneutral[slot] && (BT_KIND_MOVK[s->ekind[slot]] & BT_MOVK_EVIL_MOB))
@@ -8335,6 +8335,7 @@ BT_HD static int bt_foot_script(BT_DEVICE BtState* s, int i, int kind) {
 }
 
 #include "brotato_weapon_effects.h"
+#include "brotato_pet_attacks.h"
 #include "brotato_weapon_projectiles.h"
 #include "brotato_effect_projectiles.h"
 #include "brotato_weapon_melee.h"
@@ -10262,6 +10263,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * Turret.shoot fires projectiles.  The mine is armed and triggered by its
          * own Area2D instead (bt_item_expl_landmine_tick below). */
         if (s->pet_opcode[p] == BT_ITEMEFF_DART_TRAP) { bt_dart_trap_step(s, p); continue; }
+        if (s->pet_opcode[p] == BT_ITEMEFF_RATZILLA) { bt_ratzilla_attack(s, p, &r); continue; }
         if (s->pet_opcode[p] == BT_ITEMEFF_HUNGRY_HUNGRY_DINOSAUR) { bt_dinosaur_attack(s, p, &r); continue; }
         if (s->pet_opcode[p] == BT_ITEMEFF_STRUCTURE) continue;
         /* Garden: an is_spawning TurretEffect shoots no projectile; it emits a
@@ -10297,7 +10299,9 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         if (s->pet_pool_pending[p]) continue;
         if (s->pet_opcode[p] == BT_ITEMEFF_BONK_DOG && bt_bonk_attack(s, p)) continue;
         if (s->pet_opcode[p] == BT_ITEMEFF_BLAZEMANDER && bt_blazemander_attack(s, p)) continue;
-        if (s->pet_timer[p] > 0.0f) continue;
+        int turret = s->pet_opcode[p] == BT_ITEMEFF_TURRET &&
+                     BT_ITEM_EFF_ROWS[s->pet_row[p]].scene == BT_ISTR_RES___ENTITIES_STRUCTURES_TURRET_TURRET_TSCN;
+        if (s->pet_timer[p] > 0.0f && !(turret && s->pet_lm_timer[p] > 0.0f)) continue;
         int tgt = -1; float bd = s->pet_range[p] * s->pet_range[p];
         /* the pet TargetBehavior scans the ENEMY list only; neutral trees are
          * never a shooting target (the Lootworm reaches them through its own
@@ -10314,7 +10318,9 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                 if (tgt < 0 || old > debuffed || (old == debuffed && d2 < bd)) { bd = d2; tgt = i; }
             } else if (d2 < bd) { bd = d2; tgt = i; }
         }
-        if (tgt < 0) continue;
+        if (turret) {
+            if (!bt_turret_animation_shoot(s, p, tgt >= 0)) continue;
+        } else if (tgt < 0) continue;
         /* weapon_service.gd:237-249 applied the percent-damage bonus once, at
          * init: the shot carries pet_dmg as spawned, never a per-shot
          * stat_percent_damage multiply. */
@@ -10328,10 +10334,15 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * cooldown with a deterministic fan here. */
         int is_turret_shoot = (s->pet_opcode[p] == BT_ITEMEFF_TURRET ||
                                s->pet_opcode[p] == BT_ITEMEFF_BUILDER_TURRET);
-        float next_rot = bt_atan2f(s->ey[tgt] - oy, s->ex[tgt] - ox);
+        float next_rot = tgt >= 0 ? bt_atan2f(s->ey[tgt] - oy, s->ex[tgt] - ox) : s->pet_tx[p];
         if (is_turret_shoot || s->pet_subclass[p] == 3) {
             BT_CONST_PTR(BtItemWeaponStats) W = bt_summon_base(s, &BT_ITEM_EFF_ROWS[s->pet_row[p]]);
-            next_rot += bt_rand_range(s, -1.0f + W->accuracy, 1.0f - W->accuracy);
+            if (tgt >= 0) next_rot += bt_rand_range(s, -1.0f + W->accuracy, 1.0f - W->accuracy);
+            if (turret) {
+                s->pet_tx[p] = next_rot;
+                // turret.tscn:19–20，turret_shoot_animation.tres:13–16,25–28。
+                oy -= 18.0f + 12.0f * 0.8f;
+            }
             if (!is_turret_shoot) s->pet_timer[p] = s->pet_cd[p];
             if (is_turret_shoot) (void)bt_rng_bounded(&s->rng, 1u);   /* shooting_sounds pick (1 draw) */
         } else if (s->pet_opcode[p] == BT_ITEMEFF_CATLING_GUN) {
@@ -10386,18 +10397,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                 s->pr_expl[pj] = bt_item_expl_shot_effect(s, p);
             }
         }
-        /* turret.gd:155-157 animation-finished -> :121-128 _get_next_cooldown:
-         *   rand_range(max(1, mc * 0.7), mc * 1.3),
-         * mc = apply_structure_attack_speed_effects(stats.cooldown).  The shoot
-         * animation is not modelled (see the block comment above), so the draw
-         * is taken immediately after the volley, as for Garden. */
-        if (is_turret_shoot) {
-            float mc = (float)bt_turret_cooldown(s, p);
-            float lo = mc * 0.7f;
-            if (lo < 1.0f) lo = 1.0f;
-            float hi = mc * 1.3f;
-            s->pet_timer[p] = bt_rand_range(s, lo, hi) / 60.0f;
-        }
+        if (is_turret_shoot && !turret) s->pet_timer[p] = bt_roll_turret_cooldown(s, p);
     }
     });
 

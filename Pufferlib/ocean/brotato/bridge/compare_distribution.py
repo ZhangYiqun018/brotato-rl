@@ -51,13 +51,13 @@ def run_game(root, seeds, parallel, seconds, elite_probe, until_wave):
     return path
 
 
-def read_game(row, elite_probe, until_wave):
+def read_game(row, elite_probe, until_wave, profile, verified_retries):
     seed = row["seed"]
     if row["status"] != "ok" or not row["check_ok"]:
         raise ValueError(f"种子 {seed} 真机运行异常，{row['status']} {row['failure']}")
     summary = json.loads(Path(row["summary"]).read_text())
     config = summary["config"]
-    expected = PROFILE | {"seed": str(seed)}
+    expected = profile | {"seed": str(seed)}
     if elite_probe:
         expected.update(wave=11, max_ticks=240)
     if until_wave:
@@ -68,9 +68,9 @@ def read_game(row, elite_probe, until_wave):
     facts = summary["run_boot"]["facts"]
     if (not summary["ok"] or (summary["contract"], summary["obs"]["obs_size"]) not in FULL_LAYOUTS
             or summary["particles_rng"] or summary["incomplete_rows"] or summary["action"]["verify_mismatches"]
-            or summary["progression"]["failures"] or facts["difficulty"] != 6
-            or facts["character_found"] != PROFILE["character_id"]
-            or facts["starting_weapon"] != PROFILE["starting_weapon"] or not facts["is_endless_run"]):
+            or summary["progression"]["failures"] != verified_retries or facts["difficulty"] != 6
+            or facts["character_found"] != profile["character_id"]
+            or facts["starting_weapon"] != profile["starting_weapon"] or not facts["is_endless_run"]):
         raise ValueError(f"种子 {seed} 桥接校验失败，见 {row['summary']}")
     result = summary["distribution"]
     complete = summary["reason"] == "death" and result["dead"]
@@ -109,7 +109,7 @@ def collect(root, paths, elite_probe, until_wave):
     exe = compile_sim(root)
     records = []
     for row in sorted(game_rows, key=lambda r: r["seed"]):
-        game, ticks = read_game(row, elite_probe, until_wave)
+        game, ticks = read_game(row, elite_probe, until_wave, PROFILE, 0)
         start = time.perf_counter()
         if until_wave:
             sim = json.loads(subprocess.check_output(
