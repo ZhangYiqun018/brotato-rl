@@ -339,6 +339,34 @@ int main(void) {
         check(A.meca_parts == 2, "Droid meca parts pickup adds the source value 2");
     }
 
+    // Godot 3.7-dev1，Gangster 种子 702，第 9 波扣血 1，进化值 −1 / +1 的吸取结果为 11000000 / 10100000。
+    // player.gd:575–577,1178–1190，run_data.gd:419–445，item_attract_area.gd:6–7。
+    for (int camp = -1; camp <= 1; camp += 2) {
+        bt_core_init(&A, 702u, 0, 1, BT_CHARACTER_GANGSTER, BT_WEAPON_IDX_WEAPON_SMG_1);
+        A.wave = 9;
+        A.stat_raw[BT_STAT_EVOLUTION] = (float)camp;
+        const int kinds[] = {BT_CONS_FRUIT, BT_CONS_MUTATION_FRUIT, BT_CONS_MECA_PARTS, BT_CONS_MUTANT_FRUIT,
+                             BT_CONS_MECA_FRUIT, BT_CONS_POISONED_FRUIT, BT_CONS_FRUIT, BT_CONS_FRUIT};
+        A.con_used = 8;
+        for (int i = 0; i < 8; ++i) {
+            A.conalive[i] = 1;
+            A.conkind[i] = kinds[i];
+            A.con_attr[i] = 0;
+            A.conx[i] = A.px + (i == 6 ? 300.0f : 100.0f);
+            A.cony[i] = A.py;
+            A.con_arc[i][BT_LOOT_ARC_MON] = i != 7;
+        }
+        float reward = 0.0f;
+        A.hit_prot = 1;
+        bt_player_damage(&A, 1.0f, 0, -1, &reward);
+        check(!A.con_attr[0] && !A.con_attr[1] && !A.con_attr[2], "护盾抵消伤害时不吸取消耗品");
+        bt_player_damage(&A, 1.0f, 0, -1, &reward);
+        check(A.con_attr[0] && A.con_attr[1] == (camp < 0) && A.con_attr[2] == (camp > 0),
+              "扣血后吸取普通果实及阵营允许的突变果实或机械零件");
+        check(!A.con_attr[3] && !A.con_attr[4] && !A.con_attr[5], "进化果实和毒果不受吸引");
+        check(!A.con_attr[6] && !A.con_attr[7], "排除范围外和未启用碰撞检测的掉落物");
+    }
+
     printf("[15] wave end: fruits stay unless instant attraction lands\n");
     {
         reset_arena(96u, 0);
