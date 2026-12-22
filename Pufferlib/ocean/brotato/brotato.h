@@ -828,11 +828,15 @@ void puf_init(Env* env, Dict* kwargs) {
     }
     /* Seed input: the harness (metal_env) writes env->rng before puf_init. Keep
      * the historical fallback exactly so env i matches the CPU trainer. */
+    /* The game seed keeps the fallback below, which gives env 0 and env 1 the
+     * same seed; the snapshot-restore stream uses the raw index so every env
+     * derives its own RNG after a restore. */
+    unsigned int snap_seed = env->rng;
     if (env->rng == 0) env->rng = 1u + (unsigned int)env->tag;
     {
         BtSnapConfig snap_cfg;
         bt_snap_cfg_resolve(kwargs, &snap_cfg);
-        bt_snap_env_rng_init(&env->snap_rng, (bt_u64)env->rng);
+        bt_snap_env_rng_init(&env->snap_rng, (bt_u64)snap_seed);
         env->snap_pool = bt_cpu_snap_pool_acquire(&snap_cfg);
     }
     bt_core_init_rng(&env->state, (bt_u64)env->rng, zone, shop_steps, character, starting_weapon,

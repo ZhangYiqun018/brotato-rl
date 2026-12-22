@@ -302,8 +302,7 @@ __global__ void bt_gpu_snap_init_kernel(int num_envs, BtRng* __restrict__ pool_r
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i == 0) bt_rng_seed(pool_rng, BT_SNAP_POOL_SEED);
     if (i >= num_envs) return;
-    bt_u64 seed = (i == 0) ? (bt_u64)1 : (bt_u64)i;
-    bt_snap_env_rng_init(&env_rng[i], seed);
+    bt_snap_env_rng_init(&env_rng[i], (bt_u64)i);   /* raw index, as brotato.h snap_seed */
 }
 
 // Single-thread deterministic planner on device: avoids host round-trips,
