@@ -670,6 +670,10 @@ struct Log {
     float episode_return_snapshot;
     float entity_truncations, elite_slot_warnings;
     float projectile_truncations, enemy_queue_wraps, summon_queue_wraps;
+    /* Training-only shop action budget telemetry (averaged over episodes in Log). */
+    float shop_actions;
+    float shop_visits;
+    float shop_budget_hits;
 };
 
 /* gain_stat_for_every_stat_effect mechanics live in brotato_item_effects.h:
@@ -1791,6 +1795,12 @@ typedef struct BtState {
     unsigned short lvl_prev[4];
     int shop_timer;
     int shop_steps;
+    /* Training-only cap on actions per shop stay (0 = unlimited, preserving game rules). */
+    int shop_action_budget;
+    int shop_actions_used;
+    int ep_shop_actions;
+    int ep_shop_visits;
+    int ep_shop_budget_hits;
     int reroll_count;       /* per-shop reroll counter (item_service) */
     /* item_service.gd reroll bookkeeping (parent progression owns the
      * consumers). `free_rerolls_remaining` is re-armed at each shop open from

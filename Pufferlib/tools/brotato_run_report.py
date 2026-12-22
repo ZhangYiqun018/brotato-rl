@@ -913,6 +913,8 @@ class ParsedMetrics:
     episode_return_snapshot: Series
     snapshot_starts: Series
     start_wave_mean: Series
+    shop_actions: Series
+    shop_budget_hit_rate: Series
     perf_difficulties: dict[str, Series]
     perf_characters: dict[str, Series]
 
@@ -1022,6 +1024,8 @@ def parse_metrics_csv(
     col_ret_snap = _pick_col(fieldnames, ("env/episode_return_snapshot", "episode_return_snapshot"))
     col_snap_starts = _pick_col(fieldnames, ("env/snapshot_starts", "snapshot_starts"))
     col_start_wave = _pick_col(fieldnames, ("env/start_wave_mean", "start_wave_mean"))
+    col_shop_actions = _pick_col(fieldnames, ("env/shop_actions", "shop_actions"))
+    col_shop_budget_hit_rate = _pick_col(fieldnames, ("env/shop_budget_hit_rate", "shop_budget_hit_rate"))
 
     diff_cols: dict[str, str] = {}
     char_cols: dict[str, str] = {}
@@ -1057,6 +1061,8 @@ def parse_metrics_csv(
     ret_snap = Series(source="csv" if col_ret_snap else "missing")
     snap_starts = Series(source="csv" if col_snap_starts else "missing")
     start_wave = Series(source="csv" if col_start_wave else "missing")
+    shop_actions = Series(source="csv" if col_shop_actions else "missing")
+    shop_budget_hit_rate = Series(source="csv" if col_shop_budget_hit_rate else "missing")
     perf_diffs = {k: Series(source="csv") for k in sorted(diff_cols, key=lambda x: int(x[1:]))}
     perf_chars = {k: Series(source="csv") for k in sorted(char_cols)}
 
@@ -1174,6 +1180,16 @@ def parse_metrics_csv(
                 if v is not None:
                     start_wave.steps.append(step_val)
                     start_wave.values.append(v)
+            if col_shop_actions:
+                v, _ = _try_float(row.get(col_shop_actions))
+                if v is not None:
+                    shop_actions.steps.append(step_val)
+                    shop_actions.values.append(v)
+            if col_shop_budget_hit_rate:
+                v, _ = _try_float(row.get(col_shop_budget_hit_rate))
+                if v is not None:
+                    shop_budget_hit_rate.steps.append(step_val)
+                    shop_budget_hit_rate.values.append(v)
             for dk, col in diff_cols.items():
                 v, _ = _try_float(row.get(col))
                 if v is not None:
@@ -1264,6 +1280,10 @@ def parse_metrics_csv(
             snap_starts = _parse_ini_metric_series(ini, "env/snapshot_starts")
         if not start_wave.values:
             start_wave = _parse_ini_metric_series(ini, "env/start_wave_mean")
+        if not shop_actions.values:
+            shop_actions = _parse_ini_metric_series(ini, "env/shop_actions")
+        if not shop_budget_hit_rate.values:
+            shop_budget_hit_rate = _parse_ini_metric_series(ini, "env/shop_budget_hit_rate")
         for key in sorted(ini["metrics"].keys()):
             m_d = _PERF_DIFF_RE.match(key)
             if m_d:
@@ -1311,6 +1331,8 @@ def parse_metrics_csv(
         episode_return_snapshot=ret_snap,
         snapshot_starts=snap_starts,
         start_wave_mean=start_wave,
+        shop_actions=shop_actions,
+        shop_budget_hit_rate=shop_budget_hit_rate,
         perf_difficulties=perf_diffs,
         perf_characters=perf_chars,
     )
@@ -2007,6 +2029,10 @@ def render_single_markdown(
         breakdown_rows.append(("env/start_wave_mean", metrics.start_wave_mean))
     if metrics.snapshot_starts.values:
         breakdown_rows.append(("env/snapshot_starts", metrics.snapshot_starts))
+    if metrics.shop_actions.values:
+        breakdown_rows.append(("env/shop_actions", metrics.shop_actions))
+    if metrics.shop_budget_hit_rate.values:
+        breakdown_rows.append(("env/shop_budget_hit_rate", metrics.shop_budget_hit_rate))
     for k, ser in metrics.perf_difficulties.items():
         breakdown_rows.append((f"env/perf_{k}", ser))
     for k, ser in metrics.perf_characters.items():
@@ -2289,6 +2315,16 @@ def run_show(
                 if (metrics and metrics.snapshot_starts.values)
                 else None
             ),
+            "shop_actions_last": (
+                metrics.shop_actions.values[-1]
+                if (metrics and metrics.shop_actions.values)
+                else None
+            ),
+            "shop_budget_hit_rate_last": (
+                metrics.shop_budget_hit_rate.values[-1]
+                if (metrics and metrics.shop_budget_hit_rate.values)
+                else None
+            ),
             "sps_mean": _mean(metrics.sps.values) if (metrics and metrics.sps.values) else None,
             "lr_source": metrics.lr.source if metrics else "missing",
             "ent_coef_source": metrics.ent_coef.source if metrics else "missing",
@@ -2299,6 +2335,8 @@ def run_show(
                 + (["env/episode_return_snapshot"] if metrics and metrics.episode_return_snapshot.values else [])
                 + (["env/start_wave_mean"] if metrics and metrics.start_wave_mean.values else [])
                 + (["env/snapshot_starts"] if metrics and metrics.snapshot_starts.values else [])
+                + (["env/shop_actions"] if metrics and metrics.shop_actions.values else [])
+                + (["env/shop_budget_hit_rate"] if metrics and metrics.shop_budget_hit_rate.values else [])
                 + [f"env/perf_{k}" for k in (metrics.perf_difficulties if metrics else {})]
                 + [f"env/perf_{k}" for k in (metrics.perf_characters if metrics else {})]
             ),
