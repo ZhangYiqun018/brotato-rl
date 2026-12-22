@@ -80,7 +80,7 @@ static void tree_drops() {
         int crates = 0, fruit = 0;
         state.wave = row[0];
         const auto* stats = &BT_NEUTRALS[tree];
-        float chance = bt_loot_item_chance(&state, stats, row[1], state.wave);
+        double chance = bt_loot_item_chance(&state, stats, row[1], state.wave);
         for (int i = 0; i < 16384; ++i) {
             int seed = state.wave * 100000 + row[1] * 20000 + i;
             bt_rng_seed(&state.rng, seed);
@@ -91,6 +91,27 @@ static void tree_drops() {
         }
         assert(crates == row[2] && fruit == row[3]);
     }
+}
+
+static void fire_body_entry() {
+    // fire_puddle.tscn:43–49、fire_puddle.gd:35–45,84–94、chaser.tscn:8,22–24。
+    bt_core_init(&state, 603, 0, 1, BT_CHARACTER_ARSONIST, BT_WEAPON_NONE);
+    bt_item_fire_puddle_spawn(&state, 500, 500, state.character_fire_puddle_burning, 1, 1);
+    for (int i = 0; i < 12; ++i) bt_item_fire_puddle_step(&state);
+    int k = kind("chaser");
+    for (int i = 0; i < 4; ++i) {
+        int offset = i % 2 + (i < 2 ? 59 : 47);
+        bt_spawn_kind_at(&state, i, k, 500 + (i < 2 ? offset : 0), 499 + (i >= 2 ? offset : 0), 0);
+    }
+    bt_item_fire_puddle_step(&state);
+    assert(state.eburn[0] > 0 && state.eburn[1] == 0);
+    assert(state.eburn[2] > 0 && state.eburn[3] == 0);
+    bt_item_fire_puddle_reset(&state);
+    bt_item_fire_puddle_spawn(&state, 510, 500, state.character_fire_puddle_burning, 1, 1);
+    bt_item_fire_puddle_step(&state);
+    assert(state.eburn[1] == 0);
+    for (int i = 1; i < 12; ++i) bt_item_fire_puddle_step(&state);
+    assert(state.eburn[1] > 0);
 }
 
 static void charge_puddle(int evolution, int type) {
@@ -122,7 +143,56 @@ static void charge_puddle(int evolution, int type) {
     assert(false && "冲刺未在 30 帧边界触发");
 }
 
+static void invoker_phase() {
+    start(20);
+    state.n_live_groups = state.n_group_repeats = state.n_births = 0;
+    state.n_pend_enemy = state.n_pend_boss = state.n_pend_tree = state.n_pend_summons = 0;
+    state.wpn_count = state.constant_projectile = 0;
+    int k = kind("invoker");
+    int j = bt_reserve_slot(&state);
+    bt_spawn_kind_at(&state, j, k, 1324, 768, 0);
+    float obs[BT_OBS_SIZE], reward, terminal;
+    bt_core_step(&state, BT_ACT_HOLD, obs, &reward, &terminal);
+    state.eatk[j] = 1;
+    // Godot 3.7-dev1，种子 101 的 Invoker 在第 165 帧开始蓄力，第 188 帧发射。
+    for (int tick = 0; tick <= 23; ++tick) {
+        if (tick == 8) bt_enemy_enter_state(&state, j, k, 0);
+        bt_core_step(&state, BT_ACT_HOLD, obs, &reward, &terminal);
+        assert(!terminal);
+        // enemy.gd:309–310，invoker.tscn:98–105，阶段切换保留动画，发射由新行为决定。
+        assert(state.pr_cre_next == (tick == 23 ? 30u : 0u));
+    }
+    assert(BT_ATTACK_STATES[kind("predator")][0].atk.shoot_at_f == 48);
+}
+
+static int victim(unsigned seed, int ordered) {
+    start(9);
+    state.seed = seed;
+    state.order_hurts = ordered;
+    int first = bt_reserve_slot(&state);
+    bt_spawn_kind_at(&state, first, kind("chaser"), 400, 400, 0);
+    int second = bt_reserve_slot(&state);
+    bt_spawn_kind_at(&state, second, kind("chaser"), 400, 400, 0);
+    float hp = state.ehp[first];
+    BtWProjArgs shot = {};
+    shot.x = 400;
+    shot.y = 380;
+    shot.max_range = 500;
+    shot.speed = 600;
+    shot.rad = 15;
+    shot.dmg = 2;
+    shot.src_weapon_id = BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1;
+    shot.shape = BT_SHAPE_CIRCLE;
+    assert(bt_wproj_spawn(&state, shot) >= 0 && state.hitq.n == 2);
+    float reward = 0;
+    bt_wproj_flush_hits(&state, &reward);
+    // unit.gd:676–678，player_projectile.gd:107–113，零穿透弹仅伤害首个受击者。
+    assert((state.ehp[first] < hp) != (state.ehp[second] < hp));
+    return state.ehp[first] < hp ? 1 : 2;
+}
+
 int main() {
+    invoker_phase();
     // gargoyle.tscn:109、invoker.tscn:105、colossus.tscn:79。
     volley("gargoyle", 0, 25);
     volley("invoker", 0, 30);
@@ -131,6 +201,15 @@ int main() {
     overlapping_shot(1, 2);
     overlapping_shot(2, 0);
     tree_drops();
+    fire_body_entry();
     charge_puddle(BT_EVO_MUTANT, BT_PUDDLE_ACID);
     charge_puddle(BT_EVO_MECA, BT_PUDDLE_PETROL);
+    int winners = 0;
+    for (unsigned seed = 1; seed <= 32; ++seed) {
+        assert(victim(seed, 1) == 1);
+        int selected = victim(seed, 0);
+        assert(victim(seed, 0) == selected);
+        winners |= selected;
+    }
+    assert(winners == 3);
 }

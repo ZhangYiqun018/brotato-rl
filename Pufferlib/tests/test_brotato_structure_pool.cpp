@@ -11,7 +11,7 @@
  *   entities/entity.gd:95-100         free_entity -> add_node_to_pool
  *   entities/entity.tscn:88-143       `death` method key at t=1.0 s => 60 frames
  *   entities/structures/structure.gd:9,69-76  deferred_die: `died` NOW,
- *                                     PENDING_DIE_DURATION 3.0 s then die()
+ *                                     PENDING_DIE_DURATION 5.0 s then die()
  *   entities/structures/turret/turret.gd:11,39,78  `_cooldown` is a class-member
  *                                     initializer and `should_shoot` refuses
  *                                     while `_pending_die`
@@ -307,8 +307,8 @@ int main(void) {
             check(mines == BT_MAX_STRUCTS - 1, "a mine was the victim (Landmine.die)");
 
             /* without a mine the victim deferred_dies: `died` at once (it leaves
-             * the structure count) but the node lives 3.0 s before die(), so its
-             * death animation puts it in the pool 4.0 s after the eviction. */
+             * the structure count) but the node lives 5.0 s before die(), so its
+             * death animation puts it in the pool 6.0 s after the eviction. */
             BtState* d = new_world(&B, 906u);
             for (int i = 0; i < BT_MAX_STRUCTS + 1; i++) {
                 (void)bt_spawn_summon_row(d, (unsigned short)rt, 0.0f, 0.0f, 1, 0.0f, 0.0f, 0.0f, 0);
@@ -324,13 +324,14 @@ int main(void) {
                   "but it already left the structure list (structure.gd:72-76)");
             check(d->pet_pool_seq[ev] == 0u, "and it is not in the pool yet");
 
-            d->ticks = 200 + BT_POOL_PENDING_FRAMES - 1;
+            // structure.gd:20,74.
+            d->ticks = 200 + 5 * 60 - 1;
             bt_struct_pool_tick(d);
-            check(d->pet_alive[ev] == 1, "alive for the whole 3.0 s pending window");
-            d->ticks = 200 + BT_POOL_PENDING_FRAMES;
+            check(d->pet_alive[ev] == 1, "alive for the whole 5.0 s pending window");
+            d->ticks = 200 + 5 * 60;
             bt_struct_pool_tick(d);
             check(d->pet_alive[ev] == 0 && d->pet_pool_seq[ev] != 0u,
-                  "die() runs when the 3.0 s timer fires");
+                  "die() runs when the 5.0 s timer fires");
             check(d->pet_pool_avail[ev] == d->ticks + BT_POOL_DEATH_FRAMES,
                   "and the node is pooled 1.0 s after that");
 
@@ -361,7 +362,8 @@ int main(void) {
             check(s->pet_alive[p] == 1 && s->pet_pool_pending[p] == 1,
                   "deferred_die keeps the node alive");
             for (int i = 0; i < BT_MAX_PROJ; i++) s->pralive[i] = 0;
-            bt_core_step(s, 0, obs, &rew, &term);
+            // turret_shoot_animation.tres:37–41，等待 0.2 秒后才有射击事件。
+            for (int frame = 0; frame < 12; ++frame) bt_core_step(s, 0, obs, &rew, &term);
             int pending_shots = 0;
             for (int i = 0; i < BT_MAX_PROJ; i++) if (s->pralive[i]) pending_shots++;
             check(pending_shots == 0, "`not _pending_die` keeps a pending turret from firing");
@@ -371,6 +373,8 @@ int main(void) {
             s->pet_timer[p] = 0.0f;
             s->pet_range[p] = 400.0f;   /* a step may refresh it from the stats */
             for (int i = 0; i < BT_MAX_PROJ; i++) s->pralive[i] = 0;
+            for (int frame = 0; frame < 11; ++frame) bt_core_step(s, 0, obs, &rew, &term);
+            check(s->pr_cre_next == 0, "no shot before the animation event");
             bt_core_step(s, 0, obs, &rew, &term);
             int live_shots = 0;
             for (int i = 0; i < BT_MAX_PROJ; i++) if (s->pralive[i]) live_shots++;

@@ -78,8 +78,11 @@ typedef struct { unsigned short first, count; } BtWeaponSetTier;
 typedef struct {
     unsigned short scene;           /* BT_ISTR_* projectile PackedScene path (BT_ISTR_NONE = default bullet) */
     float          hit_radius;      /* Hitbox Area2D CircleShape2D radius */
-    float          hit_x;           /* Hitbox circle centre (scene-root frame) */
-    float          hit_y;           /* Hitbox circle centre (scene-root frame) */
+    float          hit_x;           /* Hitbox centre (scene-root frame) */
+    float          hit_y;           /* Hitbox centre (scene-root frame) */
+    float          hit_hx;          /* RectangleShape2D half width */
+    float          hit_hy;          /* RectangleShape2D half height */
+    float          beam_width;      /* ParticleAcceleratorProjectile sprite width */
     float          rot_speed;       /* PlayerProjectile.rotation_speed (export) */
     float          stop_delay;      /* Projectile.stop_delay (export) */
     float          delay;           /* DelayedPlayerProjectile.delay scene override (0 = runtime rand_range) */

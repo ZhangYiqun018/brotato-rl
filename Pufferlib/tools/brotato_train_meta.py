@@ -56,8 +56,12 @@ def read_supported_characters(core_dir: Path) -> list[dict[str, Any]]:
     if tbl_match is None:
         raise RuntimeError(f"cannot parse BT_CHARACTERS from {core_dir / 'brotato_characters.h'}")
 
-    # Each BtCharacterDef row starts with BT_HOST_ONLY("id", "token",) followed by numeric fields;
-    # start_first and start_count are at indices 21 and 22 of the numeric sequence after the strings.
+    # 提取器会在起始武器之前插入角色效果字段，按声明名读取数值列。
+    definition = re.search(r"typedef struct BtCharacterDef\s*\{(.*?)\}\s*BtCharacterDef;", header, re.DOTALL)
+    if definition is None or wpn_match is None:
+        raise RuntimeError("缺少角色定义或起始武器表")
+    fields = re.findall(r"^\s*(?:unsigned\s+)?(?:char|short|int|float|double)\s+(\w+)\s*;",
+                        definition.group(1), re.MULTILINE)
     entry_re = re.compile(
         r'\{\s*BT_HOST_ONLY\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*\)(.*?)\}',
         re.DOTALL,
@@ -67,10 +71,13 @@ def read_supported_characters(core_dir: Path) -> list[dict[str, Any]]:
         char_id, token, body = match.group(1), match.group(2), match.group(3)
         body_clean = re.sub(r"/\*.*?\*/", "", body, flags=re.DOTALL)
         nums = [t.strip() for t in body_clean.split(",") if t.strip()]
-        weapon_slots = int(nums[0], 0) if len(nums) > 0 else 6
-        start_first = int(nums[21], 0) if len(nums) > 22 else 0
-        start_count = int(nums[22], 0) if len(nums) > 22 else 0
-        weapons = start_weapons[start_first : start_first + start_count] if start_count > 0 else []
+        values = dict(zip(fields, nums, strict=True))
+        weapon_slots = int(values["weapon_slots"], 0)
+        start_first = int(values["start_first"], 0)
+        start_count = int(values["start_count"], 0)
+        if start_first + start_count > len(start_weapons):
+            raise RuntimeError(f"{char_id} 的起始武器范围越界")
+        weapons = start_weapons[start_first : start_first + start_count]
         characters.append(
             {
                 "index": idx,

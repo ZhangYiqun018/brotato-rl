@@ -74,12 +74,10 @@
  *   DebugService.always_curse / curse_enemy_spawn flags are debug-only (off),
  *   so the source reduces to `get_chance_success(chance) and can_be_cursed`.
  *
- *   The `bonus_weapon_class_damage_against_cursed_enemies` half of
- *   curse_enemy_effect_behavior.gd:12-19 is NOT produced by any item in this
- *   core's reachable pool: its only source producer is the DLC character
- *   sailor_effect_1.tres, and this core's characters are Bull/Knight/Demon
- *   (no Sailor), so RunData.get_player_effect returns an empty array and
- *   get_bonus_damage is always 0.  Kept out (not a flag-only approximation).
+ *   The `bonus_weapon_class_damage_against_cursed_enemies` producer is
+ *   sailor_effect_1.tres. Its [weapon_class_naval, 200] pair is registered
+ *   by the shared weapon-class bucket and consumed by the enemy hit primitive
+ *   when a naval weapon hits a cursed or mutant enemy.
  */
 #pragma once
 
@@ -440,7 +438,7 @@ BT_HD static void bt_enemy_curse_apply(BT_DEVICE BtState* s, int slot, int kind)
     s->e_dmg_pct[slot] = (float)BT_CURSE_DAMAGE_BOOST;
     s->emax[slot] = hp; s->ehp[slot] = hp;
     s->edmg[slot] = dmg;
-    s->espd[slot] = bt_enemy_final_speed(s, (float)K->speed + s->espeed_rand[slot],
+    s->espd[slot] = bt_enemy_slot_speed(s, slot, (float)K->speed + s->espeed_rand[slot],
                                          (float)BT_CURSE_SPEED_BOOST);
     /* Entity.boost sets is_boosted = true and stores the args; gd:33-34 then set
      * can_be_boosted = false.  Recording the percentages as the boost in force

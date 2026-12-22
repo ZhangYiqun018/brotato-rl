@@ -397,6 +397,7 @@ static int bt_eval_step_block(int n) {
     bt_gpu_check(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&blocks, bt_eval_step_kernel, 32, 0),
                  "eval step occupancy");
     int capacity = sms * blocks;
+    if (n <= 3 * capacity) return 3;
     if (n <= 4 * capacity) return 4;
     if (n <= 8 * capacity) return 8;
     if (n <= 16 * capacity) return 16;

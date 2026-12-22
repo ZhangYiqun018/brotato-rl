@@ -196,7 +196,7 @@ BT_HD static int bt_wfx_on_weapon_hit(BT_DEVICE BtState* s, BT_DEVICE BtWeaponFx
  * three opcodes that spawn this explosion (brotato_core.h bt_eff_is_exploding
  * names the same set). */
 BT_HD static int bt_item_expl_opcode(int op) {
-    return op == BT_ITEMEFF_EXPLODING || op == BT_ITEMEFF_ITEM_EXPLODING ||
+    return op == BT_ITEMEFF_DELAYED_EXPLODING || op == BT_ITEMEFF_EXPLODING || op == BT_ITEMEFF_ITEM_EXPLODING ||
            op == BT_ITEMEFF_ITEM_EXPLODING_WHEN_BELOW_HP ||
            op == BT_ITEMEFF_ITEM_EXPLODING_AND_BURN;
 }
@@ -498,6 +498,83 @@ BT_HD static int bt_enemy_evo_charm_on_lethal(BT_DEVICE BtState* s, int j, int f
     return 1;
 }
 
+BT_HD static void bt_weapon_slow_on_hit(BT_DEVICE BtState* s, int target, BT_CONST_PTR(unsigned short) rows,
+                                        int count, BT_DEVICE const float* modifiers) {
+    if (s->eneutral[target] || BT_KIND_SKIP_ON_HURT[s->ekind[target]]) return;
+    for (int i = 0; i < count; i++) {
+        BT_CONST_PTR(BtItemEff) e = &BT_ITEM_EFF_ROWS[rows[i]];
+        int area = e->opcode == BT_ITEMEFF_SLOW_AREA_ON_HIT;
+        if (!area && e->opcode != BT_ITEMEFF_WEAPON_TIMED_SLOW_ON_HIT) continue;
+        float modifier = modifiers && i < BT_WEAPON_FX_CURSE_MAX ? modifiers[i] : 0.0f;
+        int percent = bt_curse_stat((float)e->value, modifier);
+        for (int j = area ? 0 : target; j < (area ? (int)s->e_used : target + 1); j++) {
+            if (!s->ealive[j] || s->eneutral[j] || s->ehp[j] <= 0.0f) continue;
+            if (area && s->e_charmed[j]) continue;
+            float dx = s->ex[j] - s->ex[target], dy = s->ey[j] - s->ey[target];
+            if (dx * dx + dy * dy > (float)(e->value2 * e->value2)) continue;
+            int slow = -(int)(s->espd[j] * (float)percent / 100.0f);
+            if (slow < 0 && e->interval > s->e_slow_hold[j]) s->e_slow_hold[j] = e->interval;
+            s->edecay[j] = bt_add_decaying_speed(slow, s->espd[j], s->edecay[j]);
+        }
+    }
+}
+
+BT_HD static float bt_enemy_damage_value(BT_DEVICE BtState* s, int j, float v, int is_crit,
+                                           float armor, BT_THREAD BtEnemyHitContext* ctx, int burn_tick,
+                                           BT_THREAD int* armor_changed) {
+    float pre_hp = s->ehp[j];
+    float pct = ctx ? bt_wfx_hit_bonus_pct(s, j, ctx->rows, ctx->count, ctx->is_elemental, s->eburn[j] > 0.0f)
+                    : bt_scalar_target_bonus_pct(s, j);
+    if (ctx && s->eburn[j] > 0.0f && s->character_burning_target_bonus > 0.0f &&
+        !ctx->is_elemental)
+        pct += s->character_burning_target_bonus;
+    if (ctx && ctx->weapon_id != BT_WEAPON_NONE)
+        pct += (float)bt_weapon_class_bonus_cursed(s, j, ctx->weapon_id);
+    pct += (float)bt_enemy_hit_percent_taken(s, j);
+    double boosted = v * (1.0 + (double)pct / 100.0);
+    float dmg = (float)(boosted < 0 ? -bt_ws_floor_d(-boosted + 0.5) : bt_ws_floor_d(boosted + 0.5));
+    /* get_damage_value: max(1, dmg_value - current_stats.armor) -- FLAT subtraction */
+    if (burn_tick) armor = 0.0f;
+    float taken = dmg - armor;
+    if (!burn_tick && taken < 1.0f) taken = 1.0f;
+    *armor_changed = taken != dmg;
+    if (!is_crit && !burn_tick) return taken;
+
+    // enemy.gd:421-440 truncates Giant Belt per entry and Greek Fire after summation.
+    double divisor = bt_endless_factor_precise(s->wave) * 0.2;
+    if (divisor < 1.0) divisor = 1.0;
+    double factor = s->eelite[j] ? 1000.0 : 100.0;
+    double greek = 0.0;
+    for (int a = 0; a < s->n_bk_active; ++a) {
+        int r = s->bk_active[a];
+        BT_CONST_PTR(BtItemEff) e = &BT_ITEM_EFF_ROWS[r];
+        if (burn_tick && bt_eff_is(e, BT_ISTR_BURNING_ENEMY_HP_PERCENT_DAMAGE))
+            greek += bt_row_sum_v(s, r, e) / factor;
+        if (!is_crit || !bt_eff_is(e, BT_ISTR_GIANT_CRIT_DAMAGE)) continue;
+        for (int c = 0, n = bt_row_owned(s, r); c < n; ++c) {
+            int value, value2;
+            if (!bt_row_get(s, r, e, c, &value, &value2)) break;
+            taken += (float)(int)(pre_hp * (value / factor) / divisor);
+        }
+    }
+    taken += (float)(int)(pre_hp * greek / divisor);
+    return taken;
+}
+
+BT_HD static float bt_enemy_hit_value(BT_DEVICE BtState* s, int j, float base, int is_crit,
+                                      float crit_dmg, float armor, BT_THREAD BtEnemyHitContext* ctx) {
+    float value = bt_enemy_incoming_damage(s, j, base);
+    if (is_crit) {
+        // unit.gd:388 evaluates the authored percentage in binary64.
+        double ratio = bt_roundf(crit_dmg * 100.0f) / 100.0;
+        if (bt_fabsf((float)ratio - crit_dmg) > 1e-6f) ratio = crit_dmg;
+        double critical = value * ratio;
+        value = (float)(critical < 0 ? -bt_ws_floor_d(-critical + 0.5) : bt_ws_floor_d(critical + 0.5));
+    }
+    int armor_changed;
+    return bt_enemy_damage_value(s, j, value, is_crit, armor, ctx, 0, &armor_changed);
+}
+
 BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, float base, int is_crit,
                                      float crit_dmg,
                                      float burn_chance, float burn_dmg, float burn_dur,
@@ -522,62 +599,9 @@ BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, float base, in
      * the crit / OneShotOnHit rolls, before get_damage_value. */
     bt_combat_audio_enemy_hit(s, (int)s->ekind[j], (int)s->eneutral[j], is_crit, hide_feedback);
     BT_CONST_PTR(BtUnitKind) K = bt_kunit(s, j);
-    float armor = K->armor + K->armor_grow * (float)(s->wave - 1);
+    float armor = bt_enemy_armor(K, s->wave);
     float pre_hp = s->ehp[j];
-    /* G1 (brotato_enemy_modifiers.h): pre-crit, pre-armor multiplier */
-    float v = bt_enemy_incoming_damage(s, j, base);
-    if (is_crit) v = bt_roundf(v * crit_dmg);
-    float pct = 0.0f;   /* small_fish: pre-armor %, vs high-HP targets */
-    float gcrit = 0.0f; /* giant_crit: post-armor, factor 100 (1000 boss) */
-    for (int a = 0; a < s->n_bk_active; a++) {
-        int r = (int)s->bk_active[a];
-        BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[r];
-        if (!ctx && bt_eff_is(E, BT_ISTR_BONUS_DAMAGE_AGAINST_TARGETS_ABOVE_HP)) {
-            for (int c = 0, nown = bt_row_owned(s, r); c < nown; c++) {
-                int bv, bv2;
-                if (!bt_row_get(s, r, E, c, &bv, &bv2)) break;
-                if (pre_hp >= s->emax[j] * ((float)bv2 * 0.01f)) pct += (float)bv;
-            }
-        } else if (bt_eff_is(E, BT_ISTR_GIANT_CRIT_DAMAGE))
-            gcrit += bt_row_sum_v(s, r, E);
-    }
-    if (ctx)
-        pct = bt_wfx_hit_bonus_pct(s, j, ctx->rows, ctx->count,
-                                  ctx->is_elemental, s->eburn[j] > 0.0f);
-    if (ctx && s->eburn[j] > 0.0f && s->character_burning_target_bonus > 0.0f &&
-        !ctx->is_elemental)
-        pct += s->character_burning_target_bonus;
-    /* unit.gd:485-486: `for effect_behavior in effect_behaviors.get_children():
-     * total_bonus_damage += effect_behavior.get_bonus_damage(hitbox,
-     * from_player_index)` runs for EVERY incoming damage source and the total is
-     * applied PRE-armor (`dmg_value = round(dmg_value * (1 + total/100))` at
-     * unit.gd:498), so the enemy's own percent-damage-taken debuff lands on an
-     * explosion hit too -- including the ctx == 0 explosion path.  The helper owns
-     * the neutral-slot and effect-expiry rules (brotato_enemy_hit_effects.h). */
-    pct += (float)bt_enemy_hit_percent_taken(s, j);
-    float dmg = bt_roundf(v * (1.0f + pct * 0.01f));   /* dmg_value as int */
-    /* get_damage_value: max(1, dmg_value - current_stats.armor) -- FLAT subtraction */
-    float taken = dmg - armor;
-    if (taken < 1.0f) taken = 1.0f;
-    if (is_crit) {
-        float fac = (bt_kind_class(s->ekind[j]) == 2) ? 1000.0f : 100.0f;
-        /* enemy.gd:290 giant_crit bonus is divided by max(1, E*0.2) in endless
-         * (the Giant Belt nerf); 1.0 exactly for waves <= 20. */
-        taken += bt_roundf(pre_hp * (gcrit / fac) / bt_endless_hp_pct_divisor(s->wave));
-    }
-    if (s->eburn[j] > 0.0f) {
-        float bsum = 0.0f;
-        for (int a = 0; a < s->n_bk_active; a++) {
-            int r = (int)s->bk_active[a];
-            BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[r];
-            if (!bt_eff_is(E, BT_ISTR_BURNING_ENEMY_HP_PERCENT_DAMAGE)) continue;
-            bsum += bt_row_sum_v(s, r, E);
-        }
-        float fac = (bt_kind_class(s->ekind[j]) == 2) ? 1000.0f : 100.0f;
-        /* enemy.gd:302 Greek Fire / burning_enemy_hp_percent_damage: same
-         * max(1, E*0.2) divisor. */
-        taken += bt_roundf(pre_hp * (bsum / fac) / bt_endless_hp_pct_divisor(s->wave));
-    }
+    float taken = bt_enemy_hit_value(s, j, base, is_crit, crit_dmg, armor, ctx);
     {
         float vsum = 0.0f, vmax = 0.0f;
         for (int a = 0; a < s->n_bk_active; a++) {
@@ -783,7 +807,7 @@ BT_HD static int bt_item_expl_tick_cand(BT_DEVICE BtState* s, BT_THREAD float* r
              * primitive does not roll it a second time. */
             bt_enemy_hurtbox_entered(s, j, (int)e->src_from);
             if (bt_chance(s, e->burn_chance))
-                bt_apply_enemy_burn(s, j, e->burn_dmg, e->burn_dur);
+                bt_apply_burn_from(s, j, e->has_src ? e->src_uid : BT_WEAPON_UID_NONE, e->burn_dmg, e->burn_dur);
             /* unit.gd:285: is_crit = Utils.get_chance_success(hitbox.crit_chance)
              * -- an EXACT `randf() <= crit_chance` (bt_chance), rolled once per
              * target. */
@@ -1066,10 +1090,15 @@ BT_HD static int bt_item_expl_wstats_damage(BT_DEVICE BtState* s, unsigned short
      * scaling-row ratio boost bt_scaling_damage already applies (bt_curse_stat is
      * the same ceil). */
     int base_dmg = bt_curse_stat((float)(int)W->damage, mod);
-    float d = (float)bt_scaling_damage(s, base_dmg, W->scaling_first, W->scaling_count, mod);
-    float mult = bt_summon_percent_bonus(s, 0, 0) + bt_explosion_damage(s) * 0.01f;
-    float v = bt_roundf(d * mult);
-    return v < 1.0f ? 1 : (int)v;
+    float d = (float)bt_scaling_damage(s, base_dmg, W->scaling_first, W->scaling_count, mod, 0);
+    return bt_ws_damage_bonus(s, (int)d, 0.0, 1);
+}
+
+BT_HD static float bt_item_burn_damage(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemBurning) B) {
+    float raw = (float)B->damage;
+    if (BT_ISTR_BURN_CHANCE < BT_NITEM_STRS) raw += s->scalar_effect[BT_ISTR_BURN_CHANCE];
+    float scaled = bt_scaling_damage(s, (int)raw, B->scaling_first, B->scaling_count, 0.0f, 0);
+    return bt_maxf(1.0f, bt_roundf(bt_maxf(1.0f, scaled) * (1.0f + bt_core_stat_read(s, 5) * 0.01f)));
 }
 
 BT_HD static int bt_item_expl_burning(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemEff) E,
@@ -1077,13 +1106,8 @@ BT_HD static int bt_item_expl_burning(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemE
                                       BT_THREAD float* dur) {
     if (E->burning == BT_ITEM_EFF_NONE || E->burning >= BT_NITEM_BURNING) return 0;
     BT_CONST_PTR(BtItemBurning) B = &BT_ITEM_BURNING[E->burning];
-    float raw = (float)B->damage;
-    if (BT_ISTR_BURN_CHANCE < BT_NITEM_STRS) raw += s->scalar_effect[BT_ISTR_BURN_CHANCE];
-    float scaled = bt_scaling_damage(s, (int)raw, B->scaling_first, B->scaling_count, 0.0f);
-    scaled = bt_roundf(scaled * (1.0f + bt_core_stat_read(s, 5) * 0.01f));
-    if (scaled < 1.0f) scaled = 1.0f;
     *chance = B->chance;
-    *dmg = scaled;
+    *dmg = bt_item_burn_damage(s, B);
     *dur = (float)B->duration;
     return 1;
 }
@@ -1156,6 +1180,7 @@ BT_HD static int bt_item_expl_on_key(BT_DEVICE BtState* s, unsigned short key, f
         crit_dmg = bt_roundf(cd * 10.0f) / 10.0f;
     }
     crit_chance += bt_core_stat_capped(s, 9) * 0.01f;
+    crit_dmg += s->scalar_effect[BT_ISTR_BONUS_CRIT_DAMAGE] * 0.01f;
     float burn_chance = 0.0f, burn_dmg = 0.0f, burn_dur = 0.0f;
     (void)bt_item_expl_burning(s, F, &burn_chance, &burn_dmg, &burn_dur);
     return bt_item_expl_spawn(s, (unsigned short)first, x + ox, y + oy, (float)dmg,
@@ -1286,7 +1311,7 @@ BT_HD static int bt_item_expl_char_explode(BT_DEVICE BtState* s) {
     if (dmg < 1.0f) dmg = 1.0f;
     float crit_chance = C->explode_crit_chance + bt_core_stat_capped(s, 9) * 0.01f;
     return bt_item_expl_spawn_geom(s, g, C->explode_scale, s->px + ox, s->py + oy, dmg,
-                                   crit_chance, C->explode_crit_damage,
+                                   crit_chance, C->explode_crit_damage + s->scalar_effect[BT_ISTR_BONUS_CRIT_DAMAGE] * 0.01f,
                                    0.0f, 0.0f, 0.0f,   /* bull_explosion_stats: no burning_data */
                                    BT_ITEM_EXPL_CHAR_SOUND_DB);
 }
@@ -1319,6 +1344,7 @@ BT_HD static int bt_item_expl_player_copy(BT_DEVICE BtState* s, int row, BT_CONS
         crit_dmg = bt_roundf(cd * 10.0f) / 10.0f;
     }
     crit_chance += bt_core_stat_capped(s, 9) * 0.01f;
+    crit_dmg += s->scalar_effect[BT_ISTR_BONUS_CRIT_DAMAGE] * 0.01f;
     float dmg = (float)bt_item_expl_wstats_damage(s, E->stats, mod);
     /* ItemExplodingEffect.get_additional_scaling_damage: while
      * scale_with_missing_health the resource damage is REPLACED by
@@ -1396,45 +1422,82 @@ BT_HD static void bt_item_fire_puddle_reset(BT_DEVICE BtState* s) {
     }
 }
 
-BT_HD static void bt_item_fire_puddle_spawn(BT_DEVICE BtState* s, float x, float y,
-                                            unsigned short burning_row,
-                                            float scale_x, float scale_y) {
+BT_HD static void bt_spawn_fire_puddle(BT_DEVICE BtState* s, float x, float y,
+                                        unsigned short burning_row, float scale_x, float scale_y,
+                                        float lifetime, float damage, float duration, unsigned int source) {
     int slot = -1;
     for (int i = 0; i < 40; i++) {
         if (!s->fire_pud_alive[i]) { slot = i; break; }
     }
     if (slot < 0) { s->fire_pud_overflow = 1; return; }
     if (burning_row >= BT_NITEM_BURNING) return;
-    BT_CONST_PTR(BtItemBurning) B = &BT_ITEM_BURNING[burning_row];
     s->fire_pud_alive[slot] = 1;
     s->fire_pud_x[slot] = x;
     s->fire_pud_y[slot] = y;
-    s->fire_pud_t[slot] = 0.0f;
-    s->fire_pud_dmg[slot] = (float)B->damage + bt_core_stat_read(s, 8);
-    s->fire_pud_dur[slot] = (float)B->duration;
+    s->fire_pud_t[slot] = lifetime * 60.0f;
+    s->fire_pud_dmg[slot] = damage;
+    s->fire_pud_dur[slot] = duration;
     s->fire_pud_scale_x[slot] = scale_x;
     s->fire_pud_scale_y[slot] = scale_y;
     s->fire_pud_burning[slot] = burning_row;
+    s->fire_pud_source[slot] = source;
+    for (int i = 0; i < (BT_MAX + 31) / 32; i++) s->fire_pud_inside[slot][i] = 0;
     s->fire_pud_count++;
+}
+
+BT_HD static void bt_item_fire_puddle_spawn(BT_DEVICE BtState* s, float x, float y,
+                                            unsigned short burning_row,
+                                            float scale_x, float scale_y) {
+    if (burning_row >= BT_NITEM_BURNING) return;
+    BT_CONST_PTR(BtItemBurning) b = &BT_ITEM_BURNING[burning_row];
+    bt_spawn_fire_puddle(s, x, y, burning_row, scale_x, scale_y, 2.0f,
+                         bt_item_burn_damage(s, b), (float)b->duration, BT_WEAPON_UID_NONE);
+}
+
+// collision_solver_2d_sat.cpp:619–639,699–727，非均匀缩放的圆按分离轴投影。
+BT_HD static int bt_fire_axis_overlap(BtVec2 d, BtVec2 radii, BtVec2 half, float r, BtVec2 axis) {
+    float x = radii.x * axis.x, y = radii.y * axis.y;
+    return bt_fabsf(bt_v2dot(d, axis)) <= bt_sqrtf(x*x + y*y) + r * bt_v2len(axis)
+                                           + bt_fabsf(bt_v2dot(half, axis));
+}
+
+BT_HD static int bt_fire_body_overlap(BT_DEVICE BtState* s, int j, BtVec2 origin, BtVec2 radii) {
+    if (!s->eneutral[j] && !(bt_enemy_body_layer(s, j) & 5u)) return 0;
+    BT_CONST_PTR(BtBodyPhysics) g = bt_kgeom(s, j);
+    BtVec2 d = bt_v2(s->ex[j] + g->body_x - origin.x, s->ey[j] + g->body_y - origin.y);
+    float r = g->body_radius;
+    if (bt_fabsf(d.x) > radii.x + r + g->body_height * 0.5f ||
+        bt_fabsf(d.y) > radii.y + r + g->body_height * 0.5f) return 0;
+    if (!g->body_shape) return bt_fire_axis_overlap(d, radii, bt_v2zero(), r, d);
+    BtVec2 half = bt_v2mul(bt_phys_capsule_e1(g->body_rotation), g->body_height * 0.5f);
+    return bt_fire_axis_overlap(d, radii, half, r, bt_phys_capsule_e0(g->body_rotation)) &&
+           bt_fire_axis_overlap(d, radii, half, r, bt_v2add(d, half)) &&
+           bt_fire_axis_overlap(d, radii, half, r, bt_v2sub(d, half));
 }
 
 BT_HD static void bt_item_fire_puddle_step(BT_DEVICE BtState* s) {
     for (int p = 0; p < 40; p++) {
         if (!s->fire_pud_alive[p]) continue;
-        s->fire_pud_t[p] += 1.0f;
-        if (s->fire_pud_t[p] >= 120.0f) {
+        s->fire_pud_t[p] -= 1.0f;
+        if (s->fire_pud_t[p] <= 0.0f) {
             s->fire_pud_alive[p] = 0;
             if (s->fire_pud_count > 0) s->fire_pud_count--;
             continue;
         }
+        // fire_puddle.gd:16,35–45,84–94，fire_puddle.tscn:43–49。
+        float grow = bt_puddle_grow((float)s->fire_pud_alive[p] * BT_DT, 0.2f);
+        if (s->fire_pud_alive[p] < 12) ++s->fire_pud_alive[p];
+        BtVec2 origin = bt_v2(s->fire_pud_x[p], s->fire_pud_y[p]);
+        BtVec2 radii = bt_v2(40.0f * s->fire_pud_scale_x[p] * grow, 28.0f * s->fire_pud_scale_y[p] * grow);
         for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
-            if (!s->ealive[j] || s->eburn[j] > 0.0f) continue;
-            float dx = s->ex[j] - s->fire_pud_x[p];
-            float dy = s->ey[j] - s->fire_pud_y[p];
-            float rx = 40.0f * s->fire_pud_scale_x[p];
-            float ry = 28.0f * s->fire_pud_scale_y[p];
-            if ((dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) <= 1.0f)
-                bt_apply_enemy_burn(s, j, s->fire_pud_dmg[p], s->fire_pud_dur[p]);
+            unsigned int bit = 1u << (j & 31);
+            if (!bt_fire_body_overlap(s, j, origin, radii)) {
+                s->fire_pud_inside[p][j >> 5] &= ~bit;
+                continue;
+            }
+            if (s->fire_pud_inside[p][j >> 5] & bit) continue;
+            s->fire_pud_inside[p][j >> 5] |= bit;
+            bt_apply_burn_from(s, j, s->fire_pud_source[p], s->fire_pud_dmg[p], s->fire_pud_dur[p]);
         }
     }
 }

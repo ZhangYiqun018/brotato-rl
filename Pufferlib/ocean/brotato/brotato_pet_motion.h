@@ -149,10 +149,10 @@ BT_HD static float bt_pet_revive_duration(BT_DEVICE BtState* s, int p) {
 /* pet.gd reset_speed_stat: current_stats.speed = Stats.speed *
  * max(1 + stat_speed/100, 1), truncated by the int LiveStats field. */
 BT_HD static float bt_pet_speed(BT_DEVICE BtState* s, int p, BT_CONST_PTR(BtPetAI) A) {
-    float f = 1.0f + s->speed_pct * 0.01f;
+    double f = 1.0 + (double)s->speed_pct / 100.0;
     if (f < 1.0f) f = 1.0f;
     float factor = A->subclass == 2 && s->pet_weapon_ranged[p] ? A->ranged_speed_factor : 1.0f;
-    return (float)(int)(A->speed * f * factor);
+    return (float)(int)(A->speed * f) * factor;
 }
 
 /* Scapegoat: the pet's own hitbox/melee WeaponStats damage through
@@ -160,9 +160,9 @@ BT_HD static float bt_pet_speed(BT_DEVICE BtState* s, int p, BT_CONST_PTR(BtPetA
 BT_HD static float bt_pet_melee_damage(BT_DEVICE BtState* s, BT_CONST_PTR(BtPetAI) A) {
     if (A->melee_wstats >= BT_NITEM_WSTATS) return 0.0f;
     BT_CONST_PTR(BtItemWeaponStats) W = &BT_ITEM_WSTATS[A->melee_wstats];
-    int scaled = bt_scaling_damage(s, (int)W->damage, W->scaling_first, W->scaling_count, 0.0f);
-    float d = bt_roundf((float)scaled * (1.0f + s->dmg_pct * 0.01f));
-    return d < 1.0f ? 1.0f : d;
+    BtSummonWeapon weapon;
+    bt_summon_weapon(s, W, A->opcode, 0, 1, 0, W->damage, W->cooldown, (float)W->max_range, 0, &weapon);
+    return (float)weapon.damage;
 }
 
 /* --- per-slot initialisation --------------------------------------------- */
@@ -231,6 +231,12 @@ BT_HD static void bt_pet_slot_init(BT_DEVICE BtState* s, int p, BT_CONST_PTR(BtP
         int cd = bt_apply_atk_spd_mod_cd((int)BT_ITEM_WSTATS[A->melee_wstats].cooldown, 0.0f);
         s->pet_melee_cd[p] = (float)cd / 60.0f;
     }
+    if (A->opcode == BT_ITEMEFF_BONK_DOG || A->opcode == BT_ITEMEFF_BLAZEMANDER) {
+        BT_CONST_PTR(BtItemEff) e = &BT_ITEM_EFF_ROWS[s->pet_row[p]];
+        int stats = A->opcode == BT_ITEMEFF_BONK_DOG ? BT_ITEM_EFF_ROWS[e->child].stats : e->stats2;
+        int ticks = BT_ITEM_WSTATS[stats].cooldown;
+        s->pet_melee_cd[p] = bt_rand_range(s, (float)(ticks / 4), (float)ticks);
+    }
     /* lootworm.gd:27-39 init_stats(): _hitbox.set_damage(_current_weapon_stats
      * .damage) -- the base damage that _on_TreeArea2D_body_entered may then
      * mutate in place (pet_hit_dmg).  Also clear the deferred-hit target. */
@@ -261,8 +267,12 @@ BT_HD static int bt_pet_player_in_zone(BT_DEVICE BtState* s, int p, BT_CONST_PTR
  * player when target_player_if_no_target. Returns the enemy slot or -1.
  * `claim[j]` holds the opcode of the pet that already took enemy j this frame
  * (the source keys PetService by pet_id, i.e. by pet class). */
-BT_HD static int bt_pet_pick_enemy(BT_DEVICE BtState* s, BT_CONST_PTR(BtPetAI) A, int op,
+BT_HD static int bt_pet_pick_enemy(BT_DEVICE BtState* s, BT_CONST_PTR(BtPetAI) A, int p,
                                    float px, float py, BT_THREAD unsigned char* claim) {
+    int op = s->pet_opcode[p];
+    int track = op == BT_ITEMEFF_RATZILLA;
+    int current = track ? s->pet_melee_tgt[p] : -1;
+    int in_range = 0;
     float r = A->zone_r[BT_PET_Z_TARGET];
     int best = -1;
     float bd = 0.0f;
@@ -274,7 +284,7 @@ BT_HD static int bt_pet_pick_enemy(BT_DEVICE BtState* s, BT_CONST_PTR(BtPetAI) A
          * from ClosestEnemyTargetBehavior's target list (closest_enemy_target_
          * behavior.gd on_current_target_charmed/on_target_charmed). */
         if (bt_enemy_charmed(s, j)) continue;
-        if ((int)claim[j] == op) continue;
+        if ((int)claim[j] == op && !s->eelite[j]) continue;
         if (A->exclude_elite_boss && s->eelite[j]) continue;   /* Boss == elite+boss */
         BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, j);
         if (r > 0.0f &&
@@ -287,13 +297,22 @@ BT_HD static int bt_pet_pick_enemy(BT_DEVICE BtState* s, BT_CONST_PTR(BtPetAI) A
                                    0)) continue;
         float dx = s->ex[j] - px, dy = s->ey[j] - py;
         float d2 = dx * dx + dy * dy;
+        in_range = 1;
         if (r > 0.0f) {
-            if (best < 0 || d2 < bd) { bd = d2; best = j; }
+            // closest_non_burning_enemy_target_behavior.gd:41-63.
+            int burning = op == BT_ITEMEFF_BLAZEMANDER && s->eburn[j] > 0;
+            int old = op == BT_ITEMEFF_BLAZEMANDER && best >= 0 && s->eburn[best] > 0;
+            if (best < 0 || burning < old || (burning == old && d2 < bd)) { bd = d2; best = j; }
         } else if (best < 0) {
             best = j;   /* no acquisition zone: the source's enemy-list order */
             break;
         }
     }
+    // pet.gd:70–78、closest_enemy_target_behavior.gd:70–84,105–123，目标死亡、魅惑或范围首次非空时重选。
+    if (current >= 0 && s->ealive[current] && !s->epend_die[current] &&
+        !bt_enemy_charmed(s, current) && s->e_hold_tick[current] != s->ticks &&
+        claim[current] != op && (s->pet_zone_in[p] || !in_range))
+        best = current;
     if (best < 0 && A->fallback_any) {
         /* closest_enemy_target_behavior.gd:39-43: with no target in range the pet
          * takes the FIRST entry of get_all_enemies(false), which is
@@ -305,7 +324,7 @@ BT_HD static int bt_pet_pick_enemy(BT_DEVICE BtState* s, BT_CONST_PTR(BtPetAI) A
         for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
             if (!s->ealive[j] || s->eneutral[j]) continue;
             if (bt_enemy_charmed(s, j)) continue;   /* charmed: not a pet target */
-            if ((int)claim[j] == op) continue;
+            if ((int)claim[j] == op && !s->eelite[j]) continue;
             if (A->exclude_elite_boss && s->eelite[j]) continue;
             if (bj < 0) { bj = j; continue; }
             int kb = s->eelite[bj] != 0 ? 1 : 0;
@@ -313,6 +332,10 @@ BT_HD static int bt_pet_pick_enemy(BT_DEVICE BtState* s, BT_CONST_PTR(BtPetAI) A
             if (kj < kb || (kj == kb && s->e_act[j] < s->e_act[bj])) bj = j;
         }
         best = bj;
+    }
+    if (track) {
+        s->pet_zone_in[p] = (unsigned char)in_range;
+        s->pet_melee_tgt[p] = (short)best;
     }
     if (best >= 0) claim[best] = (unsigned char)op;
     return best;
@@ -442,7 +465,7 @@ BT_HD static void bt_pet_lootworm(BT_DEVICE BtState* s, int p, BT_CONST_PTR(BtPe
         if (j < BT_MAX && s->ealive[j] && s->eneutral[j]) {
             float dmg = s->pet_hit_dmg[p];
             BT_CONST_PTR(BtUnitKind) K = bt_kunit(s, j);
-            float armor = K->armor + K->armor_grow * (float)(s->wave - 1);
+            float armor = bt_enemy_armor(K, s->wave);
             float taken = bt_roundf(dmg) - armor;
             if (taken < 1.0f) taken = 1.0f;
             s->ehp[j] -= taken;
@@ -726,6 +749,8 @@ BT_HD static void bt_pet_world_init(BT_DEVICE BtState* s) {
 
 /* --- the per-frame step --------------------------------------------------- */
 
+#include "brotato_primal_pets.h"
+
 BT_HD static void bt_step_pet_motion(BT_DEVICE BtState* s) {
     for (int p = 0; p < s->pet_n; p++)
         if (s->pet_invulnerable_cd[p] > 0.0f)
@@ -792,7 +817,7 @@ BT_HD static void bt_step_pet_motion(BT_DEVICE BtState* s) {
         BT_AS_WORLD BtPhysicsBody* B = &BT_PET_WORLD(s)->bodies[BT_PET_BODY_BASE + p];
         bt_pet_body_fill(s, B, p);
         if (p + 1 > n_body) n_body = p + 1;
-        if (A->move == BT_PET_MOVE_STATIC) continue;
+        if (A->move == BT_PET_MOVE_STATIC || (op == BT_ITEMEFF_BONK_DOG && s->pet_melee[p])) continue;
 
         /* --- DocMoth BoostZone: membership + the pet's own effect array ---- */
         if (A->zone_r[BT_PET_Z_BOOST] > 0.0f) {
@@ -848,7 +873,7 @@ BT_HD static void bt_step_pet_motion(BT_DEVICE BtState* s) {
         if (op == BT_ITEMEFF_LOOTWORM) bt_pet_lootworm(s, p, A);
         /* _can_move == false: CatlingGun mad mode (mode STATIC) and a dead
          * Scapegoat (die() clears _can_move, _rising() restores it). */
-        if (s->pet_mad[p] || s->pet_dead[p]) continue;
+        if ((s->pet_mad[p] && A->move != BT_PET_MOVE_ORBIT) || s->pet_dead[p]) continue;
 
         /* --- movement behaviour (unit.gd get_movement/get_move_input) ------ */
         float tx = px, ty = py;
@@ -923,8 +948,9 @@ BT_HD static void bt_step_pet_motion(BT_DEVICE BtState* s) {
                 target_is_player = 1;
                 have = 1;
             } else if (A->target == BT_PET_TARGET_ENEMY) {
-                int tgt = bt_pet_pick_enemy(s, A, op, px, py, claim);
-                if (tgt >= 0) { tx = s->ex[tgt]; ty = s->ey[tgt]; have = 1; }
+                int tgt = bt_pet_pick_enemy(s, A, p, px, py, claim);
+                if (op == BT_ITEMEFF_HUNGRY_HUNGRY_DINOSAUR && bt_dinosaur_feed(s, p, A, tgt, &tx, &ty)) have = 1;
+                else if (tgt >= 0) { tx = s->ex[tgt]; ty = s->ey[tgt]; have = 1; }
                 else if (A->target_player_if_none) {
                     tx = s->px; ty = s->py;
                     target_is_player = 1;
@@ -946,6 +972,7 @@ BT_HD static void bt_step_pet_motion(BT_DEVICE BtState* s) {
 
         float len = bt_sqrtf(dx * dx + dy * dy);
         if (len <= 1e-6f) continue;
+        if (op == BT_ITEMEFF_MOSQUITOR) spd *= bt_minf(1.0f, len / 80.0f);
         float step = spd * BT_DT;
         /* unit.gd _integrate_forces: when the target is within one step the
          * body snaps onto it with linear_velocity ZERO

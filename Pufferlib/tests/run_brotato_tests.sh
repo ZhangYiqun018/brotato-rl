@@ -280,22 +280,22 @@ run_cu() {
             *)  tokens="$tokens $1"; shift ;;
         esac
     done
-
-    # Host-pressure guard: nvcc/ptxas are the memory hogs in this tree, so only
-    # one CUDA *build* may run at a time on the host, across every worktree; any
-    # other .cu test that finds the lock held skips instead of piling on.
-    CUDA_LOCK=${BROTATO_CUDA_BUILD_LOCK:-/tmp/brotato-nvcc.lock}
-    exec 8>"$CUDA_LOCK" 2>/dev/null || true
-    if ! flock -n 8 2>/dev/null; then
-        exec 8>&- 2>/dev/null || true
-        emit "$name" SKIP - - - "another CUDA build is in progress (host oversubscribed; one nvcc at a time)"
-        return
+    # Same switch as build.sh: mid needs ~6 GB of ptxas instead of ~40 GB at ~1.5% SPS.
+    if [ -n "${PTXAS_FAST_COMPILE:-}" ] && [ "${PTXAS_FAST_COMPILE}" != "0" ]; then
+        tokens="$tokens -Xptxas=--Ofast-compile=${PTXAS_FAST_COMPILE},--allow-expensive-optimizations=false"
     fi
 
+    # Host-pressure guard (tests/accept/cuda_lock.sh): full-optimisation builds
+    # run alone on the host, mid builds share a few slots; a .cu test that
+    # cannot get in within BROTATO_CUDA_LOCK_WAIT seconds skips.
     { printf '# %s %s -o %s\n' "$NVCC" "$tokens" "$bin"; } > "$log"
-    ( cd "$REPO" && timeout -k 5 "$cap" "$NVCC" $tokens -o "$bin" ) >> "$log" 2>&1
+    ( cd "$REPO" && BROTATO_CUDA_LOCK_WAIT="${BROTATO_CUDA_LOCK_WAIT:-0}" \
+        bash tests/accept/cuda_lock.sh timeout -k 5 "$cap" "$NVCC" $tokens -o "$bin" ) >> "$log" 2>&1
     rc=$?
-    exec 8>&- 2>/dev/null || true
+    if [ "$rc" = 75 ]; then
+        emit "$name" SKIP - - - "another CUDA build is in progress (host oversubscribed)"
+        return
+    fi
     if [ "$rc" != 0 ]; then
         if [ "$rc" = 124 ]; then
             emit "$name" TIMEOUT - - - "nvcc build timed out"

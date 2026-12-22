@@ -783,6 +783,7 @@ int main(int argc, char** argv) {
     int danger = BT_RUN_DIFFICULTY;
     int start_wave = 0;     /* 0 = the core's campaign default (wave 1) */
     int invulnerable = 0;   /* 0 = the normal player hurtbox; 1 = DebugService.invulnerable */
+    int order_hurts = 0;
     float bonus_hp = 0.0f;
     const char* weights = 0;
     const char* forward_obs = 0;
@@ -823,6 +824,7 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(k, "--start-wave")) { start_wave = std::atoi(v); i++; }
         else if (!std::strcmp(k, "--particles-rng")) { particles_rng = std::atoi(v); i++; }
         else if (!std::strcmp(k, "--invulnerable")) { invulnerable = std::atoi(v); i++; }
+        else if (!std::strcmp(k, "--order-hurts")) { order_hurts = std::atoi(v); i++; }
         else if (!std::strcmp(k, "--action-mode")) {
             if (!std::strcmp(v, "sample")) g_action_mode = 1;
             else if (!std::strcmp(v, "argmax")) g_action_mode = 0;
@@ -856,6 +858,7 @@ int main(int argc, char** argv) {
      * registered (player.gd:114-115 disable_hurtbox).  Matched game-vs-sim
      * work uses the same value on both sides. */
     g_state.invulnerable = (unsigned char)(invulnerable ? 1 : 0);
+    g_state.order_hurts = (unsigned char)(order_hurts != 0);
     /* Endless is a run option set AFTER init (brotato.h puf_init); the state
      * keeps it until the episode terminates (bt_core_reset clears it, and that
      * only runs when done -> this one-episode process ends there). */
@@ -1761,6 +1764,7 @@ def run_sim_episode(binary: Path, seed: int, character: int, weapon: int,
             "--print-every", str(max(1, print_every)), "--obs-every", str(obs_every),
             "--max-steps", str(max_steps), "--audio-rng", str(int(audio_rng)),
             "--particles-rng", str(int(particles_rng)),
+            "--order-hurts", str(int(os.getenv("BROTATO_RL_ORDER_HURTS", "").lower() in ("1", "true", "yes", "on"))),
             "--danger", str(danger), "--action-mode", action_mode]
     if invulnerable:
         argv += ["--invulnerable", str(int(invulnerable))]

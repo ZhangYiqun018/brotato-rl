@@ -496,6 +496,14 @@ BT_HD static void bt_ranged_shoot(BT_DEVICE BtState* s, int slot, int count,
         a.bounce_reduce = cur->bounce_dmg_reduction;
         a.rad = p_rad; a.offx = p_offx; a.offy = p_offy;
         a.shape = BT_SHAPE_CIRCLE;
+        if (spec->hit_hx > 0.0f) {
+            // particle_accelerator_projectile.gd:14-23 scales the hitbox at shoot time.
+            float scale = spec->beam_width > 0.0f ?
+                bt_maxf(1.0f, (a.max_range + 2.0f * spec->beam_width) / spec->beam_width) : 1.0f;
+            a.shape = BT_WPROJ_RECT;
+            a.rad = spec->hit_hx * scale;
+            a.offx = spec->hit_x * scale;
+        }
         /* pierce_on_crit / bounce_on_crit player charges (weapon_service.gd:366-435
          * + player_projectile.gd:132-154): the resolved player-effect total rides
          * each shot and is spent one per crit. */
@@ -621,7 +629,23 @@ BT_HD static void bt_ranged_step(BT_DEVICE BtState* s, int moving, int facing) {
         float detect = (float)st.max_range + BT_RANGED_DETECTION_RANGE;
         unsigned short tgt = (unsigned short)BT_RANGED_NO_TARGET;
         float tdist = 0.0f;
-        int has = bt_ranged_pick_target(s, ox, oy, (float)st.min_range, detect, &tgt, &tdist);
+        int has;
+        if (shooting) {
+            tgt = s->wpn_target[slot];
+            has = tgt < BT_MAX && s->ealive[tgt] && bt_object_uid(s, tgt) == s->wpn_target_uid[slot];
+            if (has) {
+                BT_CONST_PTR(BtBodyPhysics) body = bt_kgeom(s, tgt);
+                float dx = s->ehx[tgt] + body->body_x - ox, dy = s->ehy[tgt] + body->body_y - oy;
+                float reach = detect + body->body_radius;
+                has = !(s->e_jump_flags[tgt] & 1u) && !(s->e_box[tgt] & BT_EBOX_NO_BODY)
+                      && dx * dx + dy * dy <= reach * reach;
+            }
+            if (!has) s->wpn_target[slot] = BT_RANGED_NO_TARGET;
+        } else {
+            has = bt_ranged_pick_target(s, ox, oy, (float)st.min_range, detect, &tgt, &tdist);
+            s->wpn_target[slot] = tgt;
+            s->wpn_target_uid[slot] = has ? bt_object_uid(s, tgt) : 0;
+        }
         /* weapon.gd:243-262 rotation: `(_current_target[0].global_position -
          * global_position).angle()`, i.e. the TARGET's Node transform.  A
          * MODE_CHARACTER enemy's Node transform is one physics step behind the
@@ -709,6 +733,8 @@ BT_HD static void bt_ranged_flush(BT_DEVICE BtState* s) {
  * hold a ranged weapon.
  * ------------------------------------------------------------------------- */
 BT_HD static void bt_ranged_clear_slot(BT_DEVICE BtState* s, int slot) {
+    s->wpn_target[slot] = BT_RANGED_NO_TARGET;
+    s->wpn_target_uid[slot] = 0;
     s->wrng_shoot[slot] = 0;
     s->wrng_phase[slot] = 0;
     s->wrng_anim[slot] = 0.0f;

@@ -25,11 +25,16 @@ static int materials, consumables, crates, damage, ticks;
 static int values[BT_MAX_MAT];
 struct Wave {
     int ticks, materials, consumables, crates, projectiles, elites, bosses, horde, dropped;
+    int structures, pets, burning, burn_frames, steals, shifts, mapped;
+    int evolution, mutants, mechs, samples, weapon_damage, weapon_range;
+    int gold, parts, attack_speed;
     float duration;
     std::map<std::string, std::array<int, 5>> stats;
 };
 static std::map<int, Wave> measurements;
 static int until_wave;
+static bool measure_characters;
+static bool shift_active;
 
 static void shot(const BtState& s) {
     if (until_wave && !s.done) ++measurements[s.wave].projectiles;
@@ -96,7 +101,47 @@ static void capture(const BtState& s) {
     coins = s.mat_seq_next;
 }
 
-static int choose(const BtState& s, bool& rerolled) {
+static void measure_character(BtState& s, Wave& w) {
+    if (w.ticks == 1) {
+        w.mapped = bt_wave_resource_index(&s) + 1;
+        w.attack_speed = (int)bt_core_stat_read(&s, 15);
+        w.evolution = (int)bt_core_stat_read(&s, BT_STAT_EVOLUTION);
+        if (s.wpn_id[0] != BT_WEAPON_NONE) {
+            BtPlayerWeaponStats stats;
+            bt_weapon_stats(&s, 0, &stats);
+            w.weapon_damage = stats.damage;
+            w.weapon_range = stats.max_range;
+        }
+        shift_active = false;
+    }
+    if (s.ticks % 240 == 0) {
+        float obs[BT_OBS_SIZE];
+        bt_core_observe(&s, obs);
+        ++w.samples;
+        for (int i = 0; i < 6; ++i) {
+            float camp = obs[BT_OBS_V7_ENEXT_BASE + 7*i + 3];
+            w.mutants += camp < 0;
+            w.mechs += camp > 0;
+        }
+    }
+    int structures = 0, pets = 0;
+    for (int i = 0; i < s.pet_n; ++i) {
+        if (!s.pet_alive[i]) continue;
+        if (s.pet_isstruct[i]) ++structures;
+        else ++pets;
+    }
+    w.structures = std::max(w.structures, structures);
+    w.pets = std::max(w.pets, pets);
+    int burning = bt_wfx_burning_enemies(&s);
+    w.burning = std::max(w.burning, burning);
+    w.burn_frames += burning;
+    w.parts = s.meca_parts;
+    w.gold = (int)s.materials;
+    w.shifts += s.enemy_slow_frames > 0 && !shift_active;
+    shift_active = s.enemy_slow_frames > 0;
+}
+
+static int choose(BtState& s, bool& rerolled) {
     if (s.shop_go_pending) return BT_ACT_HOLD;
     if (s.phase == 2) return s.crate_kind == BT_SHOP_NONE ? 0 : BT_ACT_CRATE_RECYCLE;
     if (s.phase == 1) {
@@ -105,12 +150,23 @@ static int choose(const BtState& s, bool& rerolled) {
             if (s.shop_kind[i] == BT_SHOP_ITEM) ++items[std::to_string(BT_ITEMS[id].tier)];
             if (s.shop_kind[i] == BT_SHOP_WEAPON) ++weapons[std::to_string(BT_WEAPONS[id].tier)];
         }
+        if (measure_characters) {
+            if (measurements[s.wave].steals) return BT_ACT_SKIP;
+            for (int i = 0; i < 4; ++i)
+                if (bt_action_legal(&s, BT_ACT_STEAL0 + i)) return BT_ACT_STEAL0 + i;
+            return BT_ACT_SKIP;
+        }
         if (rerolled) return BT_ACT_SKIP;
         rerolled = true;
         return BT_ACT_REROLL;
     }
     waves.try_emplace(s.wave);
-    if (s.time_left > 0) { ++ticks; ++measurements[s.wave].ticks; }
+    if (s.time_left > 0) {
+        ++ticks;
+        auto& wave = measurements[s.wave];
+        ++wave.ticks;
+        if (measure_characters) measure_character(s, wave);
+    }
     constexpr int cycle[] = {3, 5, 7, 1};
     return cycle[(s.tick_in_wave / 90) % 4];
 }
@@ -141,30 +197,52 @@ static void emit_waves() {
                         t[0], t[1], t[2], t[3], t[4]);
             first = false;
         }
-        std::printf("}}");
+        std::printf("}");
+        if (measure_characters)
+            std::printf(",\"structures\":%d,\"pets\":%d,\"burning\":%d,\"burn_frames\":%d,"
+                        "\"mutants\":%d,\"mechs\":%d,\"steals\":%d,\"shifts\":%d,"
+                        "\"mapped\":%d,\"gold\":%d,\"parts\":%d,\"attack_speed\":%d,"
+                        "\"samples\":%d,\"evolution\":%d,\"weapon_damage\":%d,\"weapon_range\":%d",
+                        w.structures, w.pets, w.burning, w.burn_frames, w.mutants, w.mechs,
+                        w.steals, w.shifts, w.mapped, w.gold, w.parts, w.attack_speed,
+                        w.samples, w.evolution, w.weapon_damage, w.weapon_range);
+        std::printf("}");
     }
     std::printf("}");
 }
 
 int main(int argc, char** argv) {
-    if (argc != 4 && argc != 5) return 2;
+    if (argc < 4 || (argc > 6 && argc != 8)) return 2;
     const auto seed = std::strtoull(argv[1], nullptr, 10);
     const int limit = std::atoi(argv[2]);
     const int wave_start = std::atoi(argv[3]);
-    until_wave = argc == 5 ? std::atoi(argv[4]) : 0;
+    until_wave = argc >= 5 ? std::atoi(argv[4]) : 0;
     if (wave_start < 1 || (until_wave ? until_wave < wave_start : wave_start != 1 && wave_start != 11)) return 2;
-    bt_core_init_rng(&state, seed, 0, 1, BT_CHARACTER_DEMON, BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1, 0);
+    measure_characters = argc == 8;
+    int character = BT_CHARACTER_DEMON, weapon = BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1;
+    if (measure_characters) {
+        character = bt_character_id_from_name(argv[6]);
+        weapon = bt_weapon_index_from_id(argv[7]);
+        if (!until_wave || (argv[6] != std::string(BT_CHARACTERS[character].id) &&
+                            argv[6] != std::string(BT_CHARACTERS[character].name)) ||
+            (weapon == BT_WEAPON_NONE && std::string(argv[7]) != "none")) return 2;
+    }
+    bt_core_init_rng(&state, seed, 0, 1, character, weapon, 0);
     state.endless = 1;
     state.invulnerable = until_wave > 0;
+    state.order_hurts = argc >= 6 && std::atoi(argv[5]) != 0;
     state.start_wave = wave_start;
     state.difficulty = 6;
     state.particles_rng = 0;
     state.rng_ready = 0;
     bt_core_reset(&state);
     std::printf("{\"events\":[");
+    bool first_event = true;
     for (int i = 0; i < BT_ELITE_EVENTS; ++i) {
+        if (!state.elite_wave[i]) continue;
         const char* id = state.elite_type[i] ? "" : BT_KIND_ID[state.elite_kind[i]];
-        std::printf("%s[%d,%d,\"%s\"]", i ? "," : "", state.elite_wave[i], state.elite_type[i], id);
+        std::printf("%s[%d,%d,\"%s\"]", first_event ? "" : ",", state.elite_wave[i], state.elite_type[i], id);
+        first_event = false;
     }
     std::printf("],");
     float obs[BT_OBS_SIZE], reward, terminal = 0;
@@ -172,7 +250,12 @@ int main(int argc, char** argv) {
     for (int i = 0; i < limit; ++i) {
         if (state.wave == until_wave && state.phase == 1 && !state.shop_go_pending) break;
         int action = choose(state, rerolled);
+        int remaining = state.shop_item_steals;
         bt_core_step(&state, action, obs, &reward, &terminal);
+        if (action >= BT_ACT_STEAL0 && action < BT_ACT_STEAL0 + 4) {
+            if (remaining != state.shop_item_steals + 1) return 1;
+            ++measurements[state.wave].steals;
+        }
         if (terminal) break;
         capture(state);
     }

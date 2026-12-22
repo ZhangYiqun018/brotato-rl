@@ -16,11 +16,11 @@ build:
    weapon data resource in the recovered tree and emits, per weapon tier, the
    base ``WeaponStats`` fields, the scene hitbox/sprite/muzzle/attach geometry,
    the effect list, the projectile-scene geometry, and the effective stats the
-   game resolves under two controlled player stat blocks (weapon_service.gd's
+   game resolves under seven controlled player stat blocks (weapon_service.gd's
    ``init_melee_stats`` / ``init_ranged_stats``).  ``weapon_parity_dump.cpp``
    (compiled on demand into a temp dir) emits the equivalent values straight
    from the sim's generated tables and its own resolver.  ``test_weapon_parity_
-   matrix`` compares them and writes ``tests/weapon_parity_report.md`` (PASS/FAIL
+   matrix`` compares them and writes ``build/oracle/weapon_parity_report.md`` (PASS/FAIL
    per weapon with the first mismatching quantity and the code owner to route a
    sim bug to).
 
@@ -48,7 +48,7 @@ from brotato_v12_layout import GAME_ROOT  # noqa: E402
 
 ORACLE_SCRIPT = ROOT / "tests" / "brotato_weapon_oracle_project" / "weapon_oracle.gd"
 DUMP_SRC = ROOT / "tests" / "brotato_weapon_oracle_project" / "weapon_parity_dump.cpp"
-REPORT = ROOT / "tests" / "weapon_parity_report.md"
+REPORT = ROOT / "build" / "oracle" / "weapon_parity_report.md"
 
 # Linux pin (this host).  The previous macOS paths are kept only as fallbacks so
 # the same test still runs on the machine the fixture was authored on.
@@ -154,6 +154,7 @@ def oracle_rows(tmp_path_factory: pytest.TempPathFactory) -> list[dict]:
 def test_oracle_runs_on_recovered_engine(oracle_rows):
     engine = oracle_rows[0]["metadata"]["engine"]
     assert (engine["major"], engine["minor"]) == (3, 7)
+    assert engine["hash"] == "0a9011743f8b62e5f4505fd17ca61fc3621394ef"
     assert oracle_rows[0]["metadata"]["fixed_fps"] == 60
 
 
@@ -432,7 +433,9 @@ EFF_KEYS = [
     "crit_damage", "knockback", "lifesteal", "accuracy", "nb_projectiles",
     "projectile_spread", "piercing", "piercing_dmg_reduction", "bounce",
     "bounce_dmg_reduction", "projectile_speed", "recoil", "recoil_duration",
-    "speed_percent_modifier", "alternate_attack_type",
+    "speed_percent_modifier", "alternate_attack_type", "knockback_piercing", "effect_scale",
+    "additional_cooldown_every_x_shots", "additional_cooldown_multiplier",
+    "is_healing", "can_have_positive_knockback", "can_have_negative_knockback",
 ]
 GEOM_KEYS = [
     "sprite_x", "sprite_y", "sprite_off_x", "sprite_off_y",
@@ -477,6 +480,8 @@ def _is_num(v):
 
 
 def _close(a, b):
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_close(x, y) for x, y in zip(a, b))
     if _is_num(a) and _is_num(b):
         return abs(float(a) - float(b)) <= FLOAT_ATOL
     return a == b
@@ -536,6 +541,10 @@ def _compare_proj(eng, sim, out):
         if ek in ep and sk in sp and not _close(ep[ek], sp[sk]):
             out.append(("proj", ek, ep[ek], sp[sk]))
             n += 1
+    for key in ("hit_half", "beam_width"):
+        if not _close(ep.get(key), sp.get(key)):
+            out.append(("proj", key, ep.get(key), sp.get(key)))
+            n += 1
     c = ep.get("hit_center")
     if c and not (_close(c[0], sp.get("hit_x")) and _close(c[1], sp.get("hit_y"))):
         out.append(("proj", "hit_center", c, [sp.get("hit_x"), sp.get("hit_y")]))
@@ -586,17 +595,17 @@ def _compare_effects(eng, sim, out):
     return n
 
 
-def _cmp_scaling(eng, sim, out):
-    e = eng.get("base", {}).get("scaling_stats", [])
-    s = sim.get("base", {}).get("scaling_stats", [])
+def _cmp_scaling(eng, sim, section, out):
+    e = eng["scaling_stats"]
+    s = sim["scaling_stats"]
     if len(e) != len(s):
-        out.append(("scaling", "count", len(e), len(s)))
+        out.append((section, "scaling_stats.count", len(e), len(s)))
         return
     for i, (a, b) in enumerate(zip(e, s)):
         if a.get("stat") != b.get("stat"):
-            out.append(("scaling", f"[{i}].stat", a.get("stat"), b.get("stat")))
+            out.append((section, f"scaling_stats[{i}].stat", a.get("stat"), b.get("stat")))
         elif not _close(a.get("ratio"), b.get("ratio")):
-            out.append(("scaling", f"[{i}].ratio", a.get("ratio"), b.get("ratio")))
+            out.append((section, f"scaling_stats[{i}].ratio", a.get("ratio"), b.get("ratio")))
 
 
 def _compare_weapon(eng: dict, sim: dict) -> dict:
@@ -618,12 +627,21 @@ def _compare_weapon(eng: dict, sim: dict) -> dict:
     run("identity", lambda: [mismatches.append(("identity", k, eng[k], sim[k]))
                              for k in ["tier", "kind", "value"]
                              if k in eng and k in sim and not _close(eng[k], sim[k])])
-    run("base", lambda: _cmp(eng.get("base", {}), sim.get("base", {}), BASE_KEYS, "base", mismatches))
-    run("scaling", lambda: _cmp_scaling(eng, sim, mismatches))
-    run("geom", lambda: _compare_geom(eng.get("geom", {}), sim.get("geom", {}), mismatches))
-    run("eff_zero", lambda: _cmp(eng.get("eff_zero", {}), sim.get("eff_zero", {}), EFF_KEYS, "eff", mismatches))
-    run("eff_mid", lambda: _cmp(eng.get("eff_mid", {}), sim.get("eff_mid", {}), EFF_KEYS, "eff", mismatches))
-    run("eff_demon", lambda: _cmp(eng.get("eff_demon", {}), sim.get("eff_demon", {}), EFF_KEYS, "eff", mismatches))
+    ranged = {"nb_projectiles", "projectile_spread", "piercing", "piercing_dmg_reduction",
+              "bounce", "bounce_dmg_reduction", "projectile_speed", "can_bounce",
+              "increase_projectile_speed_with_range"}
+    melee = {"attack_type", "alternate_attack_type", "deal_dmg_on_return"}
+    for name in ("base", "eff_zero", "eff_mid", "eff_demon", "eff_ranger", "eff_brawler",
+                 "eff_doctor", "eff_romantic"):
+        keys = BASE_KEYS if name == "base" else EFF_KEYS
+        required = (set(keys) - (melee if eng["kind"] else ranged)) | {"scaling_stats"}
+        for block in (eng[name], sim[name]):
+            assert block.keys() == required, (eng["my_id"], name, block.keys() ^ required)
+        before = len(mismatches)
+        _cmp(eng[name], sim[name], keys, name, mismatches)
+        _cmp_scaling(eng[name], sim[name], name, mismatches)
+        sections[name] = len(mismatches) - before
+    run("geom", lambda: _compare_geom(eng["geom"], sim["geom"], mismatches))
     run("proj", lambda: _compare_proj(eng, sim, mismatches))
     run("effects", lambda: _compare_effects(eng, sim, mismatches))
     return {"mismatches": mismatches, "sections": sections}
@@ -693,7 +711,10 @@ def engine_catalogue(tmp_path_factory: pytest.TempPathFactory) -> dict:
     rows = [json.loads(line) for line in trace.read_text().splitlines() if line.strip()]
     catalogue = {r["my_id"]: r for r in rows
                  if r.get("case") in ("weapon", "item") and r.get("my_id")}
-    assert catalogue, "catalogue oracle emitted no weapon rows"
+    assert process.returncode == 0, process.stderr[-2000:]
+    assert "weapon_oracle.gd:" not in process.stderr and "weapon_fields.gd:" not in process.stderr, process.stderr
+    assert len(rows) == len(catalogue) + 1
+    assert sum(r["case"] == "weapon" for r in catalogue.values()) == 320
     return catalogue
 
 
@@ -721,7 +742,11 @@ def sim_catalogue(tmp_path_factory: pytest.TempPathFactory) -> dict:
 
 @pytest.fixture(scope="session")
 def parity_matrix(engine_catalogue, sim_catalogue) -> dict:
-    """Compare every weapon and write tests/weapon_parity_report.md."""
+    """Compare every weapon and write build/oracle/weapon_parity_report.md."""
+    assert engine_catalogue.keys() == sim_catalogue.keys()
+    for profile in ("ranger", "brawler", "doctor", "romantic"):
+        assert any(r["eff_" + profile] != r["eff_zero"] for r in engine_catalogue.values()
+                   if r["case"] == "weapon"), profile
     results = []
     for my_id in sorted(set(engine_catalogue) | set(sim_catalogue)):
         eng = engine_catalogue.get(my_id)
@@ -756,8 +781,7 @@ def _write_report(results) -> None:
         "",
         "Columns: `base` = base WeaponStats fields + scaling rows; `geom` = "
         "hitbox/sprite/muzzle/attach/range geometry; `eff0` / `effmid` / "
-        "`effdemon` = effective stats under the zero / mid / Demon (300 max-hp, "
-        "Danger-5 late-game) controlled player stat blocks; `proj` = "
+        "`effdemon` / `ranger` / `brawler` / `doctor` / `romantic` = effective stats for seven profiles; `proj` = "
         "projectile-scene geometry; `fx` = weapon effect rows.",
         "",
     ]
@@ -775,8 +799,8 @@ def _write_report(results) -> None:
                  "unregistered template resource with no `weapon_id` (see the "
                  "`brotato_weapons.h` header) and is not part of the weapon pool, hence SKIP.")
     lines.append("")
-    lines.append("| weapon (my_id) | tier | kind | base | geom | eff0 | effmid | effdemon | proj | fx | status | first mismatch | owner |")
-    lines.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    lines.append("| weapon (my_id) | tier | kind | base | geom | eff0 | effmid | effdemon | ranger | brawler | doctor | romantic | proj | fx | status | first mismatch | owner |")
+    lines.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for my_id, eng, sim, status, cmp in results:
         src = eng or sim or {}
         tier = src.get("tier", "")
@@ -797,7 +821,8 @@ def _write_report(results) -> None:
         mark = lambda name: "ok" if not sec.get(name) else f"{sec[name]}!"
         lines.append(
             f"| `{my_id}` | {tier} | {kind} | {mark('base')} | {mark('geom')} | "
-            f"{mark('eff_zero')} | {mark('eff_mid')} | {mark('eff_demon')} | {mark('proj')} | {mark('effects')} | "
+            f"{mark('eff_zero')} | {mark('eff_mid')} | {mark('eff_demon')} | {mark('eff_ranger')} | {mark('eff_brawler')} | "
+            f"{mark('eff_doctor')} | {mark('eff_romantic')} | {mark('proj')} | {mark('effects')} | "
             f"{status} | {first} | {owner} |"
         )
     lines.append("")
@@ -824,6 +849,7 @@ def _write_report(results) -> None:
         for owner, ids in sorted(by_owner.items()):
             lines.append(f"- **{owner}**: " + ", ".join(f"`{i}`" for i in ids))
         lines.append("")
+    REPORT.parent.mkdir(parents=True, exist_ok=True)
     REPORT.write_text("\n".join(lines) + "\n")
 
 
@@ -850,7 +876,7 @@ def test_weapon_parity_matrix(parity_matrix):
 # ranged recoil freeze (the cooldown clock's shooting window)
 # ---------------------------------------------------------------------------
 
-RECOIL_ORACLE_SCRIPT = ROOT / "tests" / "brotato_weapon_oracle_project" / "weapon_recoil_oracle.gd"
+RECOIL_ORACLE_SCRIPT = ORACLE_SCRIPT
 RECOIL_DUMP_SRC = ROOT / "tests" / "brotato_weapon_oracle_project" / "weapon_recoil_dump.cpp"
 
 
@@ -861,7 +887,7 @@ def engine_recoil_freeze(tmp_path_factory: pytest.TempPathFactory) -> dict:
     if not RECOIL_ORACLE_SCRIPT.exists():
         pytest.fail(f"recoil oracle fixture missing: {RECOIL_ORACLE_SCRIPT}")
     trace = tmp_path_factory.mktemp("weapon-recoil") / "recoil.jsonl"
-    env = dict(os.environ, BROTATO_WEAPON_ORACLE_TRACE=str(trace))
+    env = dict(os.environ, BROTATO_WEAPON_ORACLE_TRACE=str(trace), BROTATO_WEAPON_ORACLE_MODE="recoil")
     process = subprocess.run(
         _godot_argv()
         + [
@@ -881,7 +907,7 @@ def engine_recoil_freeze(tmp_path_factory: pytest.TempPathFactory) -> dict:
     rows = [json.loads(line) for line in trace.read_text().splitlines() if line.strip()]
     freeze = {int(r["index"]): (float(r["recoil_duration"]), int(r["freeze_frames"]))
               for r in rows if r.get("case") == "recoil_freeze"}
-    assert freeze, "recoil oracle emitted no recoil_freeze rows"
+    assert len(freeze) == 7
     return freeze
 
 

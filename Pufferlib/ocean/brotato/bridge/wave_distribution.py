@@ -114,6 +114,29 @@ def stat_samples(lines, records, until):
             lines.append(f"|{n}|{kind}|" + "|".join(cols) + "|")
 
 
+def reach_interval(records, draws):
+    games, sims = np.asarray([[len(r["game"]["waves"]), len(r["sim"]["waves"])] for r in records]).T
+    n = len(records)
+    ratio = sims.mean() / games.mean()
+    scale = np.std(sims - ratio * games, ddof=1) / games.mean()
+    required = max(2, math.ceil((1.959963984540054 * scale / 0.05) ** 2)) if scale else 0
+    rng = np.random.default_rng(609)
+    gaps = []
+    for start in range(0, draws, 2048):
+        indices = rng.integers(n, size=(min(draws-start, 2048), n))
+        gaps.append(sims[indices].sum(axis=1) / games[indices].sum(axis=1) - 1)
+    lo, hi = np.quantile(np.concatenate(gaps), [0.025, 0.975])
+    return lo, hi, required
+
+
+def reach_comparison(records, permutations):
+    runs = estimate([(r["game"], r["sim"]) for r in records], permutations)
+    runs.metric("到达波次", lambda ep: len(ep["waves"]), False)
+    runs.metric("完成指定波次的比例", lambda ep: int(not ep["dead"]), False)
+    runs.metric("存活秒数", lambda ep: ep["ticks"] / 60, True)
+    return runs.rows
+
+
 def wave_report(records, permutations, until):
     until = until or max(len(r["game"]["by_wave"]) for r in records)
     comparisons, overall = compare_waves(records, until, permutations)
@@ -134,7 +157,22 @@ def wave_report(records, permutations, until):
             run = r[side]
             if run["dead"]:
                 lines.append(f"- {name}种子 {r['seed']} 在第 {len(run['waves'])} 波死亡，累计损血 {run['damage']} 点。")
-    lines += ["", "## 每局合计", "",
+    lines += ["", "## 全部对局", "",
+              f"到达波次包含死亡当波，存活时间累计至死亡或完成第 {until} 波。", "",
+              "|指标|真机均值|仿真均值|差距|检验|统计量|p|",
+              "|---|---:|---:|---:|---|---:|---:|"]
+    for r in reach_comparison(records, permutations):
+        lines.append(f"|{r.name}|{r.game:.4f}|{r.sim:.4f}|{gap_text(r.gap)}|{r.test}|"
+                     f"{r.statistic:.4f}|{r.p:.4f}|")
+    lo, hi, required = reach_interval(records, 200000)
+    lines += ["", f"以整对种子为单位自助重采样 200,000 次，取均值比减一的第 2.5 和 97.5 百分位，"
+              f"平均到达波次相对差距的 95% 区间为 [{lo:+.2%}, {hi:+.2%}]。"]
+    if required:
+        lines += ["", "按当前配对方差用 Delta 法估算，以 95% 区间半宽 5 个百分点为目标，"
+                  f"需约 {required} 对，还需 {max(0, required-n)} 对。"]
+    else:
+        lines += ["", "配对残差没有变异，暂不估算所需对数。"]
+    lines += ["", "## 完整对局合计", "",
              "|指标|真机均值|仿真均值|差距|检验|统计量|p|15% 所需局数/侧|最小可检出差距|当前功效|",
              "|---|---:|---:|---:|---|---:|---:|---:|---:|---:|"]
     for r, power in zip(overall.rows, overall.power, strict=True):

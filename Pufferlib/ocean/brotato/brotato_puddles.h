@@ -136,6 +136,10 @@ BT_HD static int bt_puddle_boots(BT_DEVICE BtState* s) {
     return s->scalar_effect[BT_ISTR_HAS_PLASTIC_BOOTS] > 0.0f;
 }
 
+BT_HD static void bt_player_update_petrol(BT_DEVICE BtState* s) {
+    if (!bt_puddle_boots(s)) s->petrol_malus = s->petrol_in_puddle ? 1.0f : 0.0f;
+}
+
 /* One frame: the timers, the mutant ankylosaurus' puddle, the area pairs with
  * the player's body and the player's own update (player.gd:805-807).  The
  * timers accumulate the engine's float delta in binary64 like GDScript, so a
@@ -208,10 +212,6 @@ BT_HD static void bt_puddle_step(BT_DEVICE BtState* s, BT_THREAD float* r) {
             if (taken > 0.0f) *r += R_DMG * taken;
         }
     }
-    /* update_petrol_effect */
-    if (!bt_puddle_boots(s)) {
-        if (s->petrol_in_puddle && s->petrol_malus == 0.0f) s->petrol_malus = 1.0f;
-        else if (!s->petrol_in_puddle && s->petrol_malus > 0.0f) s->petrol_malus = 0.0f;
-    }
+    bt_player_update_petrol(s);
     bt_puddle_bonus_update(s);
 }

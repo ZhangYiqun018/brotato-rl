@@ -141,12 +141,20 @@ int main(void) {
         A.e_hold_tick[b] = -1;
         check(bt_enemy_hidden(&A, b) && A.e_move_locked[b], "init(): hidden and _move_locked");
         check(A.e_cur_beh[b] == BT_BRACHIO_ROOT, "the root spawner is current");
-        int f = -1, t = 0;
+        // spawning_attack_behavior.gd:55-62，entity_birth.gd:83-106。玩家离开落点，避免出生倒计时重置。
+        step(1);
+        check(A.n_pend_summons == 1 && A.pend_summons[0].kind == foot, "首帧请求生成腕龙足部");
+        if (!A.n_pend_summons) return 1;
+        float x = A.pend_summons[0].x, y = A.pend_summons[0].y;
+        float dx = x - A.px, dy = y - A.py;
+        check(dx * dx + dy * dy <= 200.0f * 200.0f, "生成请求位于玩家周围 200 像素内");
+        A.px += 450.0f;
+        int f = -1, t = 1;
         for (; t < 120 && f < 0; t++) { step(1); f = find_live(foot); }
         check(f >= 0, "a foot is born");
+        if (f < 0) return 1;
         check(A.e_ft_mom[f] == b && A.e_ft_mom_uid[f] == bt_object_uid(&A, b), "dino_mom is the brachiosaurus");
-        float dx = A.ex[f] - A.px, dy = A.ey[f] - A.py;
-        check(dx * dx + dy * dy <= 260.0f * 260.0f, "born within the 200 px ring (plus its first steps)");
+        check(A.ex[f] == x && A.ey[f] == y, "玩家离开后在请求位置生成");
         check((A.e_edge_flags[b] & BT_EDGE_DISAPPEARING) != 0, "the fresh foot's _ready sent its mom away");
         float bx = A.ex[b];
         step(BT_EDGE_DISAPPEAR_FRAMES);
@@ -239,7 +247,8 @@ int main(void) {
               "jumps appear_distance outside, appearing");
         for (int t = 1; t < BT_EDGE_APPEAR_FRAMES; t++) bt_brachio_tween_step(&A, b);
         check(!(A.e_edge_flags[b] & BT_EDGE_AT_EDGE), "still tweening one step short");
-        check_near(A.ex[b], rx + BT_EDGE_APPEAR_DIST / (float)BT_EDGE_APPEAR_FRAMES, 1e-2f, "linear");
+        /* enemy_motion.gd 的 edge 场景在第 45 帧到达边界，第 46 帧结束补间。 */
+        check_near(A.ex[b], rx, 1e-2f, "linear");
         bt_brachio_tween_step(&A, b);
         check(A.ex[b] == rx && A.ey[b] == 700.0f && (A.e_edge_flags[b] & BT_EDGE_AT_EDGE) &&
               !(A.e_edge_flags[b] & BT_EDGE_APPEARING), "_on_tween_finished at the edge");

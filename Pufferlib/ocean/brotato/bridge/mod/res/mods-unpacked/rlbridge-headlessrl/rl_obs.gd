@@ -2302,7 +2302,7 @@ func _live_crate_offer(scene: Node) -> Dictionary:
 			out["id_hi"] = float(widx >> OBS_ID_HI_SHIFT)
 			out["cursed"] = 1.0 if _bool_field(item_data, "is_cursed") else 0.0
 			out["ready"] = 1.0
-			out["recycling_value"] = float(ItemService.get_recycling_value(RunData.current_wave, int(item_data.value), 0, true)) / 100.0
+			out["recycling_value"] = float(ItemService.get_item_box_recycling_value(RunData.current_wave, int(item_data.value), 0, true)) / 100.0
 			out["can_take_opt1"] = 1.0 if (_bool_field(item_data, "is_meca") and bool(RunData.can_take_weapon(item_data, 0))) else 0.0
 			out["meca_opts"] = _extract_effect_options_v7(item_data)
 			return out

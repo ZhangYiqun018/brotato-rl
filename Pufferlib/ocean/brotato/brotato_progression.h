@@ -33,7 +33,7 @@
 /* Core APIs this slice calls but does not define.
  *   bt_item_remove: run_data.gd:857-882 remove_item -- reverse ONE owned copy
  *     (exact inverse of bt_apply_item) and then apply BT_ITEMS[it].replaced_by.
- *     Parent-owned; called only for mirror / goldfish / hourglass.
+ *     Parent-owned; called only for mirror / goldfish / hourglass / lifeform scanner.
  *   bt_loot_*: brotato_loot.h selection helpers (that header is included before
  *     this one by brotato_core.h; declared here so this file compiles against
  *     the documented contract even if include order shifts).
@@ -79,17 +79,7 @@ BT_HD static float bt_temporal_scalar_effective(BT_DEVICE BtState* s, unsigned s
 #define BT_ENDLESS_HARVESTING_DECREASE 20
 
 BT_HD static int bt_progress_tier(BT_DEVICE BtState* s, int wave) {
-    float draw = bt_rand_range(s, 0.0f, 1.0f);
-    float luck = s->luck * 0.01f;
-    for (int tier = 4; tier >= 2; tier--) {
-        int min_wave = tier == 4 ? 6 : (tier == 3 ? 2 : 0);
-        float bonus = tier == 4 ? 0.0023f : (tier == 3 ? 0.02f : 0.06f);
-        float limit = tier == 4 ? 0.08f : (tier == 3 ? 0.25f : 0.6f);
-        float chance = bt_maxf(0.0f, (float)(wave - 1 - min_wave) * bonus);
-        chance = luck >= 0.0f ? chance * (1.0f + luck) : chance / (1.0f - luck);
-        if (draw <= bt_minf(chance, limit)) return tier;
-    }
-    return 1;
+    return bt_loot_item_tier(s, wave) + 1;
 }
 
 /* The item pools use the SOURCE Tier enum 0..3 (item_service.gd:60-203
@@ -133,6 +123,32 @@ BT_HD static int bt_progress_random_elite(BT_DEVICE BtState* s) {
     return (int)list[pick];
 }
 
+BT_HD static void bt_progress_ban_token(BT_DEVICE BtState* s) {
+    if (!s->ban_mode || s->wave > 20 || s->wave % 4 || s->wave <= s->ban_token_last_gain_wave) return;
+    s->ban_token_last_gain_wave = (unsigned char)s->wave;
+    s->ban_tokens++;
+}
+
+BT_HD static int bt_progress_lvl_reroll_price(BT_DEVICE BtState* s);
+
+BT_HD static int bt_upgrade_tier(int level, int tier) {
+    if (level == 5) return 2;
+    if (level == 10 || level == 15 || level == 20) return 3;
+    return level % 5 == 0 ? 4 : tier;
+}
+
+BT_HD static int bt_upgrade_allowed(BT_DEVICE BtState* s, int index, int filled) {
+    int stat = BT_UPGRADES[index].stat;
+    if (s->wave < BT_WAVES && (BT_CHARACTER_BANNED_UPGRADES[s->character] & (1u << stat))) return 0;
+    for (int j = 0; j < 4; j++) {
+        int prev = bt_lvl_offer_row(s->lvl_prev[j]);
+        int row = j < filled ? bt_lvl_offer_row(s->lvl_offers[j]) : -1;
+        if (prev >= 0 && BT_UPGRADES[prev].stat == stat) return 0;
+        if (row >= 0 && BT_UPGRADES[row].stat == stat) return 0;
+    }
+    return 1;
+}
+
 /* item_service.gd:1354-1359 get_chance_getting_caught(shop_item, wave, base_chance) */
 BT_HD static float bt_shop_steal_caught_chance(BT_DEVICE BtState* s, int slot) {
     if (slot < 0 || slot >= 4) return 0.0f;
@@ -158,6 +174,7 @@ BT_HD static float bt_shop_steal_caught_chance(BT_DEVICE BtState* s, int slot) {
 }
 
 BT_HD static void bt_progress_roll_upgrade(BT_DEVICE BtState* s) {
+    s->lvl_reroll_price = bt_progress_lvl_reroll_price(s);
     /* item_service.gd:550-556 get_upgrades early return: when the run owns the
      * weapon_slot_upgrades effect and the current weapon_slot effect is BELOW
      * it, the picker returns the single `upgrade_weapon_slot` offer and shows
@@ -174,10 +191,7 @@ BT_HD static void bt_progress_roll_upgrade(BT_DEVICE BtState* s) {
     int level = s->level - s->pending_upgrades + 1;
     for (int slot = 0; slot < 4; slot++) {
         for (int tries = 0; ; tries++) {
-            int tier = bt_progress_tier(s, level);
-            if (level == 5) tier = 2;
-            else if (level == 10 || level == 15 || level == 20) tier = 3;
-            else if (level % 5 == 0) tier = 4;
+            int tier = bt_upgrade_tier(level, bt_progress_tier(s, level));
             int n = 0;
             for (int i = 0; i < BT_NUPGRADES; i++) if (BT_UPGRADES[i].tier == tier) n++;
             int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)n);
@@ -186,27 +200,8 @@ BT_HD static void bt_progress_roll_upgrade(BT_DEVICE BtState* s) {
                 if (BT_UPGRADES[i].tier != tier) continue;
                 if (pick-- == 0) { index = i; break; }
             }
-            /* item_service.gd:561-565 is_upgrade_already_added: the offer is
-             * redrawn while it is already in this call's set (slots < slot) or in
-             * old_upgrades -- the four offers shown at the PREVIOUS level-up of
-             * this session (upgrades_ui_player_container.gd:37,65-66; the
-             * container lives in main.tscn, so the set starts empty every wave).
-             * The comparison is on upgrade_id_hash, and UpgradeData.upgrade_id
-             * names the STAT (all four tiers of a stat share it, e.g.
-             * "upgrade_lifesteal"), so the test is "same BT_UPGRADES stat" in
-             * both sets -- a different TIER of a stat offered earlier this
-             * session is still a duplicate. */
-            int duplicate = 0;
-            for (int j = 0; j < slot; j++) {
-                int rj = bt_lvl_offer_row(s->lvl_offers[j]);
-                if (rj >= 0 && BT_UPGRADES[rj].stat == BT_UPGRADES[index].stat) duplicate = 1;
-            }
-            for (int j = 0; j < 4; j++) {
-                int rj = bt_lvl_offer_row(s->lvl_prev[j]);
-                if (rj >= 0 && BT_UPGRADES[rj].stat == BT_UPGRADES[index].stat) duplicate = 1;
-            }
             s->lvl_offers[slot] = (unsigned short)(index + 1);
-            if (!duplicate || tries >= 50) break;   /* item_service.gd:563 */
+            if (tries >= 50 || bt_upgrade_allowed(s, index, slot)) break;
         }
     }
     /* upgrades_ui_player_container.gd:66 _old_upgrades = upgrades */
@@ -220,9 +215,11 @@ BT_HD static void bt_progress_award_levels(BT_DEVICE BtState* s) {
         /* main.gd:863 on_levelled_up: a DIRECT Resource play (no pick draw) with
          * always_play true, once per level gained. */
         bt_combat_audio_level_up(s);
-        s->pending_upgrades++;
+        if (s->scalar_effect[BT_ISTR_NO_LEVEL_UPGRADES] == 0.0f)
+            s->pending_upgrades++;
         s->xp_need = bt_xp_needed_pct(s->character, s->level);
         bt_core_stat_add(s, 0, 1.0f);   /* main.gd:874, before choosing an upgrade */
+        s->meca_parts += (int)s->scalar_effect[BT_ISTR_MECA_PARTS_ON_LEVEL_UP];
         for (int a = 0; a < s->n_bk_active; a++) {
             int row = (int)s->bk_active[a];
             BT_CONST_PTR(BtItemEff) effect = &BT_ITEM_EFF_ROWS[row];
@@ -247,7 +244,7 @@ BT_HD static void bt_progress_add_xp(BT_DEVICE BtState* s, float value) {
     /* xp_gain has no core stat id; the effective value is the permanent SUM
      * effect plus this wave's stats_next_wave temp (celery_tea / peacock). */
     float xp_gain = bt_temporal_scalar_effective(s, BT_ISTR_XP_GAIN);
-    s->xp += value * (1.0f + xp_gain * 0.01f);
+    s->xp = (float)(s->xp + value * (1.0 + (double)xp_gain / 100.0));
     bt_progress_award_levels(s);
 }
 
@@ -263,12 +260,11 @@ BT_HD static int bt_progress_item_candidate(BT_DEVICE BtState* s, int item, int 
      * pass. */
     if (!bt_loot_item_pool_ok(s, (unsigned short)item)) return 0;
     if (pass < 2) {
-        if (bt_loot_item_removed_from_shop(s, item)) return 0;
         /* players_data[].banned_items is removed from BOTH pools at the TOP of
          * _get_rand_item_for_wave (item_service.gd:316-330), so it filters every
          * pass level; only the ban action (shop_item.gd:204-210) fills it. */
         if (bt_wshop_offer_banned(s, BT_SHOP_ITEM, (unsigned short)item)) return 0;
-        if (candidate->max_nb >= 0 && (int)s->item_owned[item] >= (int)candidate->max_nb) return 0;
+        if (bt_loot_item_limited(s, (unsigned short)item)) return 0;
         /* args.excluded_items = prev_items + new_items; a WEAPON offer excludes
          * no item, so the exclusion is kind-discriminated (WeaponShop). */
         for (int j = 0; j < 4; j++)
@@ -286,6 +282,7 @@ BT_HD static int bt_progress_item_candidate(BT_DEVICE BtState* s, int item, int 
          * the same helper the crate path uses, so the shop and the loot pool
          * share one source rule. `bt_loot_item_pool_ok` above covers
          * can_be_looted + max_nb != 0. */
+        if (bt_loot_item_removed_from_shop(s, item)) return 0;
         if (bt_loot_item_banned(s, item, s->wave)) return 0;
         if (wanted && !bt_wshop_char_wants(s, item)) return 0;
     }
@@ -301,6 +298,14 @@ BT_HD static int bt_progress_item_candidate(BT_DEVICE BtState* s, int item, int 
  * between a weapon-capable profile and Bull; the per-slot draw order below is
  * identical in both branches (type draw, rand_wanted, tier, [item: wanted-tag,
  * pick, axolotl 50% reroll], curse), so Bull's stream is byte-identical. */
+BT_HD static int bt_progress_shop_kind(BT_DEVICE BtState* s, int offered, int roll) {
+    if (bt_character_weapon_slots(s->character) <= 0 ||
+        s->scalar_effect[BT_ISTR_EFFECT_NO_WEAPON_IN_SHOP] > 0.0f) return BT_SHOP_ITEM;
+    int early = s->wave <= BT_WSHOP_MAX_WAVE_TWO_WEAPONS_GUARANTEED;
+    if (!early && s->guaranteed_bait_count > 0) return BT_SHOP_ITEM;
+    return offered < bt_wshop_weapons_guaranteed(s) || (!early && roll) ? BT_SHOP_WEAPON : BT_SHOP_ITEM;
+}
+
 BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier) {
     unsigned char previous_kind[4];
     unsigned short previous_id[4];
@@ -314,7 +319,7 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
      * remaining 4 - locked slots are regenerated at the tail. nb_locked_weapons
      * (item_service.gd:227-231) counts the locked WEAPON offers. */
     unsigned char lk_kind[4], lk_cursed[4], lk_avail[4], lk_meca[4], lk_mstat[4][2];
-    unsigned short lk_id[4];
+    unsigned short lk_id[4], lk_wave[4];
     int lk_mval[4][2];
     int nl = 0, nb_locked_weapons = 0;
     /* Walk the DESTINATION slots and pick the offer that belongs in each: the
@@ -350,6 +355,7 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
         if (src < 0) break;                  /* fewer than k + 1 locked slots */
         lk_kind[k] = s->shop_kind[src];
         lk_id[k] = s->shop_id[src];
+        lk_wave[k] = s->shop_price_wave[src];
         lk_cursed[k] = s->shop_cursed[src];
         lk_meca[k] = s->shop_meca[src];
         for (int o = 0; o < 2; o++) {
@@ -369,6 +375,7 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
     for (int k = 0; k < nl; k++) {
         s->shop_kind[k] = lk_kind[k];
         s->shop_id[k] = lk_id[k];
+        s->shop_price_wave[k] = lk_wave[k];
         s->shop_cursed[k] = lk_cursed[k];
         s->shop_meca[k] = lk_meca[k];
         for (int o = 0; o < 2; o++) {
@@ -378,25 +385,13 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
         if (lk_avail[k]) s->shop_available |= (unsigned char)(1u << k);
         relock[k] = (unsigned char)(k + 1);
     }
-    int can_weapon = bt_character_weapon_slots(s->character) > 0;
-    int no_weapons_in_shop = s->scalar_effect[BT_ISTR_EFFECT_NO_WEAPON_IN_SHOP] > 0.0f;
-    int weapons_guaranteed = bt_wshop_weapons_guaranteed(s);
     int weapons_offered = nb_locked_weapons;
     for (int slot = nl; slot < 4; slot++) {
-        int kind;
-        if (s->wave <= BT_WSHOP_MAX_WAVE_TWO_WEAPONS_GUARANTEED) {
-            /* Guaranteed branch: no CHANCE_WEAPON draw (item_service.gd:247-249) */
-            kind = (weapons_offered < weapons_guaranteed) ? BT_SHOP_WEAPON : BT_SHOP_ITEM;
-        } else {
-            /* else branch: get_chance_success(CHANCE_WEAPON) is evaluated first
-             * (short-circuit `or`), so the draw always happens (:251-252) */
-            int roll = bt_chance(s, BT_WSHOP_CHANCE_WEAPON);
-            kind = (roll || weapons_offered < weapons_guaranteed) ? BT_SHOP_WEAPON : BT_SHOP_ITEM;
-        }
-        /* The source increments nb_weapons_added BEFORE the no-slot override
-         * (:245-259), even when Bull then forces the offer back to items. */
+        int roll = s->wave > BT_WSHOP_MAX_WAVE_TWO_WEAPONS_GUARANTEED && !s->guaranteed_bait_count &&
+                   bt_loot_roll(s, BT_WSHOP_CHANCE_WEAPON);
+        int kind = bt_progress_shop_kind(s, weapons_offered, roll);
         if (kind == BT_SHOP_WEAPON) weapons_offered++;
-        if (!can_weapon || no_weapons_in_shop) kind = BT_SHOP_ITEM;
+
         float rand_wanted = bt_math_randf(&s->rng);   /* _get_rand_item_for_wave rand_wanted */
         if (kind == BT_SHOP_WEAPON) {
             bt_wshop_generate(s, slot, increase_tier, rand_wanted,
@@ -405,9 +400,7 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
             int tier = bt_progress_item_tier(s, s->wave) + increase_tier;
             if (tier < BT_LOOT_TIER_COMMON) tier = BT_LOOT_TIER_COMMON;
             if (tier > BT_LOOT_TIER_LEGENDARY) tier = BT_LOOT_TIER_LEGENDARY;
-            float wanted_chance = s->scalar_effect[BT_ISTR_BOOSTED_WANTED_ITEM_TAG] > 0.0f
-                    ? BT_WSHOP_BOOSTED_WANTED_ITEM_TAG : BT_WSHOP_CHANCE_WANTED_ITEM_TAG;
-            int wanted = bt_chance(s, wanted_chance);
+            int wanted = bt_loot_roll(s, bt_loot_wanted_rate(s));
             int count = 0, pass = 0;
             for (; pass < 3; pass++) {
                 count = 0;
@@ -416,7 +409,11 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
                             previous_kind, previous_id, previous_mask, slot);
                 if (count) break;
             }
-            if (count <= 0) {
+            if (s->guaranteed_bait_count > 0) {
+                s->shop_kind[slot] = BT_SHOP_ITEM;
+                s->shop_id[slot] = BT_ITEM_IDX_BAIT;
+                s->guaranteed_bait_count--;
+            } else if (count <= 0) {
                 /* The source's final fallback is _tiers_data[tier][ITEMS]; every
                  * source Tier 0..3 pool is non-empty, but an empty pool must be
                  * an explicit empty offer, never a stale id in this slot. */
@@ -461,13 +458,8 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
      * -- RunData.current_wave for a fresh offer, the lock entry's own stored
      * wave_value for a carried one (shop_item.gd:244 lock_player_shop_item
      * stores [item, wave_value]; base_shop.gd:439 re-runs set_shop_items).
-     * keep_lock is off in the RL configuration (bt_progress_open_shop clears
-     * shop_locked on entry), so a carried lock can only have been taken inside
-     * THIS shop, i.e. its wave_value is s->wave -- which is why every slot is
-     * stamped with it here.  The stamp is what keeps the price correct on the
-     * GO frame, where current_wave has already advanced but the open shop's
-     * prices are still its own (shop_reroll_price models the same freeze). */
-    for (int i = 0; i < 4; i++) s->shop_price_wave[i] = s->wave;
+     * Freshly generated offers alone receive the new wave stamp. */
+    for (int i = nl; i < 4; i++) s->shop_price_wave[i] = s->wave;
     s->shop_available |= (unsigned char)(15u & (unsigned char)~((1u << nl) - 1u));
     /* A weapon tier with no weapon at all is an explicit empty offer (never a
      * silent wrong slot): its buy bit is cleared. */
@@ -494,9 +486,16 @@ BT_HD static void bt_progress_open_shop(BT_DEVICE BtState* s) {
     }
     s->has_bonus_free_reroll = 0;   /* shop is freshly filled, never empty */
     bt_wshop_refresh_reroll_price(s);   /* base_shop.gd:132 _ready */
-    /* base_shop.gd:110-120 _ready: without settings.keep_lock the per-shop lock
-     * lists are cleared on entry, so each fresh shop starts fully unlocked. */
-    for (int i = 0; i < 4; i++) s->shop_locked[i] = 0;
+    s->shop_available = 0;
+    for (int i = 0; i < 4; i++) {
+        s->shop_locked[i] = s->shop_carried[i];
+        s->shop_carried[i] = 0;
+        if (s->shop_locked[i]) {
+            s->shop_kind[i] = s->shop_carried_kind[i];
+            s->shop_available |= (unsigned char)(1u << i);
+        } else bt_wshop_clear_offer(s, i);
+        s->shop_carried_kind[i] = BT_SHOP_NONE;
+    }
     s->crate_kind = BT_SHOP_NONE; s->crate_id = 0; s->crate_cursed = 0;
     bt_meca_clear_crate(s);
     s->crate_extra_count = 0;
@@ -504,10 +503,9 @@ BT_HD static void bt_progress_open_shop(BT_DEVICE BtState* s) {
     s->lvl_reroll_price = 0;
     /* base_shop.gd:53-82 once-per-run shop entry (anvil upgrade_random_weapon). */
     bt_wshop_shop_entry(s);
-    /* Fresh shop: no previous offer survives into the fill (the source's
-     * prev_items is player_locked_items, empty without locking). */
-    for (int i = 0; i < 4; i++) bt_wshop_clear_offer(s, i);
     bt_progress_roll_shop(s, 0);
+    /* base_shop.gd:110-120 clears locks AFTER fill when keep_lock is off. */
+    for (int i = 0; i < 4; i++) s->shop_locked[i] = 0;
     for (int i = 0; i < 4; i++) s->lvl_offers[i] = 0;
     /* a fresh shop scene: every ItemPopup's preview cache starts empty */
     for (int k = 0; k < BT_SLOTS; k++) s->wpn_mopt_ok[k] = 0;
@@ -519,8 +517,7 @@ BT_HD static void bt_progress_open_shop(BT_DEVICE BtState* s) {
  * consumed); the price is ItemService.get_reroll_price(current_wave, count)
  * with the reroll_price stat discount, exactly like the shop's. */
 BT_HD static int bt_progress_lvl_reroll_price(BT_DEVICE BtState* s) {
-    return (int)bt_ceilf((float)bt_reroll_cost(s->wave, s->lvl_reroll_count) *
-           bt_maxf(0.1f, 1.0f + s->scalar_effect[BT_ISTR_REROLL_PRICE] * 0.01f));
+    return bt_discounted_reroll(s, s->lvl_reroll_count);
 }
 BT_HD static float bt_progress_choose_upgrade(BT_DEVICE BtState* s, int action) {
     /* Crate offers (BT_ACT_CRATE_TAKE/RECYCLE) are held in phase 2 while
@@ -683,32 +680,13 @@ BT_HD static int bt_loot_pick_box_weapon(BT_DEVICE BtState* s, int wave, int fix
     if (fixed_tier >= 0) tier = fixed_tier;
     tier = bt_weapon_tier_clamp(s, tier);
 
-    int unique = 0;
-    for (int i = 0; i < (int)s->wpn_count; i++) {
-        unsigned short id = s->wpn_id[i];
-        if (!bt_weapon_valid(id)) continue;
-        int seen = 0;
-        for (int j = 0; j < i; j++)
-            if (bt_weapon_valid(s->wpn_id[j]) &&
-                bt_weapon_family(s->wpn_id[j]) == bt_weapon_family(id)) { seen = 1; break; }
-        if (!seen) unique++;
-    }
-    if (unique > 5) unique = 5;
-    float bonus = (float)(BT_WSHOP_MAX_WAVE_ONE_WEAPON_GUARANTEED + 1 - wave);
-    if (bonus < 0.0f) bonus = 0.0f;
-    float c_same = BT_WSHOP_CHANCE_SAME_WEAPON +
-        bonus * (BT_WSHOP_BONUS_CHANCE_SAME_WEAPON /
-                 (float)BT_WSHOP_MAX_WAVE_ONE_WEAPON_GUARANTEED) +
-        (float)unique * BT_WSHOP_CHANCE_SAME_WEAPON_PER_UNIQUE_WEAPON;
-    float c_set = BT_WSHOP_CHANCE_SAME_WEAPON_SET +
-        bonus * (BT_WSHOP_BONUS_CHANCE_SAME_WEAPON_SET /
-                 (float)BT_WSHOP_MAX_WAVE_ONE_WEAPON_GUARANTEED) +
-        (float)unique * BT_WSHOP_CHANCE_SAME_WEAPON_SET_PER_UNIQUE_WEAPON;
+    double c_same, c_set;
+    bt_wshop_preferences(s, &c_same, &c_set);
     unsigned char prev_kind[BT_WSHOP_NB_ITEMS] = {0, 0, 0, 0};
     unsigned short prev_id[BT_WSHOP_NB_ITEMS] = {0, 0, 0, 0};
     int count[3] = {0, 0, 0};
     for (int w = 0; w < BT_NWEAPONS; w++) {
-        if (bt_weapon_tier((unsigned short)w) != tier || !BTW_LOOTABLE(w)) continue;
+        if (!bt_wshop_weapon_pool_ok(s, w, tier)) continue;
         if (bt_wshop_weapon_ban(s, w, prev_kind, prev_id, 0, 0)) continue;
         count[1]++;
         if (bt_wshop_pref_ok(s, w, rand_wanted, c_same, c_set)) count[0]++;
@@ -718,7 +696,7 @@ BT_HD static int bt_loot_pick_box_weapon(BT_DEVICE BtState* s, int wave, int fix
     if (total <= 0) return (int)BT_WEAPON_NONE;
     int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)total);
     for (int w = 0; w < BT_NWEAPONS; w++) {
-        if (bt_weapon_tier((unsigned short)w) != tier || !BTW_LOOTABLE(w)) continue;
+        if (!bt_wshop_weapon_pool_ok(s, w, tier)) continue;
         int banned = bt_wshop_weapon_ban(s, w, prev_kind, prev_id, 0, 0);
         int member = mode == 0 ? !banned && bt_wshop_pref_ok(s, w, rand_wanted, c_same, c_set)
                                : !banned;
@@ -843,18 +821,17 @@ BT_HD static float bt_progress_crate_take(BT_DEVICE BtState* s) {
     return bt_progress_crate_take_opt(s, 0);
 }
 
-/* Shared crate recycle gold calculation for bt_progress_crate_recycle and
- * v7 observation U06 (mirrors upgrades_ui_player_container.gd:142). */
+/* item_service.gd:1123–1127 对武器和道具使用相同的宝箱回收加成。 */
+BT_HD static int bt_progress_box_value(BT_DEVICE BtState* s, int kind, unsigned short id) {
+    int value = kind == BT_SHOP_WEAPON ? bt_weapon_recycle_value_from(s, id, BT_WEAPONS[id].value)
+                                       : bt_wshop_item_recycle_value(s, id);
+    return (int)(value * (1.0 + s->scalar_effect[BT_ISTR_ITEM_BOX_RECYCLING_GAINS] / 100.0));
+}
+
 BT_HD static int bt_obs_v7_crate_recycle_value(BT_DEVICE BtState* s) {
-    if (s->crate_kind == BT_SHOP_WEAPON && bt_weapon_valid(s->crate_id)) {
-        return bt_weapon_recycle_value_from(s, s->crate_id,
-                                            (int)BT_WEAPONS[s->crate_id].value);
-    }
-    if (s->crate_kind == BT_SHOP_ITEM && (int)s->crate_id < BT_NITEMS) {
-        int value = bt_wshop_item_recycle_value(s, s->crate_id);
-        float bonus = s->scalar_effect[BT_ISTR_ITEM_BOX_RECYCLING_GAINS] * 0.01f;
-        return (int)((float)value * (1.0f + bonus));
-    }
+    if ((s->crate_kind == BT_SHOP_WEAPON && bt_weapon_valid(s->crate_id)) ||
+        (s->crate_kind == BT_SHOP_ITEM && (int)s->crate_id < BT_NITEMS))
+        return bt_progress_box_value(s, s->crate_kind, s->crate_id);
     return 0;
 }
 
@@ -873,6 +850,37 @@ BT_HD static float bt_progress_crate_recycle(BT_DEVICE BtState* s) {
     return 0.0f;
 }
 
+BT_HD static void bt_progress_curse_locks(BT_DEVICE BtState* s) {
+    int order[4], n = 0;
+    for (int i = 0; i < 4; i++) {
+        if (!s->shop_locked[i] || s->shop_kind[i] == BT_SHOP_NONE) continue;
+        int j = n++;
+        while (j > 0 && s->shop_locked[order[j - 1]] > s->shop_locked[i]) {
+            order[j] = order[j - 1];
+            j--;
+        }
+        order[j] = i;
+    }
+    for (int j = n - 1; j > 0; j--) {
+        int k = (int)bt_rng_bounded(&s->rng, (unsigned int)(j + 1));
+        int tmp = order[j]; order[j] = order[k]; order[k] = tmp;
+    }
+    int chance = (int)s->scalar_effect[BT_ISTR_CURSE_LOCKED_ITEMS];
+    int misses = 0, successes = 0;
+    for (int j = 0; j < n; j++) {
+        int i = order[j];
+        if (s->shop_cursed[i] || s->shop_meca[i]) continue;
+        if (!bt_chance_pct(s, s->curse_locked_shop_items_pity + chance)) {
+            misses++;
+            continue;
+        }
+        successes++;
+        s->shop_cursed[i] = 1;
+        s->curse_locked_shop_items_pity = 0;
+    }
+    if (chance > 0 && !successes) s->curse_locked_shop_items_pity += misses * chance / 4;
+}
+
 /* The deferred half of base_shop.gd:339-349 _on_GoButton_pressed: the frame
  * that pressed GO ran the hourglass/extra-elite rolls and then asked the tree
  * for a scene change, which change_scene_to defers with call_deferred -- so the
@@ -887,7 +895,14 @@ BT_HD static void bt_progress_shop_go(BT_DEVICE BtState* s) {
     s->shop_go_pending = 0;
     s->phase = 0;
     s->shop_available = 0;
-    for (int i = 0; i < 4; i++) bt_wshop_clear_offer(s, i);
+    bt_progress_curse_locks(s);
+    for (int i = 0; i < 4; i++) {
+        s->shop_carried[i] = s->shop_locked[i];
+        s->shop_locked[i] = 0;
+        if (!s->shop_carried[i]) bt_wshop_clear_offer(s, i);
+        s->shop_carried_kind[i] = s->shop_kind[i];
+        s->shop_kind[i] = BT_SHOP_NONE;
+    }
     bt_enter_wave(s, s->wave);   /* the GO frame already advanced it */
     s->shop_go_wave_reset = 0;
     /* A fresh Main scene recreates the single player at the zone centre
@@ -913,6 +928,24 @@ BT_HD static void bt_progress_shop_go(BT_DEVICE BtState* s) {
     bt_progress_piggy_bank(s);
     s->iframe = 0.0f;
     s->regen_timer = bt_regen_period(s->regen);
+}
+
+BT_HD static void bt_progress_use_scanners(BT_DEVICE BtState* s) {
+    for (int i = 0; i < BT_ELITE_EVENTS + (int)s->oe_n; i++) {
+        if (!s->item_owned[BT_ITEM_IDX_LIFEFORM_SCANNER] ||
+            s->scalar_effect[BT_ISTR_ITEM_LIFEFORM_SCANNER] <= 0.0f) return;
+        if (i < BT_ELITE_EVENTS) {
+            if (s->elite_wave[i] < s->wave || s->elite_type[i] != 0) continue;
+            s->elite_type[i] = 1;
+            s->elite_kind[i] = 0;
+        } else {
+            int j = i - BT_ELITE_EVENTS;
+            if (s->oe_wave[j] < s->wave || s->oe_type[j] != 0) continue;
+            s->oe_type[j] = 1;
+            s->oe_kind[j] = 0;
+        }
+        bt_item_remove(s, BT_ITEM_IDX_LIFEFORM_SCANNER);
+    }
 }
 
 /* base_shop.gd:697-730 on_shop_item_stolen + shop_items_container.gd:101-118 */
@@ -1001,6 +1034,7 @@ BT_HD static float bt_progress_shop_action_core(BT_DEVICE BtState* s, int action
         /* RunData.current_wave advances in the GO frame itself (the v5 row for
          * this action already reads wave 2 while the Shop scene is still up). */
         s->wave = s->wave + 1 - wave_reset;
+        bt_progress_use_scanners(s);
         s->shop_go_pending = 1;
         s->shop_go_wave_reset = (unsigned char)(wave_reset > 255 ? 255 : wave_reset);
         return 0.0f;
@@ -1146,21 +1180,36 @@ BT_HD static float bt_progress_shop_action(BT_DEVICE BtState* s, int action) {
  * changes the ceil at the float boundary. */
 BT_HD static void bt_progress_harvest_timer(BT_DEVICE BtState* s) {
     if (s->harvest <= 0.0f) return;
-    if (s->wave > BT_WAVES) {
-        BtRngF64 pct = bt_rf64_div_ff((float)BT_ENDLESS_HARVESTING_DECREASE, 100.0f);
-        float q = bt_rf64_to_float(bt_rf64_mul(bt_rf64_from_float(s->harvest), pct));
-        float dec = bt_ceilf(q);
-        if (dec > 0.0f) bt_core_stat_add(s, 12, -dec);
+    int endless = s->wave > BT_WAVES;
+    double percent = endless ? BT_ENDLESS_HARVESTING_DECREASE : 5.0 + s->scalar_effect[BT_ISTR_HARVESTING_GROWTH];
+    float change = (float)-bt_ws_floor_d(-s->harvest * (percent / 100.0));
+    if (change > 0.0f) bt_core_stat_add(s, 12, endless ? -change : change);
+}
+
+BT_HD static void bt_progress_harvest(BT_DEVICE BtState* s) {
+    /* main.gd:1623-1636 counts living trees before clean_up_room. Only the
+     * pacifist contribution is halved on horde waves. */
+    float charmed_bonus = bt_enemy_lifecycle_charmed_bonus(s, 0);
+    float pacifist_bonus = bt_roundf((float)(s->ecount + s->enemies_removed_for_perf) *
+                                     s->scalar_effect[BT_ISTR_PACIFIST] * 0.01f);
+    if (s->is_horde_wave) pacifist_bonus = (float)((int)pacifist_bonus / 2);
+    float cryptid_bonus = s->scalar_effect[BT_ISTR_CRYPTID];
+    if (cryptid_bonus != 0.0f) cryptid_bonus *= (float)bt_living_tree_count(s);
+    float harvest_val = s->harvest + pacifist_bonus + cryptid_bonus + charmed_bonus;
+    if (harvest_val >= 0.0f) {
+        s->materials += (float)(int)harvest_val;   /* RunData.add_gold(value: int) */
+        bt_progress_add_xp(s, harvest_val);        /* RunData.add_xp(value: int) */
     } else {
-        float growth = 5.0f + s->scalar_effect[BT_ISTR_HARVESTING_GROWTH];
-        BtRngF64 pct = bt_rf64_div_ff(growth, 100.0f);
-        float q = bt_rf64_to_float(bt_rf64_mul(bt_rf64_from_float(s->harvest), pct));
-        float increment = bt_ceilf(q);
-        if (increment > 0.0f) bt_core_stat_add(s, 12, increment);
+        /* RunData.remove_gold(abs(val) as int) -- the abs is truncated too. */
+        s->materials = bt_maxf(0.0f, s->materials - (float)(int)bt_fabsf(harvest_val));
     }
+    /* main.gd:1277-1278 `if harvesting_stat > 0: _harvesting_timer.start()`: the
+     * growth/shrink runs 0.66 s (40 ticks) LATER, inside the window. */
+    if (s->harvest > 0.0f) s->harvest_timer = BT_HARVEST_TICKS;
 }
 
 BT_HD static void bt_progress_end_wave(BT_DEVICE BtState* s) {
+    s->burned_weapon = 0;
     /* The wave's end-of-wave upgrade UI runs in the wave's OWN main.tscn, which
      * is rebuilt every wave (base_shop.gd:346), so its _old_upgrades list starts
      * empty: the first level-up of this session may offer any upgrade. */
@@ -1179,33 +1228,7 @@ BT_HD static void bt_progress_end_wave(BT_DEVICE BtState* s) {
      * manage_harvesting: Demon converts 50% of its gold into max HP in chunks
      * of 13 (bt_character_convert_end_of_wave; a no-op for Bull/Knight). */
     bt_character_convert_end_of_wave(s);
-    /* main.gd:1246-1284 manage_harvesting (wave end, after end_of_the_wave and
-     * before clean_up_room) plus the 0.66 s HarvestingTimer callback
-     * (main.gd:1464-1492).  The per-player total is
-     *   val = harvesting_stat + pacifist_bonus + cryptid_bonus
-     *       + _elite_killed_bonus + living_enemy_bonus + charmed_enemy_bonus
-     * (cryptid/materials_per_living_enemy are character talents of other
-     * characters and _elite_killed_bonus is never assigned in the recovered
-     * build, so every term but the last is 0 here) and the WHOLE total
-     * is granted with RunData.add_gold AND RunData.add_xp when >= 0, or removed
-     * as gold when < 0 -- both take an `int` parameter, so the float total is
-     * truncated toward zero once for each.  Gold and XP are 1:1, exactly like a
-     * gold pickup (there is no "harvesting is gold-only" special case). */
-    float charmed_bonus = bt_enemy_lifecycle_charmed_bonus(s, 0);
-    float pacifist_bonus = bt_roundf((float)(s->ecount + s->enemies_removed_for_perf) *
-                                     s->scalar_effect[BT_ISTR_PACIFIST] * 0.01f);
-    if (s->is_horde_wave) pacifist_bonus = (float)((int)pacifist_bonus / 2);
-    float harvest_val = s->harvest + pacifist_bonus + charmed_bonus;
-    if (harvest_val >= 0.0f) {
-        s->materials += (float)(int)harvest_val;   /* RunData.add_gold(value: int) */
-        bt_progress_add_xp(s, harvest_val);        /* RunData.add_xp(value: int) */
-    } else {
-        /* RunData.remove_gold(abs(val) as int) -- the abs is truncated too. */
-        s->materials = bt_maxf(0.0f, s->materials - (float)(int)bt_fabsf(harvest_val));
-    }
-    /* main.gd:1277-1278 `if harvesting_stat > 0: _harvesting_timer.start()`: the
-     * growth/shrink runs 0.66 s (40 ticks) LATER, inside the window. */
-    if (s->harvest > 0.0f) s->harvest_timer = BT_HARVEST_TICKS;
+    bt_progress_harvest(s);
     /* main.gd:1232 clean_up_room(): runs after manage_harvesting and before
      * TempStats.reset().  Order inside it: _end_wave_timer.start() (the
      * shop/level-up transition happens at ITS timeout, not here), then
@@ -1308,6 +1331,7 @@ BT_HD static void bt_progress_wave_end_finish(BT_DEVICE BtState* s) {
      * attractor inside the 2 s window are freed and LOST (no bank, no pickup). */
     bt_loot_wave_end_drop_remaining(s);
     /* main.gd:1431 RunData.on_wave_end: the wave's pending mutations */
+    bt_progress_ban_token(s);
     bt_mut_wave_end(s);
     /* A fresh main.tscn per wave resets the level-up container's own reroll
      * counter (upgrades_ui_player_container.gd:16,57-75). */
