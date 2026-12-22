@@ -11,6 +11,7 @@
 #include <type_traits>
 static_assert(std::is_trivially_copyable<BtHotEx>::value, "snapshot must remain POD");
 static_assert(sizeof(BtHotEx) == BT_MAX * sizeof(float), "proxy changes state ABI");
+static constexpr size_t BT_HOT_STRIDE = 4 * sizeof(float) + 2 * sizeof(double) + 3;
 struct BtCudaLayout {
     char* envs;
     unsigned char* data;
@@ -28,10 +29,11 @@ static __device__ __forceinline__ void* bt_cuda_hot_address(
     size_t env = offset / sizeof(Env);
     if (l.counts && count_access) l.counts[(size_t)field * l.n + env]++;
     if (!(l.enabled & (1u << field))) return (char*)array + (size_t)index * width;
-    /* Float fields first, byte fields last. A warp's same-slot accesses are
-     * consecutive 4-byte words (or bytes), including partial batches. */
-    size_t field_byte = field < 6 ? (size_t)field * BT_MAX * sizeof(float)
-                                : (size_t)(24 + field - 6) * BT_MAX;
+    size_t offset_bytes = field < BT_HOT_EHP ? field * sizeof(float)
+        : field < BT_HOT_EHX ? 2 * sizeof(float) + (field - BT_HOT_EHP) * sizeof(double)
+        : field < BT_HOT_EALIVE ? 2 * sizeof(double) + (field - 2) * sizeof(float)
+        : BT_HOT_STRIDE - 3 + field - BT_HOT_EALIVE;
+    size_t field_byte = offset_bytes * BT_MAX;
     return l.data + field_byte * l.n + ((size_t)index * l.n + env) * width;
 }
 static void bt_gpu_layout_create(Env* envs, int n) {
@@ -43,8 +45,8 @@ static void bt_gpu_layout_create(Env* envs, int n) {
     const char* fields = getenv("BT_CUDA_INTERLEAVE_MASK");
     if (fields) l.enabled &= (unsigned int)strtoul(fields, NULL, 0);
     if (l.enabled) {
-        bt_gpu_check(cudaMalloc((void**)&l.data, (size_t)n * BT_MAX * 27), "layout allocation");
-        bt_gpu_check(cudaMemset(l.data, 0, (size_t)n * BT_MAX * 27), "layout zero");
+        bt_gpu_check(cudaMalloc((void**)&l.data, (size_t)n * BT_MAX * BT_HOT_STRIDE), "layout allocation");
+        bt_gpu_check(cudaMemset(l.data, 0, (size_t)n * BT_MAX * BT_HOT_STRIDE), "layout zero");
     }
     const char* profile = getenv("BT_CUDA_LAYOUT_PROFILE");
     if (profile && atoi(profile)) {

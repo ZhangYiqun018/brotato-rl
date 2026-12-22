@@ -84,7 +84,7 @@ BT_HD static void bt_enemy_lifecycle_angry(BT_DEVICE BtState* s, int slot) {
         dmg_pct += s->eboost_dmg[slot];
         spd_pct += s->eboost_spd[slot];
     }
-    s->emax[slot] = bt_enemy_final_health(s, bt_floorf(K->hp + K->hp_grow * w1), hp_pct);
+    s->emax[slot] = bt_enemy_final_health(s, (long long)(K->hp + K->hp_grow * w1), hp_pct);
     s->ehp[slot] = s->emax[slot];
     s->edmg[slot] = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1, dmg_pct);
     s->e_dmg_pct[slot] = dmg_pct;
@@ -410,8 +410,7 @@ BT_HD static float bt_enemy_lifecycle_charmed_bonus(BT_DEVICE BtState* s, int pl
  * run_data.gd:697-706 clamps to >= 0).  One evolution step per pickup. */
 BT_HD static void bt_enemy_lifecycle_mob_eat(BT_DEVICE BtState* s, int i, int m) {
     int val = (int)s->matval[m];
-    unsigned int cnt = (unsigned int)s->emob_count[i] + (unsigned int)val;
-    s->emob_count[i] = (unsigned short)(cnt > 65535u ? 65535u : cnt);
+    s->emob_count[i] += val;
     s->matalive[m] = 0;
     s->matcount--;
     s->mat_attr[m] = 0; s->mat_by[m] = 0; s->mat_home[m] = 0; s->mat_mob[m] = -1;
@@ -561,7 +560,7 @@ BT_HD static void bt_enemy_lifecycle_tick(BT_DEVICE BtState* s) {
             BT_CONST_PTR(BtUnitKind) K = &BT_KINDS[s->ekind[i]];
             float w1 = (float)(s->wave - 1);
             /* iron_lung.gd:40 reset_health_stat(200) */
-            s->emax[i] = bt_enemy_final_health(s, bt_floorf(K->hp + K->hp_grow * w1), 200.0f);
+            s->emax[i] = bt_enemy_final_health(s, (long long)(K->hp + K->hp_grow * w1), 200.0f);
             s->ehp[i] = s->emax[i];
             bt_enemy_lifecycle_angry(s, j);   /* became_full -> get_angry (pre-death) */
             (void)bt_credit_kill(s, j, 1);    /* iron_lung.gd:41 body.die() */

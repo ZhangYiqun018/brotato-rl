@@ -266,7 +266,7 @@ BT_HD static float bt_regen_period(float regen) {
  * post-wave-20 endless shrinks the invincibility window with the endless
  * scaling.  get_endless_factor is 0 for waves <= nb_of_waves, so waves 1..20
  * keep the plain 0.2..0.4 clamp. */
-BT_HD static float bt_loot_endless_factor(int wave);   /* brotato_loot.h */
+BT_HD static double bt_loot_endless_factor(int wave);   /* brotato_loot.h */
 BT_HD static short bt_character_next_level_xp_pct(unsigned short character);  /* brotato_character_runtime.h */
 BT_HD static double bt_endless_factor_precise(int wave);
 BT_HD static float bt_iframes(BT_DEVICE BtState* s, float dmg, float max_hp) {
@@ -442,7 +442,7 @@ BT_HD static void bt_character_generation_apply(BT_DEVICE BtState* s);
 BT_HD static void bt_character_query_links(BT_DEVICE BtState* s);
 BT_HD static void bt_character_starting_apply(BT_DEVICE BtState* s);
 BT_HD static void bt_recompute_links(BT_DEVICE BtState* s);
-BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dodgeable,
+BT_HD static float bt_player_damage(BT_DEVICE BtState* s, double raw_dmg, int dodgeable,
                                     int attacker_slot, BT_THREAD float* reward);
 BT_HD static int bt_character_explode_on_hit(unsigned short character);
 BT_HD static float bt_character_explode_chance(unsigned short character);
@@ -532,7 +532,7 @@ BT_HD static void bt_loot_spawn_gold(BT_DEVICE BtState* s, double value, float x
 /* brotato_enemy_modifiers.h (EnemyModifiers slice, G1 + the enemy final-stat
  * factors). Forward-declared here so brotato_pet_motion.h -- included BEFORE
  * that header -- can apply the G1 multiplier in its own melee/hurt handlers. */
-BT_HD static float bt_enemy_incoming_damage(BT_DEVICE BtState* s, int slot, float value);
+BT_HD static double bt_enemy_incoming_damage(BT_DEVICE BtState* s, int slot, double value);
 BT_HD static int bt_weapon_class_bonus_cursed(BT_DEVICE BtState* s, int enemy_slot,
                                                unsigned short weapon_id);
 /* brotato_enemy_hit_effects.h (EnemyHitEffects): the enemy_percent_damage_taken
@@ -540,8 +540,8 @@ BT_HD static int bt_weapon_class_bonus_cursed(BT_DEVICE BtState* s, int enemy_sl
  * included (brotato_core.h pulls it in beside brotato_enemy_modifiers.h). */
 BT_HD static void bt_enemy_hit_reset(BT_DEVICE BtState* s);
 BT_HD static void bt_enemy_hit_respawn(BT_DEVICE BtState* s, int j);
-BT_HD static float bt_enemy_final_damage(BT_DEVICE BtState* s, float from_value, float percent_modifier);
-BT_HD static float bt_enemy_final_health(BT_DEVICE BtState* s, float from_value, float percent_modifier);
+BT_HD static double bt_enemy_final_damage(BT_DEVICE BtState* s, double from_value, float percent_modifier);
+BT_HD static double bt_enemy_final_health(BT_DEVICE BtState* s, double from_value, float percent_modifier);
 BT_HD static float bt_enemy_final_speed(BT_DEVICE BtState* s, float from_value, float percent_modifier);
 BT_HD static float bt_enemy_slot_speed(BT_DEVICE BtState* s, int slot, float base, float modifier);
 /* entity_spawner.gd:150-165 per-group-event perf cull (defined with the enemy
@@ -574,7 +574,7 @@ BT_HD static float bt_enemy_curse_gold_value_mult(BT_DEVICE BtState* s, int slot
  * enemy-hit primitive and the position-based triggers. Forward-declared here
  * because bt_explode / bt_mark_enemy_dead / bt_enter_wave / bt_core_reset are
  * defined above the include. */
-BT_HD static float bt_item_expl_hit_enemy(BT_DEVICE BtState* s, int j, float base, int is_crit,
+BT_HD static float bt_item_expl_hit_enemy(BT_DEVICE BtState* s, int j, double base, int is_crit,
                                           float crit_dmg, float burn_chance, float burn_dmg,
                                           float burn_dur, float proc_chance, float proc_dmg,
                                           int from_player_index, int has_from,
@@ -711,7 +711,7 @@ BT_HD static float bt_specific_items_price_pct(BT_DEVICE BtState* s, unsigned sh
         if (s->sip_key[i] == key) return (float)s->sip_val[i];
     return 0.0f;
 }
-BT_HD static int bt_economy_value(BT_DEVICE BtState* s, int wave, double base,
+BT_HD static long long bt_economy_value(BT_DEVICE BtState* s, int wave, double base,
                                    int affected, int weapon, double specific) {
     /* item_service.gd:1090-1097: truncate only after all binary64 factors. */
     int inflation = BT_DIFFICULTIES[s->difficulty].inflation_modifier;
@@ -722,24 +722,24 @@ BT_HD static int bt_economy_value(BT_DEVICE BtState* s, int wave, double base,
         price *= 1.0 + (s->scalar_effect[BT_ISTR_ITEMS_PRICE] + specific) / 100.0;
         price *= 1.0 + bt_endless_factor_precise(wave) / 5.0;
     }
-    return price < 1.0 ? 1 : (int)price;
+    return price < 1.0 ? 1 : (long long)price;
 }
 
 BT_HD static int bt_economy_recycle(BT_DEVICE BtState* s, int base, int weapon) {
     if (base == 1) return 1;
-    int shop = bt_economy_value(s, s->wave, base, 1, weapon, 0);
-    int value = s->wave <= BT_WAVES ? shop : bt_economy_value(s, s->wave, base, 0, weapon, 0);
+    long long shop = bt_economy_value(s, s->wave, base, 1, weapon, 0);
+    long long value = s->wave <= BT_WAVES ? shop : bt_economy_value(s, s->wave, base, 0, weapon, 0);
     double rate = 0.25 + s->scalar_effect[BT_ISTR_RECYCLING_GAINS] / 100.0;
     int result = (int)(value * (rate < 0.01 ? 0.01 : rate > 1 ? 1 : rate));
     return result < 1 ? 1 : result < shop ? result : shop;
 }
 
-BT_HD static float bt_shop_price_at(BT_DEVICE BtState* s, int wave, unsigned short item) {
+BT_HD static double bt_shop_price_at(BT_DEVICE BtState* s, int wave, unsigned short item) {
     float specific = item == BT_ITEM_IDX_BAIT ? bt_specific_items_price_pct(s, BT_ISTR_ITEM_BAIT) : 0.0f;
-    return (float)bt_economy_value(s, wave, BT_ITEMS[item].price, 1, 0, specific);
+    return bt_economy_value(s, wave, BT_ITEMS[item].price, 1, 0, specific);
 }
 
-BT_HD static float bt_shop_price(BT_DEVICE BtState* s, unsigned short item) {
+BT_HD static double bt_shop_price(BT_DEVICE BtState* s, unsigned short item) {
     return bt_shop_price_at(s, (int)s->wave, item);
 }
 
@@ -755,7 +755,7 @@ BT_HD static float bt_shop_price(BT_DEVICE BtState* s, unsigned short item) {
  * disagree with the action layer.  bt_wshop_price_units is defined in
  * brotato_weapon_shop.h (included further down this TU); declared here so the
  * observation block shares the one currency rule. */
-BT_HD static float bt_wshop_price_units_at(BT_DEVICE BtState* s, int wave, int kind,
+BT_HD static double bt_wshop_price_units_at(BT_DEVICE BtState* s, int wave, int kind,
                                            unsigned short id);
 
 /* One live slot's price: shop_item.gd:129-140 stores it when the offer's node
@@ -766,8 +766,8 @@ BT_HD static float bt_wshop_price_units_at(BT_DEVICE BtState* s, int wave, int k
  * `value`/`wave_value` on the node instead of recomputing them from
  * RunData.current_wave.  An unstamped slot (only reachable from a hand-built
  * state) falls back to the current wave. */
-BT_HD static float bt_meca_offer_price(BT_DEVICE BtState* s, int wave, unsigned short id);
-BT_HD static float bt_shop_slot_price(BT_DEVICE BtState* s, int slot) {
+BT_HD static double bt_meca_offer_price(BT_DEVICE BtState* s, int wave, unsigned short id);
+BT_HD static double bt_shop_slot_price(BT_DEVICE BtState* s, int slot) {
     if (slot < 0 || slot >= 4) return 0.0f;
     if (s->shop_kind[slot] == BT_SHOP_NONE) return 0.0f;
     int wave = (int)s->shop_price_wave[slot];
@@ -778,7 +778,7 @@ BT_HD static float bt_shop_slot_price(BT_DEVICE BtState* s, int slot) {
     return bt_wshop_price_units_at(s, wave, (int)s->shop_kind[slot], s->shop_id[slot]);
 }
 
-BT_HD static float bt_observe_shop_price(BT_DEVICE BtState* s, int slot) {
+BT_HD static double bt_observe_shop_price(BT_DEVICE BtState* s, int slot) {
     int live = s->phase == 1 && (s->shop_available & (1u << slot)) != 0 &&
                s->shop_kind[slot] != BT_SHOP_NONE;
     if (live) return bt_shop_slot_price(s, slot);
@@ -790,20 +790,20 @@ BT_HD static float bt_observe_shop_price(BT_DEVICE BtState* s, int slot) {
  *   delta = int(max(1.0, 0.4 * wave * sqrt(1 + endless_factor)))
  *   normal = int(wave * 0.75) + delta + delta * paid_reroll_count
  * The sqrt term is 1 for waves <= 20. */
-BT_HD static int bt_reroll_cost(int wave, int reroll_count) {
+BT_HD static long long bt_reroll_cost(int wave, int reroll_count) {
 #if defined(__METAL_VERSION__)
     double d = 0.4 * wave * bt_sqrtf(1.0 + bt_endless_factor_precise(wave));
 #else
     double d = 0.4 * wave * sqrt(1.0 + bt_endless_factor_precise(wave));
 #endif
-    int delta = (int)(d < 1.0f ? 1.0f : d);
+    long long delta = (long long)(d < 1.0f ? 1.0f : d);
     return (int)((float)wave * 0.75f) + delta + delta * reroll_count;
 }
 
 /* run_data.gd:767-772: need for the NEXT level = get_xp_needed(level+1) =
  * (3 + level + 1)^2 = (level + 4)^2. */
-BT_HD static int bt_xp_needed(int level) {
-    int n = 4 + level;
+BT_HD static double bt_xp_needed(int level) {
+    double n = 4.0 + level;
     return n * n;
 }
 
@@ -814,11 +814,8 @@ BT_HD static int bt_xp_needed(int level) {
  * Technomage +75; bt_character_next_level_xp_pct), so the threshold is a
  * FRACTIONAL bound for those profiles; a 0-pct profile keeps the integer curve
  * exactly. */
-BT_HD static float bt_xp_needed_pct(unsigned short character, int level) {
-    float pct = (float)bt_character_next_level_xp_pct(character);
-    if (pct == 0.0f) return (float)bt_xp_needed(level);
-    BtRngF64 base = bt_rf64_from_float((float)bt_xp_needed(level));
-    return bt_rf64_to_float(bt_rf64_mul(base, bt_rf64_one_plus_pct(pct)));
+BT_HD static double bt_xp_needed_pct(unsigned short character, int level) {
+    return bt_xp_needed(level) * (1.0 + bt_character_next_level_xp_pct(character) / 100.0);
 }
 
 /* --- kind classification (BT_KIND_CLASS: 0 enemy, 1 elite, 2 boss) --- */
@@ -930,8 +927,8 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
      * enemy_health / enemy_damage keys). stats.get_base_health is typed `-> int`
      * and truncates (health + hp_grow*(wave-1)) before the factor; get_base_damage
      * is a float and does not. */
-    float hp = bt_enemy_final_health(s, bt_floorf(K->hp + K->hp_grow * w1), 0.0f);
-    float dmg = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1, 0.0f);
+    double hp = bt_enemy_final_health(s, (long long)(K->hp + K->hp_grow * w1), 0.0f);
+    double dmg = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1, 0.0f);
     float dmg_pct = 0.0f;
     int cls = neutral ? 0 : bt_kind_class(kind);
     if (cls != 0) {
@@ -2151,7 +2148,7 @@ BT_HD static void bt_build_live_groups(BT_DEVICE BtState* s) {
      * adds the all-waves / elite / DLC groups.
      *   nb = int((wave / 10.0) * 2), bonus_enemies_per_group = nb / 5.0 */
     if (endless) {
-        int nb = (int)((float)s->wave * 0.2f);
+        int nb = s->wave / 5;
         /* zone_service.gd:151-153: Danger > 5 uses endless_nightmare_enemy_scenes */
         bt_build_endless_groups(s, nb, BT_ENDLESS_DURATION, 0, bt_endless_group_bonus(s->wave),
                                 s->difficulty > 5 ? 1 : 0, &n);
@@ -2211,15 +2208,14 @@ BT_HD static void bt_build_live_groups(BT_DEVICE BtState* s) {
         if (E->extra_group >= BT_NITEM_EXTRA_GROUPS) continue;
         unsigned short gi = BT_ITEM_EXTRA_GROUPS[E->extra_group][s->zone];
         float exg_sum = bt_row_sum_v(s, r, E);
-        unsigned int mult = (unsigned int)(exg_sum > 0.0f ? (int)exg_sum : 1);
+        int mult = exg_sum > 0.0f ? (int)exg_sum : 1;
         int found = -1;
         for (int q = 0; q < n; q++) if (s->live_group[q] == gi) { found = q; break; }
         if (found >= 0) {
-            unsigned int vv = (unsigned int)s->live_mult[found] + mult;
-            s->live_mult[found] = (unsigned short)(vv > 65535u ? 65535u : vv);
+            s->live_mult[found] += mult;
         } else if (n < BT_MAX_LIVE_GROUPS) {
             s->live_group[n] = gi;
-            s->live_mult[n] = (unsigned short)(mult > 65535u ? 65535u : mult);
+            s->live_mult[n] = mult;
             n++;
         }
     }
@@ -2338,7 +2334,7 @@ BT_HD static int bt_roll_elite_wave(BT_DEVICE BtState* s, int base, int event) {
 
 BT_HD static void bt_add_more_horde_waves(BT_DEVICE BtState* s, int from_wave,
                                           int to_wave, int count, BT_THREAD int* at,
-                                          BT_DEVICE unsigned char* waves, BT_DEVICE unsigned char* types,
+                                          BT_DEVICE int* waves, BT_DEVICE unsigned char* types,
                                           BT_DEVICE unsigned short* kinds) {
     int free_waves[9], nfree = 0;
     for (int wave = from_wave; wave <= to_wave; wave++) {
@@ -2354,14 +2350,14 @@ BT_HD static void bt_add_more_horde_waves(BT_DEVICE BtState* s, int from_wave,
     }
     int add = count < nfree ? count : nfree;
     for (int i = 0; i < add && *at < BT_ELITE_EVENTS; i++, (*at)++) {
-        waves[*at] = (unsigned char)(free_waves[i] > 255 ? 255 : free_waves[i]);
+        waves[*at] = free_waves[i];
         types[*at] = 1;
         kinds[*at] = 0;
     }
 }
 
 BT_HD static int bt_elite_batch(BT_DEVICE BtState* s, int base, float chance,
-                                BT_DEVICE unsigned char* waves, BT_DEVICE unsigned char* types,
+                                BT_DEVICE int* waves, BT_DEVICE unsigned char* types,
                                 BT_DEVICE unsigned short* kinds) {
     unsigned short available[BT_MAX_ELITES];
     int remaining = bt_zone_elites_by_camp(s, 0, 1, available);
@@ -2369,7 +2365,7 @@ BT_HD static int bt_elite_batch(BT_DEVICE BtState* s, int base, float chance,
     for (int i = 0; i < n; i++) {
         int horde = bt_roll_horde(s, i, chance);
         int wave = bt_roll_elite_wave(s, base, i);
-        waves[i] = (unsigned char)(wave > 255 ? 255 : wave);
+        waves[i] = wave;
         types[i] = (unsigned char)horde;
         kinds[i] = 0;
         if (horde || !remaining) continue;
@@ -2383,7 +2379,8 @@ BT_HD static int bt_elite_batch(BT_DEVICE BtState* s, int base, float chance,
     bt_add_more_horde_waves(s, base + 1, base + 9, 2, &n, waves, types, kinds);
     for (int i = 1; i < n; ++i) {
         for (int j = i; j > 0 && waves[j] < waves[j - 1]; --j) {
-            unsigned char w = waves[j], t = types[j];
+            int w = waves[j];
+            unsigned char t = types[j];
             unsigned short k = kinds[j];
             waves[j] = waves[j - 1]; types[j] = types[j - 1]; kinds[j] = kinds[j - 1];
             waves[j - 1] = w; types[j - 1] = t; kinds[j - 1] = k;
@@ -2498,7 +2495,7 @@ BT_HD static void bt_schedule_elites_endless(BT_DEVICE BtState* s, int base_wave
      * wave has already passed (oe_wave <= the wave that just ended) -- the
      * source list only grows and its entries are harmless there, but this buffer
      * is bounded, so a scheduled wave that was never visited (a skippable /
-     * jumped wave, or the 255 clamp of oe_wave) must still be reclaimable or
+     * jumped wave) must still be reclaimable or
      * oe_n would grow every decade and trip oe_overflow at deep waves.  With the
      * predicate, the live entries are exactly those scheduled ahead of s->wave;
      * schedules are 10 waves apart and span base+1..base+9, so at most two
@@ -2719,7 +2716,7 @@ BT_HD static int bt_foot_mom(BT_DEVICE BtState* s, int j) {
 }
 
 BT_HD static int bt_spawn_projectile(BT_DEVICE BtState* s, float x, float y, float rot, float spd,
-                                     float dmg, int shape, float rad, float hx, float hy, float prot,
+                                     double dmg, int shape, float rad, float hx, float hy, float prot,
                                      int friendly);
 
 /* The owner's Node pose plus the Pivot offset and rotation (Transform2D's
@@ -2931,7 +2928,7 @@ BT_HD static int bt_obs_v7_crate_recycle_value(BT_DEVICE BtState* s);
 BT_HD static int bt_weapon_valid(unsigned short id);
 BT_HD static int bt_weapon_slot_available(BT_DEVICE BtState* s, unsigned short id);
 BT_HD static int bt_meca_offer_live(BT_DEVICE BtState* s, int slot);
-BT_HD static float bt_meca_dismantle_units(BT_DEVICE BtState* s, int slot);
+BT_HD static double bt_meca_dismantle_units(BT_DEVICE BtState* s, int slot);
 BT_HD static int bt_meca_can_dismantle(BT_DEVICE BtState* s, int slot);
 BT_HD static int bt_meca_can_mechanize_option(BT_DEVICE BtState* s, int slot);
 BT_HD static int bt_crate_can_take_weapon(BT_DEVICE BtState* s);
@@ -3188,7 +3185,7 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
         unsigned short index = s->shop_kind[i] == BT_SHOP_ITEM &&
             !(s->phase == 1 && !(s->shop_available & (1u << i))) ? s->shop_id[i] : 0;
         BT_CONST_PTR(BtItem) it = &BT_ITEMS[index];
-        float price = bt_observe_shop_price(s, i);
+        double price = bt_observe_shop_price(s, i);
         o[b++] = (float)it->tier / 4.0f;
         o[b++] = s->materials >= price ? 1.0f : 0.0f;
         int dom = 0; float mag = 0.0f;
@@ -3354,11 +3351,11 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
     {
         /* RunData.get_endless_factor(): 0 through wave 20, then the endless
          * scaling; squashed to [0,1) so the value stays bounded in endless. */
-        float ef = bt_loot_endless_factor(s->wave);
+        double ef = bt_loot_endless_factor(s->wave);
         if (ef < 0.0f) ef = 0.0f;
         o[tb++] = ef / (1.0f + ef);
     }
-    o[tb++] = (float)s->wave * 0.02f;         /* wave / 50 (endless scale) */
+    o[tb++] = (float)s->wave / 50.0f;         /* 1..1000: wave/50 = 0.02..20, wave/20 = 0.05..50, unclipped */
     /* shop-owned state (AuditShop): offer lock flags, the held crate offer and
      * the level-up reroll price.  shop_locked[i] is rank+1 (0 = unlocked), so
      * the observable is a 0/1 flag; the crate kind uses the same 0/1/2
@@ -3374,7 +3371,7 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
     /* Only write nonzero counts; o[] was zero-filled at entry, avoiding ~280
      * float divisions per env step on unowned items. */
     for (int gi = 0; gi < BT_OBS_T_ITEMS; gi++) {
-        unsigned short owned = s->item_owned[gi];
+        int owned = s->item_owned[gi];
         if (owned) o[tb + gi] = (float)owned / (float)(owned + 4u);
     }
     tb += BT_OBS_T_ITEMS;
@@ -3821,6 +3818,8 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
     s->pend_overflow = 0;
     s->pend_drop_enemy = 0; s->pend_drop_tree = 0; s->pend_drop_boss = 0;
     s->pend_drop_summons = 0; s->pend_drop_birth = 0;
+    s->pend_drop_struct = s->pend_drop_pet = s->pend_drop_cons = 0;
+    s->pend_drop_mat = s->pend_drop_box = s->pend_drop_crate = 0;
     s->pr_overflow = 0;
     s->pr_dropped = 0;
     s->pr_cre_next = 0;
@@ -4033,6 +4032,8 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->pend_overflow = 0;
     s->pend_drop_enemy = 0; s->pend_drop_tree = 0; s->pend_drop_boss = 0;
     s->pend_drop_summons = 0; s->pend_drop_birth = 0;
+    s->pend_drop_struct = s->pend_drop_pet = s->pend_drop_cons = 0;
+    s->pend_drop_mat = s->pend_drop_box = s->pend_drop_crate = 0;
     s->pr_overflow = 0;
     s->pr_dropped = 0;
     s->n_births = 0;
@@ -4284,7 +4285,7 @@ BT_HD static void bt_spawn_material(BT_DEVICE BtState* s, float x, float y, int 
      * drop draws (a fixture, or a future non-gold material) gets the defined
      * unrotated box instead of a stale angle. */
     s->mat_rot[slot] = 0.0f;
-    s->matval[slot] = (unsigned short)(value > 65535 ? 65535 : value);
+    s->matval[slot] = value;
     s->matspd[slot] = BT_ATTRACT_SPEED;
     s->mat_by[slot] = 0;                 /* item.gd: attracted_by = null */
     s->mat_attr[slot] = 0;               /* ... and no attractor yet        */
@@ -5953,7 +5954,7 @@ BT_HD static void bt_recompute_links(BT_DEVICE BtState* s) {
              * every-half-second refresh above lands on the same half-second
              * cadence linked_stats.gd:33 requests for this source. */
             if (E->aux_key == BT_ISTR_MATERIALS || E->aux_key == BT_ISTR_FOSSIL_COUNT) {
-                float gm = E->aux_key == BT_ISTR_MATERIALS ? (float)(int)s->materials
+                double gm = E->aux_key == BT_ISTR_MATERIALS ? s->materials
                                                            : s->scalar_effect[BT_ISTR_FOSSIL_COUNT];
                 if (s->nvar[r] == 0) {
                     s->link_stat[t] += bt_stat_link_gain((float)E->value, gm,
@@ -6188,7 +6189,7 @@ BT_HD static void bt_row_variant_add(BT_DEVICE BtState* s, int row, int value, i
     BT_DEVICE BtRowVariant* rv = bt_rvar(s, row);
     for (int i = 0; i < (int)n; i++) {
         if (rv[i].value == value && rv[i].value2 == value2) {
-            if (rv[i].count < 65535) rv[i].count++;
+            rv[i].count++;
             return;
         }
     }
@@ -6521,7 +6522,7 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
         if (E->storage == 1 && E->custom_key == BT_ISTR_GUARANTEED_SHOP_ITEMS) {
             if (E->key == BT_ISTR_ITEM_BAIT) {
                 int count = E->ca_count > 0 ? BT_ITEM_CUSTOMARGS[E->ca_first].arg_value : 1;
-                s->guaranteed_bait_count = (unsigned short)(s->guaranteed_bait_count + count);
+                s->guaranteed_bait_count += count;
             }
             break;
         }
@@ -6731,8 +6732,7 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
             if (s->gwb_row[i] == row && s->gwb_every[i] == nv &&
                 s->gwb_gain[i] == nv2 && s->gwb_limit[i] == nv3) { found = i; break; }
         if (found >= 0) {
-            if (s->gwb_count[found] == 65535u) s->stat_reg_overflow = 1;
-            else s->gwb_count[found]++;
+            s->gwb_count[found]++;
             break;
         }
         if (s->n_gwb >= 31) { s->stat_reg_overflow = 1; break; }
@@ -6810,11 +6810,8 @@ BT_HD static void bt_apply_item(BT_DEVICE BtState* s, unsigned short it) {
     BtShopItemCopy copy = {0, 0, 0, 0};
     /* ItemData pool bookkeeping: one owned copy per acquisition. A counter that
      * would wrap sets curse_overflow (explicit, never a silent loss). */
-    if (s->item_owned[it] == 65535u) s->curse_overflow = 1;
-    else {
-        s->item_owned[it]++;
-        if (s->curse_apply) s->item_cursed_owned[it]++;
-    }
+    s->item_owned[it]++;
+    if (s->curse_apply) s->item_cursed_owned[it]++;
     /* Ordered dispatch over the top-level effect graph (BT_ITEM_EFF_INDEX order
      * == the source `effects` array order). Under curse each top-level effect
      * draws its own modifier (dlc_1_data.gd:82), exactly like the source. */
@@ -7156,7 +7153,7 @@ BT_HD static int bt_proj_hits_enemy(BT_DEVICE BtState* s, int p, int j) {
  * are cleared here for every spawn -- an enemy shot must never look like a
  * burning or critting pet shot. */
 BT_HD static int bt_spawn_projectile(BT_DEVICE BtState* s, float x, float y, float rot, float spd,
-                                     float dmg, int shape, float rad, float hx, float hy, float prot,
+                                     double dmg, int shape, float rad, float hx, float hy, float prot,
                                      int friendly) {
     int pj = -1;
     for (int q = 0; q < BT_MAX_PROJ; q++) if (!s->pralive[q]) { pj = q; break; }
@@ -7192,7 +7189,7 @@ BT_HD static int bt_spawn_projectile(BT_DEVICE BtState* s, float x, float y, flo
     s->prrad[pj] = rad; s->prhx[pj] = hx; s->prhy[pj] = hy;
     s->pralive[pj] = 1;
     if (pj >= (int)s->pr_used) s->pr_used = (unsigned short)(pj + 1);
-    s->prcre[pj] = (unsigned short)(++s->pr_cre_next);   /* creation ordinal */
+    s->prcre[pj] = ++s->pr_cre_next;   /* creation ordinal */
 #ifdef BT_SHOT_OBSERVER
     if (!friendly && shape != BT_SHAPE_ORBIT) BT_SHOT_OBSERVER(s);
 #endif
@@ -7219,7 +7216,7 @@ BT_HD static void bt_fire_shot_phase(BT_DEVICE BtState* s, int i, BtAttack A,
     /* enemy.gd:148-151 set_attack_behavior_damage: a ShootingAttackBehavior's
      * projectile_damage = get_final_enemy_damage(base_damage(wave), percent)
      * (brotato_enemy_modifiers.h -- the same path the contact hitbox uses). */
-    float dmg = bt_enemy_final_damage(s, A.damage + A.damage_grow * (float)(s->wave - 1), s->e_dmg_pct[i]);
+    double dmg = bt_enemy_final_damage(s, A.damage + A.damage_grow * (float)(s->wave - 1), s->e_dmg_pct[i]);
     if (dmg < 1.0f) dmg = 1.0f;
 
     /* shooting_attack_behavior.gd:111-307 shoot(), in source order.  target_pos
@@ -7683,7 +7680,7 @@ BT_HD static void bt_buffer_boost(BT_DEVICE BtState* s, int i, int kind) {
          *   damage = get_final_enemy_damage(get_base_damage(wave), dmg_pct)
          *   speed  = get_final_enemy_speed(stats.speed + _speed_rand_value, speed_pct)
          * (brotato_enemy_modifiers.h) */
-        s->emax[j] = bt_enemy_final_health(s, bt_floorf(K->hp + K->hp_grow * w1), (float)B->hp_pct);
+        s->emax[j] = bt_enemy_final_health(s, (long long)(K->hp + K->hp_grow * w1), (float)B->hp_pct);
         s->ehp[j] = s->emax[j];
         s->edmg[j] = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1, (float)B->dmg_pct);
         s->e_dmg_pct[j] = (float)B->dmg_pct;
@@ -7888,11 +7885,11 @@ BT_HD static int bt_player_dead(BT_DEVICE BtState* s) {
 }
 
 typedef struct {
-    float value;
+    double value;
     int dodged, protected_hit;
 } BtPlayerHit;
 
-BT_HD static BtPlayerHit bt_player_damage_value(BT_DEVICE BtState* s, float raw, int dodgeable, int armor_applied) {
+BT_HD static BtPlayerHit bt_player_damage_value(BT_DEVICE BtState* s, double raw, int dodgeable, int armor_applied) {
     BtPlayerHit hit = {0.0f, 0, 0};
     hit.dodged = dodgeable && bt_math_randf(&s->rng) < s->p_dodge;
     if (hit.dodged) return hit;
@@ -7901,11 +7898,12 @@ BT_HD static BtPlayerHit bt_player_damage_value(BT_DEVICE BtState* s, float raw,
         hit.protected_hit = 1;
         return hit;
     }
-    hit.value = armor_applied ? bt_maxf(1.0f, (float)bt_ws_floor_d(raw * bt_armor_mult(s->p_armor) + 0.5)) : raw;
+    hit.value = armor_applied ? bt_ws_floor_d(raw * bt_armor_mult(s->p_armor) + 0.5) : raw;
+    if (armor_applied && hit.value < 1.0) hit.value = 1.0;
     return hit;
 }
 
-BT_HD static float bt_player_take_damage(BT_DEVICE BtState* s, float raw_dmg, int dodgeable,
+BT_HD static float bt_player_take_damage(BT_DEVICE BtState* s, double raw_dmg, int dodgeable,
         int armor_applied, int bypass_invincibility, int attacker_slot, BT_THREAD float* reward) {
     if (bt_player_dead(s) || (!bypass_invincibility && s->iframe > 0.0f)) return 0.0f;
     BtPlayerHit hit = bt_player_damage_value(s, raw_dmg, dodgeable, armor_applied);
@@ -7927,19 +7925,19 @@ BT_HD static float bt_player_take_damage(BT_DEVICE BtState* s, float raw_dmg, in
         bt_combat_audio_player_hurt(s, 0);
         return 0.0f;
     }
-    float taken = hit.value;
+    double taken = hit.value;
     s->last_damage_second = s->tick_in_wave / 60;
-    float overflow = bt_maxf(0.0f, taken - s->hp);
+    double overflow = taken > s->hp ? taken - s->hp : 0.0;
     s->materials_depleted = 0;
     if (s->scalar_effect[BT_ISTR_MATERIALS_AS_HEALTH] > 0.0f) {
-        float dmg_taken = taken < s->materials ? taken : s->materials;
+        double dmg_taken = taken < s->materials ? taken : s->materials;
         if (dmg_taken < 0.0f) dmg_taken = 0.0f;
         s->materials -= dmg_taken;
         if (s->materials < 0.0f) s->materials = 0.0f;
         taken = dmg_taken;
         if (s->materials <= 0.0f) s->materials_depleted = 1;
     } else {
-        taken = bt_minf(taken, s->hp);
+        taken = taken < s->hp ? taken : s->hp;
         s->hp -= taken;
     }
     if (taken > 0.0f && s->scalar_effect[BT_ISTR_DIE_IN_ONE_HIT] > 0.0f) s->hp = 0.0f;
@@ -7989,7 +7987,7 @@ BT_HD static float bt_player_take_damage(BT_DEVICE BtState* s, float raw_dmg, in
     }
     if (s->hp <= 0.0f && s->scalar_effect[BT_ISTR_DAMAGE_TAKEN_ON_MATERIALS] > 0.0f &&
         s->scalar_effect[BT_ISTR_MATERIALS_AS_HEALTH] <= 0.0f)
-        s->materials = bt_maxf(0.0f, s->materials - overflow);
+        s->materials = s->materials > overflow ? s->materials - overflow : 0.0;
     s->dmg_taken += taken;
     if (bt_player_dead(s)) {
         s->iframe = 0.0f;
@@ -8002,7 +8000,7 @@ BT_HD static float bt_player_take_damage(BT_DEVICE BtState* s, float raw_dmg, in
     return taken;
 }
 
-BT_HD static float bt_player_damage(BT_DEVICE BtState* s, float raw_dmg, int dodgeable,
+BT_HD static float bt_player_damage(BT_DEVICE BtState* s, double raw_dmg, int dodgeable,
         int attacker_slot, BT_THREAD float* reward) {
     return bt_player_take_damage(s, raw_dmg, dodgeable, 1, 0, attacker_slot, reward);
 }
@@ -8379,7 +8377,7 @@ BT_HD static void bt_burn_tick_one(BT_DEVICE BtState* s, int i, BT_THREAD float*
     if (s->e_box[i] & BT_EBOX_NO_DAMAGE) return;   /* brachiosaurus_foot.gd:75-76 */
     /* get_damage_value (TakeDamageArgs.armor_applied == false for the
      * burn tick): round(dmg * (1 + total_bonus_damage/100)), no armor. */
-    float burn_v = bt_enemy_incoming_damage(s, i, s->eburndmg[i]);
+    double burn_v = bt_enemy_incoming_damage(s, i, s->eburndmg[i]);
     int armor_changed;
     burn_v = bt_enemy_damage_value(s, i, burn_v, 0, 0.0f, 0, 1, &armor_changed);
     s->ehp[i] -= burn_v;
@@ -8415,7 +8413,7 @@ BT_HD static void bt_burn_tick_one(BT_DEVICE BtState* s, int i, BT_THREAD float*
      * take_damage (Boss G1, its own percent-taken bonus, no armor) */
     int mom = bt_foot_mom(s, i);
     if (mom >= 0 && !s->epend_die[mom]) {
-        float mv = bt_enemy_incoming_damage(s, mom, s->eburndmg[i]);
+        double mv = bt_enemy_incoming_damage(s, mom, s->eburndmg[i]);
         mv = bt_enemy_damage_value(s, mom, mv, 0, 0.0f, 0, 1, &armor_changed);
         s->ehp[mom] -= mv;
         if (s->ehp[mom] < 0.0f) s->ehp[mom] = 0.0f;
@@ -8824,7 +8822,7 @@ BT_HD static void bt_player_hitq_apply(BT_DEVICE BtState* s, BT_THREAD float* r)
     /* one victim (the player), so the resolution order is the HITBOX creation
      * order: the bridge's `_hurt_before` key with the victim term constant. */
     for (int a = 1; a < n; a++) {
-        unsigned short cr = s->hitq.pa_cre[a]; short pi = s->hitq.pa[a];
+        unsigned int cr = s->hitq.pa_cre[a]; short pi = s->hitq.pa[a];
         int b = a - 1;
         while (b >= 0 && s->hitq.pa_cre[b] > cr) {
             s->hitq.pa_cre[b + 1] = s->hitq.pa_cre[b]; s->hitq.pa[b + 1] = s->hitq.pa[b];
@@ -8836,7 +8834,7 @@ BT_HD static void bt_player_hitq_apply(BT_DEVICE BtState* s, BT_THREAD float* r)
         int i = (int)s->hitq.pa[q];
         if (i < 0 || i >= BT_MAX_PROJ) continue;
         if (!s->pralive[i]) continue;  /* `hitbox.active` false: stopped/returned */
-        float dmg = s->prdmg[i];
+        double dmg = s->prdmg[i];
         if (s->prshape[i] == BT_SHAPE_ORBIT) {
             /* enemy.gd:231-233 set_additional_projectile_damage tracks the
              * owner's _damage_percent_modifier; the bullet stays (destroy_on_hit
@@ -9680,7 +9678,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             int ns = (int)BT_NKIND_STATES[kind];
             if (ns > 0 && check_state) {
                 int idx = s->estate[i] == BT_INIT_ROOT_STATE ? -1 : (int)s->estate[i];
-                float emax = s->emax[i] > 0.0f ? s->emax[i] : 1.0f;
+                double emax = s->emax[i] > 0.0f ? s->emax[i] : 1.0f;
                 for (int st = idx + 1; st < ns; st++) {
                     BT_CONST_PTR(BtAtkState) ss = &BT_ATTACK_STATES[kind][st];
                     if (s->ehp[i] <= emax * ss->hp_start || s->eelapsed[i] >= ss->timer_start)
@@ -10152,7 +10150,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                 BtVec2 dkb = bt_death_knockback(dir, 0.0f);
                 s->edkbx[j] = dkb.x; s->edkby[j] = dkb.y;
             }
-            (void)bt_item_expl_hit_enemy(s, j, (float)s->edmg[i], 0, 1.0f,
+            (void)bt_item_expl_hit_enemy(s, j, s->edmg[i], 0, 1.0f,
                                          0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1, 0, &k, 0);
             if (k) r += R_KILL;
         }
@@ -10711,8 +10709,8 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
         if (id == BT_ACT_REROLL) {
             int offers = 0;
             for (int i = 0; i < 4; i++) offers += bt_lvl_offer_present(s, i);
-            int price = s->lvl_reroll_price > 0 ? s->lvl_reroll_price : 0;
-            return offers > 1 && s->materials >= (float)price;
+            long long price = s->lvl_reroll_price > 0 ? s->lvl_reroll_price : 0;
+            return offers > 1 && s->materials >= price;
         }
         return 0;
     }
@@ -10723,7 +10721,7 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
         if (!ready) return 0;                      /* purchase delay */
         unsigned char kind = s->shop_kind[slot];
         unsigned short oid = s->shop_id[slot];
-        float price;
+        double price;
         if (kind == BT_SHOP_ITEM && (int)oid < BT_NITEMS) {
             price = bt_shop_slot_price(s, slot);
         } else if (kind == BT_SHOP_WEAPON && bt_weapon_valid(oid)) {
@@ -10739,7 +10737,7 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
          * reroll button (base_shop.gd:400-410). */
         int free_reroll = s->free_rerolls_remaining > 0 || s->has_bonus_free_reroll;
         if (free_reroll) return 1;
-        float rr = (float)(s->shop_reroll_price > 0 ? s->shop_reroll_price : bt_discounted_reroll(s, s->paid_rerolls));
+        long long rr = s->shop_reroll_price > 0 ? s->shop_reroll_price : bt_discounted_reroll(s, s->paid_rerolls);
         return s->materials >= rr;
     }
     if (id == BT_ACT_SKIP) return 1;

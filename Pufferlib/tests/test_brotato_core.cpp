@@ -1911,25 +1911,25 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
             int dyn = 0;
             for (int i = 0; i < A.n_live_groups; i++) if (A.lg_dynamic[i]) dyn++;
             check(dyn == (int)BT_MAX_DYNGROUPS && A.group_overflow == 0,
-                  "wave 200 generates every group (int(200*0.2) == BT_MAX_DYNGROUPS)");
+                  "wave 1000 generates all 200 groups");
         }
         A.group_overflow = 0;
-        A.wave = 205;                              /* int(205*0.2) = 41 > BT_MAX_DYNGROUPS */
+        A.wave = 1005;
         bt_build_live_groups(&A);
         {
             int dyn = 0;
             for (int i = 0; i < A.n_live_groups; i++) if (A.lg_dynamic[i]) dyn++;
             /* BT_MAX_DYNGROUPS only reserves the generation the bound-era list
-             * needs; the hard limit is the whole live list, so 41 still fits
+             * needs; the hard limit is the whole live list, so 201 still fits
              * wherever the wave's own/all-wave/DLC groups leave room. */
-            check(dyn == 41 || A.group_overflow == 1,
-                  "wave 205 takes every generated group, or flags the drop loudly");
+            check(dyn == 201 || A.group_overflow == 1,
+                  "wave 1005 takes every generated group, or flags the drop loudly");
         }
         /* Walk into the region where the generated list no longer fits the live
          * list: the flag MUST appear, and the wave is not silently truncated. */
         {
             int first_ovf = -1, ovf_dyn = 0, ovf_other = 0;
-            for (int w = 201; w <= 400; w++) {
+            for (int w = 1001; w <= 1200; w++) {
                 A.wave = w;
                 A.group_overflow = 0;
                 bt_build_live_groups(&A);
@@ -1939,16 +1939,16 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
                 }
                 if (A.group_overflow) { first_ovf = w; ovf_dyn = dyn; ovf_other = other; break; }
             }
-            check(first_ovf > 0 && first_ovf <= 300,
-                  "the generated-group list is exact well past wave 200 and then flags");
+            check(first_ovf > 0 && first_ovf <= 1100,
+                  "the generated-group list is exact past wave 1000 and then flags");
             check(first_ovf > 0 && ovf_dyn + ovf_other == (int)BT_MAX_LIVE_GROUPS,
                   "the flagged wave fills the live list exactly (no silent clamp)");
             check(A.group_overflow == 1, "the flag stays set at the boundary wave");
         }
         A.group_overflow = 0;
-        A.wave = 1000;                             /* int(1000*0.2) = 200 */
+        A.wave = 2000;
         bt_build_live_groups(&A);
-        check(A.group_overflow == 1, "wave 1000 is flagged, never silently truncated");
+        check(A.group_overflow == 1, "wave 2000 is flagged, never silently truncated");
 
         /* Slot exhaustion must evict a PLAIN enemy and flag it, never clamp a
          * boss/elite: pool_cull_fallback is the loud net. */

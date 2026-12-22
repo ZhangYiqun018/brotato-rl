@@ -592,11 +592,11 @@ BT_HD static void btgo_observe_weapons(BT_DEVICE BtState* s, BT_DEVICE float* o,
             int i = rec - 12;
             int base = BTGO_WEAPON_BASE + BT_OBS_WEAPONS + BT_OBS_SHOP_EXT +
                        BT_OBS_PROFILE + 1 + 4 * i;
-            float currency = s->phase == 1 ? bt_wshop_currency(s) : 0.0f;
+            double currency = s->phase == 1 ? bt_wshop_currency(s) : 0.0f;
             unsigned char kind = s->phase == 1 ? s->shop_kind[i] : BT_SHOP_NONE;
             unsigned short id = s->shop_id[i];
             int present = 0, eligible = 0;
-            float price = 0.0f;
+            double price = 0.0f;
             if (kind == BT_SHOP_ITEM && (int)id < BT_NITEMS) {
                 present = 1; eligible = 1;
                 price = bt_shop_slot_price(s, i);
@@ -614,13 +614,13 @@ BT_HD static void btgo_observe_weapons(BT_DEVICE BtState* s, BT_DEVICE float* o,
         } else {                                         /* reroll */
             int base = BTGO_WEAPON_BASE + BT_OBS_WEAPONS + BT_OBS_SHOP_EXT +
                        BT_OBS_PROFILE + BT_OBS_SHOP_ACTION - 3;
-            float rr_price = 0.0f;
+            double rr_price = 0.0f;
             int rr_free = 0, rr_avail = 0;
             if (s->phase == 1) {
                 rr_free = (s->free_rerolls_remaining > 0 || s->has_bonus_free_reroll) ? 1 : 0;
                 /* the button's STORED price (base_shop.gd:479-481/132) and no
                  * buy-delay term: both mirror the CPU writer exactly. */
-                rr_price = rr_free ? 0.0f : (float)s->shop_reroll_price;
+                rr_price = rr_free ? 0.0 : s->shop_reroll_price;
                 rr_avail = (rr_free || s->materials >= rr_price) ? 1 : 0;
             }
             o[base + 0] = rr_price;
@@ -643,10 +643,10 @@ BT_HD static void btgo_observe_target(BT_DEVICE BtState* s, BT_DEVICE float* o,
         if (k == 0)      v = s->harvest / 100.0f;
         else if (k == 1) v = s->luck / 100.0f;
         else if (k == 2) {
-            float ef = bt_loot_endless_factor(s->wave);
+            double ef = bt_loot_endless_factor(s->wave);
             if (ef < 0.0f) ef = 0.0f;
             v = ef / (1.0f + ef);
-        } else           v = (float)s->wave * 0.02f;
+        } else           v = (float)s->wave / 50.0f;
         o[BTGO_TARGET_BASE + k] = v;
     }
     // shop-owned state (AuditShop): offer lock flags, the held crate offer and
@@ -669,7 +669,7 @@ BT_HD static void btgo_observe_target(BT_DEVICE BtState* s, BT_DEVICE float* o,
         o[BTGO_TARGET_BASE + BT_OBS_T_STATS + sc] = v;
     }
     for (int gi = mem; gi < BT_OBS_T_ITEMS; gi += bp) {
-        unsigned short owned = s->item_owned[gi];
+        int owned = s->item_owned[gi];
         if (owned) {
             o[BTGO_TARGET_BASE + BT_OBS_T_STATS + BT_OBS_T_LOCKS + BT_OBS_T_CRATE +
               BT_OBS_T_LVLRR + gi] = (float)owned / (float)(owned + 4u);
@@ -790,7 +790,7 @@ BT_HD void btgo_observe_warp(BT_DEVICE BtState* s, BT_DEVICE float* o,
         case 7:  v = (float)s->phase; break;
         case 8:  v = s->materials / 100.0f; break;
         case 9:  v = (float)s->level / 20.0f; break;
-        default: v = s->xp / (float)(s->xp_need > 0 ? s->xp_need : 1); break;
+        default: v = s->xp / (s->xp_need > 0 ? s->xp_need : 1); break;
         }
         o[k] = v;
     }
@@ -800,7 +800,7 @@ BT_HD void btgo_observe_warp(BT_DEVICE BtState* s, BT_DEVICE float* o,
         unsigned short index = s->shop_kind[i] == BT_SHOP_ITEM &&
             !(s->phase == 1 && !(s->shop_available & (1u << i))) ? s->shop_id[i] : 0;
         BT_CONST_PTR(BtItem) it = &BT_ITEMS[index];
-        float price = bt_observe_shop_price(s, i);
+        double price = bt_observe_shop_price(s, i);
         int b = BT_OBS_PLAYER + 4 * i;
         o[b + 0] = (float)it->tier / 4.0f;
         o[b + 1] = s->materials >= price ? 1.0f : 0.0f;

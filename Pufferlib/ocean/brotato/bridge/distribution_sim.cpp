@@ -21,12 +21,13 @@ static BtState state;
 static std::map<int, Counts> waves;
 static Counts items, weapons;
 static unsigned pickups, coins;
-static int materials, consumables, crates, damage, ticks;
+static int consumables, crates, ticks;
+static long long materials, damage;
 static int values[BT_MAX_MAT];
 struct Wave {
     int ticks, materials, consumables, crates, projectiles, elites, bosses, horde, dropped;
     float duration;
-    std::map<std::string, std::array<int, 5>> stats;
+    std::map<std::string, std::array<long long, 5>> stats;
 };
 static std::map<int, Wave> measurements;
 static int until_wave;
@@ -46,12 +47,12 @@ static void spawn(const BtState& s, int i) {
     wave.bosses += s.eelite[i] == 2;
     auto& totals = wave.stats[id];
     if (!totals[0]) {
-        totals[3] = (int)s.emax[i];
-        totals[4] = (int)s.edmg[i];
+        totals[3] = (long long)s.emax[i];
+        totals[4] = (long long)s.edmg[i];
     }
     ++totals[0];
-    totals[1] += (int)s.emax[i];
-    totals[2] += (int)s.edmg[i];
+    totals[1] += (long long)s.emax[i];
+    totals[2] += (long long)s.edmg[i];
 }
 
 static void check_events(const BtState& s, const char* name, unsigned seen, unsigned expected) {
@@ -67,7 +68,7 @@ static void capture(const BtState& s) {
     wave.duration = s.wave_duration;
     wave.dropped = s.pr_dropped;
     wave.horde = s.is_horde_wave;
-    damage = (int)s.dmg_taken;
+    damage = (long long)s.dmg_taken;
     if (pickups != s.con_seq_next) {
         unsigned seen = 0;
         for (int i = 0; i < s.con_used; ++i) {
@@ -131,13 +132,13 @@ static void emit_waves() {
         std::printf("%s\"%d\":{\"ticks\":%d,\"duration\":%g,\"materials\":%d,"
                     "\"consumables\":%d,\"crates\":%d,\"projectiles\":%d,\"dropped\":%d,"
                     "\"elites\":%d,\"bosses\":%d,\"horde\":%d,\"invulnerable\":%d,"
-                    "\"factor\":%.7g,\"stats\":{", id == measurements.begin()->first ? "" : ",",
+                    "\"factor\":%.15g,\"stats\":{", id == measurements.begin()->first ? "" : ",",
                     id, w.ticks, w.duration, w.materials, w.consumables, w.crates,
                     w.projectiles, w.dropped, w.elites, w.bosses, w.horde,
                     state.invulnerable, bt_loot_endless_factor(id));
         bool first = true;
         for (const auto& [name, t] : w.stats) {
-            std::printf("%s\"%s\":[%d,%d,%d,%d,%d]", first ? "" : ",", name.c_str(),
+            std::printf("%s\"%s\":[%lld,%lld,%lld,%lld,%lld]", first ? "" : ",", name.c_str(),
                         t[0], t[1], t[2], t[3], t[4]);
             first = false;
         }
@@ -152,7 +153,7 @@ int main(int argc, char** argv) {
     const int limit = std::atoi(argv[2]);
     const int wave_start = std::atoi(argv[3]);
     until_wave = argc >= 5 ? std::atoi(argv[4]) : 0;
-    if (wave_start < 1 || (until_wave ? until_wave < wave_start : wave_start != 1 && wave_start != 11)) return 2;
+    if (wave_start < 1 || wave_start > 65535 || until_wave > 65535 || (until_wave ? until_wave < wave_start : wave_start != 1 && wave_start != 11)) return 2;
     bt_core_init_rng(&state, seed, 0, 1, BT_CHARACTER_DEMON, BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1, 0);
     state.endless = 1;
     state.invulnerable = until_wave > 0;
@@ -180,7 +181,7 @@ int main(int argc, char** argv) {
         if (terminal) break;
         capture(state);
     }
-    std::printf("\"dead\":%s,\"ticks\":%d,\"damage\":%d,\"materials\":%d,"
+    std::printf("\"dead\":%s,\"ticks\":%d,\"damage\":%lld,\"materials\":%lld,"
                 "\"consumables\":%d,\"crates\":%d,\"items\":",
                 terminal ? "true" : "false", ticks, damage, materials, consumables, crates);
     emit(items);

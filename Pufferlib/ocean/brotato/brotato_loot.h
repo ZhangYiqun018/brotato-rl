@@ -220,8 +220,8 @@ BT_HD static double bt_endless_factor_precise(int wave) {
     return (n * (n + 1.0) / 2.0 / 100.0) * mult;
 }
 
-BT_HD static float bt_loot_endless_factor(int wave) {
-    return (float)bt_endless_factor_precise(wave);
+BT_HD static double bt_loot_endless_factor(int wave) {
+    return bt_endless_factor_precise(wave);
 }
 
 /* run_data.gd:437-442 sum_all_player_effects / get_player_count: the single
@@ -523,8 +523,7 @@ BT_HD static void bt_loot_spawn_gold(BT_DEVICE BtState* s, double value, float x
             /* main.gd:706-714 Utils.get_rand_element(_active_golds): the pick is
              * the k-th live gold in INSERTION order, not slot order. */
             int m = bt_loot_gold_ordered_slot(s, k);
-            unsigned int boosted = (unsigned int)s->matval[m] + BT_LOOT_GOLD_VALUE;
-            s->matval[m] = (unsigned short)(boosted > 65535u ? 65535u : boosted);
+            s->matval[m] += BT_LOOT_GOLD_VALUE;
             continue;
         }
         int slot = -1;

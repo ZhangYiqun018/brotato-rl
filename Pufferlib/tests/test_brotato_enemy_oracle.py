@@ -2,7 +2,6 @@ import json
 import os
 import re
 import shutil
-import struct
 import subprocess
 from collections import Counter
 from itertools import product
@@ -19,7 +18,7 @@ pytestmark = pytest.mark.skipif(
     not GODOT.is_file() or not (GAME / "project.godot").is_file(),
     reason="needs BROTATO_GODOT (pinned engine) and BROTATO_GAME_ROOT",
 )
-WAVES = (1, 5, 10, 15, 20, 25, 30, 40, 60)
+WAVES = (1, 5, 10, 15, 20, 25, 30, 40, 60, 100, 200, 300, 500, 999)
 ITEMS = ("item_alien_baby", "item_flare", "item_snail")
 
 
@@ -104,8 +103,6 @@ def differences(expected, actual, path):
             yield f"{path}.length Godot={len(expected)} sim={len(actual)}"
         for i, (x, y) in enumerate(zip(expected, actual)):
             yield from differences(x, y, f"{path}[{i}]")
-    elif path.endswith(".endless_factor") and struct.pack("f", expected) == struct.pack("f", actual):
-        return
     elif expected != actual:
         yield f"{path} Godot={expected!r} sim={actual!r}"
 

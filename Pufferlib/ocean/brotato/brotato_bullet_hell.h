@@ -146,7 +146,7 @@ BT_HD static void bt_bullet_hell_configure(BT_DEVICE BtState* s, int scene) {
     s->bh_scene = (unsigned char)scene;
     s->bh_spawn_rate = (double)H->spawn_rate - w / 20.0;
     s->bh_speed = (double)H->projectile_speed + w * 2.0;
-    float base = 1.0f + H->damage_increase_each_wave * (float)(s->wave - 1);
+    double base = 1.0 + H->damage_increase_each_wave * (double)(s->wave - 1);
     s->bh_damage = bt_enemy_final_damage(s, base, -50.0f);
     s->bh_active = 1;
     s->bh_n = 0;
@@ -191,7 +191,7 @@ BT_HD static void bt_bullet_hell_fire(BT_DEVICE BtState* s, int e) {
     float rot = bt_atan2f(G->dir_y, G->dir_x);   /* direction.angle_to_point(ZERO): Vector2 angle */
     int spd = (int)(s->bh_speed * (double)G->speed_factor);         /* spawn_projectile(rot, spd: int) */
     /* get_base_damage(current_wave) into Hitbox.set_damage(p_value: int) */
-    float dmg = (float)(int)(((double)s->bh_damage + (double)BT_BULLET_HELLS[s->bh_scene].damage_increase_each_wave
+    double dmg = (long long)((s->bh_damage + (double)BT_BULLET_HELLS[s->bh_scene].damage_increase_each_wave
                               * (double)(s->wave - 1)) * (double)G->damage_factor);
     int pj = bt_spawn_projectile(s, s->bh_x[e] + ox, s->bh_y[e] + oy, rot, (float)spd, dmg,
                                  BT_SHAPE_CIRCLE, BT_BH_PROJ_RADIUS, 0.0f, 0.0f, rot, 0);

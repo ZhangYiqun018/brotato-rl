@@ -387,7 +387,7 @@ BT_HD static float bt_enemy_curse_factor(float value) {
  * which bt_chance already reproduces (`chance == 0.0f ? 0 : randf() <= chance`),
  * so a zero-curse run consumes no RNG here. */
 BT_HD static float bt_enemy_curse_chance(BT_DEVICE BtState* s) {
-    float per = bt_enemy_curse_factor(s->curse) / 100.0f / 2.0f;
+    double per = bt_enemy_curse_factor(s->curse) / 100.0 / 2.0;
     per *= 1.0f + bt_loot_endless_factor(s->wave) / 2.0f;
     if (per > 1.0f) per = 1.0f;
     return per;
@@ -431,9 +431,9 @@ BT_HD static void bt_enemy_curse_apply(BT_DEVICE BtState* s, int slot, int kind)
     /* Enemy.boost -> reset_health/damage/speed_stat(percent): recompute from the
      * kind base through get_final_enemy_* (never a multiply of the final stat),
      * with the same hp<1 / dmg<1 floors bt_spawn_kind_at applies. */
-    float hp = bt_enemy_final_health(s, bt_floorf(K->hp + K->hp_grow * w1), (float)hp_pct);
+    double hp = bt_enemy_final_health(s, (long long)(K->hp + K->hp_grow * w1), (float)hp_pct);
     if (hp < 1.0f) hp = 1.0f;
-    float dmg = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1, (float)BT_CURSE_DAMAGE_BOOST);
+    double dmg = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1, (float)BT_CURSE_DAMAGE_BOOST);
     if (dmg < 1.0f) dmg = 1.0f;
     s->e_dmg_pct[slot] = (float)BT_CURSE_DAMAGE_BOOST;
     s->emax[slot] = hp; s->ehp[slot] = hp;

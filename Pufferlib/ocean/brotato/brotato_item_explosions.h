@@ -101,13 +101,13 @@
  * this header needs no include ordering: the definition is static and located
  * later in the same translation unit, exactly like bt_scalar_explosion_damage_mult
  * is for bt_explode. */
-BT_HD static float bt_enemy_incoming_damage(BT_DEVICE BtState* s, int slot, float value);
+BT_HD static double bt_enemy_incoming_damage(BT_DEVICE BtState* s, int slot, double value);
 
 /* brotato_endless.h (endless-mode run scaling): the max(1, E*0.2) divisor the
  * Giant Belt / Greek Fire percent-of-current-health bonuses use past wave 20.
  * Forward-declared like the sibling above; brotato_core.h includes
  * brotato_endless.h before this header. */
-BT_HD static float bt_endless_hp_pct_divisor(int wave);
+BT_HD static double bt_endless_hp_pct_divisor(int wave);
 
 /* brotato_combat_audio.h (CombatAudioRuntime).  Forward-declared so this header
  * keeps its free include order, exactly like bt_enemy_incoming_damage: the
@@ -118,9 +118,8 @@ BT_HD static void bt_combat_audio_enemy_hit(BT_DEVICE BtState* s, int kind, int 
 /* brotato_weapon_effects.h: the OneShotOnHit roll and the current-health
  * bonus a forwarded take_damage repeats on its own target. */
 BT_HD static int bt_wfx_one_shot(BT_DEVICE BtState* s, BT_CONST_PTR(unsigned short) rows, int n_rows);
-BT_HD static float bt_wfx_current_health_damage(BT_DEVICE BtState* s, int enemy_slot,
-                                                BT_CONST_PTR(unsigned short) rows, int n_rows,
-                                                float factor, float endless_factor);
+BT_HD static double bt_wfx_current_health_damage(BT_DEVICE BtState* s, int enemy_slot,
+                                                 BT_CONST_PTR(unsigned short) rows, int n_rows);
 /* brotato_combat_audio.h: the player-centre explosion's own stats shooting sound
  * (player.gd:559-560), addressed by the effect's BT_ITEM_WSTATS row. */
 BT_HD static void bt_combat_audio_player_explosion_row(BT_DEVICE BtState* s, int stats_row);
@@ -480,7 +479,7 @@ BT_HD static void bt_fx_crit_particles(BT_DEVICE BtState* s) {
  * an evolved enemy becomes a charm at full health with the summed
  * charm_evolved_on_hit chance (endless-divided); it runs before the meca /
  * mutant payouts, which then see a living enemy. */
-BT_HD static float bt_weapon_endless_factor(int wave);
+BT_HD static double bt_weapon_endless_factor(int wave);
 BT_HD static void bt_enemy_lifecycle_charm(BT_DEVICE BtState* s, int slot, int player_index);
 BT_HD static int bt_enemy_evo_charm_on_lethal(BT_DEVICE BtState* s, int j, int from_player_index) {
     if (s->eneutral[j] || !s->eevo[j] || from_player_index < 0 || s->e_charmed[j]) return 0;
@@ -519,10 +518,10 @@ BT_HD static void bt_weapon_slow_on_hit(BT_DEVICE BtState* s, int target, BT_CON
     }
 }
 
-BT_HD static float bt_enemy_damage_value(BT_DEVICE BtState* s, int j, float v, int is_crit,
+BT_HD static double bt_enemy_damage_value(BT_DEVICE BtState* s, int j, double v, int is_crit,
                                            float armor, BT_THREAD BtEnemyHitContext* ctx, int burn_tick,
                                            BT_THREAD int* armor_changed) {
-    float pre_hp = s->ehp[j];
+    double pre_hp = s->ehp[j];
     float pct = ctx ? bt_wfx_hit_bonus_pct(s, j, ctx->rows, ctx->count, ctx->is_elemental, s->eburn[j] > 0.0f)
                     : bt_scalar_target_bonus_pct(s, j);
     if (ctx && s->eburn[j] > 0.0f && s->character_burning_target_bonus > 0.0f &&
@@ -532,17 +531,16 @@ BT_HD static float bt_enemy_damage_value(BT_DEVICE BtState* s, int j, float v, i
         pct += (float)bt_weapon_class_bonus_cursed(s, j, ctx->weapon_id);
     pct += (float)bt_enemy_hit_percent_taken(s, j);
     double boosted = v * (1.0 + (double)pct / 100.0);
-    float dmg = (float)(boosted < 0 ? -bt_ws_floor_d(-boosted + 0.5) : bt_ws_floor_d(boosted + 0.5));
+    double dmg = (boosted < 0 ? -bt_ws_floor_d(-boosted + 0.5) : bt_ws_floor_d(boosted + 0.5));
     /* get_damage_value: max(1, dmg_value - current_stats.armor) -- FLAT subtraction */
     if (burn_tick) armor = 0.0f;
-    float taken = dmg - armor;
+    double taken = dmg - armor;
     if (!burn_tick && taken < 1.0f) taken = 1.0f;
     *armor_changed = taken != dmg;
     if (!is_crit && !burn_tick) return taken;
 
     // enemy.gd:421-440 truncates Giant Belt per entry and Greek Fire after summation.
-    double divisor = bt_endless_factor_precise(s->wave) * 0.2;
-    if (divisor < 1.0) divisor = 1.0;
+    double divisor = bt_endless_hp_pct_divisor(s->wave);
     double factor = s->eelite[j] ? 1000.0 : 100.0;
     double greek = 0.0;
     for (int a = 0; a < s->n_bk_active; ++a) {
@@ -554,28 +552,28 @@ BT_HD static float bt_enemy_damage_value(BT_DEVICE BtState* s, int j, float v, i
         for (int c = 0, n = bt_row_owned(s, r); c < n; ++c) {
             int value, value2;
             if (!bt_row_get(s, r, e, c, &value, &value2)) break;
-            taken += (float)(int)(pre_hp * (value / factor) / divisor);
+            taken += (long long)(pre_hp * (value / factor) / divisor);
         }
     }
-    taken += (float)(int)(pre_hp * greek / divisor);
+    taken += (long long)(pre_hp * greek / divisor);
     return taken;
 }
 
-BT_HD static float bt_enemy_hit_value(BT_DEVICE BtState* s, int j, float base, int is_crit,
+BT_HD static double bt_enemy_hit_value(BT_DEVICE BtState* s, int j, double base, int is_crit,
                                       float crit_dmg, float armor, BT_THREAD BtEnemyHitContext* ctx) {
-    float value = bt_enemy_incoming_damage(s, j, base);
+    double value = bt_enemy_incoming_damage(s, j, base);
     if (is_crit) {
         // unit.gd:388 evaluates the authored percentage in binary64.
         double ratio = bt_roundf(crit_dmg * 100.0f) / 100.0;
         if (bt_fabsf((float)ratio - crit_dmg) > 1e-6f) ratio = crit_dmg;
         double critical = value * ratio;
-        value = (float)(critical < 0 ? -bt_ws_floor_d(-critical + 0.5) : bt_ws_floor_d(critical + 0.5));
+        value = (critical < 0 ? -bt_ws_floor_d(-critical + 0.5) : bt_ws_floor_d(critical + 0.5));
     }
     int armor_changed;
     return bt_enemy_damage_value(s, j, value, is_crit, armor, ctx, 0, &armor_changed);
 }
 
-BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, float base, int is_crit,
+BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, double base, int is_crit,
                                      float crit_dmg,
                                      float burn_chance, float burn_dmg, float burn_dur,
                                      float proc_chance, float proc_dmg,
@@ -600,8 +598,8 @@ BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, float base, in
     bt_combat_audio_enemy_hit(s, (int)s->ekind[j], (int)s->eneutral[j], is_crit, hide_feedback);
     BT_CONST_PTR(BtUnitKind) K = bt_kunit(s, j);
     float armor = bt_enemy_armor(K, s->wave);
-    float pre_hp = s->ehp[j];
-    float taken = bt_enemy_hit_value(s, j, base, is_crit, crit_dmg, armor, ctx);
+    double pre_hp = s->ehp[j];
+    double taken = bt_enemy_hit_value(s, j, base, is_crit, crit_dmg, armor, ctx);
     {
         float vsum = 0.0f, vmax = 0.0f;
         for (int a = 0; a < s->n_bk_active; a++) {
@@ -683,7 +681,7 @@ BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, float base, in
  * current-health bonus; the hitbox's burn was applied by the foot's hurt
  * handler alone.  A hit without a context (explosions, pet shots) keeps the
  * foot's crit for the mom. */
-BT_HD static float bt_item_expl_hit_enemy(BT_DEVICE BtState* s, int j, float base, int is_crit,
+BT_HD static float bt_item_expl_hit_enemy(BT_DEVICE BtState* s, int j, double base, int is_crit,
                                           float crit_dmg,
                                           float burn_chance, float burn_dmg, float burn_dur,
                                           float proc_chance, float proc_dmg,
@@ -704,8 +702,7 @@ BT_HD static float bt_item_expl_hit_enemy(BT_DEVICE BtState* s, int j, float bas
         int mcrit = bt_chance(s, ctx->crit_chance) ? 1 : 0;
         m.one_shot = bt_wfx_one_shot(s, ctx->rows, ctx->count);
         if (m.one_shot) bt_combat_audio_one_shot(s);
-        float factor = (bt_kind_class(s->ekind[mom]) == 2) ? 1000.0f : 100.0f;
-        m.current_health_damage = bt_wfx_current_health_damage(s, mom, ctx->rows, ctx->count, factor, 1.0f);
+        m.current_health_damage = bt_wfx_current_health_damage(s, mom, ctx->rows, ctx->count);
         m.was_crit = 0;
         (void)bt_enemy_take_hit(s, mom, base, mcrit, crit_dmg, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
                                 from_player_index, has_from, &k, &m, 1);
