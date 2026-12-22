@@ -100,30 +100,15 @@
 #define BT_BIRTH_RADIUS 72.0f  /* entity_birth.tscn CircleShape2D radius       */
 #define BT_QUEUE_LIMIT  100    /* entity_spawner.gd:15 QUEUE_LIMIT             */
 
-/* POD queue/birth bounds. The source Arrays are unbounded; the largest
- * same-spawn_timing fire batch over the shipped BT_GROUPS tables (sum of every
- * unit's max_number for the groups that share a timing) is under 300, so
- * BT_MAX_PENDING can never reject a real enqueue. A rejected push sets
- * pend_overflow (explicit failure, never a silent drop). Concurrent births are
- * bounded by (BT_BIRTH_FRAMES / BT_SPAWN_DELAY) = 20 open polls x (2 ordinary
- * + 1 tree + 1 boss + 1 summon + 1 structure + 1 pet) = 140, doubled for the
- * player-overlap restart. */
-/* Bound for the shop item-box copy rings and the pending-item-kind FIFO.  The
- * five shallow SPAWN queues use BT_MAX_PEND_SMALL and the deep ordinary-enemy
- * queue BT_MAX_PEND_ENEMY (both below). */
 #define BT_MAX_PENDING 512
-/* The ORDINARY-ENEMY queue is the one queue that genuinely overruns
- * BT_MAX_PENDING: the DEEP endless probe (Demon, endless, EVERY item granted,
- * 6 runs, tests/brotato_state_size.cpp) peaks at 522 queued enemies at the
- * BT_MAX=192 bound with a 4096-slot probe queue (616 at BT_MAX=100), while the
- * other five category queues peak at <= 39 (structures) and <= 29 (pets).
- * Sized 2048 with a loud pend_overflow. */
-#define BT_MAX_PEND_ENEMY 2048
-/* The five OTHER category queues are one-shot-per-event and never deep: with a
- * 4096-slot probe queue the DEEP endless probe (wave 554, every item) peaks at
- * <= 39 (structures) and <= 29 (pets), with trees/bosses/summons smaller still,
- * so 256 keeps >= 6x.  Loud pend_overflow + the per-queue drop counters. */
 #define BT_MAX_PEND_SMALL 256
+#define BT_MAX_PEND_ENEMY 98304
+#define BT_MAX_PEND_SUMMONS 8192
+/* entity_spawner.gd:124-151,283,687-690: LIFO, cleared every wave. In the
+ * final 60 s (all of endless, zone_service.gd:148) at most 1200 polls remain.
+ * Keep those reachable entries and the logical length for QUEUE_LIMIT. */
+#define BT_PEND_SUMMON_SLOTS 1248
+#define BT_PEND_ENEMY_SLOTS (2 * BT_PEND_SUMMON_SLOTS)
 #define BT_MAX_BIRTHS  256
 
 /* --- source enemy-instance pool (main.gd `_pool`) ------------------------
@@ -178,7 +163,13 @@
  * `src` is the summoning enemy's live slot (enemy.gd:334 source_spawner), -1 for
  * a queue spawn with no source (wave groups, spawner death children). */
 /* evo: the camp a spawn request copied from its source (spawn_request.gd:25-31). */
-typedef struct { unsigned short kind; unsigned short row; unsigned char neutral, is_boss; short src, charmed_by; float x, y; unsigned short group_count; unsigned char evo; } BtPending;
+typedef struct {
+    float x, y;
+    unsigned short kind, row, group_count;
+    short src;
+    signed char charmed_by;
+    unsigned char neutral, is_boss, evo;
+} BtPending;
 /* One active EntityBirth: kind/neutral/is_boss + position + the frame countdown.
  * `bclass` is the EntityType branch entity_birth.gd takes: 0 = ENEMY/BOSS/
  * NEUTRAL (player-overlap restart, enemy/neutral spawn), 1 = STRUCTURE, 2 = PET
@@ -467,17 +458,9 @@ BT_HD static inline int bt_geom_index(int kind) {
 #define BT_HOLE_RADIUS 70.0f
 #define BT_HOLE_HEIGHT 70.0f
 
-/* Live enemy/pet projectiles (the `pr*` pool). Sized from the measured endless
- * peak: 27 simultaneous live projectiles at 100 live enemies (waves 40-60,
- * Demon, tests/brotato_state_size.cpp occupancy mode with a deep-wave jump) --
- * see the run in the commit message.  A spawn with every slot live sets
- * proj_overflow and increments proj_dropped -- never a silent drop. */
-/* Live enemy projectiles (bt_spawn_projectile).  The source has NO cap and 64
- * saturated from wave ~34.  The DEEP endless probe with EVERY item granted peaks
- * at 123 live at BT_MAX=100 and 344 at the BT_MAX=192 bound (2048-slot probe
- * pool), so 1024 carries ~3x; pr_overflow stays the loud guard. */
+/* shooting_attack_behavior.gd:301-306 allocates on a pool miss. */
 #ifndef BT_MAX_PROJ
-#define BT_MAX_PROJ 1024
+#define BT_MAX_PROJ 2816
 #endif
 /* Live consumable pickups (item boxes / garden fruit / kill drops).  The source
  * has NO cap (brotato_loot.h: "boxes accumulate across a wave as pickups free
@@ -2223,10 +2206,10 @@ typedef struct BtState {
     /* entity_spawner.gd category queues + entity_birth.gd countdown. Drained in
      * source order (trees, bosses, summons, then ordinary x nb_to_spawn) with
      * pop_back (LIFO) per queue, one pass every BT_SPAWN_DELAY frames. */
-    BtPending pend_enemy[BT_MAX_PEND_ENEMY];
+    BtPending pend_enemy[BT_PEND_ENEMY_SLOTS];
     BtPending pend_tree[BT_MAX_PEND_SMALL];
     BtPending pend_boss[BT_MAX_PEND_SMALL];
-    BtPending pend_summons[BT_MAX_PEND_SMALL];
+    BtPending pend_summons[BT_PEND_SUMMON_SLOTS];
     int n_pend_enemy, n_pend_tree, n_pend_boss, n_pend_summons;
     unsigned char pend_overflow;    /* 1 = an enqueue was rejected (never silent) */
     unsigned char pr_overflow;      /* 1 = the projectile pool was full (loud) */

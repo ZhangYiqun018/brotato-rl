@@ -1581,23 +1581,32 @@ BT_HD static void bt_generation_step(BT_DEVICE BtState* s) {
 /* ---------------------------------------------------------------------------
  * entity_spawner.gd category queues + entity_birth.gd lifecycle
  * ------------------------------------------------------------------------- */
-/* Push one spawn onto a queue. A full queue sets pend_overflow -- an explicit,
- * observable failure (never a silent drop) so a caller/test can detect it. */
-BT_HD static int bt_pend_push(BT_DEVICE BtState* s, BT_DEVICE BtPending* q, BT_DEVICE int* n,
-                              int cap, int kind, int neutral, int is_boss, float x, float y,
-                              int src, int charmed_by) {
-    if (*n >= cap) { s->pend_overflow = 1; return 0; }
-    q[*n].kind = (unsigned short)kind;
-    q[*n].row = 0;
-    q[*n].group_count = 0;
-    q[*n].neutral = (unsigned char)(neutral ? 1 : 0);
-    q[*n].is_boss = (unsigned char)(is_boss ? 1 : 0);
-    q[*n].src = (short)src;
-    q[*n].charmed_by = (short)charmed_by;
-    q[*n].x = x; q[*n].y = y;
-    q[*n].evo = 0;
+BT_HD static int bt_pending_slot(BT_DEVICE BtState* s, BT_DEVICE BtPending* q, int index) {
+    if (q == s->pend_enemy) return index % BT_PEND_ENEMY_SLOTS;
+    if (q == s->pend_summons) return index % BT_PEND_SUMMON_SLOTS;
+    return index;
+}
+
+BT_HD static BT_DEVICE BtPending* bt_pend_push(BT_DEVICE BtState* s, BT_DEVICE BtPending* q, BT_DEVICE int* n,
+                                               int cap, int kind, int neutral, int is_boss, float x, float y,
+                                               int src, int charmed_by) {
+    int slot = bt_pending_slot(s, q, *n);
+    if (*n >= cap || (slot != *n && s->time_left > 60.0f)) {
+        s->pend_overflow = 1;
+        return 0;
+    }
+    BT_DEVICE BtPending* e = &q[slot];
+    e->kind = (unsigned short)kind;
+    e->row = 0;
+    e->group_count = 0;
+    e->neutral = (unsigned char)neutral;
+    e->is_boss = (unsigned char)is_boss;
+    e->src = (short)src;
+    e->charmed_by = (signed char)charmed_by;
+    e->x = x; e->y = y;
+    e->evo = 0;
     (*n)++;
-    return 1;
+    return e;
 }
 /* on_group_spawn_timing_reached: enemy -> queue_to_spawn, neutral (tree) ->
  * queue_to_spawn_trees, boss/elite -> queue_to_spawn_bosses.  These queue
@@ -1620,10 +1629,12 @@ BT_HD static void bt_queue_boss(BT_DEVICE BtState* s, int kind, float x, float y
  * spawner's own death children emit with no source. */
 BT_HD static void bt_queue_summon_src(BT_DEVICE BtState* s, int kind, float x, float y, int src,
                                       int charmed_by) {
-    if (!bt_pend_push(s, s->pend_summons, &s->n_pend_summons, BT_MAX_PEND_SMALL, kind, 0, 0, x, y, src, charmed_by))
+    BT_DEVICE BtPending* e = bt_pend_push(s, s->pend_summons, &s->n_pend_summons, BT_MAX_PEND_SUMMONS,
+                                          kind, 0, 0, x, y, src, charmed_by);
+    if (!e)
         s->pend_drop_summons++;
     else if (src >= 0 && src < BT_MAX)
-        s->pend_summons[s->n_pend_summons - 1].evo = s->eevo[src];
+        e->evo = s->eevo[src];
 }
 BT_HD static void bt_queue_summon(BT_DEVICE BtState* s, int kind, float x, float y) {
     bt_queue_summon_src(s, kind, x, y, -1, -1);
@@ -1689,7 +1700,7 @@ BT_HD static int bt_pop_to_birth(BT_DEVICE BtState* s, BT_DEVICE BtPending* q, B
                                  int bclass) {
     if (*n <= 0) return 0;
     if (s->n_births >= BT_MAX_BIRTHS) { s->pend_drop_birth++; return 0; }
-    BtPending e = q[--(*n)];
+    BtPending e = q[bt_pending_slot(s, q, --(*n))];
     if (bclass == 1) bt_enforce_structure_cap(s);   /* entity_spawner.gd:292-303 */
     int bi = s->n_births++;
     s->births[bi].kind = e.kind; s->births[bi].row = e.row;
@@ -1958,9 +1969,10 @@ BT_HD static int bt_spawn_group(BT_DEVICE BtState* s, unsigned short grp_idx) {
             }
             float x = ex + bt_rand_range(s, -25.0f, 25.0f);
             float y = ey + bt_rand_range(s, -50.0f, 50.0f);
-            if (bt_pend_push(s, s->pend_enemy, &s->n_pend_enemy, BT_MAX_PEND_ENEMY,
-                             (int)su->index, 0, 0, x, y, -1, -1))
-                s->pend_enemy[s->n_pend_enemy - 1].group_count = (unsigned short)n;
+            BT_DEVICE BtPending* e = bt_pend_push(s, s->pend_enemy, &s->n_pend_enemy, BT_MAX_PEND_ENEMY,
+                                                  (int)su->index, 0, 0, x, y, -1, -1);
+            if (e)
+                e->group_count = (unsigned short)n;
             else
                 s->pend_drop_enemy++;
             return 1;

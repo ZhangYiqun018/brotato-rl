@@ -69,6 +69,44 @@ static void play(int wave) {
     assert(obs[65] == (float)(wave / 20.0));
     assert(obs[BT_OBS_SIZE - BT_OBS_TARGET + 2] == (float)(factor(wave) / (1.0 + factor(wave))));
     assert(obs[BT_OBS_SIZE - BT_OBS_TARGET + 3] == (float)(wave / 50.0));
+    if (wave != 1000) return;
+    // zone_service.gd:141-148, entity_spawner.gd:161-174
+    assert(run.wave_max_enemies == 144);
+    for (int i = 90; i < 60 * 60; ++i) {
+        float reward, terminal;
+        bt_core_step(&run, 0, obs, &reward, &terminal);
+        assert(!terminal && run.wave == wave);
+        assert(!run.pend_drop_enemy && !run.pend_drop_summons && !run.pr_dropped);
+    }
+}
+
+static void pending_order() {
+    bt_core_init(&run, 73, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+    run.time_left = run.wave_duration = 60;
+    run.n_pend_enemy = run.n_pend_summons = 0;
+    run.eevo[0] = BT_EVO_MUTANT;
+    for (int i = 1; i <= 70000; ++i) bt_queue_enemy(&run, 0, (float)i, 0);
+    for (int i = 1; i <= 6000; ++i) bt_queue_summon_src(&run, 0, (float)i, 0, 0, -1);
+    assert(!run.pend_overflow);
+    // entity_spawner.gd:21-22,124-151,283
+    for (int i = 0; i < 60 * 60 / 3; ++i) {
+        run.n_births = 0;
+        bt_spawn_poll(&run);
+        assert(run.n_births == 3);
+        assert(run.births[0].x == 6000 - i && run.births[0].evo == BT_EVO_MUTANT);
+        assert(run.births[1].x == 70000 - 2 * i && run.births[2].x == 69999 - 2 * i);
+    }
+    assert(run.n_pend_enemy == 67600 && run.n_pend_summons == 4800);
+    bt_enter_wave(&run, 1);
+    assert(run.n_pend_enemy == 0 && run.n_pend_summons == 0);
+    run.time_left = run.wave_duration = 90;
+    for (int i = 0; i <= BT_PEND_SUMMON_SLOTS; ++i) bt_queue_summon(&run, 0, 0, 0);
+    assert(run.pend_overflow && run.pend_drop_summons == 1);
+    run.time_left = 60;
+    bt_queue_summon_src(&run, 0, 5, 7, 0, 3);
+    run.n_births = 0;
+    bt_spawn_poll(&run);
+    assert(run.births[0].x == 5 && run.births[0].charmed_by == 3);
 }
 
 static void economy() {
@@ -138,6 +176,7 @@ int main() {
     const int waves[] = {254, 255, 256, 300, 500, 661, 999, 1000};
     for (int wave : waves) play(wave);
     economy();
+    pending_order();
     counters();
     std::puts("PASS");
 }
