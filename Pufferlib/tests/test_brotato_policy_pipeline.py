@@ -32,9 +32,13 @@ import policy_reference  # noqa: E402
 
 def _create_synthetic_trainer_ckpt(ckpt_dir: Path, run_id: str, step: int, hidden: int, layers: int) -> Path:
     layout_info = brotato_train_meta.read_layout(PUFFER_DIR)
+    core_schema = export_policy.read_core_schema(core_dir=PUFFER_DIR / "ocean" / "brotato")
     obs_size = int(layout_info["obs_size"])
     actions = int(layout_info["actions"])
-    weight_layout = export_policy.build_layout(obs_size, hidden, layers, actions, False)
+    weight_layout = export_policy.build_layout(
+        obs_size, hidden, layers, actions, False,
+        encoder_cfg=core_schema.constants.get("brotato_encoder"),
+    )
 
     ckpt_dir.mkdir(parents=True, exist_ok=True)
     ckpt_path = ckpt_dir / f"{step:016d}.bin"

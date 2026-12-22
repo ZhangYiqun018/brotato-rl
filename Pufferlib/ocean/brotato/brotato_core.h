@@ -499,6 +499,7 @@ BT_HD static int bt_scalar_gold_spawn_attract(BT_DEVICE BtState* s);
 /* brotato_scalar_events.h is included AFTER brotato_pet_motion.h, which reads
  * the player's pickup_range scaled attract radius for its pet-owned gold. */
 BT_HD static float bt_scalar_attract_radius(BT_DEVICE BtState* s);
+BT_HD static void bt_loot_attract_on_damage(BT_DEVICE BtState* s);
 BT_HD static void bt_scalar_on_dodge(BT_DEVICE BtState* s, int enemy_slot);
 BT_HD static int bt_apply_atk_spd_mod_cd(int base_cd, float mod);
 BT_HD static int bt_apply_structure_attack_speed(BT_DEVICE BtState* s, int base_cooldown);
@@ -1175,6 +1176,10 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
                           neutral ? 1u : bt_enemy_body_layer(s, slot),
                           neutral ? 2177u : bt_enemy_body_mask(s, slot), /* neutral.tscn root filters */
                           BT_PHYS_MODE_CHARACTER);
+#ifdef BT_SPAWN_OBSERVER
+    // entity_spawner.gd:440,450，桥接层在诅咒和进化回调前记录生成属性。
+    BT_SPAWN_OBSERVER(s, slot);
+#endif
     /* DLC cursed enemy (curse_scene_effect_behavior.gd:50-65): the source runs
      * this on the spawner's `enemy_respawned` signal -- emitted AFTER every
      * spawn draw of the node and after set_source/charm (neither draws), i.e.
@@ -1184,9 +1189,6 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     /* evolution_scene_effect_behavior.gd:106-146 runs right after it. */
     if (!neutral) bt_enemy_evo_roll(s, slot, kind, (int)s->spawn_evo);
     else s->eevo[slot] = 0;
-#ifdef BT_SPAWN_OBSERVER
-    BT_SPAWN_OBSERVER(s, slot);
-#endif
 }
 
 BT_HD static void bt_record_slot_loss(BT_DEVICE BtState* s, int elite) {
@@ -3627,6 +3629,7 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
      * (BT_RUN_DIFFICULTY) unless a harness overrides it; bt_core_reset never
      * clears it, like `endless`. */
     s->difficulty = BT_RUN_DIFFICULTY;
+    s->pending_difficulty = 0;
     s->log.perf = 0.0f; s->log.score = 0.0f; s->log.episode_return = 0.0f;
     s->log.episode_length = 0.0f; s->log.n = 0.0f;
     s->log.endless_wave = 0.0f;
@@ -3880,6 +3883,10 @@ BT_HD static void bt_schedule_run(BT_DEVICE BtState* s) {
 BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->entity_truncations = s->elite_slot_warnings = 0;
     s->projectile_truncations = s->enemy_queue_wraps = s->summon_queue_wraps = 0;
+    if (s->pending_difficulty > 0 && s->pending_difficulty <= BT_NDIFFICULTIES) {
+        s->difficulty = (unsigned char)(s->pending_difficulty - 1);
+        s->pending_difficulty = 0;
+    }
     bt_apply_difficulty(s);
     if (!s->rng_ready) {
         bt_rng_seed(&s->rng, s->seed);
@@ -4178,6 +4185,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
 
     bt_phys_world_init(&s->phys, BT_DT, BT_PHYS_SOLVER_ITERATIONS);
     bt_phys_walls(s);
+    s->phys.gap_end = BT_MAX;
     bt_schedule_run(s);
     s->burned_weapon = 0;
     for (int i = 0; i < BT_WAVES; i++) s->time_shifter_wave_mapping[i] = 0;
@@ -4443,7 +4451,10 @@ BT_HD static void bt_enemy_death_shot(BT_DEVICE BtState* s, int j, int cleaning_
         s->e_death_shot_delay[j] = BT_KIND_DEATH_DELAY_FRAMES[kind];
 }
 
-BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot, int cleaning_up) {
+BT_HD static void bt_burning_kill_stats(BT_DEVICE BtState* s);
+
+BT_HD static void bt_resolve_enemy_death(BT_DEVICE BtState* s, int j, int allow_loot, int cleaning_up,
+                                          int burn_kill) {
     if (!s->ealive[j]) return;
     bt_enemy_death_shot(s, j, cleaning_up);
     if (!s->eneutral[j]) bt_orbit_free(s, j);
@@ -4453,9 +4464,7 @@ BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot
      * is synchronized back to its Node. Keep the corpse's integrated ex/ey,
      * but originate loot, death explosions and children at that Node pose. */
     float x = s->ehx[j], y = s->ehy[j];
-    if (s->character_fire_puddle_chance > 0 &&
-        bt_chance_pct(s, (int)s->character_fire_puddle_chance))
-        bt_item_fire_puddle_spawn(s, x, y, s->character_fire_puddle_burning, 1.6f, 1.6f);
+    int burning = burn_kill || s->eburn[j] > 0.0f;
     /* enemy.gd:25 `_idle_playback_speed = rand_range(1, 3)` is drawn ONCE per
      * NODE (the member initializer), so it lives in the slot's pool ledger row,
      * not in a per-life field.  Sample it here -- the only consumer is the
@@ -4575,6 +4584,12 @@ BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot
         (void)bt_item_expl_on_key(s, BT_ISTR_EXPLODE_ON_DEATH, x, y);
         /* main.gd:599-601: then explode_on_evolved_death for a meca/mutant one */
         if (s->eevo[j]) (void)bt_item_expl_on_key(s, BT_ISTR_EXPLODE_ON_EVOLVED_DEATH, x, y);
+        // main.gd:543,603–615，最后一次燃烧伤害结算时，燃烧计时器可能已经归零。
+        if (!cleaning_up && burning) {
+            if (bt_chance_pct(s, (int)s->character_fire_puddle_chance))
+                bt_item_fire_puddle_spawn(s, x, y, s->character_fire_puddle_burning, 1.6f, 1.6f);
+            bt_burning_kill_stats(s);
+        }
     }
     if (allow_loot && K->can_drop_consumables) {
         double item_chance = bt_loot_item_chance(s, K, s->items_spawned_this_wave, s->wave);
@@ -4675,6 +4690,10 @@ BT_HD static void bt_enemy_clean_up_room(BT_DEVICE BtState* s) {
     s->n_pend_boss = pb; s->n_pend_summons = ps;
 }
 
+BT_HD static void bt_mark_enemy_dead(BT_DEVICE BtState* s, int j, int allow_loot, int cleaning_up) {
+    bt_resolve_enemy_death(s, j, allow_loot, cleaning_up, 0);
+}
+
 BT_HD static void bt_credit_kill(BT_DEVICE BtState* s, int j, int allow_loot) {
     bt_mark_enemy_dead(s, j, allow_loot, 0);
     bt_drain_death_events(s);
@@ -4702,10 +4721,6 @@ BT_HD static void bt_queue_kill(BT_DEVICE BtState* s, int j) {
     s->ekill_q[s->n_kill_q++] = (unsigned short)j;
 }
 
-/* bt_burning_kill_stats is defined with the kill-stat helpers far below; the
- * Timer rank of bt_drain_kill_q needs it early. */
-BT_HD static void bt_burning_kill_stats(BT_DEVICE BtState* s);
-
 /* unit.tscn's BurningTimer (unit.gd:661-707) fires in SceneTree::iteration's
  * "physics_process_internal" group, which runs BEFORE the "physics_process"
  * group and before that iteration's MessageQueue::flush (scene_tree.cpp:603-609).
@@ -4730,8 +4745,7 @@ BT_HD static void bt_drain_kill_q(BT_DEVICE BtState* s) {
     s->n_kill_tq = 0;
     for (int i = 0; i < tn; i++) {
         int j = (int)s->ekill_tq[i];
-        bt_mark_enemy_dead(s, j, 1, 0);
-        if (!s->eneutral[j]) bt_burning_kill_stats(s);
+        bt_resolve_enemy_death(s, j, 1, 0, 1);
         bt_drain_death_events(s);
     }
     int n = s->n_kill_q;
@@ -5479,8 +5493,7 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
     s->pet_crit_chance[p] = crit;
     s->pet_crit_dmg[p] = crit_dmg;
     /* Turret.gd: `var _cooldown: float = 0.0` -- a FRESH turret starts ready and
-     * fires the moment a target is in range (the animation only delays the shot,
-     * which this core does not model).  `_cooldown` is a class-member
+     * starts shooting when a target is in range.  `_cooldown` is a class-member
      * initializer, so a REUSED node keeps whatever its previous life left there
      * (turret.gd:39 decrements it every frame it lives, so it is still <= 0 and
      * still ready -- the carry matters only for the value itself).  A non-turret
@@ -5522,6 +5535,7 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
     s->pet_double[p] = double_chance;
     s->pet_lm_cd[p] = lm_cd;
     s->pet_lm_timer[p] = lm_cd;
+    if (op == BT_ITEMEFF_TURRET) s->pet_tx[p] = 0.0f;
     /* Pet.init/Unit.init at instantiation (see the inert path above): resolve the
      * owned instance's curse-transformed fields BEFORE deriving health/patrol. */
     {
@@ -7946,6 +7960,7 @@ BT_HD static float bt_player_take_damage(BT_DEVICE BtState* s, double raw_dmg, i
         taken = taken < s->hp ? taken : s->hp;
         s->hp -= taken;
     }
+    if (taken > 0.0f) bt_loot_attract_on_damage(s);
     if (taken > 0.0f && s->scalar_effect[BT_ISTR_DIE_IN_ONE_HIT] > 0.0f) s->hp = 0.0f;
     bt_combat_audio_player_hurt(s, 0);
     /* TempStatsPerIntervalEffect.reset_on_hit: clear accumulated temp stacks */
@@ -7994,6 +8009,9 @@ BT_HD static float bt_player_take_damage(BT_DEVICE BtState* s, double raw_dmg, i
     if (s->hp <= 0.0f && s->scalar_effect[BT_ISTR_DAMAGE_TAKEN_ON_MATERIALS] > 0.0f &&
         s->scalar_effect[BT_ISTR_MATERIALS_AS_HEALTH] <= 0.0f)
         s->materials = s->materials > overflow ? s->materials - overflow : 0.0;
+#ifdef BT_PLAYER_HIT_OBSERVER
+    if (taken > 0.0f) BT_PLAYER_HIT_OBSERVER(s, taken);
+#endif
     s->dmg_taken += taken;
     if (bt_player_dead(s)) {
         s->iframe = 0.0f;
@@ -8050,7 +8068,6 @@ BT_HD static float bt_player_damage(BT_DEVICE BtState* s, double raw_dmg, int do
  * evil_mob gold).  Included last: it uses bt_enemy_final_health/damage/speed
  * from brotato_enemy_modifiers.h and the movement helpers. */
 #include "brotato_enemy_lifecycle.h"
-#include "brotato_pet_attacks.h"
 
 BT_HD static float bt_enemy_death_gold_value(BT_DEVICE BtState* s, int slot, float base) {
     if (!s->eneutral[slot] && (BT_KIND_MOVK[s->ekind[slot]] & BT_MOVK_EVIL_MOB))
@@ -8329,6 +8346,7 @@ BT_HD static int bt_foot_script(BT_DEVICE BtState* s, int i, int kind) {
 }
 
 #include "brotato_weapon_effects.h"
+#include "brotato_pet_attacks.h"
 #include "brotato_weapon_projectiles.h"
 #include "brotato_effect_projectiles.h"
 #include "brotato_weapon_melee.h"
@@ -10257,6 +10275,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * Turret.shoot fires projectiles.  The mine is armed and triggered by its
          * own Area2D instead (bt_item_expl_landmine_tick below). */
         if (s->pet_opcode[p] == BT_ITEMEFF_DART_TRAP) { bt_dart_trap_step(s, p); continue; }
+        if (s->pet_opcode[p] == BT_ITEMEFF_RATZILLA) { bt_ratzilla_attack(s, p, &r); continue; }
         if (s->pet_opcode[p] == BT_ITEMEFF_HUNGRY_HUNGRY_DINOSAUR) { bt_dinosaur_attack(s, p, &r); continue; }
         if (s->pet_opcode[p] == BT_ITEMEFF_STRUCTURE) continue;
         /* Garden: an is_spawning TurretEffect shoots no projectile; it emits a
@@ -10292,7 +10311,9 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         if (s->pet_pool_pending[p]) continue;
         if (s->pet_opcode[p] == BT_ITEMEFF_BONK_DOG && bt_bonk_attack(s, p)) continue;
         if (s->pet_opcode[p] == BT_ITEMEFF_BLAZEMANDER && bt_blazemander_attack(s, p)) continue;
-        if (s->pet_timer[p] > 0.0f) continue;
+        int turret = s->pet_opcode[p] == BT_ITEMEFF_TURRET &&
+                     BT_ITEM_EFF_ROWS[s->pet_row[p]].scene == BT_ISTR_RES___ENTITIES_STRUCTURES_TURRET_TURRET_TSCN;
+        if (s->pet_timer[p] > 0.0f && !(turret && s->pet_lm_timer[p] > 0.0f)) continue;
         int tgt = -1; float bd = s->pet_range[p] * s->pet_range[p];
         /* the pet TargetBehavior scans the ENEMY list only; neutral trees are
          * never a shooting target (the Lootworm reaches them through its own
@@ -10309,7 +10330,9 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                 if (tgt < 0 || old > debuffed || (old == debuffed && d2 < bd)) { bd = d2; tgt = i; }
             } else if (d2 < bd) { bd = d2; tgt = i; }
         }
-        if (tgt < 0) continue;
+        if (turret) {
+            if (!bt_turret_animation_shoot(s, p, tgt >= 0)) continue;
+        } else if (tgt < 0) continue;
         /* weapon_service.gd:237-249 applied the percent-damage bonus once, at
          * init: the shot carries pet_dmg as spawned, never a per-shot
          * stat_percent_damage multiply. */
@@ -10323,10 +10346,15 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * cooldown with a deterministic fan here. */
         int is_turret_shoot = (s->pet_opcode[p] == BT_ITEMEFF_TURRET ||
                                s->pet_opcode[p] == BT_ITEMEFF_BUILDER_TURRET);
-        float next_rot = bt_atan2f(s->ey[tgt] - oy, s->ex[tgt] - ox);
+        float next_rot = tgt >= 0 ? bt_atan2f(s->ey[tgt] - oy, s->ex[tgt] - ox) : s->pet_tx[p];
         if (is_turret_shoot || s->pet_subclass[p] == 3) {
             BT_CONST_PTR(BtItemWeaponStats) W = bt_summon_base(s, &BT_ITEM_EFF_ROWS[s->pet_row[p]]);
-            next_rot += bt_rand_range(s, -1.0f + W->accuracy, 1.0f - W->accuracy);
+            if (tgt >= 0) next_rot += bt_rand_range(s, -1.0f + W->accuracy, 1.0f - W->accuracy);
+            if (turret) {
+                s->pet_tx[p] = next_rot;
+                // turret.tscn:19–20，turret_shoot_animation.tres:13–16,25–28。
+                oy -= 18.0f + 12.0f * 0.8f;
+            }
             if (!is_turret_shoot) s->pet_timer[p] = s->pet_cd[p];
             if (is_turret_shoot) (void)bt_rng_bounded(&s->rng, 1u);   /* shooting_sounds pick (1 draw) */
         } else if (s->pet_opcode[p] == BT_ITEMEFF_CATLING_GUN) {
@@ -10381,18 +10409,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                 s->pr_expl[pj] = bt_item_expl_shot_effect(s, p);
             }
         }
-        /* turret.gd:155-157 animation-finished -> :121-128 _get_next_cooldown:
-         *   rand_range(max(1, mc * 0.7), mc * 1.3),
-         * mc = apply_structure_attack_speed_effects(stats.cooldown).  The shoot
-         * animation is not modelled (see the block comment above), so the draw
-         * is taken immediately after the volley, as for Garden. */
-        if (is_turret_shoot) {
-            float mc = (float)bt_turret_cooldown(s, p);
-            float lo = mc * 0.7f;
-            if (lo < 1.0f) lo = 1.0f;
-            float hi = mc * 1.3f;
-            s->pet_timer[p] = bt_rand_range(s, lo, hi) / 60.0f;
-        }
+        if (is_turret_shoot && !turret) s->pet_timer[p] = bt_roll_turret_cooldown(s, p);
     }
     });
 

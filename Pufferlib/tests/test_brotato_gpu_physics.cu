@@ -459,7 +459,7 @@ static void describe_offset(size_t off) {
     struct { const char *name; size_t lo, hi; } r[8];
     int i;
     r[0].name = "bodies";       r[0].lo = o; o += sizeof(BtPhysicsBody) * BT_PHYS_MAX_BODIES; r[0].hi = o;
-    r[1].name = "body_count";   r[1].lo = o; o += sizeof(int); r[1].hi = o;
+    r[1].name = "body_count";   r[1].lo = o; o = offsetof(BtPhysWorld, pairs); r[1].hi = o;
     r[2].name = "pairs(pool)";  r[2].lo = o; o += sizeof(BtPhysPair) * (BT_PHYS_PAIR_POOL + 1); r[2].hi = o;
     r[3].name = "pair_map";     r[3].lo = o; o += sizeof(unsigned short) * BT_PHYS_PAIR_BUCKETS; r[3].hi = o;
     r[4].name = "pool_free";    r[4].lo = o; o += sizeof(unsigned short) * BT_PHYS_PAIR_POOL; r[4].hi = o;

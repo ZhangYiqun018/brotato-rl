@@ -630,6 +630,9 @@ BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, double base, i
         taken += ctx->current_health_damage;
         if (ctx->one_shot && taken < pre_hp) taken = pre_hp;
     }
+#ifdef BT_DIRECT_HIT_OBSERVER
+    if (!s->eneutral[j] && from_player_index == 0) BT_DIRECT_HIT_OBSERVER(s, taken);
+#endif
     s->ehp[j] -= taken;
     /* unit.gd:305-306 `current_stats.health = max(0.0, health - full_dmg_value)`:
      * the game's health never goes below zero, and a dying node's health is read
@@ -1091,18 +1094,20 @@ BT_HD static int bt_item_expl_wstats_damage(BT_DEVICE BtState* s, unsigned short
     return bt_ws_damage_bonus(s, (int)d, 0.0, 1);
 }
 
+BT_HD static float bt_item_burn_damage(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemBurning) B) {
+    float raw = (float)B->damage;
+    if (BT_ISTR_BURN_CHANCE < BT_NITEM_STRS) raw += s->scalar_effect[BT_ISTR_BURN_CHANCE];
+    float scaled = bt_scaling_damage(s, (int)raw, B->scaling_first, B->scaling_count, 0.0f, 0);
+    return bt_maxf(1.0f, bt_roundf(bt_maxf(1.0f, scaled) * (1.0f + bt_core_stat_read(s, 5) * 0.01f)));
+}
+
 BT_HD static int bt_item_expl_burning(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemEff) E,
                                       BT_THREAD float* chance, BT_THREAD float* dmg,
                                       BT_THREAD float* dur) {
     if (E->burning == BT_ITEM_EFF_NONE || E->burning >= BT_NITEM_BURNING) return 0;
     BT_CONST_PTR(BtItemBurning) B = &BT_ITEM_BURNING[E->burning];
-    float raw = (float)B->damage;
-    if (BT_ISTR_BURN_CHANCE < BT_NITEM_STRS) raw += s->scalar_effect[BT_ISTR_BURN_CHANCE];
-    float scaled = bt_scaling_damage(s, (int)raw, B->scaling_first, B->scaling_count, 0.0f, 0);
-    scaled = bt_roundf(scaled * (1.0f + bt_core_stat_read(s, 5) * 0.01f));
-    if (scaled < 1.0f) scaled = 1.0f;
     *chance = B->chance;
-    *dmg = scaled;
+    *dmg = bt_item_burn_damage(s, B);
     *dur = (float)B->duration;
     return 1;
 }
@@ -1446,7 +1451,28 @@ BT_HD static void bt_item_fire_puddle_spawn(BT_DEVICE BtState* s, float x, float
     if (burning_row >= BT_NITEM_BURNING) return;
     BT_CONST_PTR(BtItemBurning) b = &BT_ITEM_BURNING[burning_row];
     bt_spawn_fire_puddle(s, x, y, burning_row, scale_x, scale_y, 2.0f,
-                         (float)b->damage + bt_core_stat_read(s, 8), (float)b->duration, BT_WEAPON_UID_NONE);
+                         bt_item_burn_damage(s, b), (float)b->duration, BT_WEAPON_UID_NONE);
+}
+
+// collision_solver_2d_sat.cpp:619–639,699–727，非均匀缩放的圆按分离轴投影。
+BT_HD static int bt_fire_axis_overlap(BtVec2 d, BtVec2 radii, BtVec2 half, float r, BtVec2 axis) {
+    float x = radii.x * axis.x, y = radii.y * axis.y;
+    return bt_fabsf(bt_v2dot(d, axis)) <= bt_sqrtf(x*x + y*y) + r * bt_v2len(axis)
+                                           + bt_fabsf(bt_v2dot(half, axis));
+}
+
+BT_HD static int bt_fire_body_overlap(BT_DEVICE BtState* s, int j, BtVec2 origin, BtVec2 radii) {
+    if (!s->eneutral[j] && !(bt_enemy_body_layer(s, j) & 5u)) return 0;
+    BT_CONST_PTR(BtBodyPhysics) g = bt_kgeom(s, j);
+    BtVec2 d = bt_v2(s->ex[j] + g->body_x - origin.x, s->ey[j] + g->body_y - origin.y);
+    float r = g->body_radius;
+    if (bt_fabsf(d.x) > radii.x + r + g->body_height * 0.5f ||
+        bt_fabsf(d.y) > radii.y + r + g->body_height * 0.5f) return 0;
+    if (!g->body_shape) return bt_fire_axis_overlap(d, radii, bt_v2zero(), r, d);
+    BtVec2 half = bt_v2mul(bt_phys_capsule_e1(g->body_rotation), g->body_height * 0.5f);
+    return bt_fire_axis_overlap(d, radii, half, r, bt_phys_capsule_e0(g->body_rotation)) &&
+           bt_fire_axis_overlap(d, radii, half, r, bt_v2add(d, half)) &&
+           bt_fire_axis_overlap(d, radii, half, r, bt_v2sub(d, half));
 }
 
 BT_HD static void bt_item_fire_puddle_step(BT_DEVICE BtState* s) {
@@ -1458,14 +1484,14 @@ BT_HD static void bt_item_fire_puddle_step(BT_DEVICE BtState* s) {
             if (s->fire_pud_count > 0) s->fire_pud_count--;
             continue;
         }
+        // fire_puddle.gd:16,35–45,84–94，fire_puddle.tscn:43–49。
+        float grow = bt_puddle_grow((float)s->fire_pud_alive[p] * BT_DT, 0.2f);
+        if (s->fire_pud_alive[p] < 12) ++s->fire_pud_alive[p];
+        BtVec2 origin = bt_v2(s->fire_pud_x[p], s->fire_pud_y[p]);
+        BtVec2 radii = bt_v2(40.0f * s->fire_pud_scale_x[p] * grow, 28.0f * s->fire_pud_scale_y[p] * grow);
         for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
-            if (!s->ealive[j]) continue;
-            float dx = s->ex[j] - s->fire_pud_x[p];
-            float dy = s->ey[j] - s->fire_pud_y[p];
-            float rx = 40.0f * s->fire_pud_scale_x[p];
-            float ry = 28.0f * s->fire_pud_scale_y[p];
             unsigned int bit = 1u << (j & 31);
-            if ((dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) > 1.0f) {
+            if (!bt_fire_body_overlap(s, j, origin, radii)) {
                 s->fire_pud_inside[p][j >> 5] &= ~bit;
                 continue;
             }

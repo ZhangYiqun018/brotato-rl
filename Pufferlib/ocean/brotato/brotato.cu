@@ -49,6 +49,7 @@
 #define PUF_HAS_ACTION_MASK_BIND 1
 #define PUF_HAS_VEC_LOG_EXTRA 1
 #define PUF_HAS_STEP_HOOK 1
+#define PUF_HAS_ENV_STATE_HOOK 1
 
 #include <cuda_runtime.h>
 #include <stdio.h>
@@ -132,6 +133,8 @@ typedef struct Env {
     int boundary_reached;
     int num_agents;
     unsigned int rng;
+    float curr_seen_fn;
+    float curr_seen_fp;
 } Env;
 
 static void bt_gpu_check(cudaError_t err, const char* what) {
@@ -144,6 +147,7 @@ static void bt_gpu_check(cudaError_t err, const char* what) {
 #include "brotato_cuda_layout.cuh"
 #include "brotato_env_roster.h"
 #include "brotato_snapshot_pool.h"
+#include "brotato_curriculum.h"
 
 static_assert(sizeof(BtState) % sizeof(bt_u64) == 0, "BtState size must be 8-byte aligned");
 
@@ -259,7 +263,7 @@ __global__ void bt_gpu_step_kernel(Env* __restrict__ envs,
         float* __restrict__ rewards, float* __restrict__ terminals,
         unsigned char* __restrict__ masks, int mask_size, int start, int count,
         unsigned char* __restrict__ want_save, unsigned char* __restrict__ want_load,
-        int snap_min_wave, int snap_every_waves) {
+        int snap_min_wave, int snap_every_waves, float* __restrict__ curr_inbox) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= count) return;
     int idx = start + i;
@@ -267,12 +271,35 @@ __global__ void bt_gpu_step_kernel(Env* __restrict__ envs,
     rewards[idx] = 0.0f;
     terminals[idx] = 0.0f;
     int prev_phase = (want_save != NULL) ? envs[idx].state.phase : 0;
+    float prev_fn = 0.0f, prev_fp = 0.0f;
+    unsigned char prev_d = 0;
+    unsigned short prev_sw = 1;
+    unsigned char prev_snap = 0;
+    if (curr_inbox != NULL) {
+        prev_fn = envs[idx].state.log.n - envs[idx].state.log.snapshot_starts;
+        prev_fp = envs[idx].state.log.perf - envs[idx].state.log.perf_snapshot;
+        prev_d = envs[idx].state.difficulty;
+        prev_sw = envs[idx].state.ep_start_wave;
+        prev_snap = envs[idx].state.ep_from_snapshot;
+    }
     // Pass the global outputs, never &local: ptxas 13.3 (sm_120) kept &reward in
     // a uniform register that bt_core_observe reuses, so lanes that returned
     // early clobbered the pointer for a lane still on a divergent path (illegal
     // local write).  Per-lane global pointers cannot live in uniform registers.
     bt_core_step(&envs[idx].state, (int)action,
         observations + (long)idx * OBS_SIZE, rewards + idx, terminals + idx);
+    if (curr_inbox != NULL) {
+        float cur_fn = envs[idx].state.log.n - envs[idx].state.log.snapshot_starts;
+        float cur_fp = envs[idx].state.log.perf - envs[idx].state.log.perf_snapshot;
+        float dfn = cur_fn - prev_fn;
+        float dfp = cur_fp - prev_fp;
+        if (dfn > 0.0f && prev_sw == 1 && prev_snap == 0 && prev_d < BT_NDIFFICULTIES) {
+            atomicAdd(&curr_inbox[prev_d * 2 + 0], dfp);
+            atomicAdd(&curr_inbox[prev_d * 2 + 1], dfn);
+        }
+        envs[idx].curr_seen_fn = cur_fn;
+        envs[idx].curr_seen_fp = cur_fp;
+    }
     if (want_save != NULL) {
         if (terminals[idx] != 0.0f) {
             want_load[idx] = 1;
@@ -322,7 +349,7 @@ __global__ void bt_gpu_snap_plan_kernel(Env* __restrict__ envs, int num_envs,
         want_save[i] = 0;
         int slot = bt_snap_alloc_slot(pool_size, snap_count, pool_rng);
         if (slot < 0) continue;
-        snap_char[slot] = envs[i].state.character;
+        snap_char[slot] = bt_snap_make_key(envs[i].state.character, envs[i].state.difficulty);
         envs[i].state.snap_last_wave = (unsigned short)(envs[i].state.wave > 0 ? envs[i].state.wave : 1);
         int replaced = 0;
         for (int j = 0; j < ns; j++) {
@@ -343,7 +370,8 @@ __global__ void bt_gpu_snap_plan_kernel(Env* __restrict__ envs, int num_envs,
     for (int i = 0; i < num_envs; i++) {
         if (!want_load[i]) continue;
         want_load[i] = 0;
-        int slot = bt_snap_pick_slot(cur_count, snap_char, envs[i].state.character,
+        unsigned short want_key = bt_snap_make_key(envs[i].state.character, envs[i].state.difficulty);
+        int slot = bt_snap_pick_slot(cur_count, snap_char, want_key,
                                      start_prob, &env_rng[i]);
         if (slot < 0) continue;
         load_env[nl] = i;
@@ -420,6 +448,7 @@ static int bt_gpu_step_block(int n) {
     // Each block uses one warp. Smaller groups shorten divergent enemy loops
     // while the whole batch fits in one wave of resident blocks.
     int capacity = sms * blocks;
+    if (n <= 3 * capacity) return 3;
     if (n <= 4 * capacity) return 4;
     if (n <= 8 * capacity) return 8;
     if (n <= 16 * capacity) return 16;
@@ -433,17 +462,23 @@ __global__ void bt_gpu_init_kernel(Env* __restrict__ envs, int num_envs,
         int zone, int shop_steps, BtEnvRoster roster,
         int audio_rng, int particles_rng, int invulnerable, unsigned short start_wave, struct BtReward rew_cfg, obs_t* __restrict__ observations,
         float* __restrict__ rewards, float* __restrict__ terminals,
-        int endless, int unlock_all, int difficulty) {
+        int endless, int unlock_all, BtDiffRoster diff_roster,
+        const unsigned char* __restrict__ override_diffs) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= num_envs) return;
     int rslot = i % roster.count;
     unsigned short character = roster.chars[rslot];
     unsigned short starting_weapon = roster.weapons[rslot];
+    unsigned char difficulty = (override_diffs != NULL)
+        ? override_diffs[i]
+        : diff_roster.diffs[i % diff_roster.count];
     Env* e = &envs[i];
     e->rng = (unsigned int)i;
     e->tag = 0;
     e->boundary_reached = 0;
     e->num_agents = 1;
+    e->curr_seen_fn = 0.0f;
+    e->curr_seen_fp = 0.0f;
     e->agents[0].observations = NULL;
     e->agents[0].actions = NULL;
     e->agents[0].rewards = NULL;
@@ -458,7 +493,8 @@ __global__ void bt_gpu_init_kernel(Env* __restrict__ envs, int num_envs,
     e->state.rew = rew_cfg;
     e->state.start_wave = start_wave;
     e->state.endless = (unsigned char)(endless ? 1 : 0);
-    e->state.difficulty = (unsigned char)difficulty;
+    e->state.difficulty = difficulty;
+    e->state.pending_difficulty = 0;
     e->state.lock_default_items = (unsigned char)(unlock_all ? 0 : 1);
     if (observations) bt_core_observe(&e->state, observations + (long)i * OBS_SIZE);
     if (rewards) rewards[i] = 0.0f;
@@ -468,9 +504,11 @@ __global__ void bt_gpu_init_kernel(Env* __restrict__ envs, int num_envs,
 
 __global__ void bt_gpu_char_log_reduce_kernel(const Env* __restrict__ envs, int num_envs,
         float* __restrict__ perf_sum, float* __restrict__ n_sum,
+        float* __restrict__ diff_perf_sum, float* __restrict__ diff_n_sum,
         float* __restrict__ snap_log) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= num_envs) return;
+    atomicAdd(&snap_log[5], (float)envs[i].state.difficulty);
     float n = envs[i].log.n;
     if (n <= 0.0f) return;
     float sn = envs[i].log.snapshot_starts;
@@ -481,10 +519,58 @@ __global__ void bt_gpu_char_log_reduce_kernel(const Env* __restrict__ envs, int 
     atomicAdd(&snap_log[2], fp);
     atomicAdd(&snap_log[3], envs[i].log.perf_snapshot);
     atomicAdd(&snap_log[4], envs[i].log.start_wave);
+    if (fn <= 0.0f) return;
     unsigned short cid = envs[i].state.character;
-    if (cid >= (unsigned short)BT_NCHARACTERS || fn <= 0.0f) return;
-    atomicAdd(&perf_sum[cid], fp);
-    atomicAdd(&n_sum[cid], fn);
+    if (cid < (unsigned short)BT_NCHARACTERS) {
+        atomicAdd(&perf_sum[cid], fp);
+        atomicAdd(&n_sum[cid], fn);
+    }
+    unsigned char d = envs[i].state.difficulty;
+    if (d < BT_NDIFFICULTIES) {
+        atomicAdd(&diff_perf_sum[d], fp);
+        atomicAdd(&diff_n_sum[d], fn);
+    }
+}
+
+__global__ void bt_gpu_curr_harvest_log_kernel(Env* __restrict__ envs, int num_envs,
+        float* __restrict__ curr_inbox) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= num_envs) return;
+    float cur_fn = envs[i].state.log.n - envs[i].state.log.snapshot_starts;
+    float cur_fp = envs[i].state.log.perf - envs[i].state.log.perf_snapshot;
+    if (cur_fn > envs[i].curr_seen_fn) {
+        float dfn = cur_fn - envs[i].curr_seen_fn;
+        float dfp = cur_fp - envs[i].curr_seen_fp;
+        unsigned char d = envs[i].state.difficulty;
+        if (envs[i].state.ep_start_wave <= 1 && d < BT_NDIFFICULTIES) {
+            atomicAdd(&curr_inbox[d * 2 + 0], dfp);
+            atomicAdd(&curr_inbox[d * 2 + 1], dfn);
+        }
+    }
+    envs[i].curr_seen_fn = cur_fn;
+    envs[i].curr_seen_fp = cur_fp;
+}
+
+__global__ void bt_gpu_set_pending_diff_kernel(Env* __restrict__ envs, int num_envs,
+        const unsigned char* __restrict__ target_diff) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= num_envs) return;
+    unsigned char want = target_diff[i];
+    if (envs[i].state.difficulty != want) {
+        envs[i].state.pending_difficulty = (unsigned char)(want + 1);
+    } else {
+        envs[i].state.pending_difficulty = 0;
+    }
+}
+
+__global__ void bt_gpu_apply_diff_immediate_kernel(Env* __restrict__ envs, int num_envs,
+        const unsigned char* __restrict__ target_diff) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= num_envs) return;
+    envs[i].state.difficulty = target_diff[i];
+    envs[i].state.pending_difficulty = 0;
+    envs[i].curr_seen_fn = 0.0f;
+    envs[i].curr_seen_fp = 0.0f;
 }
 
 __global__ void bt_gpu_set_train_step_kernel(Env* __restrict__ envs, int num_envs, bt_u64 step) {
@@ -513,7 +599,13 @@ static struct {
     int armed_mode;               // -1 = none; 1 = warp tick armed; 0 = plain tick
     float* char_perf_d;
     float* char_n_d;
+    float* diff_perf_d;
+    float* diff_n_d;
     float* snap_log_d;
+    BtCurriculumState curriculum;
+    int curriculum_on;
+    float* curr_inbox_d;
+    unsigned char* curr_diff_d;
     BtSnapConfig snap_cfg;
     BtState* snap_states_d;
     unsigned short* snap_char_d;
@@ -592,17 +684,30 @@ Env* puf_vec_create(int n, Dict* env_kwargs,
         DictItem* it_endless = dict_find(env_kwargs, "endless");
         if (it_endless && it_endless->value != 0.0) endless = 1;
     }
-    /* RunData.current_difficulty, an OPTIONAL [env] key: a config without
-     * `difficulty` keeps the bt_core_init default (BT_RUN_DIFFICULTY).  Set AFTER
-     * bt_core_init; bt_core_reset re-applies its effects every run. */
-    int difficulty = BT_RUN_DIFFICULTY;
-    {
-        DictItem* it_diff = dict_find(env_kwargs, "difficulty");
-        if (it_diff != NULL) difficulty = (int)it_diff->value;
-        if (difficulty < 0 || difficulty >= BT_NDIFFICULTIES) {
-            fprintf(stderr, "brotato: [env] difficulty %d outside 0..%d\n", difficulty, BT_NDIFFICULTIES - 1);
-            exit(1);
-        }
+    /* RunData.current_difficulty: resolved from [env] curriculum (auto),
+     * [env] difficulties (env i -> i % K), or single [env] difficulty. */
+    BtDiffRoster diff_roster;
+    BtCurriculumConfig curr_cfg;
+#if defined(__CUDA_ARCH__)
+    diff_roster = (BtDiffRoster){};
+    curr_cfg = (BtCurriculumConfig){};
+#else
+    bt_diff_roster_resolve(env_kwargs, &diff_roster);
+    bt_curriculum_cfg_resolve(env_kwargs, &curr_cfg);
+    bt_curriculum_free(&g_gpu.curriculum);
+#endif
+    g_gpu.curriculum_on = (curr_cfg.mode == BT_CURRICULUM_AUTO) ? 1 : 0;
+    g_gpu.curr_inbox_d = NULL;
+    g_gpu.curr_diff_d = NULL;
+    if (g_gpu.curriculum_on) {
+#if !defined(__CUDA_ARCH__)
+        bt_curriculum_init(&g_gpu.curriculum, n, &curr_cfg);
+        bt_gpu_check(cudaMalloc((void**)&g_gpu.curr_inbox_d, (size_t)(BT_NDIFFICULTIES * 2) * sizeof(float)), "curr_inbox_d");
+        bt_gpu_check(cudaMemset(g_gpu.curr_inbox_d, 0, (size_t)(BT_NDIFFICULTIES * 2) * sizeof(float)), "curr_inbox_d zero");
+        bt_gpu_check(cudaMalloc((void**)&g_gpu.curr_diff_d, (size_t)n * sizeof(unsigned char)), "curr_diff_d");
+        bt_gpu_check(cudaMemcpy(g_gpu.curr_diff_d, g_gpu.curriculum.env_diff,
+                                (size_t)n * sizeof(unsigned char), cudaMemcpyHostToDevice), "curr_diff_d init");
+#endif
     }
     /* Loot pool unlock profile, mirroring brotato.h puf_init (progress_data.gd:
      * 884-895): an OPTIONAL `unlock_all` key, default 1 = fully unlocked (the
@@ -661,14 +766,16 @@ Env* puf_vec_create(int n, Dict* env_kwargs,
     bt_gpu_cap_reset();   // clean latch before the init kernels write it
     bt_gpu_init_kernel<<<bt_gpu_grid(n), BT_GPU_BLOCK>>>(envs, n, zone, shop_steps, roster,
         audio_rng, particles_rng, invulnerable, start_wave, rew_cfg, observations, rewards,
-        terminals, endless, unlock_all, difficulty);
+        terminals, endless, unlock_all, diff_roster, g_gpu.curr_diff_d);
     bt_gpu_check(cudaGetLastError(), "init kernel launch");
     bt_gpu_check(cudaDeviceSynchronize(), "env init");
     if (bt_gpu_cap_faulted("puf_vec_create/bt_gpu_init_kernel")) exit(1);
 
     bt_gpu_check(cudaMalloc((void**)&g_gpu.char_perf_d, (size_t)BT_NCHARACTERS * sizeof(float)), "char_perf_d");
     bt_gpu_check(cudaMalloc((void**)&g_gpu.char_n_d, (size_t)BT_NCHARACTERS * sizeof(float)), "char_n_d");
-    bt_gpu_check(cudaMalloc((void**)&g_gpu.snap_log_d, 5 * sizeof(float)), "snap_log_d");
+    bt_gpu_check(cudaMalloc((void**)&g_gpu.diff_perf_d, (size_t)BT_NDIFFICULTIES * sizeof(float)), "diff_perf_d");
+    bt_gpu_check(cudaMalloc((void**)&g_gpu.diff_n_d, (size_t)BT_NDIFFICULTIES * sizeof(float)), "diff_n_d");
+    bt_gpu_check(cudaMalloc((void**)&g_gpu.snap_log_d, 6 * sizeof(float)), "snap_log_d");
     g_gpu.decay_steps = rew_cfg.decay_steps;
 
     BtSnapConfig snap_cfg = {};
@@ -845,7 +952,8 @@ void puf_step(Env* env) {
             g_gpu.rewards, g_gpu.terminals, g_gpu.action_mask, g_gpu.mask_size, 0, g_gpu.n,
             snap_on ? g_gpu.snap_want_save_d : NULL,
             snap_on ? g_gpu.snap_want_load_d : NULL,
-            g_gpu.snap_cfg.min_wave, g_gpu.snap_cfg.every_waves);
+            g_gpu.snap_cfg.min_wave, g_gpu.snap_cfg.every_waves,
+            g_gpu.curriculum_on ? g_gpu.curr_inbox_d : NULL);
         if (snap_on) {
             bt_gpu_snap_plan_kernel<<<1, 1, 0, g_gpu.stream>>>(
                 g_gpu.envs, g_gpu.n,
@@ -882,6 +990,26 @@ void puf_close(Env* env) {
         cudaFree(g_gpu.char_n_d);
         g_gpu.char_n_d = NULL;
     }
+    if (g_gpu.diff_perf_d != NULL) {
+        cudaFree(g_gpu.diff_perf_d);
+        g_gpu.diff_perf_d = NULL;
+    }
+    if (g_gpu.diff_n_d != NULL) {
+        cudaFree(g_gpu.diff_n_d);
+        g_gpu.diff_n_d = NULL;
+    }
+    if (g_gpu.curr_inbox_d != NULL) {
+        cudaFree(g_gpu.curr_inbox_d);
+        g_gpu.curr_inbox_d = NULL;
+    }
+    if (g_gpu.curr_diff_d != NULL) {
+        cudaFree(g_gpu.curr_diff_d);
+        g_gpu.curr_diff_d = NULL;
+    }
+#if !defined(__CUDA_ARCH__)
+    bt_curriculum_free(&g_gpu.curriculum);
+#endif
+    g_gpu.curriculum_on = 0;
     if (g_gpu.snap_log_d != NULL) {
         cudaFree(g_gpu.snap_log_d);
         g_gpu.snap_log_d = NULL;
@@ -955,23 +1083,35 @@ void puf_log(Log* log, Dict* out) {
 void puf_vec_log_extra(Env* envs, int count, Dict* out) {
 #ifndef __CUDA_ARCH__
     if (envs == NULL || count <= 0 || g_gpu.char_perf_d == NULL ||
-        g_gpu.char_n_d == NULL || g_gpu.snap_log_d == NULL) return;
+        g_gpu.char_n_d == NULL || g_gpu.diff_perf_d == NULL ||
+        g_gpu.diff_n_d == NULL || g_gpu.snap_log_d == NULL) return;
     bt_gpu_check(cudaMemsetAsync(g_gpu.char_perf_d, 0, (size_t)BT_NCHARACTERS * sizeof(float), g_gpu.stream),
                  "char_perf_d memset");
     bt_gpu_check(cudaMemsetAsync(g_gpu.char_n_d, 0, (size_t)BT_NCHARACTERS * sizeof(float), g_gpu.stream),
                  "char_n_d memset");
-    bt_gpu_check(cudaMemsetAsync(g_gpu.snap_log_d, 0, 5 * sizeof(float), g_gpu.stream),
+    bt_gpu_check(cudaMemsetAsync(g_gpu.diff_perf_d, 0, (size_t)BT_NDIFFICULTIES * sizeof(float), g_gpu.stream),
+                 "diff_perf_d memset");
+    bt_gpu_check(cudaMemsetAsync(g_gpu.diff_n_d, 0, (size_t)BT_NDIFFICULTIES * sizeof(float), g_gpu.stream),
+                 "diff_n_d memset");
+    bt_gpu_check(cudaMemsetAsync(g_gpu.snap_log_d, 0, 6 * sizeof(float), g_gpu.stream),
                  "snap_log_d memset");
     bt_gpu_char_log_reduce_kernel<<<bt_gpu_grid(count), BT_GPU_BLOCK, 0, g_gpu.stream>>>(
-        envs, count, g_gpu.char_perf_d, g_gpu.char_n_d, g_gpu.snap_log_d);
+        envs, count, g_gpu.char_perf_d, g_gpu.char_n_d,
+        g_gpu.diff_perf_d, g_gpu.diff_n_d, g_gpu.snap_log_d);
     bt_gpu_check(cudaGetLastError(), "char log reduce launch");
     float perf_h[BT_NCHARACTERS];
     float n_h[BT_NCHARACTERS];
-    float snap_log_h[5];
+    float diff_perf_h[BT_NDIFFICULTIES];
+    float diff_n_h[BT_NDIFFICULTIES];
+    float snap_log_h[6];
     bt_gpu_check(cudaMemcpyAsync(perf_h, g_gpu.char_perf_d, sizeof(perf_h),
                                  cudaMemcpyDeviceToHost, g_gpu.stream), "char_perf D2H");
     bt_gpu_check(cudaMemcpyAsync(n_h, g_gpu.char_n_d, sizeof(n_h),
                                  cudaMemcpyDeviceToHost, g_gpu.stream), "char_n D2H");
+    bt_gpu_check(cudaMemcpyAsync(diff_perf_h, g_gpu.diff_perf_d, sizeof(diff_perf_h),
+                                 cudaMemcpyDeviceToHost, g_gpu.stream), "diff_perf D2H");
+    bt_gpu_check(cudaMemcpyAsync(diff_n_h, g_gpu.diff_n_d, sizeof(diff_n_h),
+                                 cudaMemcpyDeviceToHost, g_gpu.stream), "diff_n D2H");
     bt_gpu_check(cudaMemcpyAsync(snap_log_h, g_gpu.snap_log_d, sizeof(snap_log_h),
                                  cudaMemcpyDeviceToHost, g_gpu.stream), "snap_log D2H");
     bt_gpu_check(cudaStreamSynchronize(g_gpu.stream), "char log sync");
@@ -998,17 +1138,88 @@ void puf_vec_log_extra(Env* envs, int count, Dict* out) {
         snprintf(key, sizeof(key), "perf_%s", BT_CHARACTERS[c].name);
         dict_set(out, key, perf_h[c] / n_h[c]);
     }
+    for (int d = 0; d < BT_NDIFFICULTIES; d++) {
+        if (diff_n_h[d] <= 0.0f) continue;
+        char key[32];
+        snprintf(key, sizeof(key), "perf_d%d", d);
+        dict_set(out, key, diff_perf_h[d] / diff_n_h[d]);
+    }
+    if (g_gpu.curriculum_on) {
+        dict_set(out, "curriculum_difficulty", snap_log_h[5] / (float)count);
+    }
 #else
     (void)envs; (void)count; (void)out;
 #endif
 }
 
 void puf_on_step(Env* envs, int count, long global_step) {
-    if (envs == NULL || count <= 0 || g_gpu.decay_steps == (bt_u64)0) return;
-    bt_u64 step = global_step > 0 ? (bt_u64)global_step : (bt_u64)0;
-    bt_gpu_set_train_step_kernel<<<bt_gpu_grid(count), BT_GPU_BLOCK, 0, g_gpu.stream>>>(
-        envs, count, step);
-    bt_gpu_check(cudaGetLastError(), "set train step launch");
+    if (envs == NULL || count <= 0) return;
+    if (g_gpu.decay_steps != (bt_u64)0) {
+        bt_u64 step = global_step > 0 ? (bt_u64)global_step : (bt_u64)0;
+        bt_gpu_set_train_step_kernel<<<bt_gpu_grid(count), BT_GPU_BLOCK, 0, g_gpu.stream>>>(
+            envs, count, step);
+        bt_gpu_check(cudaGetLastError(), "set train step launch");
+    }
+#if !defined(__CUDA_ARCH__)
+    if (!g_gpu.curriculum_on || g_gpu.curr_inbox_d == NULL || g_gpu.curr_diff_d == NULL) return;
+    bt_gpu_curr_harvest_log_kernel<<<bt_gpu_grid(count), BT_GPU_BLOCK, 0, g_gpu.stream>>>(
+        envs, count, g_gpu.curr_inbox_d);
+    bt_gpu_check(cudaGetLastError(), "curr harvest log launch");
+    float inbox_h[BT_NDIFFICULTIES * 2];
+    bt_gpu_check(cudaMemcpyAsync(inbox_h, g_gpu.curr_inbox_d, sizeof(inbox_h),
+                                 cudaMemcpyDeviceToHost, g_gpu.stream), "curr_inbox D2H");
+    bt_gpu_check(cudaMemsetAsync(g_gpu.curr_inbox_d, 0, sizeof(inbox_h), g_gpu.stream), "curr_inbox zero");
+    bt_gpu_check(cudaStreamSynchronize(g_gpu.stream), "curr_inbox sync");
+    double batch_perf[BT_NDIFFICULTIES];
+    double batch_n[BT_NDIFFICULTIES];
+    for (int d = 0; d < BT_NDIFFICULTIES; d++) {
+        batch_perf[d] = (double)inbox_h[d * 2 + 0];
+        batch_n[d] = (double)inbox_h[d * 2 + 1];
+    }
+    if (bt_curriculum_update(&g_gpu.curriculum, batch_perf, batch_n) > 0) {
+        bt_gpu_check(cudaMemcpyAsync(g_gpu.curr_diff_d, g_gpu.curriculum.env_diff,
+                                     (size_t)count * sizeof(unsigned char),
+                                     cudaMemcpyHostToDevice, g_gpu.stream), "curr_diff H2D");
+        bt_gpu_set_pending_diff_kernel<<<bt_gpu_grid(count), BT_GPU_BLOCK, 0, g_gpu.stream>>>(
+            envs, count, g_gpu.curr_diff_d);
+        bt_gpu_check(cudaGetLastError(), "set pending diff launch");
+    }
+#endif
+}
+
+size_t puf_env_state_save(Env* envs, int count, void** out_buf) {
+    (void)envs; (void)count;
+    *out_buf = NULL;
+#if !defined(__CUDA_ARCH__)
+    if (!g_gpu.curriculum_on) return 0;
+    return bt_curriculum_serialize(&g_gpu.curriculum, out_buf);
+#else
+    return 0;
+#endif
+}
+
+void puf_env_state_load(Env* envs, int count, const void* buf, size_t nbytes) {
+#if !defined(__CUDA_ARCH__)
+    if (!g_gpu.curriculum_on || envs == NULL || count <= 0 || g_gpu.curr_diff_d == NULL) return;
+    if (!bt_curriculum_deserialize(&g_gpu.curriculum, buf, nbytes)) {
+        fprintf(stderr, "brotato: failed to restore CUDA curriculum state (%zu bytes)\n", nbytes);
+        exit(1);
+    }
+    bt_gpu_check(cudaMemcpyAsync(g_gpu.curr_diff_d, g_gpu.curriculum.env_diff,
+                                 (size_t)count * sizeof(unsigned char),
+                                 cudaMemcpyHostToDevice, g_gpu.stream), "curr_diff restore H2D");
+    bt_gpu_apply_diff_immediate_kernel<<<bt_gpu_grid(count), BT_GPU_BLOCK, 0, g_gpu.stream>>>(
+        envs, count, g_gpu.curr_diff_d);
+    bt_gpu_check(cudaGetLastError(), "apply diff immediate launch");
+    if (g_gpu.curr_inbox_d != NULL) {
+        bt_gpu_check(cudaMemsetAsync(g_gpu.curr_inbox_d, 0,
+                                     (size_t)(BT_NDIFFICULTIES * 2) * sizeof(float),
+                                     g_gpu.stream), "curr_inbox restore zero");
+    }
+    puf_reset(envs);
+#else
+    (void)envs; (void)count; (void)buf; (void)nbytes;
+#endif
 }
 
 // ---------------------------------------------------------------------------

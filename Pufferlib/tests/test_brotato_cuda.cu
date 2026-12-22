@@ -109,7 +109,7 @@
 //      locked-pool throughput row with a bit-exact batch compare.
 //
 // Environment knobs: BT_MATH_SAMPLES=N, BT_BENCH=0, BT_PARITY_STEPS=N,
-// BT_SKIP_TRAJECTORY=1 (layers A/B/D/E/F/G only), BT_SPS_START_WAVE=N (F only).
+// BT_SKIP_TRAJECTORY=1 (layers A/B/D/E/F/G only).
 //
 // KEEPING THIS VALID AS THE CORE CHANGES (obs/action schema, state layout):
 //   * everything here is written against BT_OBS_SIZE, BT_ACTIONS, sizeof(Env)
@@ -734,8 +734,21 @@ static float u2f(unsigned int b) {
 }
 
 // ---------------------------------------------------------------------------
-static double dense_batch(int n, int offset, int warmup, int steps) {
-    Batch b(n, 0, 1, "demon", "weapon_ghost_scepter_1", 1, 1, 20, 1, 0, 0.0f, 1, 1);
+static size_t batch_capacity(size_t free_mem) {
+    const size_t bytes = sizeof(Env) + BT_OBS_SIZE * sizeof(obs_t) + 3 * sizeof(float) + BT_ACTIONS;
+    // Leave room for device stacks and lazy CUDA allocations, then balance the final batch.
+    return (free_mem - free_mem / 8) / bytes;
+}
+
+static int dense_batch_limit(int total, size_t free_mem) {
+    const size_t capacity = batch_capacity(free_mem);
+    require(capacity > 0, "insufficient device memory for dense benchmark");
+    const size_t batches = 1 + (total - 1) / capacity;
+    return (int)(1 + (total - 1) / batches);
+}
+
+static double dense_batch(int n, int offset, int warmup, int steps, int wave) {
+    Batch b(n, 0, 1, "demon", "weapon_ghost_scepter_1", 1, 1, wave, 1, 0, 0.0f, 1, 1);
     b.reset();
     std::vector<int> actions(n);
     for (int i = 0; i < n; i++) actions[i] = action_for(0, offset + i);
@@ -750,11 +763,11 @@ static double dense_batch(int n, int offset, int warmup, int steps) {
     int enemies = 0;
     for (int i = 0; i < n; ++i) {
         const BtState &s = b.env(i)->state;
-        require(s.wave == 20 && s.phase == 0, "dense benchmark wave", i);
+        require(s.wave == wave && s.phase == 0, "dense benchmark wave", i);
         enemies += s.ecount;
     }
     Ref r(n < 32 ? n : 32, 0, 1, BT_CHARACTER_DEMON, bt_weapon_id_from_name("weapon_ghost_scepter_1"),
-          1, 1, 20, 1, "demon", "weapon_ghost_scepter_1", 0.0f, 1, 1);
+          1, 1, wave, 1, "demon", "weapon_ghost_scepter_1", 0.0f, 1, 1);
     r.reset(true);
     for (int i = 0; i < r.n; ++i) {
         for (int t = 0; t < warmup + steps; ++t) r.step(i, actions[i]);
@@ -787,18 +800,22 @@ int main(int argc, char **argv) {
 
     if (getenv("BT_DENSE_BENCH")) {
         const int total = getenv("BT_DENSE_ENVS") ? atoi(getenv("BT_DENSE_ENVS")) : 1536;
-        const int batch = getenv("BT_DENSE_BATCH") ? atoi(getenv("BT_DENSE_BATCH")) : total;
+        require(total > 0, "positive dense benchmark size");
+        const int batch = getenv("BT_DENSE_BATCH") ? atoi(getenv("BT_DENSE_BATCH"))
+                                                   : dense_batch_limit(total, free_mem);
+        const int wave = getenv("BT_DENSE_WAVE") ? atoi(getenv("BT_DENSE_WAVE")) : 20;
+        require(wave == 20 || wave == 30, "dense benchmark requires wave 20 or 30");
         const int warmup = 1200, steps = 200;
-        require(total > 0 && batch > 0, "positive dense benchmark dimensions");
+        require(batch > 0, "positive dense batch size");
         init_coverage();
         double seconds = 0;
         for (int offset = 0; offset < total; ) {
             int n = total - offset < batch ? total - offset : batch;
-            seconds += dense_batch(n, offset, warmup, steps);
+            seconds += dense_batch(n, offset, warmup, steps, wave);
             offset += n;
         }
-        std::printf("dense wave=20 total=%d batch_limit=%d warmup=%d steps=%d %.0f env-steps/s wall\n",
-                    total, batch, warmup, steps, (double)total * steps / seconds);
+        std::printf("dense wave=%d total=%d batch_limit=%d warmup=%d steps=%d %.0f env-steps/s wall\n",
+                    wave, total, batch, warmup, steps, (double)total * steps / seconds);
         return 0;
     }
 
@@ -1600,19 +1617,15 @@ int main(int argc, char **argv) {
         cudaFuncAttributes attr_r;
         ck(cudaFuncGetAttributes(&attr_r, (const void *)bt_gpu_reset_kernel), "reset kernel attributes");
 
-        const int sizes[] = {128, 256, 512, 1024, 1536};
-        const int start_wave = getenv("BT_SPS_START_WAVE") ? atoi(getenv("BT_SPS_START_WAVE")) : 0;
-        for (int si = 0; si < 5; si++) {
-            int n = sizes[si];
-            size_t need = (size_t)n * sizeof(Env) + (size_t)n * BT_OBS_SIZE * sizeof(float) + 3 * n * 4;
+        for (int n : {128, 256, 512, 1024, 1536, 6144, 8192, 12288}) {
             size_t fr = 0, tt = 0;
             ck(cudaMemGetInfo(&fr, &tt), "mem info");
-            if (need > fr) {
-                std::printf("F. n=%d needs %.2f GB, only %.2f GB free: skipped\n", n, need / 1073741824.0,
-                            fr / 1073741824.0);
+            if ((size_t)n > batch_capacity(fr)) {
+                std::printf("F. n=%d exceeds estimated capacity %zu (%.2f GiB free): skipped\n",
+                            n, batch_capacity(fr), fr / 1073741824.0);
                 continue;
             }
-            Batch b(n, ZONE, SHOP_STEPS, "demon", "weapon_ghost_scepter_1", 0, 1, start_wave);
+            Batch b(n, ZONE, SHOP_STEPS, "demon", "weapon_ghost_scepter_1");
             std::vector<int> acts(n);
             const int STEPS = 200;
             for (int i = 0; i < n; i++) acts[i] = action_for(0, i);
@@ -2018,6 +2031,174 @@ int main(int argc, char **argv) {
             std::printf("I. snapshot pool (n=%d, pool=%d, %d save steps): CPU/CUDA save+restore bit-exact, "
                         "RNG reseeded, grouped logs PASS\n", NS, POOL_SZ, saved_steps);
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // J. Multi-difficulty roster (difficulties=0,3,6) CPU-vs-CUDA parity,
+    //    grouped perf_d<k> logging, and auto curriculum step-hook + F8 save/load.
+    // -----------------------------------------------------------------------
+    {
+        // J1. Multi-difficulty roster: obs, rewards, terminals, and full BtState bit-exact vs CPU.
+        const int NM = 6;
+        const int JSTEPS = 120;
+        Dict *dkm = make_kwargs(ZONE, SHOP_STEPS, "demon", "weapon_ghost_scepter_1", 1, 0, 0, 0);
+        dict_set_str(dkm, "difficulties", "0,3,6");
+
+        obs_t *obs_d = nullptr;
+        float *act_d = nullptr, *rew_d = nullptr, *term_d = nullptr;
+        unsigned char *mask_d = nullptr;
+        ck(cudaMalloc(&obs_d, (size_t)NM * BT_OBS_SIZE * sizeof(obs_t)), "j1 obs");
+        ck(cudaMalloc(&act_d, (size_t)NM * NUM_ATNS * sizeof(float)), "j1 act");
+        ck(cudaMalloc(&rew_d, (size_t)NM * sizeof(float)), "j1 rew");
+        ck(cudaMalloc(&term_d, (size_t)NM * sizeof(float)), "j1 term");
+        ck(cudaMalloc(&mask_d, (size_t)NM * BT_ACTIONS), "j1 mask");
+        ck(cudaMemset(mask_d, 1, (size_t)NM * BT_ACTIONS), "j1 mask init");
+
+        Env *envs_d = puf_vec_create(NM, dkm, obs_d, act_d, rew_d, term_d);
+        puf_bind_action_mask(mask_d, BT_ACTIONS);
+        puf_reset(envs_d);
+        ck(cudaDeviceSynchronize(), "j1 reset");
+
+        // Build matching host reference envs with difficulties [0,3,6][i % 3].
+        const unsigned char want_diffs[3] = {0, 3, 6};
+        std::vector<BtState> hs((size_t)NM);
+        std::vector<float> hobs((size_t)NM * BT_OBS_SIZE, 0.0f);
+        std::vector<float> hrew((size_t)NM, 0.0f), hterm((size_t)NM, 0.0f);
+        unsigned short wpn = (unsigned short)bt_weapon_id_from_name("weapon_ghost_scepter_1");
+        for (int i = 0; i < NM; i++) {
+            std::memset(&hs[i], 0, sizeof(BtState));
+            bt_core_init_rng(&hs[i], seed_for(i), ZONE, SHOP_STEPS, BT_CHARACTER_DEMON, wpn, 0);
+            hs[i].particles_rng = 0;
+            hs[i].endless = 1;
+            hs[i].difficulty = want_diffs[i % 3];
+            hs[i].pending_difficulty = 0;
+#if !defined(__CUDA_ARCH__)
+            bt_reward_cfg_init(&hs[i], dkm);
+#endif
+            bt_core_reset(&hs[i]);
+            bt_core_observe(&hs[i], &hobs[(size_t)i * BT_OBS_SIZE]);
+        }
+
+        std::vector<Env> dev_envs((size_t)NM);
+        std::vector<float> dev_obs((size_t)NM * BT_OBS_SIZE), dev_rew((size_t)NM), dev_term((size_t)NM);
+        std::vector<float> acts_h((size_t)NM);
+        for (int t = 0; t < JSTEPS; t++) {
+            for (int i = 0; i < NM; i++) {
+                int act = action_for(t, i);
+                acts_h[i] = (float)act;
+                bt_core_step(&hs[i], act, &hobs[(size_t)i * BT_OBS_SIZE], &hrew[i], &hterm[i]);
+            }
+            ck(cudaMemcpy(act_d, acts_h.data(), (size_t)NM * sizeof(float), cudaMemcpyHostToDevice), "j1 h2d act");
+            puf_step(envs_d);
+            ck(cudaDeviceSynchronize(), "j1 step sync");
+            if (t == 0 || t == JSTEPS - 1) {
+                bt_gpu_layout_pack(envs_d, 0, NM);
+                ck(cudaMemcpy(dev_envs.data(), envs_d, (size_t)NM * sizeof(Env), cudaMemcpyDeviceToHost), "j1 d2h env");
+                ck(cudaMemcpy(dev_obs.data(), obs_d, (size_t)NM * BT_OBS_SIZE * sizeof(float), cudaMemcpyDeviceToHost), "j1 d2h obs");
+                ck(cudaMemcpy(dev_rew.data(), rew_d, (size_t)NM * sizeof(float), cudaMemcpyDeviceToHost), "j1 d2h rew");
+                ck(cudaMemcpy(dev_term.data(), term_d, (size_t)NM * sizeof(float), cudaMemcpyDeviceToHost), "j1 d2h term");
+                for (int i = 0; i < NM; i++) {
+                    require(dev_envs[i].state.difficulty == want_diffs[i % 3],
+                            "J1: multi-difficulty env keeps i % K danger level", i);
+                    std::string bad = compare_state_bytes(hs[i], dev_envs[i].state, nullptr);
+                    if (!bad.empty()) fail("J1 multi-difficulty BtState CPU/CUDA parity: " + bad, i);
+                    for (int j = 0; j < BT_OBS_SIZE; j++) {
+                        if (!feq(dev_obs[(size_t)i * BT_OBS_SIZE + j], hobs[(size_t)i * BT_OBS_SIZE + j]))
+                            fail("J1 multi-difficulty obs mismatch at " + std::to_string(j), i);
+                    }
+                    require(feq(dev_rew[i], hrew[i]), "J1 multi-difficulty reward bit-exact", i);
+                    require(feq(dev_term[i], hterm[i]), "J1 multi-difficulty terminal bit-exact", i);
+                }
+            }
+        }
+
+        // Verify CUDA grouped perf_d<k> logging (wave-1 only).
+        for (int i = 0; i < NM; i++) std::memset(&dev_envs[i].log, 0, sizeof(Log));
+        dev_envs[0].state.ep_start_wave = 1; dev_envs[0].state.ep_from_snapshot = 0; dev_envs[0].state.wave = 10;
+        bt_core_add_log(&dev_envs[0].state);
+        dev_envs[3].state.ep_start_wave = 1; dev_envs[3].state.ep_from_snapshot = 0; dev_envs[3].state.wave = 14;
+        bt_core_add_log(&dev_envs[3].state);
+        dev_envs[1].state.ep_start_wave = 1; dev_envs[1].state.ep_from_snapshot = 0; dev_envs[1].state.wave = 6;
+        bt_core_add_log(&dev_envs[1].state);
+        dev_envs[2].state.ep_start_wave = 1; dev_envs[2].state.ep_from_snapshot = 0; dev_envs[2].state.wave = 4;
+        bt_core_add_log(&dev_envs[2].state);
+        ck(cudaMemcpy(envs_d, dev_envs.data(), (size_t)NM * sizeof(Env), cudaMemcpyHostToDevice), "j1 push log");
+        Dict extra_d = {0};
+        puf_vec_log_extra(envs_d, NM, &extra_d);
+        require(feq((float)dict_get(&extra_d, "perf_d0"), 12.0f), "J1 CUDA perf_d0 == 12");
+        require(feq((float)dict_get(&extra_d, "perf_d3"), 6.0f), "J1 CUDA perf_d3 == 6");
+        require(feq((float)dict_get(&extra_d, "perf_d6"), 4.0f), "J1 CUDA perf_d6 == 4");
+        require(dict_find(&extra_d, "perf_d1") == nullptr, "J1 CUDA omits unplayed perf_d1");
+        dict_clear(&extra_d);
+
+        puf_close(envs_d);
+        cudaFree(obs_d); cudaFree(act_d); cudaFree(rew_d); cudaFree(term_d); cudaFree(mask_d);
+        dict_clear(dkm); std::free(dkm);
+
+        // J2. Auto curriculum on CUDA: start/keep_top, promotion via puf_on_step, save/load round-trip.
+        const int NC = 8;
+        Dict *dkc = make_kwargs(ZONE, SHOP_STEPS, "demon", "weapon_ghost_scepter_1", 1, 0, 0, 0);
+        dict_set_str(dkc, "curriculum", "auto");
+        dict_set(dkc, "curriculum_start", 0.0);
+        dict_set(dkc, "curriculum_promote_wave", 8.0);
+        dict_set(dkc, "curriculum_keep_top", 0.25);
+        dict_set(dkc, "curriculum_promote_frac", 0.5);
+        dict_set(dkc, "curriculum_window", 4.0);
+
+        ck(cudaMalloc(&obs_d, (size_t)NC * BT_OBS_SIZE * sizeof(obs_t)), "j2 obs");
+        ck(cudaMalloc(&act_d, (size_t)NC * NUM_ATNS * sizeof(float)), "j2 act");
+        ck(cudaMalloc(&rew_d, (size_t)NC * sizeof(float)), "j2 rew");
+        ck(cudaMalloc(&term_d, (size_t)NC * sizeof(float)), "j2 term");
+        Env *cenvs_d = puf_vec_create(NC, dkc, obs_d, act_d, rew_d, term_d);
+        puf_reset(cenvs_d);
+        ck(cudaDeviceSynchronize(), "j2 reset");
+
+        std::vector<Env> cenvs_h((size_t)NC);
+        ck(cudaMemcpy(cenvs_h.data(), cenvs_d, (size_t)NC * sizeof(Env), cudaMemcpyDeviceToHost), "j2 d2h init");
+        for (int i = 0; i < 6; i++) require(cenvs_h[i].state.difficulty == 0, "J2 trainable env starts D0", i);
+        for (int i = 6; i < 8; i++) require(cenvs_h[i].state.difficulty == 6, "J2 top 25% pinned D6", i);
+
+        // Inject 4 wave-1 episodes reaching wave 10 on D0 envs and invoke puf_on_step.
+        for (int i = 0; i < 4; i++) {
+            cenvs_h[i].state.ep_start_wave = 1;
+            cenvs_h[i].state.ep_from_snapshot = 0;
+            cenvs_h[i].state.wave = 10;
+            bt_core_add_log(&cenvs_h[i].state);
+        }
+        ck(cudaMemcpy(cenvs_d, cenvs_h.data(), (size_t)NC * sizeof(Env), cudaMemcpyHostToDevice), "j2 h2d log");
+        puf_on_step(cenvs_d, NC, 1024);
+        ck(cudaDeviceSynchronize(), "j2 on_step");
+        ck(cudaMemcpy(cenvs_h.data(), cenvs_d, (size_t)NC * sizeof(Env), cudaMemcpyDeviceToHost), "j2 d2h pending");
+        for (int i = 0; i < 3; i++) require(cenvs_h[i].state.pending_difficulty == 2, "J2 promoted slice pending D1", i);
+        for (int i = 3; i < 6; i++) require(cenvs_h[i].state.pending_difficulty == 0, "J2 unpromoted slice stays D0", i);
+
+        // Reset applies pending_difficulty -> D1 on envs 0..2.
+        puf_reset(cenvs_d);
+        ck(cudaDeviceSynchronize(), "j2 reset after promote");
+        ck(cudaMemcpy(cenvs_h.data(), cenvs_d, (size_t)NC * sizeof(Env), cudaMemcpyDeviceToHost), "j2 d2h applied");
+        for (int i = 0; i < 3; i++) require(cenvs_h[i].state.difficulty == 1, "J2 reset applied D1", i);
+
+        // Save/restore round-trip into a fresh CUDA batch.
+        void *cblob = nullptr;
+        size_t cblob_bytes = puf_env_state_save(cenvs_d, NC, &cblob);
+        require(cblob != nullptr && cblob_bytes > 0, "J2 puf_env_state_save returned curriculum blob");
+        puf_close(cenvs_d);
+
+        cenvs_d = puf_vec_create(NC, dkc, obs_d, act_d, rew_d, term_d);
+        puf_reset(cenvs_d);
+        puf_env_state_load(cenvs_d, NC, cblob, cblob_bytes);
+        ck(cudaDeviceSynchronize(), "j2 load sync");
+        ck(cudaMemcpy(cenvs_h.data(), cenvs_d, (size_t)NC * sizeof(Env), cudaMemcpyDeviceToHost), "j2 d2h restored");
+        for (int i = 0; i < 3; i++) require(cenvs_h[i].state.difficulty == 1, "J2 restored env 0..2 at D1", i);
+        for (int i = 3; i < 6; i++) require(cenvs_h[i].state.difficulty == 0, "J2 restored env 3..5 at D0", i);
+        for (int i = 6; i < 8; i++) require(cenvs_h[i].state.difficulty == 6, "J2 restored env 6..7 at D6", i);
+        std::free(cblob);
+
+        puf_close(cenvs_d);
+        cudaFree(obs_d); cudaFree(act_d); cudaFree(rew_d); cudaFree(term_d);
+        dict_clear(dkc); std::free(dkc);
+        std::printf("J. multi-difficulty (0,3,6) CPU/CUDA parity (%d steps), perf_d<k>, and auto curriculum save/load PASS\n",
+                    JSTEPS);
     }
 
     std::printf("PASS: device kernel is bit-exact with the host core over every compared field\n");

@@ -83,10 +83,49 @@ static void test_pet_targets_and_speed() {
     assert(bt_spawn_kind(&s, baby(), 1000, 800));
     unsigned char claim[BT_MAX] = {};
     bt_apply_enemy_burn(&s, 0, 1, 3);
-    assert(bt_pet_pick_enemy(&s, &a, a.opcode, 800, 800, claim) == 1);
+    assert(bt_pet_pick_enemy(&s, &a, p, 800, 800, claim) == 1);
     claim[1] = 0;
     bt_apply_enemy_burn(&s, 1, 1, 3);
-    assert(bt_pet_pick_enemy(&s, &a, a.opcode, 800, 800, claim) == 0);
+    assert(bt_pet_pick_enemy(&s, &a, p, 800, 800, claim) == 0);
+}
+
+static void test_ratzilla_target() {
+    reset();
+    // closest_enemy_target_behavior.gd:39-43,70-84,105-123，ratzilla.tscn:224-225,337-346。
+    int p = spawn(BT_ITEMEFF_RATZILLA);
+    assert(bt_spawn_kind(&s, baby(), 1600, 800));
+    bt_step_pet_motion(&s);
+    assert(s.pet_melee_tgt[p] == 0);
+    ++s.ticks;
+    assert(bt_spawn_kind(&s, baby(), 1200, 800));
+    bt_step_pet_motion(&s);
+    assert(s.pet_melee_tgt[p] == 1);
+    ++s.ticks;
+    assert(bt_spawn_kind(&s, baby(), 850, 800));
+    bt_step_pet_motion(&s);
+    assert(s.pet_melee_tgt[p] == 1);
+    bt_enemy_set_alive(&s, 1, 0);
+    bt_step_pet_motion(&s);
+    assert(s.pet_melee_tgt[p] == 2);
+}
+
+static void test_turret_animation() {
+    // turret_shoot_animation.tres:5,37–41，turret_effect_1.tres:25，turret.gd:35–43,154–158。
+    reset();
+    s.n_live_groups = 0;
+    int p = bt_spawn_summon_row(&s, BT_ITEM_EFF_ROW_TREE_TURRET, 800, 800, 1, 0, 0, 0, 0);
+    assert(p >= 0);
+    float obs[BT_OBS_SIZE], reward, terminal;
+    bt_core_step(&s, 0, obs, &reward, &terminal);
+    assert(s.pet_lm_timer[p] == 0 && s.pr_cre_next == 0);
+    assert(bt_spawn_kind(&s, baby(), 950, 800));
+    for (int frame = 1; frame <= 18; ++frame) {
+        bt_core_step(&s, 0, obs, &reward, &terminal);
+        assert(s.pr_cre_next == (frame >= 12 ? 1u : 0u));
+        if (frame < 18) assert(s.pet_timer[p] <= 0);
+    }
+    // turret_stats.tres:16，turret.gd:121–128。
+    assert(s.pet_timer[p] * 60 >= 32 * 0.7f && s.pet_timer[p] * 60 <= 32 * 1.3f);
 }
 
 static void test_pet_secondary_attacks() {
@@ -119,7 +158,9 @@ static void test_pet_secondary_attacks() {
 
 int main() {
     test_pet_secondary_attacks();
+    test_turret_animation();
     test_burn_entry_order();
     test_builder_volley();
     test_pet_targets_and_speed();
+    test_ratzilla_target();
 }

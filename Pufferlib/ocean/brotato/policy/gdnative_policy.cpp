@@ -12,6 +12,7 @@
  */
 #include <gdnative_api_struct.gen.h>
 #include "../../brotato_fast/brotato_fast_net_cpu.h"
+#include "brotato_enc_cpu.h"
 
 #include <cmath>
 #include <cstdint>
@@ -109,6 +110,61 @@ static bool extract_tensor(const std::string& s, const char* name, std::vector<f
     return true;
 }
 
+static bool extract_int_scoped(const std::string& s, size_t start, size_t end, const char* key, int& out) {
+    std::string needle = std::string("\"") + key + "\"";
+    size_t pos = s.find(needle, start);
+    if (pos == std::string::npos || pos >= end) return false;
+    pos = s.find(':', pos + needle.size());
+    if (pos == std::string::npos || pos >= end) return false;
+    pos++;
+    while (pos < end && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\n')) pos++;
+    out = std::atoi(s.c_str() + pos);
+    return true;
+}
+
+static bool extract_brotato_enc_spec(const std::string& s, size_t layout_pos, BtEncSpec& spec) {
+    size_t epos = s.find("\"encoder\"", layout_pos);
+    if (epos == std::string::npos) return false;
+    size_t open = s.find('{', epos);
+    if (open == std::string::npos) return false;
+    size_t close = s.find('}', open);
+    if (close == std::string::npos) return false;
+    std::memset(&spec, 0, sizeof(spec));
+    bool ok =
+        extract_int_scoped(s, open, close, "obs_size", spec.obs_size) &&
+        extract_int_scoped(s, open, close, "emb_dim", spec.emb_dim) &&
+        extract_int_scoped(s, open, close, "char_rows", spec.char_rows) &&
+        extract_int_scoped(s, open, close, "wpn_rows", spec.wpn_rows) &&
+        extract_int_scoped(s, open, close, "item_rows", spec.item_rows) &&
+        extract_int_scoped(s, open, close, "enemy_rows", spec.enemy_rows) &&
+        extract_int_scoped(s, open, close, "wpn_base", spec.wpn_base) &&
+        extract_int_scoped(s, open, close, "wpn_stride", spec.wpn_stride) &&
+        extract_int_scoped(s, open, close, "weapon_slots", spec.weapon_slots) &&
+        extract_int_scoped(s, open, close, "shop_base", spec.shop_base) &&
+        extract_int_scoped(s, open, close, "shop_stride", spec.shop_stride) &&
+        extract_int_scoped(s, open, close, "shop_slots", spec.shop_slots) &&
+        extract_int_scoped(s, open, close, "char_idx", spec.char_idx) &&
+        extract_int_scoped(s, open, close, "crate_kind", spec.crate_kind) &&
+        extract_int_scoped(s, open, close, "crate_id", spec.crate_id) &&
+        extract_int_scoped(s, open, close, "hi_base", spec.hi_base) &&
+        extract_int_scoped(s, open, close, "hi_count", spec.hi_count) &&
+        extract_int_scoped(s, open, close, "hi_wpn_base", spec.hi_wpn_base) &&
+        extract_int_scoped(s, open, close, "hi_shop_base", spec.hi_shop_base) &&
+        extract_int_scoped(s, open, close, "hi_crate_idx", spec.hi_crate_idx) &&
+        extract_int_scoped(s, open, close, "enkind_base", spec.enkind_base) &&
+        extract_int_scoped(s, open, close, "enkind_count", spec.enkind_count) &&
+        extract_int_scoped(s, open, close, "id_hi_shift", spec.id_hi_shift) &&
+        extract_int_scoped(s, open, close, "shop_item_kind", spec.shop_item_kind) &&
+        extract_int_scoped(s, open, close, "shop_weapon_kind", spec.shop_weapon_kind) &&
+        extract_int_scoped(s, open, close, "ncat_slots", spec.ncat_slots) &&
+        extract_int_scoped(s, open, close, "nraw_id_cols", spec.nraw_id_cols) &&
+        extract_int_scoped(s, open, close, "cont_dim", spec.cont_dim) &&
+        extract_int_scoped(s, open, close, "emb_total", spec.emb_total) &&
+        extract_int_scoped(s, open, close, "packed_raw", spec.packed_raw) &&
+        extract_int_scoped(s, open, close, "packed_dim", spec.packed_dim);
+    return ok && bt_enc_spec_valid(&spec);
+}
+
 static inline float sigmoid_f(float x) {
     return 1.0f / (1.0f + std::exp(-x));
 }
@@ -121,11 +177,19 @@ struct NativePolicy {
     int is_argmax = 0;
     bool is_v44 = false;
     bool is_v46 = false;
+    bool is_brotato_emb = false;
     uint32_t rng_state = 1u;
     int64_t samples_drawn = 0;
     float last_value = 0.0f;
 
+    BtEncSpec enc_spec = {};
+    std::vector<int> cont_map;
+    std::vector<float> packed;
     std::vector<float> w_enc;
+    std::vector<float> char_emb;
+    std::vector<float> wpn_emb;
+    std::vector<float> item_emb;
+    std::vector<float> enemy_emb;
     std::vector<float> w_dec;
     std::vector<std::vector<float>> w_mingru;
     std::vector<float> v44_packed;
@@ -171,6 +235,7 @@ struct NativePolicy {
         is_v46 = (arch == "brotato_fast_v46");
         is_v44 = !is_v46 && ((arch == "brotato_fast_v44") || (arch == "brotato_fast_v45") ||
                  (obs_size == btf_v44::OBS_SIZE));
+        is_brotato_emb = !is_v46 && !is_v44 && (arch == "brotato_emb");
 
         if (is_v46) {
             if (obs_size != btf_v46::OBS_SIZE || hidden <= 0 || (hidden % 8) != 0 ||
@@ -277,7 +342,20 @@ struct NativePolicy {
             return true;
         }
 
-        if (!extract_tensor(text, "encoder.weight", w_enc, (size_t)hidden * obs_size)) return false;
+        if (is_brotato_emb) {
+            if (!extract_brotato_enc_spec(text, lpos, enc_spec)) return false;
+            if (enc_spec.obs_size != obs_size) return false;
+            cont_map.resize((size_t)enc_spec.cont_dim);
+            if (!bt_enc_build_cont_map(&enc_spec, cont_map.data())) return false;
+            packed.resize((size_t)enc_spec.packed_dim);
+            if (!extract_tensor(text, "encoder.proj_w", w_enc, (size_t)hidden * enc_spec.packed_dim)) return false;
+            if (!extract_tensor(text, "encoder.char_emb", char_emb, (size_t)enc_spec.char_rows * enc_spec.emb_dim)) return false;
+            if (!extract_tensor(text, "encoder.wpn_emb", wpn_emb, (size_t)enc_spec.wpn_rows * enc_spec.emb_dim)) return false;
+            if (!extract_tensor(text, "encoder.item_emb", item_emb, (size_t)enc_spec.item_rows * enc_spec.emb_dim)) return false;
+            if (!extract_tensor(text, "encoder.enemy_emb", enemy_emb, (size_t)enc_spec.enemy_rows * enc_spec.emb_dim)) return false;
+        } else {
+            if (!extract_tensor(text, "encoder.weight", w_enc, (size_t)hidden * obs_size)) return false;
+        }
         if (!extract_tensor(text, "decoder.weight", w_dec, (size_t)(actions + 1) * hidden)) return false;
         w_mingru.resize(layers);
         for (int l = 0; l < layers; l++) {
@@ -376,11 +454,20 @@ struct NativePolicy {
             }
             return btf_v44::verb_slot_to_flat35(verb, slot);
         }
-        const int H = hidden, O = obs_size;
+        const int H = hidden;
+        const float* enc_in = obs;
+        int in_dim = obs_size;
+        if (is_brotato_emb) {
+            bt_enc_pack_obs(&enc_spec, cont_map.data(), obs,
+                            char_emb.data(), wpn_emb.data(), item_emb.data(), enemy_emb.data(),
+                            packed.data());
+            enc_in = packed.data();
+            in_dim = enc_spec.packed_dim;
+        }
         for (int r = 0; r < H; r++) {
-            const float* __restrict__ row = &w_enc[(size_t)r * O];
+            const float* __restrict__ row = &w_enc[(size_t)r * in_dim];
             float acc = 0.0f;
-            for (int c = 0; c < O; c++) acc += row[c] * obs[c];
+            for (int c = 0; c < in_dim; c++) acc += row[c] * enc_in[c];
             cur[r] = acc;
         }
         for (int l = 0; l < layers; l++) {

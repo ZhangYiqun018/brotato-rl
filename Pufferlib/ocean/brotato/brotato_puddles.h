@@ -80,6 +80,9 @@ BT_HD static int bt_puddle_spawn(BT_DEVICE BtState* s, int type, float x, float 
     int k = -1;
     for (int j = 0; j < BT_PUDDLE_SLOTS && k < 0; j++) if (s->pud_state[type][j] == 0) k = j;
     if (k < 0) { s->pud_overflow = 1; return -1; }
+#ifdef BT_ACID_OBSERVER
+    if (type == BT_PUDDLE_ACID) BT_ACID_OBSERVER(s);
+#endif
     s->pud_state[type][k] = 1;
     s->pud_x[type][k] = x;
     s->pud_y[type][k] = y;

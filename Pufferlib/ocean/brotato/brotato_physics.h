@@ -310,6 +310,7 @@ typedef struct BtPhysPair {
 typedef struct BtPhysWorld {
     BtPhysicsBody bodies[BT_PHYS_MAX_BODIES];
     int body_count;
+    unsigned short gap_begin, gap_end;
     unsigned int born_counter;  /* monotone source of BtPhysPair::born */
     /* Compact contact-cache pool (see BT_PHYS_PAIR_POOL):
      *   pair_map[bucket]       chain of live pairs sharing a bucket
@@ -367,6 +368,7 @@ typedef struct BtPhysPointPair {
 BT_HD static inline void bt_phys_world_init(BT_AS_WORLD BtPhysWorld *w, float step, int iterations) {
     int i;
     w->body_count = 0;
+    w->gap_begin = w->gap_end = 0;
     w->active_pair_count = 0;
     w->step = step;
     w->iterations = iterations;
@@ -1364,6 +1366,40 @@ BT_HD static inline int bt_phys_pair_setup(BT_AS_WORLD BtPhysWorld *w, BT_AS_PAI
     return do_process;
 }
 
+BT_HD static inline void bt_phys_solve_contact(BT_AS_WORLD BtPhysicsBody *A, BT_AS_WORLD BtPhysicsBody *B,
+                                               BT_AS_PAIRS BtPhysContact *c, float friction) {
+    BtVec2 dv, dbv, tangent, jb, j;
+    float vn, vbn, vt, jbn, jbn_old, jn, jn_old, jt_max, jt, jt_old;
+
+    dv = bt_v2sub(B->vel, A->vel);
+    dbv = bt_v2sub(B->bias_vel, A->bias_vel);
+    vn = bt_v2dot(dv, c->normal);
+    vbn = bt_v2dot(dbv, c->normal);
+    tangent = bt_phys_tangent(c->normal);
+    vt = bt_v2dot(dv, tangent);
+
+    jbn = (c->bias - vbn) * c->mass_normal;
+    jbn_old = c->acc_bias_impulse;
+    c->acc_bias_impulse = bt_maxf(jbn_old + jbn, 0.0f);
+    jb = bt_v2mul(c->normal, c->acc_bias_impulse - jbn_old);
+    bt_phys_apply_bias_impulse(A, bt_v2mul(jb, -1.0f));
+    bt_phys_apply_bias_impulse(B, jb);
+
+    jn = -(c->bounce + vn) * c->mass_normal;
+    jn_old = c->acc_normal_impulse;
+    c->acc_normal_impulse = bt_maxf(jn_old + jn, 0.0f);
+
+    jt_max = friction * c->acc_normal_impulse;
+    jt = -vt * c->mass_tangent;
+    jt_old = c->acc_tangent_impulse;
+    c->acc_tangent_impulse = bt_clampf(jt_old + jt, -jt_max, jt_max);
+
+    j = bt_v2add(bt_v2mul(c->normal, c->acc_normal_impulse - jn_old),
+                 bt_v2mul(tangent, c->acc_tangent_impulse - jt_old));
+    bt_phys_apply_impulse(A, bt_v2mul(j, -1.0f));
+    bt_phys_apply_impulse(B, j);
+}
+
 /* BodyPair2DSW::solve, body_pair_2d_sw.cpp:411-475, one Gauss-Seidel pass. */
 BT_HD static inline void bt_phys_pair_solve(BT_AS_WORLD BtPhysWorld *w, BT_AS_PAIRS BtPhysPair *p) {
     BT_AS_WORLD BtPhysicsBody *A;
@@ -1378,38 +1414,7 @@ BT_HD static inline void bt_phys_pair_solve(BT_AS_WORLD BtPhysWorld *w, BT_AS_PA
 
     for (i = 0; i < p->contact_count; i++) {
         BT_AS_PAIRS BtPhysContact *c = &p->contacts[i];
-        BtVec2 dv, dbv, tangent, jb, j;
-        float vn, vbn, vt, jbn, jbn_old, jn, jn_old, jt_max, jt, jt_old;
-
-        if (!c->active) continue;
-
-        dv = bt_v2sub(B->vel, A->vel);
-        dbv = bt_v2sub(B->bias_vel, A->bias_vel);
-        vn = bt_v2dot(dv, c->normal);
-        vbn = bt_v2dot(dbv, c->normal);
-        tangent = bt_phys_tangent(c->normal);
-        vt = bt_v2dot(dv, tangent);
-
-        jbn = (c->bias - vbn) * c->mass_normal;
-        jbn_old = c->acc_bias_impulse;
-        c->acc_bias_impulse = bt_maxf(jbn_old + jbn, 0.0f);
-        jb = bt_v2mul(c->normal, c->acc_bias_impulse - jbn_old);
-        bt_phys_apply_bias_impulse(A, bt_v2mul(jb, -1.0f));
-        bt_phys_apply_bias_impulse(B, jb);
-
-        jn = -(c->bounce + vn) * c->mass_normal;
-        jn_old = c->acc_normal_impulse;
-        c->acc_normal_impulse = bt_maxf(jn_old + jn, 0.0f);
-
-        jt_max = friction * c->acc_normal_impulse;
-        jt = -vt * c->mass_tangent;
-        jt_old = c->acc_tangent_impulse;
-        c->acc_tangent_impulse = bt_clampf(jt_old + jt, -jt_max, jt_max);
-
-        j = bt_v2add(bt_v2mul(c->normal, c->acc_normal_impulse - jn_old),
-                     bt_v2mul(tangent, c->acc_tangent_impulse - jt_old));
-        bt_phys_apply_impulse(A, bt_v2mul(j, -1.0f));
-        bt_phys_apply_impulse(B, j);
+        if (c->active) bt_phys_solve_contact(A, B, c, friction);
     }
 }
 
@@ -1426,6 +1431,12 @@ BT_HD static inline void bt_phys_body_begin_step(BT_AS_WORLD BtPhysicsBody *b) {
     b->bias_vel = bt_v2zero();
 }
 
+/* Wall indices stay fixed. No current or previous pair can touch the
+ * never-allocated suffix of the enemy slots since the last world reset. */
+BT_HD static inline int bt_phys_next_body(BT_AS_WORLD const BtPhysWorld *w, int i) {
+    return i == w->gap_begin && i < w->gap_end ? (int)w->gap_end : i;
+}
+
 /* Body2DSW::integrate_forces head, body_2d_sw.cpp:403,497-503: the engine
  * snapshots prev_linear_velocity and clears the biased velocities every step.
  * (Force/gravity/damping integration is skipped for this game: zero gravity,
@@ -1433,7 +1444,7 @@ BT_HD static inline void bt_phys_body_begin_step(BT_AS_WORLD BtPhysicsBody *b) {
 BT_HD static inline void bt_phys_begin_step(BT_AS_WORLD BtPhysWorld *w) {
     int i;
     int n = w->body_count > BT_PHYS_MAX_BODIES ? BT_PHYS_MAX_BODIES : w->body_count;
-    for (i = 0; i < n; i++) {
+    for (i = bt_phys_next_body(w, 0); i < n; i = bt_phys_next_body(w, i + 1)) {
         BT_AS_WORLD BtPhysicsBody *b = &w->bodies[i];
         if (!b->active) continue;
         bt_phys_body_begin_step(b);
@@ -1593,7 +1604,7 @@ BT_HD static inline void bt_phys_update_pairs(BT_AS_WORLD BtPhysWorld *w) {
      * candidate set, in the same ascending pair-index order as the full
      * n^2 walk, and leaves every pool/map state byte-identical -- it only skips
      * work the full walk would have discarded. */
-    for (i = 0; i < n; i++) v_cand[i] = 0;
+    for (i = bt_phys_next_body(w, 0); i < n; i = bt_phys_next_body(w, i + 1)) v_cand[i] = 0;
     for (k = 0; k < prev_count; k++) {
         BT_AS_PAIRS BtPhysPair *p = &w->pairs[w->active_pairs[k]];
         if (p->a < n) v_cand[p->a] = 1;
@@ -1603,7 +1614,7 @@ BT_HD static inline void bt_phys_update_pairs(BT_AS_WORLD BtPhysWorld *w) {
      * pairs[]/pair_map[] in the inner loop may alias bodies[], so a body field
      * could not otherwise be kept in a register across iterations, and v_aabb
      * removes the per-pair AABB recomputation. */
-    for (i = 0; i < n; i++) {
+    for (i = bt_phys_next_body(w, 0); i < n; i = bt_phys_next_body(w, i + 1)) {
         if (w->bodies[i].active) v_cand[i] = 2;
         if (v_cand[i]) v_idx[nc++] = (unsigned short)i;
     }
@@ -1660,7 +1671,7 @@ BT_HD static inline void bt_phys_update_pairs(BT_AS_WORLD BtPhysWorld *w) {
                 /* claim a slot on first sight (or keep the warm-start cache),
                  * mark used and append in ascending pair-index order */
                 bt_phys_pool_claim(w, i, j, pi);
-            } else {
+            } else if (prev_count) {
                 bt_phys_pair_release(w, pi);
             }
         }
@@ -1677,10 +1688,8 @@ BT_HD static inline void bt_phys_setup_pairs(BT_AS_WORLD BtPhysWorld *w) {
     }
 }
 
-/* Step2DSW::_solve_island (step_2d_sw.cpp:78-85): `iterations` passes over the
- * live set only. */
-BT_HD static inline void bt_phys_solve_pairs(BT_AS_WORLD BtPhysWorld *w) {
-    int it, k;
+BT_HD static inline void bt_phys_sort_pairs(BT_AS_WORLD BtPhysWorld *w) {
+    int k;
     /* The engine walks a PREPENDED pair list, so the newest live pair is solved
      * first.  active_pairs arrives in ascending pair-index order; re-order it by
      * DESCENDING creation stamp once per solve call (tiny n, insertion sort). */
@@ -1691,6 +1700,12 @@ BT_HD static inline void bt_phys_solve_pairs(BT_AS_WORLD BtPhysWorld *w) {
         }
         w->active_pairs[j] = sv;
     }
+}
+
+/* Step2DSW::_solve_island (step_2d_sw.cpp:78-85): `iterations` passes over the
+ * live set only. */
+BT_HD static inline void bt_phys_solve_sorted(BT_AS_WORLD BtPhysWorld *w) {
+    int it, k;
     for (it = 0; it < w->iterations; it++) {
         for (k = 0; k < w->active_pair_count; k++) {
             BT_AS_PAIRS BtPhysPair *p = &w->pairs[w->active_pairs[k]];
@@ -1704,6 +1719,15 @@ BT_HD static inline void bt_phys_solve_pairs(BT_AS_WORLD BtPhysWorld *w) {
         }
     }
 }
+
+BT_HD static inline void bt_phys_solve_pairs(BT_AS_WORLD BtPhysWorld *w) {
+    bt_phys_sort_pairs(w);
+    bt_phys_solve_sorted(w);
+}
+
+#if defined(__CUDA_ARCH__)
+#include "brotato_physics_grid.h"
+#endif
 
 /* One body of Body2DSW::integrate_velocities, body_2d_sw.cpp:535-567:
  *   p' = p + h * (linear_velocity + biased_linear_velocity)
@@ -1723,7 +1747,7 @@ BT_HD static inline void bt_phys_body_integrate_velocities(BT_AS_WORLD BtPhysics
 BT_HD static inline void bt_phys_integrate_velocities(BT_AS_WORLD BtPhysWorld *w) {
     int i;
     int n = w->body_count > BT_PHYS_MAX_BODIES ? BT_PHYS_MAX_BODIES : w->body_count;
-    for (i = 0; i < n; i++) {
+    for (i = bt_phys_next_body(w, 0); i < n; i = bt_phys_next_body(w, i + 1)) {
         BT_AS_WORLD BtPhysicsBody *b = &w->bodies[i];
         if (!b->active) continue;
         bt_phys_body_integrate_velocities(b, w->step);
@@ -1735,6 +1759,13 @@ BT_HD static inline void bt_phys_integrate_velocities(BT_AS_WORLD BtPhysWorld *w
  * regression tests do); bt_phys_step is the convenience wrapper. */
 BT_HD static inline void bt_phys_step(BT_AS_WORLD BtPhysWorld *w) {
     bt_phys_begin_step(w);
+#if defined(__CUDA_ARCH__)
+    if (w->active_pair_count >= BT_PHYS_GRID_THRESHOLD) {
+        bt_phys_grid_contacts(w);
+        bt_phys_integrate_velocities(w);
+        return;
+    }
+#endif
     bt_phys_update_pairs(w);
     bt_phys_setup_pairs(w);
     bt_phys_solve_pairs(w);
@@ -1859,7 +1890,7 @@ BT_HD static inline int bt_phys_test_body_motion(const BT_AS_WORLD BtPhysWorld *
         do {
             int amount = 0;
             int any = 0;
-            for (idx = 0; idx < n; idx++) {
+            for (idx = bt_phys_next_body(w, 0); idx < n; idx = bt_phys_next_body(w, idx + 1)) {
                 BtPhysPointPair pts[BT_PHYS_MAX_CONTACTS];
                 int flag = 0, nc, i;
                 if (!bt_phys_tm_collider(w, body, idx, body_aabb)) continue;
@@ -1908,7 +1939,7 @@ BT_HD static inline int bt_phys_test_body_motion(const BT_AS_WORLD BtPhysWorld *
         motion_aabb = bt_phys_rect_merge(body_aabb,
                                          bt_phys_rect(body_aabb.x + motion.x, body_aabb.y + motion.y,
                                                       body_aabb.w, body_aabb.h));
-        for (idx = 0; idx < n; idx++) {
+        for (idx = bt_phys_next_body(w, 0); idx < n; idx = bt_phys_next_body(w, idx + 1)) {
             int flag = 0, nc, k;
             float low = 0.0f, hi = 1.0f, fraction_coeff = 0.5f;
             if (!bt_phys_tm_collider(w, body, idx, motion_aabb)) continue;
@@ -1976,7 +2007,7 @@ BT_HD static inline int bt_phys_test_body_motion(const BT_AS_WORLD BtPhysWorld *
         to_shape = best_shape != -1 ? best_shape + 1 : 1;
 
         for (j = from_shape; j < to_shape; j++) {
-            for (idx = 0; idx < n; idx++) {
+            for (idx = bt_phys_next_body(w, 0); idx < n; idx = bt_phys_next_body(w, idx + 1)) {
                 BtPhysPointPair pts[BT_PHYS_MAX_CONTACTS];
                 int flag = 0, nc, i;
                 if (!bt_phys_tm_collider(w, body, idx, aabb3)) continue;
