@@ -1862,7 +1862,7 @@ int main(int argc, char **argv) {
             for (int i = 0; i < NS; i++) {
                 dev_envs[i].state.wave_ovr = 0.2f;
                 host_envs[i] = dev_envs[i];
-                bt_snap_env_rng_init(&host_env_rng[i], seed_for(i));
+                bt_snap_env_rng_init(&host_env_rng[i], (unsigned long long)i);
             }
             ck(cudaMemcpy(envs_d, dev_envs.data(), (size_t)NS * sizeof(Env), cudaMemcpyHostToDevice), "i2 h2d ovr");
 
