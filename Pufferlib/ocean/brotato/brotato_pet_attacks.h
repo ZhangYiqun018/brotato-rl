@@ -137,11 +137,11 @@ BT_HD static int bt_blazemander_attack(BT_DEVICE BtState* s, int p) {
                                        (float)attack.damage, BT_SHAPE_CIRCLE, radius, 0, 0, angle, 1);
         if (shot < 0) continue;
         s->pr_summon[shot] = (unsigned char)(p + 1);
-        s->prburn_chance[shot] = s->pet_burn_chance[p];
-        s->prburn_dmg[shot] = s->pet_burn_dmg[p];
-        s->prburn_dur[shot] = s->pet_burn_dur[p];
-        s->prcrit_chance[shot] = s->pet_crit_chance[p];
-        s->prcrit_dmg[shot] = s->pet_crit_dmg[p];
+        s->pr_data[shot].shot.burn_chance = s->pet_burn_chance[p];
+        s->pr_data[shot].shot.burn_dmg = s->pet_burn_dmg[p];
+        s->pr_data[shot].shot.burn_dur = s->pet_burn_dur[p];
+        s->pr_data[shot].shot.crit_chance = s->pet_crit_chance[p];
+        s->pr_data[shot].shot.crit_dmg = s->pet_crit_dmg[p];
     }
     return 1;
 }

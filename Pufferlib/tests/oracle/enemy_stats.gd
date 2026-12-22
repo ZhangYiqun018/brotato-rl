@@ -57,7 +57,7 @@ func _run():
 	for danger in [0, 6]:
 		_setup(danger, "-")
 		for endless in [false, true]:
-			for wave in [1, 5, 10, 15, 20, 25, 30, 40, 60]:
+			for wave in [1, 5, 10, 15, 20, 25, 30, 40, 60, 100, 200, 300, 500, 999]:
 				_stats(wave, endless, "-")
 	for item in ["item_alien_baby", "item_flare", "item_snail"]:
 		_setup(6, item)

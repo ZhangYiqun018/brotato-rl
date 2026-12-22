@@ -1064,21 +1064,19 @@ BT_HD static int bt_weapon_buy(BT_DEVICE BtState* s, unsigned short id, int curs
  * Value + recycle (item_service.gd:701-742).
  * ------------------------------------------------------------------------- */
 /* get_endless_factor(wave)/5 (run_data.gd:775-782) -- 0 for waves <= 20. */
-BT_HD static float bt_weapon_endless_factor(int wave) {
-    int ew = wave - 20; if (ew < 0) ew = 0;
-    float mult = 2.0f + (wave > 35 ? (float)(wave - 35) * 0.2f : 0.0f);
-    return (((float)(ew * (ew + 1)) / 2.0f) / 100.0f) * mult;
+BT_HD static double bt_weapon_endless_factor(int wave) {
+    return bt_endless_factor_precise(wave);
 }
-BT_HD static int bt_weapon_value_from_at(BT_DEVICE BtState* s, int wave, float base, int affected) {
+BT_HD static long long bt_weapon_value_from_at(BT_DEVICE BtState* s, int wave, float base, int affected) {
     return bt_economy_value(s, wave, base, affected, 1, 0);
 }
-BT_HD static int bt_weapon_price_at(BT_DEVICE BtState* s, int wave, unsigned short id) {
+BT_HD static long long bt_weapon_price_at(BT_DEVICE BtState* s, int wave, unsigned short id) {
     if (!bt_weapon_valid(id)) return 0;
     float specific = BT_WEAPONS[id].weapon_id == BT_ISTR_WEAPON_HARPOON_GUN
         ? bt_specific_items_price_pct(s, BT_ISTR_WEAPON_HARPOON_GUN) : 0.0f;
     return bt_economy_value(s, wave, BT_WEAPONS[id].value, 1, 1, specific);
 }
-BT_HD static int bt_weapon_price(BT_DEVICE BtState* s, unsigned short id) {
+BT_HD static long long bt_weapon_price(BT_DEVICE BtState* s, unsigned short id) {
     return bt_weapon_price_at(s, s->wave, id);
 }
 BT_HD static int bt_weapon_recycle_value_from(BT_DEVICE BtState* s, unsigned short id, int from_value) {

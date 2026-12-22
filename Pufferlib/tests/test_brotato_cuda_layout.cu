@@ -27,8 +27,8 @@ __global__ static void write_fields(Env* envs, int n) {
     BtState* s = &envs[e].state;
     for (int i = 0; i < BT_MAX; i++) {
         float f = (float)(e * BT_MAX + i);
-        s->ex[i] = f; s->ey[i] = f + 1; s->ehp[i] = f + 2;
-        s->emax[i] = f + 3; s->ehx[i] = f + 4; s->ehy[i] = f + 5;
+        s->ex[i] = f; s->ey[i] = f + 1; s->ehp[i] = 1e12 + f + 2;
+        s->emax[i] = 1e12 + f + 3; s->ehx[i] = f + 4; s->ehy[i] = f + 5;
         s->ealive[i] = (unsigned char)(e + i);
         s->ekind[i] = (unsigned char)(e + i + 1);
         s->edying[i] = (unsigned char)(e + i + 2);
@@ -49,24 +49,32 @@ int main() {
         bt_gpu_check(cudaGetLastError(), "write launch");
         bt_gpu_check(cudaDeviceSynchronize(), "write sync");
         if (mask) {
-            std::vector<unsigned char> raw((size_t)n * BT_MAX * 27);
+            std::vector<unsigned char> raw((size_t)n * BT_MAX * 35);
             bt_gpu_check(cudaMemcpy(raw.data(), bt_cuda_layout_host.data, raw.size(),
                 cudaMemcpyDeviceToHost), "interleaved image");
             for (int f = 0; f < BT_HOT_COUNT; f++)
                 for (int i = 0; i < BT_MAX; i++) for (int e = 0; e < n; e++) {
                     int selected = mask & (1 << f);
                     if (f < 6) {
-                        float actual;
-                        size_t offset = ((size_t)f * BT_MAX * n + (size_t)i * n + e) * sizeof(float);
-                        memcpy(&actual, raw.data() + offset, sizeof(actual));
-                        float expected = selected ? (float)(e * BT_MAX + i + f) : 0;
+                        constexpr size_t offsets[] = {0, 4, 8, 16, 24, 28, 32};
+                        size_t width = offsets[f + 1] - offsets[f];
+                        size_t offset = offsets[f] * BT_MAX * n + ((size_t)i * n + e) * width;
+                        double actual;
+                        if (width == sizeof(double)) {
+                            memcpy(&actual, raw.data() + offset, width);
+                        } else {
+                            float value;
+                            memcpy(&value, raw.data() + offset, width);
+                            actual = value;
+                        }
+                        double expected = selected ? e * BT_MAX + i + f + (f == 2 || f == 3 ? 1e12 : 0) : 0;
                         if (actual != expected) {
                             fprintf(stderr, "word-interleave mismatch n=%d mask=%d field=%d env=%d slot=%d\n",
                                 n, mask, f, e, i);
                             return 1;
                         }
                     } else {
-                        size_t offset = (size_t)(24 + f - 6) * BT_MAX * n + (size_t)i * n + e;
+                        size_t offset = (size_t)(32 + f - 6) * BT_MAX * n + (size_t)i * n + e;
                         unsigned char expected = selected ? (unsigned char)(e + i + f - 6) : 0;
                         if (raw[offset] != expected) {
                             fprintf(stderr, "byte-interleave mismatch n=%d mask=%d field=%d env=%d slot=%d\n",
@@ -84,8 +92,8 @@ int main() {
         for (int e = 0; e < n; e++) for (int i = 0; i < BT_MAX; i++) {
             const BtState& s = host[e].state;
             float f = (float)(e * BT_MAX + i);
-            if (s.ex[i] != f || s.ey[i] != f + 1 || s.ehp[i] != f + 2 ||
-                s.emax[i] != f + 3 || s.ehx[i] != f + 4 || s.ehy[i] != f + 5 ||
+            if (s.ex[i] != f || s.ey[i] != f + 1 || s.ehp[i] != 1e12 + f + 2 ||
+                s.emax[i] != 1e12 + f + 3 || s.ehx[i] != f + 4 || s.ehy[i] != f + 5 ||
                 s.ealive[i] != (unsigned char)(e + i) ||
                 s.ekind[i] != (unsigned char)(e + i + 1) ||
                 s.edying[i] != (unsigned char)(e + i + 2)) {

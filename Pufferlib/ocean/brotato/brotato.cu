@@ -263,7 +263,7 @@ __global__ void bt_gpu_step_kernel(Env* __restrict__ envs,
         float* __restrict__ rewards, float* __restrict__ terminals,
         unsigned char* __restrict__ masks, int mask_size, int start, int count,
         unsigned char* __restrict__ want_save, unsigned char* __restrict__ want_load,
-        int snap_min_wave, int snap_every_waves, float* __restrict__ curr_inbox) {
+        int snap_min_wave, int snap_max_wave, int snap_every_waves, float* __restrict__ curr_inbox) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= count) return;
     int idx = start + i;
@@ -307,7 +307,7 @@ __global__ void bt_gpu_step_kernel(Env* __restrict__ envs,
         } else {
             want_load[idx] = 0;
             want_save[idx] = (unsigned char)bt_snap_should_save(
-                &envs[idx].state, prev_phase, snap_min_wave, snap_every_waves);
+                &envs[idx].state, prev_phase, snap_min_wave, snap_max_wave, snap_every_waves);
         }
     }
     if (masks) bt_gpu_write_mask(&envs[idx].state, masks + (long)idx * mask_size, mask_size);
@@ -448,6 +448,7 @@ static int bt_gpu_step_block(int n) {
     // Each block uses one warp. Smaller groups shorten divergent enemy loops
     // while the whole batch fits in one wave of resident blocks.
     int capacity = sms * blocks;
+    if (n <= 3 * capacity) return 3;
     if (n <= 4 * capacity) return 4;
     if (n <= 8 * capacity) return 8;
     if (n <= 16 * capacity) return 16;
@@ -513,11 +514,14 @@ __global__ void bt_gpu_char_log_reduce_kernel(const Env* __restrict__ envs, int 
     float sn = envs[i].log.snapshot_starts;
     float fn = n - sn;
     float fp = envs[i].log.perf - envs[i].log.perf_snapshot;
+    float fr = envs[i].log.episode_return - envs[i].log.episode_return_snapshot;
     atomicAdd(&snap_log[0], n);
     atomicAdd(&snap_log[1], sn);
     atomicAdd(&snap_log[2], fp);
     atomicAdd(&snap_log[3], envs[i].log.perf_snapshot);
     atomicAdd(&snap_log[4], envs[i].log.start_wave);
+    atomicAdd(&snap_log[6], fr);
+    atomicAdd(&snap_log[7], envs[i].log.episode_return_snapshot);
     if (fn <= 0.0f) return;
     unsigned short cid = envs[i].state.character;
     if (cid < (unsigned short)BT_NCHARACTERS) {
@@ -774,7 +778,7 @@ Env* puf_vec_create(int n, Dict* env_kwargs,
     bt_gpu_check(cudaMalloc((void**)&g_gpu.char_n_d, (size_t)BT_NCHARACTERS * sizeof(float)), "char_n_d");
     bt_gpu_check(cudaMalloc((void**)&g_gpu.diff_perf_d, (size_t)BT_NDIFFICULTIES * sizeof(float)), "diff_perf_d");
     bt_gpu_check(cudaMalloc((void**)&g_gpu.diff_n_d, (size_t)BT_NDIFFICULTIES * sizeof(float)), "diff_n_d");
-    bt_gpu_check(cudaMalloc((void**)&g_gpu.snap_log_d, 6 * sizeof(float)), "snap_log_d");
+    bt_gpu_check(cudaMalloc((void**)&g_gpu.snap_log_d, 8 * sizeof(float)), "snap_log_d");
     g_gpu.decay_steps = rew_cfg.decay_steps;
 
     BtSnapConfig snap_cfg = {};
@@ -951,7 +955,7 @@ void puf_step(Env* env) {
             g_gpu.rewards, g_gpu.terminals, g_gpu.action_mask, g_gpu.mask_size, 0, g_gpu.n,
             snap_on ? g_gpu.snap_want_save_d : NULL,
             snap_on ? g_gpu.snap_want_load_d : NULL,
-            g_gpu.snap_cfg.min_wave, g_gpu.snap_cfg.every_waves,
+            g_gpu.snap_cfg.min_wave, g_gpu.snap_cfg.max_wave, g_gpu.snap_cfg.every_waves,
             g_gpu.curriculum_on ? g_gpu.curr_inbox_d : NULL);
         if (snap_on) {
             bt_gpu_snap_plan_kernel<<<1, 1, 0, g_gpu.stream>>>(
@@ -1050,15 +1054,22 @@ void puf_log(Log* log, Dict* out) {
         float fresh_n = log->n - log->snapshot_starts;
         if (fresh_n > 1e-6f) {
             float perf_w1 = (log->perf - log->perf_snapshot) / fresh_n;
+            float ret_w1 = (log->episode_return - log->episode_return_snapshot) / fresh_n;
             dict_set(out, "perf", perf_w1);
             dict_set(out, "perf_wave1", perf_w1);
+            dict_set(out, "episode_return_wave1", ret_w1);
         } else {
             dict_set(out, "perf", 0.0f);
         }
         dict_set(out, "perf_snapshot", log->perf_snapshot / log->snapshot_starts);
+        dict_set(out, "episode_return_snapshot",
+                 log->episode_return_snapshot / log->snapshot_starts);
     } else {
         dict_set(out, "perf", log->perf);
-        if (log->n > 0.0f) dict_set(out, "perf_wave1", log->perf);
+        if (log->n > 0.0f) {
+            dict_set(out, "perf_wave1", log->perf);
+            dict_set(out, "episode_return_wave1", log->episode_return);
+        }
     }
     dict_set(out, "score", log->score);
     dict_set(out, "episode_return", log->episode_return);
@@ -1068,6 +1079,11 @@ void puf_log(Log* log, Dict* out) {
     dict_set(out, "endless_wave", log->endless_wave);
     dict_set(out, "start_wave_mean", log->start_wave);
     dict_set(out, "snapshot_starts", log->snapshot_starts);
+    dict_set(out, "entity_truncations", log->entity_truncations);
+    dict_set(out, "elite_slot_warnings", log->elite_slot_warnings);
+    dict_set(out, "projectile_truncations", log->projectile_truncations);
+    dict_set(out, "enemy_queue_wraps", log->enemy_queue_wraps);
+    dict_set(out, "summon_queue_wraps", log->summon_queue_wraps);
 #ifndef __CUDA_ARCH__
     dict_set(out, "rw_total", log->rw_total);
     for (int i = 0; i < BT_RW_NTERMS; i++) dict_set(out, BT_RW_TERM_NAME[i], log->rw[i]);
@@ -1087,7 +1103,7 @@ void puf_vec_log_extra(Env* envs, int count, Dict* out) {
                  "diff_perf_d memset");
     bt_gpu_check(cudaMemsetAsync(g_gpu.diff_n_d, 0, (size_t)BT_NDIFFICULTIES * sizeof(float), g_gpu.stream),
                  "diff_n_d memset");
-    bt_gpu_check(cudaMemsetAsync(g_gpu.snap_log_d, 0, 6 * sizeof(float), g_gpu.stream),
+    bt_gpu_check(cudaMemsetAsync(g_gpu.snap_log_d, 0, 8 * sizeof(float), g_gpu.stream),
                  "snap_log_d memset");
     bt_gpu_char_log_reduce_kernel<<<bt_gpu_grid(count), BT_GPU_BLOCK, 0, g_gpu.stream>>>(
         envs, count, g_gpu.char_perf_d, g_gpu.char_n_d,
@@ -1097,7 +1113,7 @@ void puf_vec_log_extra(Env* envs, int count, Dict* out) {
     float n_h[BT_NCHARACTERS];
     float diff_perf_h[BT_NDIFFICULTIES];
     float diff_n_h[BT_NDIFFICULTIES];
-    float snap_log_h[6];
+    float snap_log_h[8];
     bt_gpu_check(cudaMemcpyAsync(perf_h, g_gpu.char_perf_d, sizeof(perf_h),
                                  cudaMemcpyDeviceToHost, g_gpu.stream), "char_perf D2H");
     bt_gpu_check(cudaMemcpyAsync(n_h, g_gpu.char_n_d, sizeof(n_h),
@@ -1119,11 +1135,13 @@ void puf_vec_log_extra(Env* envs, int count, Dict* out) {
             float pw1 = snap_log_h[2] / fresh_n;
             dict_set(out, "perf", pw1);
             dict_set(out, "perf_wave1", pw1);
+            dict_set(out, "episode_return_wave1", snap_log_h[6] / fresh_n);
         } else {
             dict_set(out, "perf", 0.0f);
         }
         if (snap_n > 0.0f) {
             dict_set(out, "perf_snapshot", snap_log_h[3] / snap_n);
+            dict_set(out, "episode_return_snapshot", snap_log_h[7] / snap_n);
         }
     }
     for (int c = 0; c < BT_NCHARACTERS; c++) {

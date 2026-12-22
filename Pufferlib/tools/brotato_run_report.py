@@ -338,6 +338,160 @@ class RunLocation:
     csv_rel: str | None = None
     ini_rel: str | None = None
     ckpt_dir_rel: str | None = None
+    eval_dir_rel: str | None = None
+
+
+def _eval_step_sort_key(step: str) -> tuple[int, str]:
+    clean = step.strip().rstrip("/")
+    if clean.isdigit():
+        return (int(clean), clean)
+    return (-1, clean)
+
+
+def list_eval_steps(storage: RunStorage, run_id: str) -> list[str]:
+    entries = storage.list_dir(f"evals/{run_id}", dirs_only=True)
+    steps = [e.rstrip("/") for e in entries if e.rstrip("/") and not e.startswith(".")]
+    steps.sort(key=_eval_step_sort_key)
+    return steps
+
+
+def fetch_eval_table(
+    storage: RunStorage,
+    run_id: str,
+    step: str = "latest",
+    cache_dir: Path | None = None,
+    refresh: bool = True,
+) -> dict[str, Any] | None:
+    steps = list_eval_steps(storage, run_id)
+    eff_step = step.strip() if step else "latest"
+    if eff_step == "latest":
+        latest_text = storage.read_text(f"evals/{run_id}/latest.json")
+        if latest_text:
+            try:
+                latest_doc = json.loads(latest_text)
+                if isinstance(latest_doc, dict) and latest_doc.get("step"):
+                    eff_step = str(latest_doc["step"])
+            except json.JSONDecodeError:
+                pass
+        if eff_step == "latest":
+            if not steps:
+                return None
+            eff_step = steps[-1]
+
+    rel_json = f"evals/{run_id}/{eff_step}/eval_table.json"
+    raw_text: str | None = None
+    cached_json: Path | None = None
+    if cache_dir is not None:
+        cached_json = cache_dir / eff_step / "eval_table.json"
+        fetched = storage.fetch_file(rel_json, cached_json, refresh=refresh)
+        if fetched is not None and fetched.is_file():
+            raw_text = fetched.read_text(encoding="utf-8", errors="replace")
+    else:
+        raw_text = storage.read_text(rel_json)
+
+    if not raw_text:
+        return None
+    try:
+        data = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"invalid eval_table.json at {rel_json}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise RuntimeError(f"eval_table.json must be a JSON object: {rel_json}")
+
+    if eff_step not in steps:
+        steps = sorted([*steps, eff_step], key=_eval_step_sort_key)
+
+    return {
+        "run_id": run_id,
+        "step": eff_step,
+        "available_steps": steps,
+        "rel_path": rel_json,
+        "cached_path": str(cached_json) if (cached_json and cached_json.is_file()) else None,
+        "data": data,
+    }
+
+
+def format_eval_markdown(
+    eval_info: dict[str, Any],
+    top_n: int | None = None,
+    sort_by: str | None = None,
+    heading_level: int = 1,
+) -> str:
+    data = eval_info["data"]
+    ckpt = data.get("checkpoint") or {}
+    cfg = data.get("config") or {}
+    overall = data.get("overall") or {}
+    timing = data.get("timing") or {}
+    summary = list(data.get("summary") or [])
+
+    if sort_by:
+        if sort_by == "character_name":
+            summary.sort(key=lambda r: str(r.get("character_name", "")))
+        else:
+            summary.sort(
+                key=lambda r: (r.get(sort_by) is not None, float(r.get(sort_by) or -1e9)),
+                reverse=True,
+            )
+    shown = summary[:top_n] if (top_n is not None and top_n > 0) else summary
+
+    h_main = "#" * heading_level
+    h_sub = "#" * (heading_level + 1)
+    lines: list[str] = []
+    if heading_level == 1:
+        lines.append(f"{h_main} GPU 批量评估表：{eval_info['run_id']} (step {eval_info['step']})")
+        lines.append("")
+
+    seeds = cfg.get("seeds") or []
+    lines.append(
+        f"- 评估步数：`{eval_info['step']}`（可用步数：{', '.join(eval_info['available_steps'])}），"
+        f"后端：`{data.get('backend', '-')}`，评估时间：`{data.get('evaluated_at', '-')}`"
+    )
+    lines.append(
+        f"- 规则：危险 {cfg.get('danger', '-')}, {'无尽' if cfg.get('endless', True) else '战役'}, "
+        f"起始波次 {cfg.get('start_wave', 1)}（局面池关闭，课程关闭），"
+        f"动作模式 `{cfg.get('action_mode', '-')}`，每角色 {len(seeds)} 局"
+    )
+    if ckpt:
+        lh = str(ckpt.get("layout_hash") or "-")
+        lines.append(
+            f"- Checkpoint：`{ckpt.get('name', '-')}`，obs/act={ckpt.get('obs_size', '-')}/{ckpt.get('actions', '-')}, "
+            f"layout_hash=`{lh[:12] if len(lh) > 12 else lh}`"
+        )
+    if timing:
+        lines.append(
+            f"- 耗时：{format_num(timing.get('wall_s'), 2)} s，"
+            f"总步数：{format_steps(timing.get('total_steps'))}，"
+            f"吞吐：{format_steps(timing.get('steps_per_second'))} steps/s"
+        )
+    lines.append(
+        f"- 汇总：角色数={overall.get('characters', len(summary))}，"
+        f"有效局数={overall.get('episodes_usable', '-')}/{overall.get('episodes_total', '-')}，"
+        f"宏平均到达波次={format_num(overall.get('macro_mean_wave'), 2)}，"
+        f"中位={format_num(overall.get('pooled_median_wave'), 2)}，"
+        f"p90={format_num(overall.get('pooled_p90_wave'), 2)}，"
+        f"最大={format_num(overall.get('max_wave'), 0)}，"
+        f"平均存活={format_num(overall.get('macro_mean_survival_s'), 2)} s"
+    )
+    lines.append("")
+
+    if heading_level == 1:
+        lines.append(f"{h_sub} 按角色结果" + (f"（前 {len(shown)}/{len(summary)} 个）" if len(shown) < len(summary) else ""))
+        lines.append("")
+
+    lines.append("| 角色 | 起始武器 | 有效/总局 | 平均波次 | 中位波次 | p90 波次 | 最大波次 | 平均存活(s) | 通关率 | 平均击杀 |")
+    lines.append("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    for row in shown:
+        wr = row.get("win_rate")
+        wr_str = f"{float(wr) * 100.0:.1f}%" if isinstance(wr, (int, float)) and math.isfinite(float(wr)) else "-"
+        lines.append(
+            f"| {row.get('character_name', '-')} | {row.get('weapon_id') or 'none'} | "
+            f"{row.get('episodes_usable', '-')}/{row.get('episodes_total', '-')} | "
+            f"{format_num(row.get('mean_wave'), 2)} | {format_num(row.get('median_wave'), 2)} | "
+            f"{format_num(row.get('p90_wave'), 2)} | {format_num(row.get('max_wave'), 0)} | "
+            f"{format_num(row.get('mean_survival_s'), 2)} | {wr_str} | {format_num(row.get('mean_kills'), 1)} |"
+        )
+    lines.append("")
+    return "\n".join(lines)
 
 
 def discover_run_locations(storage: RunStorage) -> dict[str, RunLocation]:
@@ -378,6 +532,14 @@ def discover_run_locations(storage: RunStorage) -> dict[str, RunLocation]:
             if loc.ckpt_dir_rel is None:
                 loc.ckpt_dir_rel = f"{ckpt_prefix}/{name}"
 
+    for raw_name in storage.list_dir("evals", dirs_only=True):
+        name = raw_name.rstrip("/")
+        if not name or name.startswith("."):
+            continue
+        loc = _ensure(name)
+        if loc.eval_dir_rel is None:
+            loc.eval_dir_rel = f"evals/{name}"
+
     return dict(sorted(runs.items()))
 
 
@@ -396,6 +558,9 @@ def resolve_run_location(storage: RunStorage, run_id: str) -> RunLocation:
         if run_id in dirs:
             loc.ckpt_dir_rel = f"{ckpt_prefix}/{run_id}"
             break
+    eval_dirs = {d.rstrip("/") for d in storage.list_dir("evals", dirs_only=True)}
+    if run_id in eval_dirs:
+        loc.eval_dir_rel = f"evals/{run_id}"
     return loc
 
 
@@ -471,10 +636,13 @@ def extract_config_summary(
         snapshot_desc = "off"
     else:
         snap_min = _ini_int(ini, "env", "snapshot_min_wave")
+        snap_max = _ini_int(ini, "env", "snapshot_max_wave")
         snap_prob = _ini_float(ini, "env", "snapshot_start_prob")
         parts = [f"sz={snap_size}"]
         if snap_min is not None:
             parts.append(f"w>={snap_min}")
+        if snap_max is not None and snap_max > 0:
+            parts.append(f"w<={snap_max}")
         if snap_prob is not None:
             parts.append(f"p={snap_prob:g}")
         snapshot_desc = ",".join(parts)
@@ -618,6 +786,8 @@ def inspect_run_for_list(storage: RunStorage, loc: RunLocation) -> dict[str, Any
             except ValueError:
                 pass
 
+    eval_steps = list_eval_steps(storage, loc.run_id) if loc.eval_dir_rel else []
+
     return {
         "run_id": loc.run_id,
         "steps": steps,
@@ -626,6 +796,9 @@ def inspect_run_for_list(storage: RunStorage, loc: RunLocation) -> dict[str, Any
         "has_metrics": loc.csv_rel is not None,
         "has_ini": loc.ini_rel is not None,
         "has_checkpoints": ckpt_count > 0,
+        "has_evals": len(eval_steps) > 0,
+        "eval_count": len(eval_steps),
+        "latest_eval_step": eval_steps[-1] if eval_steps else None,
         "base_commit": cfg["base_commit"],
         "layout_hash": cfg["layout_hash"],
         "obs_size": cfg["obs_size"],
@@ -685,6 +858,8 @@ def format_list_markdown(rows: list[dict[str, Any]]) -> str:
             artifacts.append("ini")
         if r["has_checkpoints"]:
             artifacts.append(f"ckpt({r['checkpoint_count']})")
+        if r.get("has_evals"):
+            artifacts.append(f"eval({r['eval_count']})")
         vals = [
             str(r["run_id"]),
             format_steps(r["steps"]),
@@ -734,6 +909,10 @@ class ParsedMetrics:
     ent_coef: Series
     perf_wave1: Series
     perf_snapshot: Series
+    episode_return_wave1: Series
+    episode_return_snapshot: Series
+    snapshot_starts: Series
+    start_wave_mean: Series
     perf_difficulties: dict[str, Series]
     perf_characters: dict[str, Series]
 
@@ -839,6 +1018,10 @@ def parse_metrics_csv(
     col_vram_total = _pick_col(fieldnames, ("vram_total_gb", "util/vram_total_gb"))
     col_wave1 = _pick_col(fieldnames, ("env/perf_wave1", "perf_wave1"))
     col_snap = _pick_col(fieldnames, ("env/perf_snapshot", "perf_snapshot"))
+    col_ret_wave1 = _pick_col(fieldnames, ("env/episode_return_wave1", "episode_return_wave1"))
+    col_ret_snap = _pick_col(fieldnames, ("env/episode_return_snapshot", "episode_return_snapshot"))
+    col_snap_starts = _pick_col(fieldnames, ("env/snapshot_starts", "snapshot_starts"))
+    col_start_wave = _pick_col(fieldnames, ("env/start_wave_mean", "start_wave_mean"))
 
     diff_cols: dict[str, str] = {}
     char_cols: dict[str, str] = {}
@@ -870,6 +1053,10 @@ def parse_metrics_csv(
     ent = Series(source="csv" if col_ent else "missing")
     wave1 = Series(source="csv" if col_wave1 else "missing")
     snap = Series(source="csv" if col_snap else "missing")
+    ret_wave1 = Series(source="csv" if col_ret_wave1 else "missing")
+    ret_snap = Series(source="csv" if col_ret_snap else "missing")
+    snap_starts = Series(source="csv" if col_snap_starts else "missing")
+    start_wave = Series(source="csv" if col_start_wave else "missing")
     perf_diffs = {k: Series(source="csv") for k in sorted(diff_cols, key=lambda x: int(x[1:]))}
     perf_chars = {k: Series(source="csv") for k in sorted(char_cols)}
 
@@ -967,6 +1154,26 @@ def parse_metrics_csv(
                 if v is not None:
                     snap.steps.append(step_val)
                     snap.values.append(v)
+            if col_ret_wave1:
+                v, _ = _try_float(row.get(col_ret_wave1))
+                if v is not None:
+                    ret_wave1.steps.append(step_val)
+                    ret_wave1.values.append(v)
+            if col_ret_snap:
+                v, _ = _try_float(row.get(col_ret_snap))
+                if v is not None:
+                    ret_snap.steps.append(step_val)
+                    ret_snap.values.append(v)
+            if col_snap_starts:
+                v, _ = _try_float(row.get(col_snap_starts))
+                if v is not None:
+                    snap_starts.steps.append(step_val)
+                    snap_starts.values.append(v)
+            if col_start_wave:
+                v, _ = _try_float(row.get(col_start_wave))
+                if v is not None:
+                    start_wave.steps.append(step_val)
+                    start_wave.values.append(v)
             for dk, col in diff_cols.items():
                 v, _ = _try_float(row.get(col))
                 if v is not None:
@@ -1049,6 +1256,14 @@ def parse_metrics_csv(
             wave1 = _parse_ini_metric_series(ini, "env/perf_wave1")
         if not snap.values:
             snap = _parse_ini_metric_series(ini, "env/perf_snapshot")
+        if not ret_wave1.values:
+            ret_wave1 = _parse_ini_metric_series(ini, "env/episode_return_wave1")
+        if not ret_snap.values:
+            ret_snap = _parse_ini_metric_series(ini, "env/episode_return_snapshot")
+        if not snap_starts.values:
+            snap_starts = _parse_ini_metric_series(ini, "env/snapshot_starts")
+        if not start_wave.values:
+            start_wave = _parse_ini_metric_series(ini, "env/start_wave_mean")
         for key in sorted(ini["metrics"].keys()):
             m_d = _PERF_DIFF_RE.match(key)
             if m_d:
@@ -1092,6 +1307,10 @@ def parse_metrics_csv(
         ent_coef=ent,
         perf_wave1=wave1,
         perf_snapshot=snap,
+        episode_return_wave1=ret_wave1,
+        episode_return_snapshot=ret_snap,
+        snapshot_starts=snap_starts,
+        start_wave_mean=start_wave,
         perf_difficulties=perf_diffs,
         perf_characters=perf_chars,
     )
@@ -1419,6 +1638,24 @@ def plot_single_run(
         smooth = _rolling_mean(ys, eff_win)
         ax.plot(xs, ys, color="#1f77b4", alpha=0.22, linewidth=0.8, label="raw")
         ax.plot(xs, smooth, color="#1f77b4", linewidth=1.8, label=f"mean(w={eff_win})")
+        if metrics.episode_return_wave1.values:
+            ax.plot(
+                _to_billions(metrics.episode_return_wave1.steps),
+                _rolling_mean(metrics.episode_return_wave1.values, eff_win),
+                color="#2ca02c",
+                linewidth=1.4,
+                linestyle="--",
+                label="wave1",
+            )
+        if metrics.episode_return_snapshot.values:
+            ax.plot(
+                _to_billions(metrics.episode_return_snapshot.steps),
+                _rolling_mean(metrics.episode_return_snapshot.values, eff_win),
+                color="#e377c2",
+                linewidth=1.4,
+                linestyle=":",
+                label="snapshot",
+            )
         _draw_resume_lines(ax, metrics.resume_points)
         ax.legend(loc="best", fontsize=8)
     else:
@@ -1625,6 +1862,7 @@ def render_single_markdown(
     plateau: dict[str, Any],
     sample_step: int,
     plot_files: list[Path],
+    eval_info: dict[str, Any] | None = None,
 ) -> str:
     lines: list[str] = [f"# 训练报告：{run_id}", ""]
 
@@ -1691,7 +1929,14 @@ def render_single_markdown(
             lines.append(f"| 累计耗时 | {format_num(last_m.get('elapsed_sec'), 1)} s |")
             lines.append(f"| 平均吞吐（按 checkpoint 推算） | {format_steps(derived_sps)} SPS |")
         lines.append("")
-        lines.append("## 3. 输出图表")
+        if eval_info is not None:
+            lines.append(f"## 3. GPU 批量评估表（step {eval_info['step']}）")
+            lines.append("")
+            lines.append(format_eval_markdown(eval_info, heading_level=2).rstrip("\n"))
+            lines.append("")
+            lines.append("## 4. 输出图表")
+        else:
+            lines.append("## 3. 输出图表")
         lines.append("")
         for p in plot_files:
             lines.append(f"- `{p.name}`")
@@ -1754,6 +1999,14 @@ def render_single_markdown(
         breakdown_rows.append(("env/perf_wave1", metrics.perf_wave1))
     if metrics.perf_snapshot.values:
         breakdown_rows.append(("env/perf_snapshot", metrics.perf_snapshot))
+    if metrics.episode_return_wave1.values:
+        breakdown_rows.append(("env/episode_return_wave1", metrics.episode_return_wave1))
+    if metrics.episode_return_snapshot.values:
+        breakdown_rows.append(("env/episode_return_snapshot", metrics.episode_return_snapshot))
+    if metrics.start_wave_mean.values:
+        breakdown_rows.append(("env/start_wave_mean", metrics.start_wave_mean))
+    if metrics.snapshot_starts.values:
+        breakdown_rows.append(("env/snapshot_starts", metrics.snapshot_starts))
     for k, ser in metrics.perf_difficulties.items():
         breakdown_rows.append((f"env/perf_{k}", ser))
     for k, ser in metrics.perf_characters.items():
@@ -1817,7 +2070,14 @@ def render_single_markdown(
         lines.append("未检测到 `# resume,...` 续训点标记。")
     lines.append("")
 
-    lines.append("## 7. 输出图表")
+    if eval_info is not None:
+        lines.append(f"## 7. GPU 批量评估表（step {eval_info['step']}）")
+        lines.append("")
+        lines.append(format_eval_markdown(eval_info, heading_level=2).rstrip("\n"))
+        lines.append("")
+        lines.append("## 8. 输出图表")
+    else:
+        lines.append("## 7. 输出图表")
     lines.append("")
     for p in plot_files:
         lines.append(f"- `{p.name}`")
@@ -1833,8 +2093,8 @@ def _fetch_run_bundle(
     max_ckpt_metas_if_no_csv: int = 12,
 ) -> dict[str, Any]:
     loc = resolve_run_location(storage, run_id)
-    if loc.csv_rel is None and loc.ini_rel is None and loc.ckpt_dir_rel is None:
-        raise RuntimeError(f"run '{run_id}' not found under logs or checkpoints ({storage.source}:{storage.drive_root})")
+    if loc.csv_rel is None and loc.ini_rel is None and loc.ckpt_dir_rel is None and loc.eval_dir_rel is None:
+        raise RuntimeError(f"run '{run_id}' not found under logs, checkpoints, or evals ({storage.source}:{storage.drive_root})")
 
     cache_dir.mkdir(parents=True, exist_ok=True)
     csv_path: Path | None = None
@@ -1930,6 +2190,14 @@ def run_show(
         }
     )
 
+    eval_info = fetch_eval_table(
+        storage=storage,
+        run_id=run_id,
+        step="latest",
+        cache_dir=cache_dir / "evals",
+        refresh=refresh,
+    )
+
     plot_files = plot_single_run(
         run_id=run_id,
         metrics=metrics,
@@ -1950,11 +2218,27 @@ def run_show(
         plateau=plateau,
         sample_step=sample_step,
         plot_files=plot_files,
+        eval_info=eval_info,
     )
     summary_path = out_dir / "summary.md"
     summary_path.write_text(md, encoding="utf-8")
 
     perf_sorted = sorted(metrics.perf.values) if (metrics and metrics.perf.values) else []
+    eval_summary_payload = None
+    if eval_info is not None:
+        ed = eval_info["data"]
+        eval_summary_payload = {
+            "step": eval_info["step"],
+            "available_steps": eval_info["available_steps"],
+            "rel_path": eval_info["rel_path"],
+            "cached_path": eval_info["cached_path"],
+            "backend": ed.get("backend"),
+            "evaluated_at": ed.get("evaluated_at"),
+            "config": ed.get("config"),
+            "overall": ed.get("overall"),
+            "timing": ed.get("timing"),
+            "summary": ed.get("summary"),
+        }
     report_payload = {
         "run_id": run_id,
         "out_dir": str(out_dir),
@@ -1964,6 +2248,7 @@ def run_show(
         "latest_checkpoint": bundle["latest_ckpt"],
         "checkpoint_count": bundle["ckpt_count"],
         "config": bundle["config"],
+        "eval_table": eval_summary_payload,
         "stats": {
             "rows": metrics.row_count if metrics else 0,
             "start_step": metrics.start_step if metrics else None,
@@ -1984,12 +2269,36 @@ def run_show(
                 if (metrics and metrics.episode_return.values)
                 else None
             ),
+            "episode_return_wave1_last": (
+                metrics.episode_return_wave1.values[-1]
+                if (metrics and metrics.episode_return_wave1.values)
+                else None
+            ),
+            "episode_return_snapshot_last": (
+                metrics.episode_return_snapshot.values[-1]
+                if (metrics and metrics.episode_return_snapshot.values)
+                else None
+            ),
+            "start_wave_mean_last": (
+                metrics.start_wave_mean.values[-1]
+                if (metrics and metrics.start_wave_mean.values)
+                else None
+            ),
+            "snapshot_starts_last": (
+                metrics.snapshot_starts.values[-1]
+                if (metrics and metrics.snapshot_starts.values)
+                else None
+            ),
             "sps_mean": _mean(metrics.sps.values) if (metrics and metrics.sps.values) else None,
             "lr_source": metrics.lr.source if metrics else "missing",
             "ent_coef_source": metrics.ent_coef.source if metrics else "missing",
             "breakdown_keys": (
                 (["env/perf_wave1"] if metrics and metrics.perf_wave1.values else [])
                 + (["env/perf_snapshot"] if metrics and metrics.perf_snapshot.values else [])
+                + (["env/episode_return_wave1"] if metrics and metrics.episode_return_wave1.values else [])
+                + (["env/episode_return_snapshot"] if metrics and metrics.episode_return_snapshot.values else [])
+                + (["env/start_wave_mean"] if metrics and metrics.start_wave_mean.values else [])
+                + (["env/snapshot_starts"] if metrics and metrics.snapshot_starts.values else [])
                 + [f"env/perf_{k}" for k in (metrics.perf_difficulties if metrics else {})]
                 + [f"env/perf_{k}" for k in (metrics.perf_characters if metrics else {})]
             ),
@@ -2457,6 +2766,19 @@ def build_parser() -> argparse.ArgumentParser:
     p_cmp.add_argument("--refresh", action=argparse.BooleanOptionalAction, default=True)
     p_cmp.add_argument("--json", action="store_true", dest="print_json")
 
+    p_eval = sub.add_parser("eval", help="Read and display GPU batch evaluation table under evals/<run_id>/<step>/")
+    p_eval.add_argument("run_id")
+    _add_storage_args(p_eval)
+    p_eval.add_argument("--step", default="latest", help="Checkpoint step label or 'latest'")
+    p_eval.add_argument("--list-steps", action="store_true", help="List available evaluation steps for this run")
+    p_eval.add_argument("--format", choices=("markdown", "json"), default="markdown")
+    p_eval.add_argument("--top", type=int, default=None, help="Show top N characters")
+    p_eval.add_argument(
+        "--sort-by",
+        choices=("mean_wave", "median_wave", "p90_wave", "max_wave", "mean_survival_s", "character_name"),
+        default=None,
+    )
+
     return parser
 
 
@@ -2511,6 +2833,23 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(res, indent=2, ensure_ascii=False))
         else:
             print(Path(res["compare_md"]).read_text(encoding="utf-8"))
+        return 0
+
+    if args.cmd == "eval":
+        if args.list_steps:
+            steps = list_eval_steps(storage, args.run_id)
+            if args.format == "json":
+                print(json.dumps({"run_id": args.run_id, "steps": steps}, indent=2, ensure_ascii=False))
+            else:
+                print("\n".join(steps) if steps else f"未找到 {args.run_id} 的评估产物。")
+            return 0
+        eval_info = fetch_eval_table(storage=storage, run_id=args.run_id, step=args.step)
+        if eval_info is None:
+            raise RuntimeError(f"eval table not found for run '{args.run_id}' step '{args.step}' under evals/")
+        if args.format == "json":
+            print(json.dumps(eval_info, indent=2, ensure_ascii=False))
+        else:
+            print(format_eval_markdown(eval_info, top_n=args.top, sort_by=args.sort_by, heading_level=1))
         return 0
 
     return 2

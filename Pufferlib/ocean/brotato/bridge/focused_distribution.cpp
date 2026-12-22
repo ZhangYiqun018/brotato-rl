@@ -17,7 +17,7 @@ static constexpr const char* ids[] = {"consumable_fruit", "consumable_item_box",
 static int frame;
 struct Metrics { int hits, repeat, chaser, damaged; };
 static Metrics metrics;
-static void hit(const BtState& state, int slot, float hp, int killed);
+static void hit(const BtState& state, int slot, double hp, int killed);
 #define BT_WPROJ_HIT_OBSERVER(s, j, hp, killed) hit(*(s), j, hp, killed)
 #define BT_SHOT_OBSERVER(s) shots.push_back(frame)
 #include "../brotato_core.h"
@@ -30,7 +30,7 @@ static int kind(const char* name) {
     std::abort();
 }
 
-static void hit(const BtState& state, int slot, float hp, int killed) {
+static void hit(const BtState& state, int slot, double hp, int killed) {
     ++metrics.hits;
     metrics.repeat += hp < state.emax[slot];
     if (killed && state.wave == 6) {

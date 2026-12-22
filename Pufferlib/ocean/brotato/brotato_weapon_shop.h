@@ -130,9 +130,9 @@ BT_HD static int bt_wshop_offer_cursed(BT_DEVICE BtState* s) {
 /* base_shop.gd:479-481 set_reroll_button_price: the stored button price for the
  * CURRENT shop (0 while a free reroll remains, else the discounted
  * get_reroll_price at the run's wave-now and paid-reroll count). */
-BT_HD static int bt_discounted_reroll(BT_DEVICE BtState* s, int count) {
+BT_HD static long long bt_discounted_reroll(BT_DEVICE BtState* s, int count) {
     double rate = 1.0 + s->scalar_effect[BT_ISTR_REROLL_PRICE] / 100.0;
-    return (int)-bt_ws_floor_d(-bt_reroll_cost(s->wave, count) * (rate < 0.1 ? 0.1 : rate));
+    return (long long)-bt_ws_floor_d(-bt_reroll_cost(s->wave, count) * (rate < 0.1 ? 0.1 : rate));
 }
 
 BT_HD static void bt_wshop_refresh_reroll_price(BT_DEVICE BtState* s) {
@@ -143,27 +143,27 @@ BT_HD static void bt_wshop_refresh_reroll_price(BT_DEVICE BtState* s) {
 /* --- currency (run_data.gd:1429-1437, shop_item.gd:132-140) --------------
  * Demon (hp_shop) prices in max-HP units: value = ceil(gold_value / 20) and
  * the currency is stat_max_hp; everyone else pays gold (materials). */
-BT_HD static float bt_wshop_currency(BT_DEVICE BtState* s) {
+BT_HD static double bt_wshop_currency(BT_DEVICE BtState* s) {
     return bt_character_currency(s);
 }
 BT_HD static int bt_wshop_hp_shop(BT_DEVICE BtState* s) {
     return bt_character_hp_shop(s->character) ? 1 : 0;
 }
-BT_HD static float bt_wshop_price_units_at(BT_DEVICE BtState* s, int wave, int kind,
+BT_HD static double bt_wshop_price_units_at(BT_DEVICE BtState* s, int wave, int kind,
                                            unsigned short id) {
-    float gold = (kind == BT_SHOP_ITEM) ? bt_shop_price_at(s, wave, id)
-                                        : (float)bt_weapon_price_at(s, wave, id);
-    if (bt_character_hp_shop(s->character)) return bt_ceilf(gold / 20.0f);   /* shop_item.gd:138 */
+    double gold = (kind == BT_SHOP_ITEM) ? bt_shop_price_at(s, wave, id)
+                                        : bt_weapon_price_at(s, wave, id);
+    if (bt_character_hp_shop(s->character)) return -bt_ws_floor_d(-gold / 20.0);   /* shop_item.gd:138 */
     return gold;
 }
 /* The current-wave form: an offer's ShopItem stores its price at creation
  * (shop_item.gd:129-140), so the STORED slot price (bt_shop_slot_price) is what
  * the observation, the buy gate and the legality row read; this live form stays
  * for callers the source itself evaluates at RunData.current_wave. */
-BT_HD static float bt_wshop_price_units(BT_DEVICE BtState* s, int kind, unsigned short id) {
+BT_HD static double bt_wshop_price_units(BT_DEVICE BtState* s, int kind, unsigned short id) {
     return bt_wshop_price_units_at(s, (int)s->wave, kind, id);
 }
-BT_HD static void bt_wshop_pay(BT_DEVICE BtState* s, float units) {
+BT_HD static void bt_wshop_pay(BT_DEVICE BtState* s, double units) {
     bt_character_currency_remove(s, units);   /* remove_stat(max_hp) or remove_gold */
 }
 

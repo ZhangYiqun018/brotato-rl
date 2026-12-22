@@ -69,8 +69,8 @@ static void seed_projectiles(BtState *s) {
         int pj = bt_spawn_projectile(s, x, y, rot, 420.0f, 5.0f, BT_SHAPE_CIRCLE,
                                      17.0f, 0.0f, 0.0f, rot, (q & 2) ? 1 : 0);
         if (pj >= 0) {
-            s->prcrit_chance[pj] = 0.25f; s->prcrit_dmg[pj] = 2.0f;
-            s->prburn_chance[pj] = 0.3f;  s->prburn_dmg[pj] = 1.0f; s->prburn_dur[pj] = 60.0f;
+            s->pr_data[pj].shot.crit_chance = 0.25f; s->pr_data[pj].shot.crit_dmg = 2.0f;
+            s->pr_data[pj].shot.burn_chance = 0.3f;  s->pr_data[pj].shot.burn_dmg = 1.0f; s->pr_data[pj].shot.burn_dur = 60.0f;
         }
     }
 }

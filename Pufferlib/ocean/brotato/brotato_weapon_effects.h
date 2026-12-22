@@ -333,7 +333,7 @@ BT_HD static int bt_wfx_item_scaling_is_elemental(unsigned short scaling_first,
 BT_HD static float bt_wfx_hit_bonus_pct(BT_DEVICE BtState* s, int enemy_slot,
                                         BT_CONST_PTR(unsigned short) rows, int n_rows,
                                         int is_elemental, int is_burning) {
-    float hp = s->ehp[enemy_slot], maxhp = s->emax[enemy_slot];
+    double hp = s->ehp[enemy_slot], maxhp = s->emax[enemy_slot];
     float total = 0.0f;
 
     for (int i = 0; i < n_rows; i++) {
@@ -355,22 +355,20 @@ BT_HD static float bt_wfx_hit_bonus_pct(BT_DEVICE BtState* s, int enemy_slot,
     return total + bt_scalar_target_bonus_pct(s, enemy_slot);
 }
 
-/* enemy.gd:266-272 bonus_current_health_damage: post-armor flat damage
- * int(current_health * value/factor / max(1, endless_factor)); factor is 100 for
- * an ordinary unit and 1000 for a boss. */
-BT_HD static float bt_wfx_current_health_damage(BT_DEVICE BtState* s, int enemy_slot,
-                                                BT_CONST_PTR(unsigned short) rows, int n_rows,
-                                                float factor, float endless_factor) {
-    if (factor <= 0.0f) return 0.0f;
-    float bonus = 0.0f;
+// enemy.gd:92,414-419 每个效果分别取整，精英与首领共用 boss.gd 的分母。
+BT_HD static double bt_wfx_current_health_damage(BT_DEVICE BtState* s, int enemy_slot,
+                                                 BT_CONST_PTR(unsigned short) rows, int n_rows) {
+    double factor = s->eelite[enemy_slot] ? 1000.0 : 100.0;
+    double divisor = bt_endless_hp_pct_divisor(s->wave);
+    double bonus = 0.0;
     for (int i = 0; i < n_rows; i++) {
         int ri = (int)rows[i];
         if (ri < 0 || ri >= BT_NITEM_EFF_ROWS) continue;
         BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[ri];
         if (!bt_eff_is(E, BT_ISTR_BONUS_CURRENT_HEALTH_DAMAGE)) continue;
-        bonus += (s->ehp[enemy_slot] * ((float)E->value / factor)) / bt_maxf(1.0f, endless_factor);
+        bonus += (long long)(s->ehp[enemy_slot] * (E->value / factor) / divisor);
     }
-    return (float)(int)bonus;
+    return bonus;
 }
 
 /* ---------------------------------------------------------------------------
@@ -561,7 +559,7 @@ BT_HD static int bt_wfx_charm_roll(BT_DEVICE BtState* s, int enemy_slot, int cha
                                    int max_charm, BT_CONST_PTR(unsigned short) rows, int n_rows,
                                    float endless_factor) {
     if (charms_active >= max_charm) return 0;
-    float hp = s->ehp[enemy_slot], maxhp = s->emax[enemy_slot];
+    double hp = s->ehp[enemy_slot], maxhp = s->emax[enemy_slot];
     if (maxhp <= 0.0f) return 0;
     float frac = hp / maxhp;
     float chance = 0.0f;

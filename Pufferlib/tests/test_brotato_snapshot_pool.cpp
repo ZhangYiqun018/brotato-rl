@@ -104,6 +104,8 @@ static int is_allowed_restore_diff_field(const char* name) {
         "log", "rng", "utils_rng", "seed", "rew",
         "ticks", "kills", "waves_cleared", "done", "won", "cleared_game",
         "episode_return", "dmg_taken", "endless_max_wave", "pr_dropped",
+        "entity_truncations", "elite_slot_warnings", "projectile_truncations",
+        "enemy_queue_wraps", "summon_queue_wraps",
         "draw_site", "ep_start_wave", "snap_last_wave", "ep_from_snapshot"
     };
     const size_t n = sizeof(ALLOWED) / sizeof(ALLOWED[0]);
@@ -138,6 +140,7 @@ int main(void) {
         bt_snap_cfg_resolve(ek, &cfg);
         check(cfg.pool_size == 0, "default snapshot_pool_size == 0 (off)");
         check(cfg.min_wave == 5, "default snapshot_min_wave == 5");
+        check(cfg.max_wave == 0, "default snapshot_max_wave == 0 (unlimited)");
         check_near(cfg.start_prob, 0.5f, 1e-6f, "default snapshot_start_prob == 0.5");
         check(cfg.every_waves == 2, "default snapshot_every_waves == 2");
         puf_ini_free(&ini);
@@ -145,20 +148,23 @@ int main(void) {
         Dict custom = {0};
         dict_set(&custom, "snapshot_pool_size", -10.0);
         dict_set(&custom, "snapshot_min_wave", 0.0);
+        dict_set(&custom, "snapshot_max_wave", -5.0);
         dict_set(&custom, "snapshot_start_prob", 2.5);
         dict_set(&custom, "snapshot_every_waves", -3.0);
         bt_snap_cfg_resolve(&custom, &cfg);
         check(cfg.pool_size == 0, "negative snapshot_pool_size clamps to 0");
         check(cfg.min_wave == 1, "snapshot_min_wave < 1 clamps to 1");
+        check(cfg.max_wave == 0, "negative snapshot_max_wave clamps to 0");
         check_near(cfg.start_prob, 1.0f, 1e-6f, "snapshot_start_prob > 1 clamps to 1");
         check(cfg.every_waves == 1, "snapshot_every_waves < 1 clamps to 1");
 
         dict_set(&custom, "snapshot_pool_size", 32.0);
         dict_set(&custom, "snapshot_min_wave", 7.0);
+        dict_set(&custom, "snapshot_max_wave", 15.0);
         dict_set(&custom, "snapshot_start_prob", -0.5);
         dict_set(&custom, "snapshot_every_waves", 4.0);
         bt_snap_cfg_resolve(&custom, &cfg);
-        check(cfg.pool_size == 32 && cfg.min_wave == 7 && cfg.every_waves == 4,
+        check(cfg.pool_size == 32 && cfg.min_wave == 7 && cfg.max_wave == 15 && cfg.every_waves == 4,
               "explicit positive snapshot parameters resolve accurately");
         check_near(cfg.start_prob, 0.0f, 1e-6f, "negative snapshot_start_prob clamps to 0");
         dict_clear(&custom);
@@ -402,6 +408,8 @@ int main(void) {
         Dict* ek_mc = puf_ini_section(&ini_mc, "env", 0);
         bind_and_init(0, ek_mc, 0u);   /* demon */
         bind_and_init(1, ek_mc, 1u);   /* bull */
+        check(g_envs[0].snap_rng.state != g_envs[1].snap_rng.state,
+              "environment indices 0 and 1 use independent snapshot streams");
         g_envs[0].state.wave_ovr = 0.2f;
         puf_reset(&g_envs[0]);
         check(advance_to_shop_wave(0, 2, 1000), "demon env 0 reached wave 2 shop");
@@ -416,7 +424,7 @@ int main(void) {
         puf_ini_free(&ini_mc);
     }
 
-    std::printf("[6] grouped logging: start_wave_mean, snapshot_starts, perf_wave1 vs perf_snapshot\n");
+    std::printf("[6] grouped logging: perf and episode_return separation (fresh vs snapshot)\n");
     {
         Ini ini = {0};
         char c1[] = "--env.characters=demon,bull";
@@ -425,22 +433,27 @@ int main(void) {
         Dict* ek = puf_ini_section(&ini, "env", 0);
         for (int i = 0; i < 4; i++) bind_and_init(i, ek, (unsigned int)i);
 
-        /* Env 0 (demon): one wave-1 run reaching wave 4, plus one wave-8 snapshot run reaching wave 12. */
+        /* Env 0 (demon): one wave-1 run reaching wave 4 (ret=20), plus one wave-8 snapshot run reaching wave 12 (ret=90). */
         g_envs[0].state.ep_start_wave = 1; g_envs[0].state.ep_from_snapshot = 0; g_envs[0].state.wave = 4;
+        g_envs[0].state.episode_return = 20.0f;
         bt_core_add_log(&g_envs[0].state);
         g_envs[0].state.ep_start_wave = 8; g_envs[0].state.ep_from_snapshot = 1; g_envs[0].state.wave = 12;
+        g_envs[0].state.episode_return = 90.0f;
         bt_core_add_log(&g_envs[0].state);
 
-        /* Env 2 (demon): one wave-1 run reaching wave 6. */
+        /* Env 2 (demon): one wave-1 run reaching wave 6 (ret=35). */
         g_envs[2].state.ep_start_wave = 1; g_envs[2].state.ep_from_snapshot = 0; g_envs[2].state.wave = 6;
+        g_envs[2].state.episode_return = 35.0f;
         bt_core_add_log(&g_envs[2].state);
 
-        /* Env 1 (bull): one wave-10 snapshot run reaching wave 14. */
+        /* Env 1 (bull): one wave-10 snapshot run reaching wave 14 (ret=110). */
         g_envs[1].state.ep_start_wave = 10; g_envs[1].state.ep_from_snapshot = 1; g_envs[1].state.wave = 14;
+        g_envs[1].state.episode_return = 110.0f;
         bt_core_add_log(&g_envs[1].state);
 
-        /* Env 3 (bull): one wave-1 run reaching wave 8. */
+        /* Env 3 (bull): one wave-1 run reaching wave 8 (ret=50). */
         g_envs[3].state.ep_start_wave = 1; g_envs[3].state.ep_from_snapshot = 0; g_envs[3].state.wave = 8;
+        g_envs[3].state.episode_return = 50.0f;
         bt_core_add_log(&g_envs[3].state);
 
         /* Expected across 5 finished episodes:
@@ -448,6 +461,9 @@ int main(void) {
          *   snapshot_starts = 2
          *   perf == perf_wave1 = (4 + 6 + 8) / 3 = 6.0 (unpolluted by snapshot starts!)
          *   perf_snapshot = (12 + 14) / 2 = 13.0
+         *   episode_return_wave1 = (20 + 35 + 50) / 3 = 35.0
+         *   episode_return_snapshot = (90 + 110) / 2 = 100.0
+         *   episode_return (overall) = (20 + 90 + 35 + 110 + 50) / 5 = 61.0
          *   perf_demon = (4 + 6) / 2 = 5.0 (only demon wave-1 episodes)
          *   perf_bull = 8 / 1 = 8.0 (only bull wave-1 episode) */
         Dict extra = {0};
@@ -457,6 +473,8 @@ int main(void) {
         check_near((float)dict_get(&extra, "perf"), 6.0f, 1e-5f, "perf == perf_wave1 == 6.0");
         check_near((float)dict_get(&extra, "perf_wave1"), 6.0f, 1e-5f, "perf_wave1 == 6.0");
         check_near((float)dict_get(&extra, "perf_snapshot"), 13.0f, 1e-5f, "perf_snapshot == 13.0");
+        check_near((float)dict_get(&extra, "episode_return_wave1"), 35.0f, 1e-5f, "episode_return_wave1 == 35.0");
+        check_near((float)dict_get(&extra, "episode_return_snapshot"), 100.0f, 1e-5f, "episode_return_snapshot == 100.0");
         check_near((float)dict_get(&extra, "perf_demon"), 5.0f, 1e-5f, "perf_demon == 5.0 (unpolluted)");
         check_near((float)dict_get(&extra, "perf_bull"), 8.0f, 1e-5f, "perf_bull == 8.0 (unpolluted)");
         dict_clear(&extra);
@@ -476,23 +494,227 @@ int main(void) {
         check_near((float)dict_get(&single, "perf"), 6.0f, 1e-5f, "puf_log normalized perf == 6.0");
         check_near((float)dict_get(&single, "perf_wave1"), 6.0f, 1e-5f, "puf_log perf_wave1 == 6.0");
         check_near((float)dict_get(&single, "perf_snapshot"), 13.0f, 1e-5f, "puf_log perf_snapshot == 13.0");
+        check_near((float)dict_get(&single, "episode_return"), 61.0f, 1e-5f, "puf_log overall episode_return == 61.0");
+        check_near((float)dict_get(&single, "episode_return_wave1"), 35.0f, 1e-5f, "puf_log episode_return_wave1 == 35.0");
+        check_near((float)dict_get(&single, "episode_return_snapshot"), 100.0f, 1e-5f, "puf_log episode_return_snapshot == 100.0");
         check_near((float)dict_get(&single, "start_wave_mean"), 4.2f, 1e-5f, "puf_log start_wave_mean == 4.2");
         dict_clear(&single);
 
-        /* All-snapshot batch must NOT report snapshot wave as wave-1 perf. */
+        /* All-snapshot batch must NOT report snapshot wave/return as wave-1 metrics. */
         std::memset(&g_envs[0].log, 0, sizeof(Log));
         g_envs[0].state.ep_start_wave = 9; g_envs[0].state.ep_from_snapshot = 1; g_envs[0].state.wave = 15;
+        g_envs[0].state.episode_return = 140.0f;
         bt_core_add_log(&g_envs[0].state);
         Dict snap_only = {0};
         puf_vec_log_extra(&g_envs[0], 1, &snap_only);
         check_near((float)dict_get(&snap_only, "perf"), 0.0f, 1e-6f, "all-snapshot batch keeps perf == 0");
         check(dict_find(&snap_only, "perf_wave1") == NULL, "all-snapshot batch omits perf_wave1");
+        check(dict_find(&snap_only, "episode_return_wave1") == NULL, "all-snapshot batch omits episode_return_wave1");
         check_near((float)dict_get(&snap_only, "perf_snapshot"), 15.0f, 1e-5f, "all-snapshot perf_snapshot == 15");
+        check_near((float)dict_get(&snap_only, "episode_return_snapshot"), 140.0f, 1e-5f, "all-snapshot episode_return_snapshot == 140");
         check_near((float)dict_get(&snap_only, "snapshot_starts"), 1.0f, 1e-5f, "all-snapshot snapshot_starts == 1");
         check_near((float)dict_get(&snap_only, "start_wave_mean"), 9.0f, 1e-5f, "all-snapshot start_wave_mean == 9");
         dict_clear(&snap_only);
 
+        /* Fresh-only batch omits snapshot metrics and mirrors perf/episode_return into *_wave1. */
+        std::memset(&g_envs[0].log, 0, sizeof(Log));
+        g_envs[0].state.ep_start_wave = 1; g_envs[0].state.ep_from_snapshot = 0; g_envs[0].state.wave = 5;
+        g_envs[0].state.episode_return = 42.5f;
+        bt_core_add_log(&g_envs[0].state);
+        Dict fresh_only = {0};
+        puf_vec_log_extra(&g_envs[0], 1, &fresh_only);
+        check_near((float)dict_get(&fresh_only, "perf_wave1"), 5.0f, 1e-5f, "fresh-only perf_wave1 == 5");
+        check_near((float)dict_get(&fresh_only, "episode_return_wave1"), 42.5f, 1e-5f, "fresh-only episode_return_wave1 == 42.5");
+        check(dict_find(&fresh_only, "perf_snapshot") == NULL, "fresh-only omits perf_snapshot");
+        check(dict_find(&fresh_only, "episode_return_snapshot") == NULL, "fresh-only omits episode_return_snapshot");
+        dict_clear(&fresh_only);
+
         for (int i = 0; i < 4; i++) puf_close(&g_envs[i]);
+        puf_ini_free(&ini);
+    }
+
+    std::printf("[7] regression: restored episodes never re-enter pool + snapshot_max_wave gate + post-restore return\n");
+    {
+        /* 7a. Pool filled only with restored runners: restored episodes advancing waves 2..7 must never save. */
+        Ini ini = {0};
+        char a1[] = "--env.snapshot_pool_size=4";
+        char a2[] = "--env.snapshot_min_wave=2";
+        char a3[] = "--env.snapshot_max_wave=0";
+        char a4[] = "--env.snapshot_start_prob=1.0";
+        char a5[] = "--env.snapshot_every_waves=1";
+        char a6[] = "--env.invulnerable=1";
+        char* argv[] = { a1, a2, a3, a4, a5, a6 };
+        puf_ini_load_env_with_config(&ini, "brotato", NULL, 6, argv);
+        Dict* ek = puf_ini_section(&ini, "env", 0);
+
+        for (int i = 0; i < 4; i++) {
+            bind_and_init(i, ek, (unsigned int)(30 + i));
+            g_envs[i].state.wave_ovr = 0.2f;
+            puf_reset(&g_envs[i]);
+        }
+
+        /* Env 0 (fresh wave 1) reaches wave 2 shop and seeds slot 0. */
+        check(advance_to_shop_wave(0, 2, 1500), "7a: fresh env 0 reached wave 2 shop");
+        check(g_envs[0].snap_pool->count == 1, "7a: pool has exactly 1 seed snapshot");
+        check(g_envs[0].snap_pool->states[0].wave == 2, "7a: seed snapshot is at wave 2");
+        check(g_envs[0].snap_pool->states[0].episode_return > 0.0f,
+              "7a: saved snapshot carried positive pre-restore episode_return");
+        g_snap_copy_a = g_envs[0].snap_pool->states[0];
+
+        /* Reset envs 1..3 so every active runner is a restored episode (ep_from_snapshot == 1). */
+        for (int i = 1; i < 4; i++) {
+            puf_reset(&g_envs[i]);
+            check(g_envs[i].state.ep_from_snapshot == 1 && g_envs[i].state.wave == 2,
+                  "7a: runner restored from wave-2 snapshot");
+            check(g_envs[i].state.episode_return == 0.0f,
+                  "7a: restored runner clears pre-restore episode_return to 0");
+        }
+
+        /* Advance all three restored runners through waves 3..6 shops; none may write to the pool. */
+        for (int i = 1; i < 4; i++) {
+            check(advance_to_shop_wave(i, 6, 3000), "7a: restored runner advanced to wave 6 shop");
+        }
+        check(g_envs[1].snap_pool->count == 1, "7a: restored episodes never added new pool slots");
+        std::string slot_diff = compare_state_fields(g_snap_copy_a, g_envs[1].snap_pool->states[0], 0);
+        check(slot_diff.empty(), "7a: existing pool slot 0 is byte-identical after restored runners advance");
+
+        /* Verify post-restore-only reward accumulation on a restored episode that dies. */
+        std::memset(&g_envs[1].log, 0, sizeof(Log));
+        puf_reset(&g_envs[1]);
+        check(g_envs[1].state.ep_from_snapshot == 1 && g_envs[1].state.episode_return == 0.0f,
+              "7a: fresh restore starts episode_return at 0");
+        g_envs[1].state.wave_ovr = 1.0f;
+        float post_restore_sum = 0.0f;
+        step_one(1, BT_ACT_SKIP);
+        post_restore_sum += g_rew[1][0];
+        for (int t = 0; t < 20; t++) {
+            step_one(1, BT_ACT_HOLD);
+            post_restore_sum += g_rew[1][0];
+        }
+        g_envs[1].state.invulnerable = 0;
+        g_envs[1].state.hp = 0.0f;
+        int ended = 0;
+        for (int t = 0; t < 120 && !ended; t++) {
+            ended = step_one(1, BT_ACT_HOLD);
+            post_restore_sum += g_rew[1][0];
+        }
+        check(ended == 1, "7a: restored runner terminated cleanly");
+        Dict rlog = {0};
+        puf_vec_log_extra(&g_envs[1], 1, &rlog);
+        check_near((float)dict_get(&rlog, "episode_return_snapshot"), post_restore_sum, 1e-4f,
+                   "7a: episode_return_snapshot counts only post-restore rewards");
+        check(dict_find(&rlog, "episode_return_wave1") == NULL,
+              "7a: restored-only batch omits episode_return_wave1");
+        dict_clear(&rlog);
+
+        for (int i = 0; i < 4; i++) puf_close(&g_envs[i]);
+        puf_ini_free(&ini);
+
+        /* 7b. snapshot_max_wave upper-bound gate on fresh runs. */
+        Ini ini_max = {0};
+        char m1[] = "--env.snapshot_pool_size=8";
+        char m2[] = "--env.snapshot_min_wave=2";
+        char m3[] = "--env.snapshot_max_wave=4";
+        char m4[] = "--env.snapshot_start_prob=0.0";
+        char m5[] = "--env.snapshot_every_waves=1";
+        char m6[] = "--env.invulnerable=1";
+        char* argv_max[] = { m1, m2, m3, m4, m5, m6 };
+        puf_ini_load_env_with_config(&ini_max, "brotato", NULL, 6, argv_max);
+        Dict* ek_max = puf_ini_section(&ini_max, "env", 0);
+
+        bind_and_init(0, ek_max, 51u);
+        g_envs[0].state.wave_ovr = 0.2f;
+        puf_reset(&g_envs[0]);
+        check(advance_to_shop_wave(0, 6, 3500), "7b: fresh env reached wave 6 shop");
+        check(g_envs[0].snap_pool->count == 3, "7b: only waves 2, 3, 4 saved under max_wave=4");
+        int max_saved = 0;
+        for (int k = 0; k < g_envs[0].snap_pool->count; k++) {
+            int w = g_envs[0].snap_pool->states[k].wave;
+            if (w > max_saved) max_saved = w;
+        }
+        check(max_saved == 4, "7b: highest saved wave in pool equals snapshot_max_wave=4");
+        puf_close(&g_envs[0]);
+        puf_ini_free(&ini_max);
+    }
+
+    std::printf("[8] regression: long run pool waves stay bounded by fresh max wave (no bootstrap drift)\n");
+    {
+        /* Simulate a bounded-skill policy over many episodes: every episode survives
+         * 2 waves past its start wave (fresh wave-1 runs reach wave 3 shop then die;
+         * restored runs starting at wave 2..3 reach wave 4..5 shop then die).
+         * Without the ep_from_snapshot==0 guard, restored runs would repeatedly save
+         * higher waves and bootstrap the pool well past wave 10. */
+        Ini ini = {0};
+        char a1[] = "--env.snapshot_pool_size=8";
+        char a2[] = "--env.snapshot_min_wave=2";
+        char a3[] = "--env.snapshot_max_wave=0";
+        char a4[] = "--env.snapshot_start_prob=0.5";
+        char a5[] = "--env.snapshot_every_waves=1";
+        char a6[] = "--env.endless=1";
+        char a7[] = "--env.invulnerable=1";
+        char* argv[] = { a1, a2, a3, a4, a5, a6, a7 };
+        puf_ini_load_env_with_config(&ini, "brotato", NULL, 7, argv);
+        Dict* ek = puf_ini_section(&ini, "env", 0);
+
+        const int NENV = 4;
+        for (int i = 0; i < NENV; i++) {
+            bind_and_init(i, ek, (unsigned int)(70 + i));
+            g_envs[i].state.wave_ovr = 0.2f;
+            puf_reset(&g_envs[i]);
+        }
+
+        int fresh_done = 0;
+        int snap_done = 0;
+        int max_fresh_wave = 0;
+        int max_snap_wave = 0;
+        const int TARGET_EPISODES = 48;
+
+        for (int tick = 0; tick < 40000 && (fresh_done + snap_done) < TARGET_EPISODES; tick++) {
+            for (int i = 0; i < NENV; i++) {
+                BtState* s = &g_envs[i].state;
+                unsigned char ep_snap = s->ep_from_snapshot;
+                int cur_wave = s->wave;
+                int start_w = (int)s->ep_start_wave;
+
+                int act = BT_ACT_HOLD;
+                if (s->phase == 2) {
+                    act = (s->crate_kind != BT_SHOP_NONE) ? BT_ACT_CRATE_TAKE : 0;
+                } else if (s->phase == 1) {
+                    act = BT_ACT_SKIP;
+                } else if (s->phase == 0 && cur_wave >= start_w + 3) {
+                    s->invulnerable = 0;
+                    s->hp = 0.0f;
+                }
+
+                if (step_one(i, act)) {
+                    if (ep_snap) {
+                        snap_done++;
+                        if (cur_wave > max_snap_wave) max_snap_wave = cur_wave;
+                    } else {
+                        fresh_done++;
+                        if (cur_wave > max_fresh_wave) max_fresh_wave = cur_wave;
+                    }
+                    g_envs[i].state.invulnerable = 1;
+                    g_envs[i].state.wave_ovr = 0.2f;
+                }
+            }
+        }
+
+        check(fresh_done >= 10, "8: completed at least 10 fresh wave-1 episodes");
+        check(snap_done >= 10, "8: completed at least 10 restored snapshot episodes");
+        check(max_snap_wave > max_fresh_wave,
+              "8: restored episodes reached higher waves than fresh episodes (drift hazard active)");
+        check(g_envs[0].snap_pool->count > 0, "8: snapshot pool populated during long run");
+
+        int pool_max_wave = 0;
+        for (int k = 0; k < g_envs[0].snap_pool->count; k++) {
+            int w = g_envs[0].snap_pool->states[k].wave;
+            if (w > pool_max_wave) pool_max_wave = w;
+        }
+        check(pool_max_wave <= max_fresh_wave,
+              "8: every pool slot wave stays <= fresh max wave (no bootstrap drift)");
+
+        for (int i = 0; i < NENV; i++) puf_close(&g_envs[i]);
         puf_ini_free(&ini);
     }
 

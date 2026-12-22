@@ -440,9 +440,9 @@ BT_HD static BtTeamEvo bt_evo_team(BT_DEVICE BtState* s) {
     float evo = s->stat_raw[BT_STAT_EVOLUTION];
     float chance_stat = s->scalar_effect[BT_ISTR_ENEMY_EVOLUTION_CHANCE];
     float weighted = bt_fabsf(evo * (1.0f + chance_stat / 100.0f));
-    float endless_bonus = 1.0f + bt_loot_endless_factor(s->wave) / 2.0f;
+    double endless_bonus = 1.0 + bt_loot_endless_factor(s->wave) / 2.0;
     float factor = 100.0f * (1.0f - 1.0f / (1.0f + weighted / 50.0f));
-    float p = factor / 100.0f / 2.0f * endless_bonus;
+    double p = factor / 100.0 / 2.0 * endless_bonus;
     T.chance = bt_minf(1.0f, p);
     T.elite_chance = bt_minf(1.0f, p * BT_EVO_ELITE_CHANCE_MULT);
     if (bt_evo_dual(s) && evo != 0.0f) {
@@ -531,9 +531,9 @@ BT_HD static void bt_enemy_evo_apply(BT_DEVICE BtState* s, int slot, int kind, i
         }
         float w1 = (float)(s->wave - 1);
         BT_CONST_PTR(BtUnitKind) K = bt_kunit(s, slot);
-        float hp = bt_enemy_final_health(s, bt_floorf(K->hp + K->hp_grow * w1), (float)hp_pct);
+        double hp = bt_enemy_final_health(s, (long long)(K->hp + K->hp_grow * w1), (float)hp_pct);
         if (hp < 1.0f) hp = 1.0f;
-        float dmg = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1, (float)dmg_pct);
+        double dmg = bt_enemy_final_damage(s, K->dmg + K->dmg_grow * w1, (float)dmg_pct);
         if (dmg < 1.0f) dmg = 1.0f;
         s->emax[slot] = hp; s->ehp[slot] = hp;
         s->edmg[slot] = dmg;

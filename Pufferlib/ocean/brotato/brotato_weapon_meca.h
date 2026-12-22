@@ -211,16 +211,17 @@ BT_HD static void bt_meca_offer_modify(BT_DEVICE BtState* s, int slot) {
 
 /* get_dismantle_price in gold: get_value(wave, dismantle_base_price, weapon) *
  * max(0, 1 + dismantle_price%) * max(0, 1 - recycling_gains%), rounded, >= 1. */
-BT_HD static int bt_meca_dismantle_gold(BT_DEVICE BtState* s, int wave, int with_price_effect) {
-    int price = bt_weapon_value_from_at(s, wave, BT_DLC2_DISMANTLE_BASE_PRICE, 1);
+BT_HD static long long bt_meca_dismantle_gold(BT_DEVICE BtState* s, int wave, int with_price_effect) {
+    long long price = bt_weapon_value_from_at(s, wave, BT_DLC2_DISMANTLE_BASE_PRICE, 1);
     float effect = with_price_effect ? s->scalar_effect[BT_ISTR_DISMANTLE_PRICE] : 0.0f;
-    float price_factor = bt_maxf(0.0f, 1.0f + effect / 100.0f);
-    float recycling_factor = bt_maxf(0.0f, 1.0f - s->scalar_effect[BT_ISTR_RECYCLING_GAINS] / 100.0f);
-    int v = (int)bt_roundf((float)price * price_factor * recycling_factor);
+    double price_factor = 1.0 + effect / 100.0;
+    double recycling_factor = 1.0 - s->scalar_effect[BT_ISTR_RECYCLING_GAINS] / 100.0;
+    if (price_factor <= 0 || recycling_factor <= 0) return 1;
+    long long v = (long long)(price * price_factor * recycling_factor + 0.5);
     return v < 1 ? 1 : v;
 }
-BT_HD static float bt_meca_to_currency(BT_DEVICE BtState* s, float gold) {
-    return bt_wshop_hp_shop(s) ? bt_ceilf(gold / 20.0f) : gold;
+BT_HD static double bt_meca_to_currency(BT_DEVICE BtState* s, double gold) {
+    return bt_wshop_hp_shop(s) ? -bt_ws_floor_d(-gold / 20.0) : gold;
 }
 BT_HD static int bt_meca_slot_wave(BT_DEVICE BtState* s, int slot) {
     int wave = (int)s->shop_price_wave[slot];
@@ -228,12 +229,12 @@ BT_HD static int bt_meca_slot_wave(BT_DEVICE BtState* s, int slot) {
 }
 /* shop_item.gd:267-278 set_shop_item: the weapon value plus the dismantle
  * price, then the shop currency. */
-BT_HD static float bt_meca_offer_price(BT_DEVICE BtState* s, int wave, unsigned short id) {
-    float gold = (float)bt_weapon_price_at(s, wave, id) + (float)bt_meca_dismantle_gold(s, wave, 1);
+BT_HD static double bt_meca_offer_price(BT_DEVICE BtState* s, int wave, unsigned short id) {
+    double gold = bt_weapon_price_at(s, wave, id) + bt_meca_dismantle_gold(s, wave, 1);
     return bt_meca_to_currency(s, gold);
 }
-BT_HD static float bt_meca_dismantle_units(BT_DEVICE BtState* s, int slot) {
-    return bt_meca_to_currency(s, (float)bt_meca_dismantle_gold(s, bt_meca_slot_wave(s, slot), 1));
+BT_HD static double bt_meca_dismantle_units(BT_DEVICE BtState* s, int slot) {
+    return bt_meca_to_currency(s, bt_meca_dismantle_gold(s, bt_meca_slot_wave(s, slot), 1));
 }
 
 BT_HD static int bt_meca_offer_live(BT_DEVICE BtState* s, int slot) {
@@ -250,7 +251,7 @@ BT_HD static int bt_meca_can_dismantle(BT_DEVICE BtState* s, int slot) {
 /* base_shop.gd:612-630 on_shop_item_dismantled. */
 BT_HD static void bt_meca_dismantle(BT_DEVICE BtState* s, int slot) {
     if (!bt_meca_can_dismantle(s, slot)) return;
-    float units = bt_meca_dismantle_units(s, slot);
+    double units = bt_meca_dismantle_units(s, slot);
     bt_wshop_unlock_offer(s, slot);
     bt_wshop_pay(s, units);
     s->meca_parts += 1;                          /* get_dismantle_meca_parts */

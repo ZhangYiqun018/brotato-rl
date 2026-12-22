@@ -3011,7 +3011,7 @@ def _attack_struct_lines():
     for name, ctype in _ATTACK_INT_FIELDS:
         lines.append("    %s %s;" % (ctype, name))
     for name in _ATTACK_FLOAT_FIELDS:
-        lines.append("    float %s;" % name)
+        lines.append("    %s %s;" % ("double" if name == "damage_grow" else "float", name))
     lines.append("} BtAttack;")
     return lines
 
@@ -3874,10 +3874,10 @@ def emit_waves(data, out_path):
     L.append(" * speed_rand is the ABSOLUTE speed jitter (unit.gd:81 adds")
     L.append(" * rand_range(-r, +r) to stats.speed -- it is not a percentage). */")
     L.append("typedef struct {")
-    L.append("    float hp, hp_grow;             /* health, health_increase_each_wave */")
+    L.append("    double hp, hp_grow;             /* health, health_increase_each_wave */")
     L.append("    float speed;                   /* stats.speed (absolute units/s) */")
     L.append("    unsigned short speed_rand;     /* stats.speed_randomization (absolute) */")
-    L.append("    float dmg, dmg_grow;           /* damage, damage_increase_each_wave */")
+    L.append("    double dmg, dmg_grow;           /* damage, damage_increase_each_wave */")
     L.append("    float attack_cd;               /* stats.attack_cd (frames) */")
     L.append("    unsigned short value;          /* material value per kill */")
     L.append("    unsigned short gold_spread;    /* extra material spread */")
@@ -3892,7 +3892,7 @@ def emit_waves(data, out_path):
     L.append("BT_TABLE BtUnitKind BT_KINDS[BT_NKINDS] = {")
     for scene in kinds:
         s = data["kind_stats"][scene]
-        L.append("    { %sf, %sf, %sf, %d, %sf, %sf, %sf, %d, %d, %sf, %s, %s, %sf, %sf, %d, %d, %d, %d },  /* %s */"
+        L.append("    { %s, %s, %sf, %d, %s, %s, %sf, %d, %d, %sf, %s, %s, %sf, %sf, %d, %d, %d, %d },  /* %s */"
                  % (fmt_float(s["health"]), fmt_float(s["health_increase_each_wave"]),
                     fmt_float(s["speed"]), s["speed_randomization"],
                     fmt_float(s["damage"]), fmt_float(s["damage_increase_each_wave"]),
@@ -4439,7 +4439,7 @@ def emit_waves(data, out_path):
         L.append("BT_TABLE BtUnitKind BT_NEUTRALS[BT_NNEUTRALS] = {")
         for scene in neutrals:
             s = data["kind_stats"][scene]
-            L.append("    { %sf, %sf, %sf, %d, %sf, %sf, %sf, %d, %d, %sf, %s, %s, %sf, %sf, %d, %d, %d, %d },  /* %s */"
+            L.append("    { %s, %s, %sf, %d, %s, %s, %sf, %d, %d, %sf, %s, %s, %sf, %sf, %d, %d, %d, %d },  /* %s */"
                      % (fmt_float(s["health"]), fmt_float(s["health_increase_each_wave"]),
                         fmt_float(s["speed"]), s["speed_randomization"],
                         fmt_float(s["damage"]), fmt_float(s["damage_increase_each_wave"]),
@@ -4729,7 +4729,7 @@ def emit_waves(data, out_path):
     L.append(" * past that cap is DROPPED with BtState.group_overflow set -- loud, never")
     L.append(" * a silent clamp; exact spill for deeper endless runs belongs to")
     L.append(" * brotato_capacity.h. */")
-    L.append("#define BT_ENDLESS_WAVE_BOUND 200")
+    L.append("#define BT_ENDLESS_WAVE_BOUND 1000")
     L.append("#define BT_MAX_DYNGROUPS ((BT_ENDLESS_WAVE_BOUND / 10) * 2)")
     L.append("#define BT_MAX_LIVE_GROUPS (BT_MAX_GROUPS + BT_MAX_GROUPS_COND \\")
     L.append("    + BT_ZONE_ALLWAVE_GROUPS_MAX + BT_ZONE_ALLZONE_GROUPS_MAX \\")

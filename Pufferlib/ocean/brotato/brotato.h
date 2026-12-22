@@ -146,7 +146,8 @@ struct BtCpuSnapshotPool {
 };
 
 static BtCpuSnapshotPool g_cpu_snap_pool = {
-    {0, BT_SNAP_DEFAULT_MIN_WAVE, BT_SNAP_DEFAULT_START_PROB, BT_SNAP_DEFAULT_EVERY_WAVES},
+    {0, BT_SNAP_DEFAULT_MIN_WAVE, BT_SNAP_DEFAULT_MAX_WAVE,
+     BT_SNAP_DEFAULT_START_PROB, BT_SNAP_DEFAULT_EVERY_WAVES},
     NULL, NULL, 0, {0, 0}, 0
 #if BT_CPU_SNAP_HAS_MUTEX
     , PTHREAD_MUTEX_INITIALIZER
@@ -427,6 +428,7 @@ void puf_step(Brotato* env) {
             }
         } else if (bt_snap_should_save(&env->state, prev_phase,
                                        env->snap_pool->cfg.min_wave,
+                                       env->snap_pool->cfg.max_wave,
                                        env->snap_pool->cfg.every_waves)) {
             bt_cpu_snap_save(env->snap_pool, &env->state);
         }
@@ -763,15 +765,22 @@ void puf_log(Log* log, Dict* out) {
         float fresh_n = log->n - log->snapshot_starts;
         if (fresh_n > 1e-6f) {
             float perf_w1 = (log->perf - log->perf_snapshot) / fresh_n;
+            float ret_w1 = (log->episode_return - log->episode_return_snapshot) / fresh_n;
             dict_set(out, "perf", perf_w1);
             dict_set(out, "perf_wave1", perf_w1);
+            dict_set(out, "episode_return_wave1", ret_w1);
         } else {
             dict_set(out, "perf", 0.0f);
         }
         dict_set(out, "perf_snapshot", log->perf_snapshot / log->snapshot_starts);
+        dict_set(out, "episode_return_snapshot",
+                 log->episode_return_snapshot / log->snapshot_starts);
     } else {
         dict_set(out, "perf", log->perf);
-        if (log->n > 0.0f) dict_set(out, "perf_wave1", log->perf);
+        if (log->n > 0.0f) {
+            dict_set(out, "perf_wave1", log->perf);
+            dict_set(out, "episode_return_wave1", log->episode_return);
+        }
     }
     dict_set(out, "score", log->score);
     dict_set(out, "episode_return", log->episode_return);
@@ -780,6 +789,11 @@ void puf_log(Log* log, Dict* out) {
     dict_set(out, "endless_wave", log->endless_wave);
     dict_set(out, "start_wave_mean", log->start_wave);
     dict_set(out, "snapshot_starts", log->snapshot_starts);
+    dict_set(out, "entity_truncations", log->entity_truncations);
+    dict_set(out, "elite_slot_warnings", log->elite_slot_warnings);
+    dict_set(out, "projectile_truncations", log->projectile_truncations);
+    dict_set(out, "enemy_queue_wraps", log->enemy_queue_wraps);
+    dict_set(out, "summon_queue_wraps", log->summon_queue_wraps);
     dict_set(out, "rw_total", log->rw_total);
     for (int i = 0; i < BT_RW_NTERMS; i++) dict_set(out, BT_RW_TERM_NAME[i], log->rw[i]);
 }
@@ -801,6 +815,8 @@ void puf_vec_log_extra(Env* envs, int count, Dict* out) {
     double snap_n = 0.0;
     double fresh_perf = 0.0;
     double snap_perf = 0.0;
+    double fresh_ret = 0.0;
+    double snap_ret = 0.0;
     double start_wave_sum = 0.0;
     double diff_level_sum = 0.0;
     for (int i = 0; i < count; i++) {
@@ -810,10 +826,13 @@ void puf_vec_log_extra(Env* envs, int count, Dict* out) {
         float sn = envs[i].log.snapshot_starts;
         float fn = n - sn;
         float fp = envs[i].log.perf - envs[i].log.perf_snapshot;
+        float fr = envs[i].log.episode_return - envs[i].log.episode_return_snapshot;
         total_n += (double)n;
         snap_n += (double)sn;
         fresh_perf += (double)fp;
         snap_perf += (double)envs[i].log.perf_snapshot;
+        fresh_ret += (double)fr;
+        snap_ret += (double)envs[i].log.episode_return_snapshot;
         start_wave_sum += (double)envs[i].log.start_wave;
         if (fn > 0.0f) {
             unsigned short cid = envs[i].state.character;
@@ -836,11 +855,13 @@ void puf_vec_log_extra(Env* envs, int count, Dict* out) {
             float pw1 = (float)(fresh_perf / fresh_n);
             dict_set(out, "perf", pw1);
             dict_set(out, "perf_wave1", pw1);
+            dict_set(out, "episode_return_wave1", (float)(fresh_ret / fresh_n));
         } else {
             dict_set(out, "perf", 0.0f);
         }
         if (snap_n > 0.0) {
             dict_set(out, "perf_snapshot", (float)(snap_perf / snap_n));
+            dict_set(out, "episode_return_snapshot", (float)(snap_ret / snap_n));
         }
     }
     for (int c = 0; c < BT_NCHARACTERS; c++) {

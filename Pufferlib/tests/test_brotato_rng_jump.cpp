@@ -459,7 +459,7 @@ static void test_counts_vs_core(void) {
         bt_rng_seed(&S.rng, 7ULL);
         bt_rng_seed(&S.utils_rng, 7ULL);
         S.n_pend_enemy = 1;
-        S.pend_enemy[0].kind = 0; S.pend_enemy[0].neutral = 0;
+        S.pend_enemy[0].kind = 0;
         check_eq_u64(measure(&S, 0, call_pop_to_birth),
                      (unsigned long long)bt_rngcount_birth_pop(0, 0), "birth pop draws");
     }
