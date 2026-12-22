@@ -107,7 +107,7 @@ static void setup(int k, float x, float y, float px, float py, float cd) {
             case BT_INITDEST_MOV_DIST_Y: value = 192; break;
             default: continue;
         }
-        std::memcpy(&bt_pool_val(&s, s.e_instance[0])[i], &value, sizeof(value));
+        std::memcpy(bt_pool_val(&s, s.e_instance[0], i), &value, sizeof(value));
     }
 }
 

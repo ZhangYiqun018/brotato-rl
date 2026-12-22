@@ -640,10 +640,13 @@ def extract_config_summary(
         snapshot_desc = "off"
     else:
         snap_min = _ini_int(ini, "env", "snapshot_min_wave")
+        snap_max = _ini_int(ini, "env", "snapshot_max_wave")
         snap_prob = _ini_float(ini, "env", "snapshot_start_prob")
         parts = [f"sz={snap_size}"]
         if snap_min is not None:
             parts.append(f"w>={snap_min}")
+        if snap_max is not None and snap_max > 0:
+            parts.append(f"w<={snap_max}")
         if snap_prob is not None:
             parts.append(f"p={snap_prob:g}")
         snapshot_desc = ",".join(parts)
@@ -910,6 +913,10 @@ class ParsedMetrics:
     ent_coef: Series
     perf_wave1: Series
     perf_snapshot: Series
+    episode_return_wave1: Series
+    episode_return_snapshot: Series
+    snapshot_starts: Series
+    start_wave_mean: Series
     perf_difficulties: dict[str, Series]
     perf_characters: dict[str, Series]
 
@@ -1015,6 +1022,10 @@ def parse_metrics_csv(
     col_vram_total = _pick_col(fieldnames, ("vram_total_gb", "util/vram_total_gb"))
     col_wave1 = _pick_col(fieldnames, ("env/perf_wave1", "perf_wave1"))
     col_snap = _pick_col(fieldnames, ("env/perf_snapshot", "perf_snapshot"))
+    col_ret_wave1 = _pick_col(fieldnames, ("env/episode_return_wave1", "episode_return_wave1"))
+    col_ret_snap = _pick_col(fieldnames, ("env/episode_return_snapshot", "episode_return_snapshot"))
+    col_snap_starts = _pick_col(fieldnames, ("env/snapshot_starts", "snapshot_starts"))
+    col_start_wave = _pick_col(fieldnames, ("env/start_wave_mean", "start_wave_mean"))
 
     diff_cols: dict[str, str] = {}
     char_cols: dict[str, str] = {}
@@ -1046,6 +1057,10 @@ def parse_metrics_csv(
     ent = Series(source="csv" if col_ent else "missing")
     wave1 = Series(source="csv" if col_wave1 else "missing")
     snap = Series(source="csv" if col_snap else "missing")
+    ret_wave1 = Series(source="csv" if col_ret_wave1 else "missing")
+    ret_snap = Series(source="csv" if col_ret_snap else "missing")
+    snap_starts = Series(source="csv" if col_snap_starts else "missing")
+    start_wave = Series(source="csv" if col_start_wave else "missing")
     perf_diffs = {k: Series(source="csv") for k in sorted(diff_cols, key=lambda x: int(x[1:]))}
     perf_chars = {k: Series(source="csv") for k in sorted(char_cols)}
 
@@ -1143,6 +1158,26 @@ def parse_metrics_csv(
                 if v is not None:
                     snap.steps.append(step_val)
                     snap.values.append(v)
+            if col_ret_wave1:
+                v, _ = _try_float(row.get(col_ret_wave1))
+                if v is not None:
+                    ret_wave1.steps.append(step_val)
+                    ret_wave1.values.append(v)
+            if col_ret_snap:
+                v, _ = _try_float(row.get(col_ret_snap))
+                if v is not None:
+                    ret_snap.steps.append(step_val)
+                    ret_snap.values.append(v)
+            if col_snap_starts:
+                v, _ = _try_float(row.get(col_snap_starts))
+                if v is not None:
+                    snap_starts.steps.append(step_val)
+                    snap_starts.values.append(v)
+            if col_start_wave:
+                v, _ = _try_float(row.get(col_start_wave))
+                if v is not None:
+                    start_wave.steps.append(step_val)
+                    start_wave.values.append(v)
             for dk, col in diff_cols.items():
                 v, _ = _try_float(row.get(col))
                 if v is not None:
@@ -1225,6 +1260,14 @@ def parse_metrics_csv(
             wave1 = _parse_ini_metric_series(ini, "env/perf_wave1")
         if not snap.values:
             snap = _parse_ini_metric_series(ini, "env/perf_snapshot")
+        if not ret_wave1.values:
+            ret_wave1 = _parse_ini_metric_series(ini, "env/episode_return_wave1")
+        if not ret_snap.values:
+            ret_snap = _parse_ini_metric_series(ini, "env/episode_return_snapshot")
+        if not snap_starts.values:
+            snap_starts = _parse_ini_metric_series(ini, "env/snapshot_starts")
+        if not start_wave.values:
+            start_wave = _parse_ini_metric_series(ini, "env/start_wave_mean")
         for key in sorted(ini["metrics"].keys()):
             m_d = _PERF_DIFF_RE.match(key)
             if m_d:
@@ -1268,6 +1311,10 @@ def parse_metrics_csv(
         ent_coef=ent,
         perf_wave1=wave1,
         perf_snapshot=snap,
+        episode_return_wave1=ret_wave1,
+        episode_return_snapshot=ret_snap,
+        snapshot_starts=snap_starts,
+        start_wave_mean=start_wave,
         perf_difficulties=perf_diffs,
         perf_characters=perf_chars,
     )
@@ -1638,6 +1685,24 @@ def plot_single_run(
         smooth = _rolling_mean(ys, eff_win)
         ax.plot(xs, ys, color="#1f77b4", alpha=0.22, linewidth=0.8, label="raw")
         ax.plot(xs, smooth, color="#1f77b4", linewidth=1.8, label=f"mean(w={eff_win})")
+        if metrics.episode_return_wave1.values:
+            ax.plot(
+                _to_billions(metrics.episode_return_wave1.steps),
+                _rolling_mean(metrics.episode_return_wave1.values, eff_win),
+                color="#2ca02c",
+                linewidth=1.4,
+                linestyle="--",
+                label="wave1",
+            )
+        if metrics.episode_return_snapshot.values:
+            ax.plot(
+                _to_billions(metrics.episode_return_snapshot.steps),
+                _rolling_mean(metrics.episode_return_snapshot.values, eff_win),
+                color="#e377c2",
+                linewidth=1.4,
+                linestyle=":",
+                label="snapshot",
+            )
         _draw_resume_lines(ax, metrics.resume_points)
         ax.legend(loc="best", fontsize=8)
     else:
@@ -1981,6 +2046,14 @@ def render_single_markdown(
         breakdown_rows.append(("env/perf_wave1", metrics.perf_wave1))
     if metrics.perf_snapshot.values:
         breakdown_rows.append(("env/perf_snapshot", metrics.perf_snapshot))
+    if metrics.episode_return_wave1.values:
+        breakdown_rows.append(("env/episode_return_wave1", metrics.episode_return_wave1))
+    if metrics.episode_return_snapshot.values:
+        breakdown_rows.append(("env/episode_return_snapshot", metrics.episode_return_snapshot))
+    if metrics.start_wave_mean.values:
+        breakdown_rows.append(("env/start_wave_mean", metrics.start_wave_mean))
+    if metrics.snapshot_starts.values:
+        breakdown_rows.append(("env/snapshot_starts", metrics.snapshot_starts))
     for k, ser in metrics.perf_difficulties.items():
         breakdown_rows.append((f"env/perf_{k}", ser))
     for k, ser in metrics.perf_characters.items():
@@ -2251,12 +2324,36 @@ def run_show(
                 if (metrics and metrics.episode_return.values)
                 else None
             ),
+            "episode_return_wave1_last": (
+                metrics.episode_return_wave1.values[-1]
+                if (metrics and metrics.episode_return_wave1.values)
+                else None
+            ),
+            "episode_return_snapshot_last": (
+                metrics.episode_return_snapshot.values[-1]
+                if (metrics and metrics.episode_return_snapshot.values)
+                else None
+            ),
+            "start_wave_mean_last": (
+                metrics.start_wave_mean.values[-1]
+                if (metrics and metrics.start_wave_mean.values)
+                else None
+            ),
+            "snapshot_starts_last": (
+                metrics.snapshot_starts.values[-1]
+                if (metrics and metrics.snapshot_starts.values)
+                else None
+            ),
             "sps_mean": _mean(metrics.sps.values) if (metrics and metrics.sps.values) else None,
             "lr_source": metrics.lr.source if metrics else "missing",
             "ent_coef_source": metrics.ent_coef.source if metrics else "missing",
             "breakdown_keys": (
                 (["env/perf_wave1"] if metrics and metrics.perf_wave1.values else [])
                 + (["env/perf_snapshot"] if metrics and metrics.perf_snapshot.values else [])
+                + (["env/episode_return_wave1"] if metrics and metrics.episode_return_wave1.values else [])
+                + (["env/episode_return_snapshot"] if metrics and metrics.episode_return_snapshot.values else [])
+                + (["env/start_wave_mean"] if metrics and metrics.start_wave_mean.values else [])
+                + (["env/snapshot_starts"] if metrics and metrics.snapshot_starts.values else [])
                 + [f"env/perf_{k}" for k in (metrics.perf_difficulties if metrics else {})]
                 + [f"env/perf_{k}" for k in (metrics.perf_characters if metrics else {})]
             ),

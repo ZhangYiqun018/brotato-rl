@@ -69,18 +69,18 @@ int main(void) {
         BT_CONST_PTR(BtOrbitPivot) P = &BT_ORBIT_PIVOTS[BT_KIND_ORBIT_FIRST[pred]];
         int b0 = -1;
         for (int i = 0; i < (int)A.pr_used; i++)
-            if (A.pralive[i] && A.prshape[i] == BT_SHAPE_ORBIT && A.pr_orb_target[i] == 250.0f) b0 = i;
+            if (A.pralive[i] && A.prshape[i] == BT_SHAPE_ORBIT && BT_ORBIT_BULLETS[A.pr_data[i].orbit.bullet].dist == 250.0f) b0 = i;
         check(b0 >= 0, "the 250 px bullet exists");
-        float rot0 = A.pr_orb_rot[b0];
+        float rot0 = A.pr_data[b0].orbit.rot;
         for (int t = 0; t < 60; t++) bt_core_step(&A, 0, obs, &rew, &term);
-        check_near(A.pr_orb_r[b0], 100.0f, 0.01f, "one second at 100 px/s");
-        check_near(A.pr_orb_rot[b0] - rot0, (float)A.e_pivot_dir[0][0] * 1.2f, 1e-4f,
+        check_near(A.pr_data[b0].orbit.r, 100.0f, 0.01f, "one second at 100 px/s");
+        check_near(A.pr_data[b0].orbit.rot - rot0, (float)A.e_pivot_dir[0][0] * 1.2f, 1e-4f,
                    "the pivot turned direction * 1.2 rad in a second");
-        float rot = A.pr_orb_rot[b0];
-        check_near(A.prx[b0], A.ehx[0] + P->x + bt_cosf(rot) * A.pr_orb_r[b0], 1e-3f, "bullet x on the pivot");
-        check_near(A.pry[b0], A.ehy[0] + P->y + bt_sinf(rot) * A.pr_orb_r[b0], 1e-3f, "bullet y on the pivot");
+        float rot = A.pr_data[b0].orbit.rot;
+        check_near(A.prx[b0], A.ehx[0] + P->x + bt_cosf(rot) * A.pr_data[b0].orbit.r, 1e-3f, "bullet x on the pivot");
+        check_near(A.pry[b0], A.ehy[0] + P->y + bt_sinf(rot) * A.pr_data[b0].orbit.r, 1e-3f, "bullet y on the pivot");
         for (int t = 0; t < 240; t++) bt_core_step(&A, 0, obs, &rew, &term);
-        check(A.pr_orb_r[b0] >= 250.0f && A.pr_orb_r[b0] < 250.0f + 100.0f / 60.0f + 1e-3f,
+        check(A.pr_data[b0].orbit.r >= 250.0f && A.pr_data[b0].orbit.r < 250.0f + 100.0f / 60.0f + 1e-3f,
               "the push stops on the first frame past the target");
     }
 
@@ -96,9 +96,10 @@ int main(void) {
         A.px = A.prx[b]; A.py = A.pry[b] - BT_PLAYER_HURT_Y;
         float r = 0.0f;
         A.hitq.np = 0;
-        A.pr_orb_w[b] = 0.0f;
-        A.pr_orb_speed[b] = 0.0f;
+        A.pr_data[b].orbit.w = 0.0f;
+        A.enemy_time_factor = 0.0f;
         bt_orbit_step(&A);
+        A.enemy_time_factor = 1.0f;
         A.px = A.prx[b]; A.py = A.pry[b] - BT_PLAYER_HURT_Y;
         bt_eproj_phase(&A, &r, 0);
         int first = A.hitq.np;
@@ -120,9 +121,9 @@ int main(void) {
         int b3 = -1;
         for (int i = 0; i < (int)A.pr_used; i++)
             if (A.pralive[i] && A.prshape[i] == BT_SHAPE_ORBIT) { b3 = i; break; }
-        float w0 = A.pr_orb_w[b3];
+        float w0 = A.pr_data[b3].orbit.w;
         bt_enemy_enter_state(&A, 0, pred, 0);
-        check_near(A.pr_orb_w[b3], w0 * 1.25f, 1e-6f, "rotation_speed *= 1.25");
+        check_near(A.pr_data[b3].orbit.w, w0 * 1.25f, 1e-6f, "rotation_speed *= 1.25");
         bt_mark_enemy_dead(&A, 0, 1, 0);
         check(orbit_count(0) == 0, "die() frees the pivot and its bullets");
     }
@@ -157,8 +158,8 @@ int main(void) {
         int dir = 0, same = 1;
         for (int i = 0; i < (int)A.pr_used; i++) {
             if (!A.pralive[i] || A.prshape[i] != BT_SHAPE_ORBIT) continue;
-            if (dir == 0) dir = A.pr_orb_dir[i];
-            same &= A.pr_orb_dir[i] == dir;
+            if (dir == 0) dir = A.pr_data[i].orbit.dir;
+            same &= A.pr_data[i].orbit.dir == dir;
         }
         check(same && (dir == 1 || dir == -1), "EelPivots._ready gives every pivot one direction");
         bt_mark_enemy_dead(&A, 0, 1, 0);

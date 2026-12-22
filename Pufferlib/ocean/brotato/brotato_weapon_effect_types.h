@@ -94,7 +94,7 @@ typedef struct {
     int          count;
     int          is_elemental;
     int          one_shot;
-    float        current_health_damage;
+    double       current_health_damage;
     unsigned int owner_uid;
     int          attack_id;
     unsigned short weapon_id; /* hitbox.from WeaponData id, NONE for non-weapons */

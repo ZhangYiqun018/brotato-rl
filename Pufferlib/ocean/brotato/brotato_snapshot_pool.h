@@ -8,12 +8,14 @@
 #define BT_SNAP_POOL_SEED           ((bt_u64)0x534E4150504F4F4Cull)
 #define BT_SNAP_ENV_SEED_XOR        ((bt_u64)0x9E3779B97F4A7C15ull)
 #define BT_SNAP_DEFAULT_MIN_WAVE    5
+#define BT_SNAP_DEFAULT_MAX_WAVE    0
 #define BT_SNAP_DEFAULT_START_PROB  0.5f
 #define BT_SNAP_DEFAULT_EVERY_WAVES 2
 
 typedef struct BtSnapConfig {
     int pool_size;
     int min_wave;
+    int max_wave;
     float start_prob;
     int every_waves;
 } BtSnapConfig;
@@ -50,14 +52,16 @@ BT_HD static inline unsigned short bt_snap_make_key(unsigned short character,
     return (unsigned short)((character & 0x0FFFu) | (((unsigned short)difficulty & 0x000Fu) << 12));
 }
 
-/* Save only on the exact transition into shop phase (phase != 1 -> phase == 1),
- * so the state is post-wave-cleanup and pre-shop-action, and never re-saves
- * immediately after restoring a shop snapshot. */
+/* Save only on fresh wave-1 episodes (ep_from_snapshot == 0) on the exact
+ * transition into shop phase (phase != 1 -> phase == 1), preventing
+ * restored episodes from bootstrapping the pool toward unreachable waves. */
 BT_HD static inline int bt_snap_should_save(BT_DEVICE const BtState* s,
-        int prev_phase, int min_wave, int every_waves) {
+        int prev_phase, int min_wave, int max_wave, int every_waves) {
     if (s->done) return 0;
+    if (s->ep_from_snapshot != 0) return 0;
     if (prev_phase == 1 || s->phase != 1) return 0;
     if (s->wave < min_wave) return 0;
+    if (max_wave > 0 && s->wave > max_wave) return 0;
     if (s->snap_last_wave != 0 && (s->wave - (int)s->snap_last_wave) < every_waves)
         return 0;
     return 1;
@@ -163,6 +167,8 @@ BT_HD static inline void bt_snap_post_restore(BT_DEVICE BtState* s,
     s->won = 0;
     s->cleared_game = 0;
     s->pr_dropped = 0;
+    s->entity_truncations = s->elite_slot_warnings = 0;
+    s->projectile_truncations = s->enemy_queue_wraps = s->summon_queue_wraps = 0;
     s->endless_max_wave = s->endless ? s->wave : 0;
     for (int d = 0; d < 4; d++) s->draw_site[d] = 0u;
 
@@ -177,6 +183,7 @@ BT_HD static inline void bt_snap_post_restore(BT_DEVICE BtState* s,
 static inline void bt_snap_cfg_resolve(Dict* kwargs, BtSnapConfig* out) {
     out->pool_size = 0;
     out->min_wave = BT_SNAP_DEFAULT_MIN_WAVE;
+    out->max_wave = BT_SNAP_DEFAULT_MAX_WAVE;
     out->start_prob = BT_SNAP_DEFAULT_START_PROB;
     out->every_waves = BT_SNAP_DEFAULT_EVERY_WAVES;
     if (kwargs == NULL) return;
@@ -188,6 +195,10 @@ static inline void bt_snap_cfg_resolve(Dict* kwargs, BtSnapConfig* out) {
     it = dict_find(kwargs, "snapshot_min_wave");
     if (it != NULL) out->min_wave = (int)it->value;
     if (out->min_wave < 1) out->min_wave = 1;
+
+    it = dict_find(kwargs, "snapshot_max_wave");
+    if (it != NULL) out->max_wave = (int)it->value;
+    if (out->max_wave < 0) out->max_wave = 0;
 
     it = dict_find(kwargs, "snapshot_start_prob");
     if (it != NULL) out->start_prob = (float)it->value;

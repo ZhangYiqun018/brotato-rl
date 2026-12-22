@@ -358,11 +358,20 @@ int main(void) {
         check(changes > 2, "multiple character switches");
         BtEnvRoster& cfg = env->roster.config;
         const unsigned short first = s.character;
+        bt_enemy_set_alive(&s, BT_MAX - 1, 1);
+        bt_enemy_set_alive(&s, BT_MAX - 1, 0);
+        check(s.e_used == BT_MAX && s.phys.gap_begin == BT_MAX, "released high slot retains scan bounds");
         s.wave = 11;
         s.hp = 0;
         s.episode_return = 12;
         puf_step(env);
         check(g_term_buf[0][0] == 1, "finished first wave-1 start");
+        check(s.e_used == 0 && s.phys.gap_begin == 0 && s.phys.gap_end == BT_MAX &&
+              bt_phys_next_body(&s.phys, 0) == BT_MAX, "terminal reset clears prior physics bounds");
+        bt_enemy_set_alive(&s, 9, 1);
+        check(s.e_used == 10 && s.phys.gap_begin == 10 && bt_phys_next_body(&s.phys, 9) == 9 &&
+              bt_phys_next_body(&s.phys, 10) == BT_MAX, "first post-reset allocation reopens scan range");
+        bt_enemy_set_alive(&s, 9, 0);
         float ret = s.log.episode_return;
         for (int i = 0; i < 32 && s.character == first; i++) puf_reset(env);
         unsigned short other = s.character;

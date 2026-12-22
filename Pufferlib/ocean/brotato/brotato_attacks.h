@@ -80,7 +80,7 @@ typedef struct {
     float proj_half_x;
     float proj_half_y;
     float damage;
-    float damage_grow;
+    double damage_grow;
     float charge_duration;
     float charge_speed;
     float scale_charge_with_range;

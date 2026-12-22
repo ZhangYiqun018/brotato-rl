@@ -183,7 +183,7 @@ BT_HD static float bt_reward_phi(BT_DEVICE BtState* s, BT_THREAD float* part) {
         }
         for (int k = 0; k < (int)cr->item_count; k++) {
             BT_CONST_PTR(BtCharRwItem) entry = &BT_CHAR_RW_ITEMS[cr->item_first + k];
-            unsigned short owned = s->item_owned[entry->item];
+            int owned = s->item_owned[entry->item];
             if (owned > 0) role_phi += entry->weight * (float)owned;
         }
         if (cr->weapon_class_w > 0.0f) {

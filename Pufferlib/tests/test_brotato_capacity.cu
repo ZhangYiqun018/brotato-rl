@@ -174,7 +174,7 @@ static bool has(const std::string &hay, const char *needle) {
 
 // ---------------------------------------------------------------------------
 int main(void) {
-    std::printf("capacity test: BT_MAX_PROJ=%d (production bound is 1024; this build is deliberately small)\n",
+    std::printf("capacity test: BT_MAX_PROJ=%d (this build is deliberately small)\n",
                 BT_MAX_PROJ);
 
     // ---- 1. host-side: the control configuration must stay clean ---------- */

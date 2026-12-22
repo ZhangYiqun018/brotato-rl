@@ -189,6 +189,29 @@ class DriveSyncer:
             (self.local_log_dir / f"{self.run_id}_chars.csv", self.drive_log_dir / f"{self.run_id}_chars.csv"),
         ]
 
+    def sync_startup_ini(
+        self,
+        timeout_sec: float,
+        wait_sec: float = 30.0,
+        poll_sec: float = 0.5,
+        stop_event: threading.Event | None = None,
+    ) -> SyncResult:
+        ini_local = self.local_log_dir / f"{self.run_id}.ini"
+        wait_deadline = time.monotonic() + max(0.0, wait_sec)
+        while not (ini_local.is_file() and ini_local.stat().st_size > 0):
+            if stop_event is not None and stop_event.is_set():
+                return SyncResult()
+            remaining = wait_deadline - time.monotonic()
+            if remaining <= 0:
+                return SyncResult(warnings=[f"等待启动配置超时({wait_sec:.1f}s): {ini_local.name}"])
+            step = min(poll_sec, remaining)
+            if stop_event is not None:
+                if stop_event.wait(step):
+                    return SyncResult()
+            else:
+                time.sleep(step)
+        return self.sync_to_drive(timeout_sec=timeout_sec, full=False)
+
     def sync_from_drive(self, pull_latest_ckpt: bool, timeout_sec: float) -> dict[str, Any]:
         self.local_ckpt_dir.mkdir(parents=True, exist_ok=True)
         self.local_log_dir.mkdir(parents=True, exist_ok=True)

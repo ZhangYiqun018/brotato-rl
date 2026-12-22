@@ -198,7 +198,7 @@ BT_HD static int bt_item_expl_player_hit(BT_DEVICE BtState* s, int nb_explosions
 
 /* consumed by bt_scalar_gold_pickup below */
 BT_HD static float bt_scalar_chance_damages(BT_DEVICE BtState* s, unsigned short bucket);
-BT_HD static float bt_enemy_incoming_damage(BT_DEVICE BtState* s, int slot, float value);
+BT_HD static double bt_enemy_incoming_damage(BT_DEVICE BtState* s, int slot, double value);
 
 /* ---------------------------------------------------------------------------
  * Player healing.
@@ -408,7 +408,7 @@ BT_HD static float bt_scalar_explosion_damage_mult(BT_DEVICE BtState* s) {
  * handle_stat_damages and the dodge riposte both hit through a null hitbox. */
 BT_HD static float bt_scalar_target_bonus_pct(BT_DEVICE BtState* s, int j) {
     float pct = 0.0f;
-    float hp = s->ehp[j], maxhp = s->emax[j];
+    double hp = s->ehp[j], maxhp = s->emax[j];
     for (int a = 0; a < s->n_bk_active; a++) {
         int r = (int)s->bk_active[a];
         BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[r];

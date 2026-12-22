@@ -146,7 +146,7 @@ BT_HD static void bt_bullet_hell_configure(BT_DEVICE BtState* s, int scene) {
     s->bh_scene = (unsigned char)scene;
     s->bh_spawn_rate = (double)H->spawn_rate - w / 20.0;
     s->bh_speed = (double)H->projectile_speed + w * 2.0;
-    float base = 1.0f + H->damage_increase_each_wave * (float)(s->wave - 1);
+    double base = 1.0 + H->damage_increase_each_wave * (double)(s->wave - 1);
     s->bh_damage = bt_enemy_final_damage(s, base, -50.0f);
     s->bh_active = 1;
     s->bh_n = 0;
@@ -191,14 +191,14 @@ BT_HD static void bt_bullet_hell_fire(BT_DEVICE BtState* s, int e) {
     float rot = bt_atan2f(G->dir_y, G->dir_x);   /* direction.angle_to_point(ZERO): Vector2 angle */
     int spd = (int)(s->bh_speed * (double)G->speed_factor);         /* spawn_projectile(rot, spd: int) */
     /* get_base_damage(current_wave) into Hitbox.set_damage(p_value: int) */
-    float dmg = (float)(int)(((double)s->bh_damage + (double)BT_BULLET_HELLS[s->bh_scene].damage_increase_each_wave
+    double dmg = (long long)((s->bh_damage + (double)BT_BULLET_HELLS[s->bh_scene].damage_increase_each_wave
                               * (double)(s->wave - 1)) * (double)G->damage_factor);
     int pj = bt_spawn_projectile(s, s->bh_x[e] + ox, s->bh_y[e] + oy, rot, (float)spd, dmg,
                                  BT_SHAPE_CIRCLE, BT_BH_PROJ_RADIUS, 0.0f, 0.0f, rot, 0);
     if (pj < 0) return;
     s->pr_bhgen[pj] = (unsigned char)g;
-    s->pr_sint_x[pj] = 0.0f;
-    s->pr_sint_y[pj] = 0.0f;
+    s->pr_data[pj].sinusoid.x = 0.0f;
+    s->pr_data[pj].sinusoid.y = 0.0f;
 }
 
 /* BulletSpawner._physics_process: tick += delta * enemy_time_factor, and every whole interval strictly exceeded fires a shot.  Runs after
@@ -237,10 +237,10 @@ BT_HD static void bt_bh_projectile_move(BT_DEVICE BtState* s, int p) {
     float dt = BT_DT * s->enemy_time_factor;
     float offx = 0.0f, offy = 0.0f;
     if (G->sin_ax != 0.0f || G->sin_ay != 0.0f) {
-        s->pr_sint_x[p] += dt * G->sin_sx;
-        s->pr_sint_y[p] += dt * G->sin_sy;
-        offx = bt_sinf(s->pr_sint_x[p]) * G->sin_ax * 0.5f;
-        offy = bt_sinf(s->pr_sint_y[p]) * G->sin_ay * 0.5f;
+        s->pr_data[p].sinusoid.x += dt * G->sin_sx;
+        s->pr_data[p].sinusoid.y += dt * G->sin_sy;
+        offx = bt_sinf(s->pr_data[p].sinusoid.x) * G->sin_ax * 0.5f;
+        offy = bt_sinf(s->pr_data[p].sinusoid.y) * G->sin_ay * 0.5f;
     }
     s->prx[p] += (s->prvx[p] + offx) * dt;
     s->pry[p] += (s->prvy[p] + offy) * dt;

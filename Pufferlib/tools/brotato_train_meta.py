@@ -359,6 +359,8 @@ def build_smoke_report(
 
     for idx, r in enumerate(rows):
         for k, v in r.items():
+            if k is None or v is None or not str(v).strip():
+                continue
             val = float(v)
             if not math.isfinite(val):
                 non_finite_records.append({"row": idx, "step": r.get("agent_steps"), "field": k, "value": v})

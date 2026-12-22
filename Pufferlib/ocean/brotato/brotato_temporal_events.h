@@ -258,11 +258,12 @@ BT_HD static void bt_temporal_gold_stat_tick(BT_DEVICE BtState* s) {
         for (int c = 0, n = bt_row_owned(s, row); c < n; c++) {
             int pct = 0, cap = 0;
             if (!bt_row_get(s, row, E, c, &pct, &cap)) break;
-            float value = (float)pct * 0.01f * s->materials;
-            float actual = bt_maxf(1.0f, bt_fabsf(value));
-            if (cap > 0) actual = bt_minf(actual, (float)cap);
-            if (value < 0.0f) s->materials = bt_maxf(0.0f, s->materials - (float)(int)actual);
-            else s->materials += (float)(int)actual;
+            double value = (pct / 100.0) * s->materials;
+            double actual = value < 0 ? -value : value;
+            if (actual < 1) actual = 1;
+            if (cap > 0 && actual > cap) actual = cap;
+            s->materials += value < 0 ? -(long long)actual : (long long)actual;
+            if (s->materials < 0) s->materials = 0;
         }
     }
 }

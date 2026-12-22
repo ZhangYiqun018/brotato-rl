@@ -129,7 +129,7 @@ BT_HD static void bt_progress_ban_token(BT_DEVICE BtState* s) {
     s->ban_tokens++;
 }
 
-BT_HD static int bt_progress_lvl_reroll_price(BT_DEVICE BtState* s);
+BT_HD static long long bt_progress_lvl_reroll_price(BT_DEVICE BtState* s);
 
 BT_HD static int bt_upgrade_tier(int level, int tier) {
     if (level == 5) return 2;
@@ -209,8 +209,8 @@ BT_HD static void bt_progress_roll_upgrade(BT_DEVICE BtState* s) {
 }
 
 BT_HD static void bt_progress_award_levels(BT_DEVICE BtState* s) {
-    while (s->xp >= (float)s->xp_need) {
-        s->xp -= (float)s->xp_need;
+    while (s->xp >= s->xp_need) {
+        s->xp -= s->xp_need;
         s->level++;
         /* main.gd:863 on_levelled_up: a DIRECT Resource play (no pick draw) with
          * always_play true, once per level gained. */
@@ -233,18 +233,18 @@ BT_HD static void bt_progress_award_levels(BT_DEVICE BtState* s) {
     }
 }
 
-BT_HD static void bt_progress_add_xp(BT_DEVICE BtState* s, float value) {
+BT_HD static void bt_progress_add_xp(BT_DEVICE BtState* s, double value) {
     if (value <= 0.0f) return;
     /* run_data.gd:747-752 add_xp: `value` is declared `value: int`, so every
      * caller's float (the manage_harvesting total, a gold pickup's value) is
      * truncated toward zero on the way in; the multiply is then
      * value * (1 + xp_gain/100). */
-    value = (float)(int)value;
+    value = (long long)value;
     if (value <= 0.0f) return;
     /* xp_gain has no core stat id; the effective value is the permanent SUM
      * effect plus this wave's stats_next_wave temp (celery_tea / peacock). */
     float xp_gain = bt_temporal_scalar_effective(s, BT_ISTR_XP_GAIN);
-    s->xp = (float)(s->xp + value * (1.0 + (double)xp_gain / 100.0));
+    s->xp += value * (1.0 + xp_gain / 100.0);
     bt_progress_award_levels(s);
 }
 
@@ -516,7 +516,7 @@ BT_HD static void bt_progress_open_shop(BT_DEVICE BtState* s) {
  * its OWN gold-priced reroll counter (the shop's paid_rerolls is not
  * consumed); the price is ItemService.get_reroll_price(current_wave, count)
  * with the reroll_price stat discount, exactly like the shop's. */
-BT_HD static int bt_progress_lvl_reroll_price(BT_DEVICE BtState* s) {
+BT_HD static long long bt_progress_lvl_reroll_price(BT_DEVICE BtState* s) {
     return bt_discounted_reroll(s, s->lvl_reroll_count);
 }
 BT_HD static float bt_progress_choose_upgrade(BT_DEVICE BtState* s, int action) {
@@ -551,9 +551,9 @@ BT_HD static float bt_progress_choose_upgrade(BT_DEVICE BtState* s, int action) 
         int offers = 0;
         for (int i = 0; i < 4; i++) offers += bt_lvl_offer_present(s, i);
         if (offers <= 1) return 0.0f;
-        int cost = bt_progress_lvl_reroll_price(s);
-        if (s->materials < (float)cost) return 0.0f;
-        s->materials -= (float)cost;
+        long long cost = bt_progress_lvl_reroll_price(s);
+        if (s->materials < cost) return 0.0f;
+        s->materials -= cost;
         s->lvl_reroll_count++;
         bt_progress_roll_upgrade(s);   /* show_upgrades_for_level(_level) */
         return 0.0f;
@@ -651,7 +651,7 @@ BT_HD static void bt_progress_piggy_bank(BT_DEVICE BtState* s) {
     float pct = s->scalar_effect[BT_ISTR_GAIN_PCT_GOLD_START_WAVE];
     int apply = (pct > 0.0f && s->wave <= BT_WAVES) || pct < 0.0f;
     if (pct < 0.0f && s->wave > BT_WAVES) pct = -100.0f;
-    if (apply) s->materials += (float)(int)(s->materials * pct * 0.01f);
+    if (apply) s->materials += (long long)(s->materials * (pct / 100.0));
 }
 
 /* upgrades_ui.gd:130-138: per crate, roll every extra_item_in_crate entry
@@ -1043,9 +1043,9 @@ BT_HD static float bt_progress_shop_action_core(BT_DEVICE BtState* s, int action
         /* set_reroll_button_price (:479-481): the price is 0 while free rerolls
          * remain OR the bonus-emptied-shop reroll is pending. */
         int free = s->free_rerolls_remaining > 0 || s->has_bonus_free_reroll;
-        int cost = free ? 0 : s->shop_reroll_price;   /* the stored button price */
-        if (s->materials < (float)cost) return 0.0f;
-        s->materials -= (float)cost;
+        long long cost = free ? 0 : s->shop_reroll_price;   /* the stored button price */
+        if (s->materials < cost) return 0.0f;
+        s->materials -= cost;
         /* _on_RerollButton_pressed :443-449: free rerolls are consumed first;
          * the bonus reroll only when no free reroll remains. */
         if (s->free_rerolls_remaining > 0 && !s->has_bonus_free_reroll) s->free_rerolls_remaining--;
@@ -1117,7 +1117,7 @@ BT_HD static float bt_progress_shop_action_core(BT_DEVICE BtState* s, int action
     if (kind == BT_SHOP_WEAPON && !bt_wshop_slot_can_buy(s, action)) return 0.0f;
     /* the node's STORED price (shop_item.gd:129-140): the buy gate compares the
      * currency against `value`, never against a re-derived current-wave price */
-    float price = bt_shop_slot_price(s, action);
+    double price = bt_shop_slot_price(s, action);
     if (bt_wshop_currency(s) < price) return 0.0f;
     bt_wshop_pay(s, price);
     if (kind == BT_SHOP_WEAPON && s->shop_meca[action]) {
@@ -1201,7 +1201,8 @@ BT_HD static void bt_progress_harvest(BT_DEVICE BtState* s) {
         bt_progress_add_xp(s, harvest_val);        /* RunData.add_xp(value: int) */
     } else {
         /* RunData.remove_gold(abs(val) as int) -- the abs is truncated too. */
-        s->materials = bt_maxf(0.0f, s->materials - (float)(int)bt_fabsf(harvest_val));
+        s->materials -= (long long)bt_fabsf(harvest_val);
+        if (s->materials < 0) s->materials = 0;
     }
     /* main.gd:1277-1278 `if harvesting_stat > 0: _harvesting_timer.start()`: the
      * growth/shrink runs 0.66 s (40 ticks) LATER, inside the window. */
