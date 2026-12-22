@@ -1133,6 +1133,11 @@ int main(void) {
         bt_recompute_links(&A);
         check_near(A.scalar_effect[BT_ISTR_XP_GAIN], 0.0f, 0.0f,
                    "free weapon slot link reaches zero at full capacity");
+        /* run_data.gd:1953-1955, captain_effect_1.tres:9,15 */
+        A.scalar_effect[BT_ISTR_WEAPON_SLOT] = 8;
+        bt_recompute_links(&A);
+        check_near(A.scalar_effect[BT_ISTR_XP_GAIN], 120.0f, 0.0f,
+                   "Captain reads live slot capacity for XP");
 
         init(BT_CHARACTER_CURIOUS);
         float curious_xp = A.scalar_effect[BT_ISTR_XP_GAIN];

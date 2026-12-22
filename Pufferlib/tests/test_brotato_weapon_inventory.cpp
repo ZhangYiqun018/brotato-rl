@@ -287,8 +287,12 @@ static void test_full_loadout(void) {
     check_eq(bt_weapon_buy(&S, (unsigned short)extra, 0, 0.0f), -1, "buy with no slot and no duplicate rejected");
     check_eq((int)S.wpn_overflow, 1, "rejected buy sets wpn_overflow");
     check_eq(bt_weapon_count(&S), 6, "rejected buy does not change the loadout");
-    check_eq(bt_weapon_add(&S, (unsigned short)extra, 0, 0.0f), -1, "hard 6-slot bound rejects a 7th add");
-    check_eq(bt_weapon_count(&S), 6, "hard bound keeps count at 6");
+    /* baby/effects/baby_effect_1.tres:9 */
+    S.scalar_effect[BT_ISTR_WEAPON_SLOT] = 24;
+    for (int i = 6; i < 24; i++)
+        check_eq(bt_weapon_buy(&S, (unsigned short)extra, 0, 0.0f), i, "fill expanded slots");
+    check_eq(bt_weapon_add(&S, (unsigned short)extra, 0, 0.0f), -1, "reject a 25th copy");
+    check_eq(bt_weapon_count(&S), 24, "full Baby inventory");
 }
 
 /* base_shop.gd:602-615 buy_weapon with a full loadout -> auto-combination. */
@@ -668,9 +672,9 @@ static void test_starting_weapons(void) {
     check_eq((int)S.wpn_start_overflow, 1, "queue overflow is flagged");
     check_eq((int)S.wpn_start_count, BT_WEAPON_START_MAX, "queue is filled to its bound");
     int added = bt_weapon_starting_apply(&S);
-    check_eq(added, BT_WEAPON_SLOTS, "every queued starting weapon is applied up to the 6-slot bound");
-    check_eq(bt_weapon_count(&S), BT_WEAPON_SLOTS, "loadout holds as many as the record can");
-    check_eq((int)S.wpn_overflow, 1, "starting weapons past the 6-slot bound are an explicit overflow");
+    check_eq(added, BT_WEAPON_START_MAX, "RunData.add_weapon appends all queued copies");
+    check_eq(bt_weapon_count(&S), added, "queue drained into the inventory");
+    check_eq((int)S.wpn_overflow, 0, "all queued copies fit");
     /* invalid starting id is rejected explicitly */
     fresh(20u);
     S.scalar_effect[BT_ISTR_WEAPON_SLOT] = 6.0f;
@@ -743,7 +747,7 @@ static void test_remove_all_and_reset(void) {
     for (int i = 0; i < 3; i++) bt_weapon_add(&S, (unsigned short)ids[i], 1, 0.3f);
     bt_weapon_remove_all(&S);
     check_eq(bt_weapon_count(&S), 0, "remove_all empties the loadout");
-    for (int i = 0; i < BT_WEAPON_SLOTS; i++) {
+    for (int i = 0; i < BT_WEAPON_CAPACITY; i++) {
         check_eq((int)S.wpn_id[i], (int)BT_WEAPON_NONE, "reset id slot is BT_WEAPON_NONE");
         check(S.wpn_uid[i] == BT_WEAPON_UID_NONE, "reset uid slot is none");
         check_near(S.wpn_curse[i], 0.0f, 1e-6f, "reset curse is 0");
@@ -883,6 +887,37 @@ static void test_character_weapon_effects(void) {
           "without the Diver effect the harpoon price follows the normal formula");
 }
 
+static void test_extended_loadout(void) {
+    /* multitasker_effect_1.tres:9, run_data.gd:1953-1975,2023-2045 */
+    unsigned short pistol = bt_weapon_id_from_name("weapon_pistol_1");
+    unsigned short fist = bt_weapon_id_from_name("weapon_fist_1");
+    bt_core_init(&S, 815u, 0, 1, BT_CHARACTER_MULTITASKER, pistol);
+    S.phase = 1;
+    for (int i = 1; i < 11; i++)
+        check_eq(bt_weapon_buy(&S, fist, 0, 0.0f), i, "buy through slot 11");
+    check_eq(bt_weapon_buy(&S, pistol, 0, 0.0f), 11, "fill slot 12");
+    check(bt_weapon_can_combine(&S, 0), "partner outside visible slots");
+    check(!bt_weapon_slot_available(&S, pistol), "full loadout");
+    check(bt_wshop_can_buy(&S, pistol), "full loadout allows auto-combine");
+    bt_wshop_combine(&S, 11);
+    check(S.wpn_count == 11 && S.wpn_id[10] == bt_weapon_id_from_name("weapon_pistol_2"),
+          "combine slot 12 with slot 1 and append upgrade");
+    float gold = S.materials;
+    bt_wshop_recycle(&S, 10);
+    check(S.wpn_count == 10 && S.materials > gold && S.wpn_id[10] == BT_WEAPON_NONE,
+          "recycle slot 11");
+    bt_weapon_wave_begin(&S);
+    BtPlayerWeaponStats stats;
+    check(bt_weapon_stats(&S, 9, &stats) && S.wpn_cd[9] > 0, "slot 10 has live combat stats");
+    /* weapons_container.gd:61-65 */
+    float x, y;
+    const BtWeaponGeom* geom = &BT_WEAPON_GEOM[BT_WEAPONS[fist].geom];
+    bt_melee_origin(&S, 12, 9, geom, &x, &y);
+    check_near(y + geom->attach_y - S.py, -114.0f, 1e-4f, "12-weapon ring radius 90");
+    bt_ranged_origin(&S, 24, 12, geom, &x, &y);
+    check_near(x + geom->attach_x - S.px, -150.0f, 1e-4f, "24-weapon ring radius 150");
+}
+
 int main(void) {
     /* These fixtures hand-build a BtState and never run bt_core_init, which is
      * the only initializer for the two RNG-model gates; without this they would
@@ -910,6 +945,7 @@ int main(void) {
     test_remove_all_and_reset();
     test_weapon_stat_effects();
     test_character_weapon_effects();
+    test_extended_loadout();
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

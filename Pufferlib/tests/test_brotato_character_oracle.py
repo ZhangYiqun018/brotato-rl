@@ -66,6 +66,9 @@ def sim(oracle, tmp_path_factory) -> dict:
 
 def character_diffs(god: dict, sim: dict) -> list[str]:
     diffs = []
+    for key in ("weapon_slots", "weapon_slot_limit", "slot_trace"):
+        if god[key] != sim[key]:
+            diffs.append(f"{key}: godot {god[key]} sim {sim[key]}")
     for name, v in sim["stats"].items():
         if name in god["stats"]:
             if abs(god["stats"][name] - v) > TOL:
@@ -109,5 +112,5 @@ def test_supported_characters_match_engine(oracle, sim):
     REPORT.write_text("\n".join(lines) + "\n")
     print("character oracle: supported %d / %d, mismatching %d (report %s)"
           % (len(supported), len(sim), len(failures), REPORT))
-    assert supported, "the sim supports no character"
+    assert len(supported) == 74
     assert not failures, "\n".join("%s: %s" % (c, "; ".join(d)) for c, d in failures.items())

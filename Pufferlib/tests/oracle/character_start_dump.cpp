@@ -24,6 +24,45 @@ static void json_str(const char* s) {
     putchar('"');
 }
 
+static void slot_trace(unsigned short ch) {
+    if (ch == BT_CHARACTER_BABY) {
+        S.phase = 2;
+        S.level = 25;
+        S.pending_upgrades = 24;
+        bt_progress_roll_upgrade(&S);
+        for (int i = 0; i < 24; i++) {
+            int n = 0;
+            for (int j = 0; j < 4; j++) n += bt_lvl_offer_present(&S, j);
+            if (n == 1) bt_progress_choose_upgrade(&S, 0);
+            float obs[BT_OBS_SIZE];
+            bt_core_observe(&S, obs);
+            int cap = bt_weapon_slot_cap(&S);
+            if (cap != S.weapon_slot_limit || obs[140] != cap / 6.0f) cap = -1;
+            printf("%s[%d,%d]", i ? "," : "", n, cap);
+        }
+        return;
+    }
+    if (ch != BT_CHARACTER_MULTITASKER && ch != BT_CHARACTER_SURVIVOR) return;
+    unsigned short weapon = S.wpn_id[0];
+    for (int i = 0; i < 24 && bt_weapon_slot_available(&S, weapon); i++) {
+        if (ch == BT_CHARACTER_SURVIVOR) {
+            S.phase = 2;
+            S.pending_items = 1;
+            S.pending_item_kind[0] = BT_CONS_ITEM_BOX;
+            bt_progress_next_crate_offer(&S);
+            if (S.crate_kind != BT_SHOP_WEAPON || !bt_action_legal(&S, BT_ACT_CRATE_TAKE)) break;
+            weapon = S.crate_id;
+            bt_progress_choose_upgrade(&S, BT_ACT_CRATE_TAKE);
+            if (S.wpn_id[S.wpn_count - 1] != weapon) break;
+        } else {
+            if (bt_weapon_buy(&S, weapon, 0, 0.0f) < 0) break;
+        }
+        float dmg = ch == BT_CHARACTER_MULTITASKER ? bt_core_stat_read(&S, 5) : 0;
+        printf("%s[%d,%d,%.6g]", i ? "," : "", (int)S.wpn_count,
+               bt_weapon_slot_cap(&S) - (int)S.wpn_count, (double)dmg);
+    }
+}
+
 int main(void) {
     char ch_name[128], wp_name[128];
     while (scanf("%127s %127s", ch_name, wp_name) == 2) {
@@ -69,6 +108,9 @@ int main(void) {
                 first = 0;
             }
         }
+        printf("],\"weapon_slots\":%d,\"weapon_slot_limit\":%d,\"slot_trace\":[",
+               (int)BT_CHARACTERS[ch].weapon_slots, (int)S.weapon_slot_limit);
+        slot_trace(ch);
         printf("]}\n");
     }
     return 0;

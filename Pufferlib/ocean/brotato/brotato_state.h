@@ -285,11 +285,9 @@ BT_HD static inline int bt_geom_index(int kind) {
 #define BT_MECA_MOD_MAX 16
 /* Pool slots per puddle type: the 40 live ones plus the despawning ones. */
 #define BT_PUDDLE_SLOTS 64
-/* Pending deferred weapon-hit deliveries (BtState.mhit_*).  A single frame
- * cannot produce more than a handful of NEW overlaps, but a wide sweep can
- * touch many enemies at once; 64 covers that with room to spare, and the
- * overflow path applies the hit immediately instead of dropping it. */
-#define BT_MELEE_MHIT_MAX 64
+#define BT_MELEE_MHIT_MAX 256
+/* Cover pooled enemies and retained neutral identities before sparse overflow. */
+#define BT_MELEE_HIT_BANKS 4
 /* Discrete one-head action space. Ids are PHASE-FACTORED (the same id means
  * different things in the combat / shop / level-up / crate contexts) and the
  * env publishes a per-phase mask through Agent.action_mask (bt_action_mask
@@ -800,7 +798,7 @@ typedef struct {
     unsigned short ticks, next;
 } BtBurnSource;
 
-#define BT_BURN_SOURCES (BT_MAX * BT_SLOTS)
+#define BT_BURN_SOURCES (BT_MAX * 6)
 #if BT_BURN_SOURCES > 65535 || BT_MAX_PET > 255
 #error "Burn record or summon source index exceeds its storage"
 #endif
@@ -837,14 +835,14 @@ typedef struct BtState {
     int rng_ready;
     unsigned short character, starting_weapon;
     unsigned char weapon_slot_limit;
-    unsigned short wpn_id[BT_SLOTS];
-    unsigned char wpn_tier[BT_SLOTS], wpn_cursed[BT_SLOTS];
-    float wpn_curse[BT_SLOTS], wpn_cd[BT_SLOTS];
-    float wpn_wmod[BT_SLOTS], wpn_fxcurse[BT_SLOTS][BT_WEAPON_FX_CURSE_MAX];
+    unsigned short wpn_id[BT_WEAPON_CAPACITY];
+    unsigned char wpn_tier[BT_WEAPON_CAPACITY], wpn_cursed[BT_WEAPON_CAPACITY];
+    float wpn_curse[BT_WEAPON_CAPACITY], wpn_cd[BT_WEAPON_CAPACITY];
+    float wpn_wmod[BT_WEAPON_CAPACITY], wpn_fxcurse[BT_WEAPON_CAPACITY][BT_WEAPON_FX_CURSE_MAX];
     unsigned char wpn_set_tier[BT_NWEAPON_SETS];
     signed char player_facing;
-    int wpn_tracked[BT_SLOTS];
-    unsigned int wpn_uid[BT_SLOTS], wpn_uid_next;
+    int wpn_tracked[BT_WEAPON_CAPACITY];
+    unsigned int wpn_uid[BT_WEAPON_CAPACITY], wpn_uid_next;
     unsigned char wpn_count, wpn_overflow, wpn_dirty;
     unsigned short wpn_start_id[BT_WEAPON_START_MAX];
     unsigned char wpn_start_cursed[BT_WEAPON_START_MAX];
@@ -852,14 +850,14 @@ typedef struct BtState {
     /* DLC 2 mechanized copies (dlc_2_data.gd:447-503 meca_item): is_meca,
      * meca_rank, meca_power, the MECA_PARTS counter effect and the ModularEffect
      * rows (core stat id, summed value) in effects order. */
-    unsigned char wpn_meca[BT_SLOTS], wpn_meca_rank[BT_SLOTS];
-    int wpn_meca_power[BT_SLOTS], wpn_meca_parts[BT_SLOTS];
-    unsigned char wpn_mod_n[BT_SLOTS], wpn_mod_stat[BT_SLOTS][BT_MECA_MOD_MAX];
-    int wpn_mod_val[BT_SLOTS][BT_MECA_MOD_MAX];
+    unsigned char wpn_meca[BT_WEAPON_CAPACITY], wpn_meca_rank[BT_WEAPON_CAPACITY];
+    int wpn_meca_power[BT_WEAPON_CAPACITY], wpn_meca_parts[BT_WEAPON_CAPACITY];
+    unsigned char wpn_mod_n[BT_WEAPON_CAPACITY], wpn_mod_stat[BT_WEAPON_CAPACITY][BT_MECA_MOD_MAX];
+    int wpn_mod_val[BT_WEAPON_CAPACITY][BT_MECA_MOD_MAX];
     /* item_popup.gd:417-435 the mechanize preview, cached per weapon copy for one
      * shop visit: its two EffectOption rows; wpn_mopt_ok 0 = not drawn yet. */
-    unsigned char wpn_mopt_ok[BT_SLOTS], wpn_mopt_stat[BT_SLOTS][2];
-    int wpn_mopt_val[BT_SLOTS][2];
+    unsigned char wpn_mopt_ok[BT_WEAPON_CAPACITY], wpn_mopt_stat[BT_WEAPON_CAPACITY][2];
+    int wpn_mopt_val[BT_WEAPON_CAPACITY][2];
     unsigned char shop_kind[4];
     unsigned short shop_id[4];
     /* dlc_2_data.gd:436-445 a mechanized weapon offer and its two EffectOption
@@ -876,10 +874,10 @@ typedef struct BtState {
      * (bt_progress_roll_shop); shop_reroll_price below stores the same class of
      * value for the reroll button.  0 = never stamped (a hand-built state). */
     unsigned short shop_price_wave[4];
-    float wpn_melee_t[BT_SLOTS], wpn_melee_atk_dur[BT_SLOTS];
-    float wpn_melee_back_dur[BT_SLOTS], wpn_melee_recoil_dur[BT_SLOTS];
-    float wpn_melee_recoil[BT_SLOTS], wpn_melee_maxrange[BT_SLOTS];
-    float wpn_melee_atkdist[BT_SLOTS], wpn_melee_rot[BT_SLOTS], wpn_melee_tdist[BT_SLOTS];
+    float wpn_melee_t[BT_WEAPON_CAPACITY], wpn_melee_atk_dur[BT_WEAPON_CAPACITY];
+    float wpn_melee_back_dur[BT_WEAPON_CAPACITY], wpn_melee_recoil_dur[BT_WEAPON_CAPACITY];
+    float wpn_melee_recoil[BT_WEAPON_CAPACITY], wpn_melee_maxrange[BT_WEAPON_CAPACITY];
+    float wpn_melee_atkdist[BT_WEAPON_CAPACITY], wpn_melee_rot[BT_WEAPON_CAPACITY], wpn_melee_tdist[BT_WEAPON_CAPACITY];
     /* Deferred melee hitbox scan.  The engine's Hitbox is an Area2D whose
      * overlap is reported by the physics server one frame after the state it is
      * tested against: Physics2DServer forms the pair as it steps (the transforms
@@ -897,11 +895,11 @@ typedef struct BtState {
      * it and the overlap scan runs at the FRONT of the next frame, where the
      * enemy bodies still hold that frame's positions (the enemy pass has not run
      * yet) - no per-enemy storage and no extra copying. */
-    float wpn_melee_scan_cx[BT_SLOTS], wpn_melee_scan_cy[BT_SLOTS];
-    float wpn_melee_scan_ang[BT_SLOTS];
-    float wpn_melee_scan_ox[BT_SLOTS], wpn_melee_scan_oy[BT_SLOTS];
-    float wpn_melee_scan_phi[BT_SLOTS];
-    unsigned char wpn_melee_scan_pend[BT_SLOTS];
+    float wpn_melee_scan_cx[BT_WEAPON_CAPACITY], wpn_melee_scan_cy[BT_WEAPON_CAPACITY];
+    float wpn_melee_scan_ang[BT_WEAPON_CAPACITY];
+    float wpn_melee_scan_ox[BT_WEAPON_CAPACITY], wpn_melee_scan_oy[BT_WEAPON_CAPACITY];
+    float wpn_melee_scan_phi[BT_WEAPON_CAPACITY];
+    unsigned char wpn_melee_scan_pend[BT_WEAPON_CAPACITY];
     /* The swing's accuracy spread, drawn ONCE at the swing's flush
      * (weapon.gd:344-346 update_current_spread -> _current_shoot_spread) and
      * then constant for the whole swing.  weapon.gd:182 sets `rotation` EVERY
@@ -911,9 +909,9 @@ typedef struct BtState {
      * Knight's weapon rotates 1.60339 -> 1.63940 -> 1.63774 rad across three
      * frames of one thrust while the core held 1.37237, and the aim difference
      * is what made the core miss an enemy the game hit. */
-    float wpn_melee_spread[BT_SLOTS];
+    float wpn_melee_spread[BT_WEAPON_CAPACITY];
     /* weapon.gd:185-194 两类武器在攻击期间都跟随同一节点，槽位可被回收。 */
-    unsigned int wpn_target_uid[BT_SLOTS];
+    unsigned int wpn_target_uid[BT_WEAPON_CAPACITY];
     /* weapon.gd:359 `_hitbox.set_knockback(Vector2(cos(rotation), sin(rotation)),
      * ...)` runs in shoot(), so the hitbox's knockback direction is the weapon
      * rotation AT THE SHOT -- it does NOT follow the per-frame re-aim the swing
@@ -921,14 +919,10 @@ typedef struct BtState {
      * direction).  Measured: retail Knight swing at row 172 has rotation
      * 1.37237 rad (78.6 deg); the corpse it kills at row 183 drifts at 90.53
      * deg, which is exactly 0.2*(78.6) + 0.8*(player->victim 93.48). */
-    float wpn_melee_shoot_dir[BT_SLOTS];
-    unsigned short wpn_target[BT_SLOTS], wpn_melee_shots[BT_SLOTS];
-    /* Per-swing per-target gate keyed by the source-OBJECT identity
-     * (bt_object_uid), not the reusable live slot: a weapon.gd ignored_objects
-     * equivalent.  BT_WPROJ_OBJECT_WORDS is the shared ((BT_OBJECT_UID_MAX + 32)
-     * / 32) arena bound; the melee step clears the whole per-slot set when a
-     * swing begins, a safe per-swing bounded clear. */
-    unsigned int wpn_melee_attack_id[BT_SLOTS], wpn_melee_hit[BT_SLOTS][BT_WPROJ_OBJECT_WORDS];
+    float wpn_melee_shoot_dir[BT_WEAPON_CAPACITY];
+    unsigned short wpn_target[BT_WEAPON_CAPACITY], wpn_melee_shots[BT_WEAPON_CAPACITY];
+    unsigned int wpn_melee_attack_id[BT_WEAPON_CAPACITY];
+    BtUidSet wpn_melee_hit[BT_WEAPON_CAPACITY][BT_MELEE_HIT_BANKS];
     /* Pending weapon-hit deliveries.  unit.gd:610-611 connects each Hurtbox's
      * `area_entered` to a function that `call_deferred`s the real handler, and
      * Godot's flush runs at a frame boundary, so an overlap detected in frame N
@@ -946,10 +940,10 @@ typedef struct BtState {
     unsigned short mhit_uid[BT_MELEE_MHIT_MAX];
     unsigned char mhit_slot[BT_MELEE_MHIT_MAX];
     int mhit_stamp[BT_MELEE_MHIT_MAX];
-    unsigned char mhit_n;
-    unsigned char wpn_melee_atk[BT_SLOTS], wpn_melee_anim[BT_SLOTS], wpn_melee_phase[BT_SLOTS];
-    unsigned char wpn_melee_hit_on[BT_SLOTS], wpn_melee_shooting[BT_SLOTS];
-    unsigned char wpn_melee_pending[BT_SLOTS], wpn_melee_ddr[BT_SLOTS], wpn_melee_facing[BT_SLOTS];
+    unsigned short mhit_n;
+    unsigned char wpn_melee_atk[BT_WEAPON_CAPACITY], wpn_melee_anim[BT_WEAPON_CAPACITY], wpn_melee_phase[BT_WEAPON_CAPACITY];
+    unsigned char wpn_melee_hit_on[BT_WEAPON_CAPACITY], wpn_melee_shooting[BT_WEAPON_CAPACITY];
+    unsigned char wpn_melee_pending[BT_WEAPON_CAPACITY], wpn_melee_ddr[BT_WEAPON_CAPACITY], wpn_melee_facing[BT_WEAPON_CAPACITY];
     unsigned char wtb_type[16];
     unsigned short wtb_key[16]; int wtb_val[16], n_wtb;
     unsigned short wcb_set[16], wcb_key[16]; int wcb_val[16], n_wcb;
@@ -985,10 +979,10 @@ typedef struct BtState {
      * drained by the next frame's player-hurt flush (bt_player_hitq_apply),
      * the same MessageQueue boundary the contact hit uses. */
     BtHitQueue hitq;
-    unsigned char wrng_shoot[BT_SLOTS], wrng_phase[BT_SLOTS];
-    unsigned char wrng_carbon_next[BT_SLOTS];
-    float wrng_anim[BT_SLOTS], wrng_spread[BT_SLOTS], wrng_rot[BT_SLOTS];
-    int wrng_shots[BT_SLOTS], wrng_attack_id[BT_SLOTS];
+    unsigned char wrng_shoot[BT_WEAPON_CAPACITY], wrng_phase[BT_WEAPON_CAPACITY];
+    unsigned char wrng_carbon_next[BT_WEAPON_CAPACITY];
+    float wrng_anim[BT_WEAPON_CAPACITY], wrng_spread[BT_WEAPON_CAPACITY], wrng_rot[BT_WEAPON_CAPACITY];
+    int wrng_shots[BT_WEAPON_CAPACITY], wrng_attack_id[BT_WEAPON_CAPACITY];
     /* weapon.gd:192-194 call_deferred("deferred_shoot"): the FIRE DECISION is
      * made in _physics_process but the shot itself -- its accuracy/audio/spread
      * draws and its get_next_cooldown draw -- runs in the frame's
@@ -997,8 +991,8 @@ typedef struct BtState {
      * queued first and the FIFO runs it first: player.gd:302/440's two draws
      * precede the shot's four).  A slot with `wrng_pend` set made its decision
      * this step and fires in this step's flush phase, in slot order. */
-    unsigned char wrng_pend[BT_SLOTS];
-    float wrng_pend_rot[BT_SLOTS];
+    unsigned char wrng_pend[BT_WEAPON_CAPACITY];
+    float wrng_pend_rot[BT_WEAPON_CAPACITY];
     unsigned char e_charmed[BT_MAX], e_charm_shield[BT_MAX];
     short e_charm_by[BT_MAX];
     float e_charm_timer[BT_MAX];
@@ -1134,6 +1128,7 @@ typedef struct BtState {
      * before the death, which is exactly why the source's corpse moves like a
      * live unit one more step and only then decays on the death knockback. */
     float e_cmdvx[BT_MAX], e_cmdvy[BT_MAX];
+    float e_cmd_factor[BT_MAX], e_cmd_kbx[BT_MAX], e_cmd_kby[BT_MAX];
     float edkx[BT_MAX], edky[BT_MAX];
     float edkbx[BT_MAX], edkby[BT_MAX];
     float emass[BT_MAX];                     /* base body mass (charge x5)   */
