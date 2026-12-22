@@ -99,30 +99,15 @@
 #define BT_BIRTH_RADIUS 72.0f  /* entity_birth.tscn CircleShape2D radius       */
 #define BT_QUEUE_LIMIT  100    /* entity_spawner.gd:15 QUEUE_LIMIT             */
 
-/* POD queue/birth bounds. The source Arrays are unbounded; the largest
- * same-spawn_timing fire batch over the shipped BT_GROUPS tables (sum of every
- * unit's max_number for the groups that share a timing) is under 300, so
- * BT_MAX_PENDING can never reject a real enqueue. A rejected push sets
- * pend_overflow (explicit failure, never a silent drop). Concurrent births are
- * bounded by (BT_BIRTH_FRAMES / BT_SPAWN_DELAY) = 20 open polls x (2 ordinary
- * + 1 tree + 1 boss + 1 summon + 1 structure + 1 pet) = 140, doubled for the
- * player-overlap restart. */
-/* Bound for the shop item-box copy rings and the pending-item-kind FIFO.  The
- * five shallow SPAWN queues use BT_MAX_PEND_SMALL and the deep ordinary-enemy
- * queue BT_MAX_PEND_ENEMY (both below). */
 #define BT_MAX_PENDING 512
-/* The ORDINARY-ENEMY queue is the one queue that genuinely overruns
- * BT_MAX_PENDING: the DEEP endless probe (Demon, endless, EVERY item granted,
- * 6 runs, tests/brotato_state_size.cpp) peaks at 522 queued enemies at the
- * BT_MAX=192 bound with a 4096-slot probe queue (616 at BT_MAX=100), while the
- * other five category queues peak at <= 39 (structures) and <= 29 (pets).
- * Sized 2048 with a loud pend_overflow. */
-#define BT_MAX_PEND_ENEMY 2048
-/* The five OTHER category queues are one-shot-per-event and never deep: with a
- * 4096-slot probe queue the DEEP endless probe (wave 554, every item) peaks at
- * <= 39 (structures) and <= 29 (pets), with trees/bosses/summons smaller still,
- * so 256 keeps >= 6x.  Loud pend_overflow + the per-queue drop counters. */
 #define BT_MAX_PEND_SMALL 256
+#define BT_MAX_PEND_ENEMY 98304
+#define BT_MAX_PEND_SUMMONS 8192
+/* entity_spawner.gd:124-151,283,687-690: LIFO, cleared every wave. In the
+ * final 60 s (all of endless, zone_service.gd:148) at most 1200 polls remain.
+ * Keep those reachable entries and the logical length for QUEUE_LIMIT. */
+#define BT_PEND_SUMMON_SLOTS 1248
+#define BT_PEND_ENEMY_SLOTS (2 * BT_PEND_SUMMON_SLOTS)
 #define BT_MAX_BIRTHS  256
 
 /* --- source enemy-instance pool (main.gd `_pool`) ------------------------
@@ -177,7 +162,13 @@
  * `src` is the summoning enemy's live slot (enemy.gd:334 source_spawner), -1 for
  * a queue spawn with no source (wave groups, spawner death children). */
 /* evo: the camp a spawn request copied from its source (spawn_request.gd:25-31). */
-typedef struct { unsigned short kind; unsigned short row; unsigned char neutral, is_boss; short src, charmed_by; float x, y; unsigned short group_count; unsigned char evo; } BtPending;
+typedef struct {
+    float x, y;
+    unsigned short kind, group_count;
+    union { unsigned short row; short src; };
+    signed char charmed_by;
+    unsigned char evo;
+} BtPending;
 /* One active EntityBirth: kind/neutral/is_boss + position + the frame countdown.
  * `bclass` is the EntityType branch entity_birth.gd takes: 0 = ENEMY/BOSS/
  * NEUTRAL (player-overlap restart, enemy/neutral spawn), 1 = STRUCTURE, 2 = PET
@@ -223,7 +214,7 @@ typedef struct {
 /* Curse percent is 40 + 2*min(wave-1,20) + randi_range(-30,30):
  * 101 possible cursed percentages (10..110), plus the uncursed value. */
 #define BT_MAX_VARIANTS 102
-typedef struct { int value, value2; unsigned short count; } BtRowVariant;
+typedef struct { int value, value2, count; } BtRowVariant;
 /* Ragged variant pool: first run allocated per row, then doubled up to
  * BT_MAX_VARIANTS.  Exhaustion sets curse_overflow (loud, never a silent drop).
  * Sized from the measured peak: the DEEP probe in tests/brotato_state_size.cpp
@@ -265,46 +256,15 @@ BT_HD static inline int bt_geom_index(int kind) {
  * ahead). */
 #define BT_ENDLESS_ELITE_SLOTS (2 * BT_ELITE_EVENTS)
 /* get_additional_elites_endless picks per elite group: ceil((wave - 20) / 10)
- * reaches 64 at wave 650. */
-#define BT_ELITE_GROUP_MAX 64
+ * reaches 98 at wave 1000. */
+#define BT_ELITE_GROUP_MAX ((BT_ENDLESS_WAVE_BOUND - 20 + 9) / 10)
 
-/* Enemy slot pool.  The source has no fixed pool: it caps the PLAIN enemy list
- * at entity_spawner.gd:152 max_enemies (100 authored, 135..144 for the
- * generated endless waves via zone_service.gd:48) and keeps bosses/elites/
- * neutrals in separate lists.  100 therefore saturates as soon as an elite or
- * boss is alive (DemonBaseline measures live enemies pinned at BT_MAX on deep
- * runs), so every list is now held at once: 144 plain + 12 transient group
- * overshoot + 2 bosses (difficulty_5_effect_4 double_boss) + 6 trees leaves
- * BT_MAX - 164 = 28 slots for concurrently LIVE elites.
- *
- * SUPPORTED RANGE (explicit, not "unbounded"): the elite demand is
- *   per endless elite event: 1 + bt_endless_extra_elites(w)
- *                             = 1 + ceil((w - 20) / 10)
- * (run_data.gd:785-788), so a single event at a time -- the usual case, one
- * scheduled event per window -- is exact through wave 290 (1+27 = 28) and
- * overflows from wave 300 on (1+28 = 29).  Several events landing on the same
- * wave, or the wave-10k boss+elite set, lower that ceiling proportionally
- * (6 events at one wave are exact only to wave ~60).  Beyond the ceiling the
- * sim must NOT clamp a boss/elite: bt_reserve_slot always yields its slot and
- * evicts a PLAIN enemy instead.  That eviction is loud and split by cause --
- * BtState.pool_cull_fallback when a plain/neutral spawn did it (the source's
- * cull shape), BtState.elite_slot_pressure when a BOSS/ELITE spawn did (the
- * source has no slot ceiling, so this is pure implementation-capacity loss, with
- * its own BT_CAP bit).  Exact spill for those runs belongs to the
- * implementation-capacity layer (brotato_capacity.h: bt_capacity_mask /
- * bt_capacity_require_clean), not to a bigger inline array.
- * The GENERATED-GROUP side has the same shape: nb = int(w * 0.2) grows without
- * bound, the generated copies keep landing until the WHOLE live list is full
- * (BT_MAX_LIVE_GROUPS), and every group past that cap is dropped with
- * BtState.group_overflow set -- loud, never a silent clamp (see
- * brotato_waves.h).
- * bt_group_perf_cull below is the source's own cap enforcement (plain list
- * only, drawn once per group event), so a legal run never reaches the
- * pool-full fallback; brotato_physics.h's BT_PHYS_MAX_BODIES /
- * BT_PHYS_PAIR_CAPACITY track this bound (BT_MAX + 4 arena bodies). */
+/* entity_spawner.gd:161-174 caps only the plain list at group events.
+ * Death clips, bosses, elites and neutrals also occupy resident slots. */
 #ifndef BT_MAX
-#define BT_MAX 192
+#define BT_MAX 352
 #endif
+#define BT_ENTITY_EXACT_WAVE 200
 /* brotato_physics.h cannot see BT_MAX (it is included above), so it carries the
  * same bound as a literal; fail loudly if the two ever drift. */
 #if BT_PHYS_MAX_BODIES < (BT_MAX + 4 + 32)
@@ -466,17 +426,9 @@ BT_HD static inline int bt_geom_index(int kind) {
 #define BT_HOLE_RADIUS 70.0f
 #define BT_HOLE_HEIGHT 70.0f
 
-/* Live enemy/pet projectiles (the `pr*` pool). Sized from the measured endless
- * peak: 27 simultaneous live projectiles at 100 live enemies (waves 40-60,
- * Demon, tests/brotato_state_size.cpp occupancy mode with a deep-wave jump) --
- * see the run in the commit message.  A spawn with every slot live sets
- * proj_overflow and increments proj_dropped -- never a silent drop. */
-/* Live enemy projectiles (bt_spawn_projectile).  The source has NO cap and 64
- * saturated from wave ~34.  The DEEP endless probe with EVERY item granted peaks
- * at 123 live at BT_MAX=100 and 344 at the BT_MAX=192 bound (2048-slot probe
- * pool), so 1024 carries ~3x; pr_overflow stays the loud guard. */
+/* shooting_attack_behavior.gd:301-306 allocates on a pool miss. */
 #ifndef BT_MAX_PROJ
-#define BT_MAX_PROJ 1024
+#define BT_MAX_PROJ 4096
 #endif
 /* Live consumable pickups (item boxes / garden fruit / kill drops).  The source
  * has NO cap (brotato_loot.h: "boxes accumulate across a wave as pickups free
@@ -691,23 +643,10 @@ struct BtReward {
     int on;
 };
 
-/* Ragged per-instance init-value pool (see pool_val[] in BtState).  A POOLABLE kind's id gets
- * one run of BT_MAX_KIND_INIT_OPS binary64 words -- the DENSE table's stride,
- * so the bump pool places id `n`'s run at exactly 9*n and a recycled descriptor
- * inherits exactly the bits the dense table would have kept.  The placement has
- * to match word for word: a reuse op may read a row its current life never
- * wrote, and the dense table served the PREVIOUS wave's bits there.
- * Sized from the measured peak: the DEEP probe in tests/brotato_state_size.cpp
- * (Demon, endless, EVERY item granted, wave 113) allocates 386 instance ids,
- * i.e. 3474 words, so 18432 words (= 9 x the 2048-id cap) carries ~5x headroom
- * at BT_MAX=100 and ~2.5x at the BT_MAX=192 bound.  The budget is exactly the
- * id cap's worth of runs, so pool_val_overflow is unreachable by construction
- * while BT_POOL_ID_CAP still admits an id.  BT_POOL_VAL_SCRATCH absorbs the
- * defensive scratch write so it can never leave the array. */
-#ifndef BT_POOL_VAL_WORDS
-#define BT_POOL_VAL_WORDS 13824
-#endif
-#define BT_POOL_VAL_SCRATCH BT_MAX_KIND_INIT_OPS
+/* Only non-poolable kinds need more than nine values (brachiosaurus.tscn).
+ * Their movement bank already supplies a distinct index per boss instance. */
+#define BT_POOL_INLINE_OPS 9
+#define BT_POOL_BOSS_OPS (BT_MAX_KIND_INIT_OPS - BT_POOL_INLINE_OPS)
 
 /* Numeric episode log. Kept first in BtState so the host Env can alias it. */
 struct Log {
@@ -731,6 +670,8 @@ struct Log {
     float snapshot_starts;
     float perf_snapshot;
     float episode_return_snapshot;
+    float entity_truncations, elite_slot_warnings;
+    float projectile_truncations, enemy_queue_wraps, summon_queue_wraps;
 };
 
 /* gain_stat_for_every_stat_effect mechanics live in brotato_item_effects.h:
@@ -844,8 +785,8 @@ struct Log {
 #define BT_BAN_CAPACITY 13
 BT_HOT_TYPE(float, BtHotEx, BT_MAX, BT_HOT_EX);
 BT_HOT_TYPE(float, BtHotEy, BT_MAX, BT_HOT_EY);
-BT_HOT_TYPE(float, BtHotEhp, BT_MAX, BT_HOT_EHP);
-BT_HOT_TYPE(float, BtHotEmax, BT_MAX, BT_HOT_EMAX);
+BT_HOT_TYPE(double, BtHotEhp, BT_MAX, BT_HOT_EHP);
+BT_HOT_TYPE(double, BtHotEmax, BT_MAX, BT_HOT_EMAX);
 BT_HOT_TYPE(float, BtHotEhx, BT_MAX, BT_HOT_EHX);
 BT_HOT_TYPE(float, BtHotEhy, BT_MAX, BT_HOT_EHY);
 BT_HOT_TYPE(unsigned char, BtHotEalive, BT_MAX, BT_HOT_EALIVE);
@@ -863,6 +804,22 @@ typedef struct {
 #if BT_BURN_SOURCES > 65535 || BT_MAX_PET > 255
 #error "Burn record or summon source index exceeds its storage"
 #endif
+typedef struct {
+    float burn_chance, burn_dmg, burn_dur, crit_chance, crit_dmg;
+} BtShotEffects;
+
+typedef union {
+    struct {
+        float r, rot, w;
+        unsigned short pivot, bullet;
+        unsigned char ordinal, inside;
+        signed char dir;
+    } orbit;
+    BtShotEffects shot;
+    struct { float x, y; } sinusoid;
+    struct { float x, y; } laser;
+} BtProjectileData;
+
 typedef struct BtState {
     /* numeric episode log; read by the harness, never touched by bt_core_reset */
     struct Log log;
@@ -1054,7 +1011,7 @@ typedef struct BtState {
      * means "no identity" (mint refused, token_overflow set -- never a silent
      * slot fallback).  The counter resets with the weapon-projectile world at
      * every wave start (bt_clear_wave_summons), when every source node is gone. */
-    /* Uids are 1..BT_OBJECT_UID_MAX (<= 11904 at the BT_MAX=192 bound), so the
+    /* Uids are 1..BT_OBJECT_UID_MAX, so the
      * per-slot/per-descriptor stores are 16-bit; object_uid_next (the minting
      * counter) stays 32-bit.  The guard below fails the build if the uid space
      * ever outgrows that. */
@@ -1072,9 +1029,9 @@ typedef struct BtState {
      * then free_entity -> add_node_to_pool, so a neutral's uid returns to its
      * kind's LIFO BT_POOL_DEATH_FRAMES frames after death.  Keyed by the SAME
      * pool ring cursor as the enemy descriptors, so the delay is identical. */
-    unsigned short ndly_uid[BT_POOL_DEATH_FRAMES][BT_MAX];
-    unsigned char ndly_kind[BT_POOL_DEATH_FRAMES][BT_MAX];
-    unsigned char ndly_n[BT_POOL_DEATH_FRAMES];
+    unsigned short ndly_uid[BT_MAX], ndly_head, ndly_count;
+    unsigned char ndly_kind[BT_MAX];
+    unsigned short ndly_n[BT_POOL_DEATH_FRAMES];
     /* Healer BoostZone membership per healer slot (target bitset). */
     unsigned char heal_in[BT_MAX][BT_HEAL_BYTES];
     /* player.gd:1100-1128 boost from a charmed Healer/Buffer: the player.tscn
@@ -1131,7 +1088,8 @@ typedef struct BtState {
      * `epend` stays the lowest slot (the damage path); this set drives the
      * per-enemy aftermath.  Cleared as each entry is consumed. */
     unsigned char e_contact[BT_MAX];
-    float edmg[BT_MAX], ecd[BT_MAX], espd[BT_MAX];
+    double edmg[BT_MAX];
+    float ecd[BT_MAX], espd[BT_MAX];
     float espeed_rand[BT_MAX]; /* Unit._speed_rand_value, retained across boosts */
     float ekbx[BT_MAX], ekby[BT_MAX];        /* stored Unit knockback vector */
     /* A killed unit's NODE outlives its `enemies`-list entry.  entity.gd:88-100
@@ -1380,8 +1338,9 @@ typedef struct BtState {
      * body_entered INSERTION-ORDER membership list of enemy slots (the zone mask
      * is the enemy layer, buffer.tscn:56) plus its length.  A member that leaves
      * the zone (or dies) is erased, exactly like Array.erase on body_exited. */
-    unsigned char zone_mem[BT_MAX][BT_MAX];
-    unsigned char zone_n[BT_MAX];
+#define BT_ZONE_MEMBERS 8192
+    unsigned short zone_mem[BT_ZONE_MEMBERS];
+    unsigned short zone_n[BT_MAX], zone_offset[BT_MAX], zone_used;
     float elastspread[BT_MAX];               /* base_direction_constant_spread alternation */
     unsigned char eshots[BT_MAX];            /* shots taken (long-cooldown cadence) */
     /* --- enemy special lifecycle (brotato_enemy_motion.h /
@@ -1403,7 +1362,7 @@ typedef struct BtState {
      * death clears it. */
     short e_source[BT_MAX];
     /* evil_mob.gd:11,32-55 gold_count / evolution, per live slot. */
-    unsigned short emob_count[BT_MAX];
+    int emob_count[BT_MAX];
     unsigned char emob_evo[BT_MAX];
     /* The percent modifiers of the boost currently in force (bt_buffer_boost),
      * kept so get_angry can ADD its own before recomputing (stargazer.gd:72-78
@@ -1416,22 +1375,20 @@ typedef struct BtState {
     float e_dmg_pct[BT_MAX];
     /* Deferred stargazer-death -> linked-lung death queue (iron_lung.gd:47-50);
      * drained once per frame by the lifecycle tick, never recursively. */
-#if BT_MAX > 255
-#error "Enemy slot or queue count exceeds byte storage"
-#endif
-    unsigned char lk_q[BT_MAX];
-    unsigned char n_lk_q;
+    unsigned short lk_q[BT_MAX];
+    unsigned short n_lk_q;
     /* --- player visual/footstep state (owner: brotato_player_visual.h) ----- */
     float player_fx_time, player_fx_inactive, player_fx_age[10];
     unsigned int player_fx_cycle;
     unsigned short player_fx_active;
     unsigned char player_fx_processing, player_anim_mode;
     bt_u64 player_anim_time;
-    float prx[BT_MAX_PROJ], pry[BT_MAX_PROJ], prvx[BT_MAX_PROJ], prvy[BT_MAX_PROJ], prdmg[BT_MAX_PROJ];
+    float prx[BT_MAX_PROJ], pry[BT_MAX_PROJ], prvx[BT_MAX_PROJ], prvy[BT_MAX_PROJ];
+    double prdmg[BT_MAX_PROJ];
     float prrot[BT_MAX_PROJ], prage[BT_MAX_PROJ];
     float prrad[BT_MAX_PROJ], prhx[BT_MAX_PROJ], prhy[BT_MAX_PROJ];
     unsigned char pralive[BT_MAX_PROJ];
-    unsigned short prcre[BT_MAX_PROJ];   /* this shot's creation ordinal        */
+    unsigned int prcre[BT_MAX_PROJ];   /* this shot's creation ordinal        */
     unsigned char prshape[BT_MAX_PROJ];      /* BT_SHAPE_* */
     /* BulletHellProjectile: its BT_BULLET_GENS row (BT_BH_NOT_HELL otherwise) and
      * projectile.gd sinusoidal_time. */
@@ -1439,35 +1396,13 @@ typedef struct BtState {
     /* projectile.gd:189-203 evolution_puddle_type: the shooter's camp at
      * set_from (BT_EVO_*, 0 none). */
     unsigned char pr_evo[BT_MAX_PROJ];
-    float pr_sint_x[BT_MAX_PROJ], pr_sint_y[BT_MAX_PROJ];
-    /* enemy_laser.gd offset_from_parent (global_position - from.global_position) */
-    float pr_lox[BT_MAX_PROJ], pr_loy[BT_MAX_PROJ];
-    /* EnemyProjectileRotating (BT_SHAPE_ORBIT): its Pivot ordinal on the owner
-     * (prsrc), local position.x, target distance, radial speed, and whether it
-     * overlapped the player's Hurtbox last frame (area_entered fires once). */
-    unsigned char pr_orb_piv[BT_MAX_PROJ];
-    float pr_orb_r[BT_MAX_PROJ], pr_orb_target[BT_MAX_PROJ], pr_orb_speed[BT_MAX_PROJ];
-    unsigned char pr_orb_in[BT_MAX_PROJ];
-    /* its Pivot's offset on the owner, rotation, rotation_speed and direction:
-     * every bullet of one pivot integrates the same values */
-    float pr_orb_ox[BT_MAX_PROJ], pr_orb_oy[BT_MAX_PROJ];
-    float pr_orb_rot[BT_MAX_PROJ], pr_orb_w[BT_MAX_PROJ];
-    signed char pr_orb_dir[BT_MAX_PROJ];
+    BtProjectileData pr_data[BT_MAX_PROJ];
     unsigned char prfriendly[BT_MAX_PROJ];   /* 1 = pet/turret shot (hits enemies) */
     /* 1 = the shot came from a PET whose scene sets shoot_projectiles=true
      * (pet.gd:6; only catling_gun.tscn and bot_o_mine.tscn do), which is what
      * fly.gd:10 tests (`hitbox.from is Pet and hitbox.from.shoot_projectiles`).
      * Turret/structure shots are prfriendly but NOT this. */
     unsigned char pr_pet[BT_MAX_PROJ];
-    /* burning_data a pet's shot carries (set at spawn from its firing pet's
-     * pet_burn_*); rolled on the friendly-projectile hit. */
-    float prburn_chance[BT_MAX_PROJ];
-    float prburn_dmg[BT_MAX_PROJ];
-    float prburn_dur[BT_MAX_PROJ];
-    /* crit riding a pet shot (from the firing pet's pet_crit_*), rolled per hit
-     * on the friendly-projectile hit (unit.gd:285-300) */
-    float prcrit_chance[BT_MAX_PROJ];
-    float prcrit_dmg[BT_MAX_PROJ];
     unsigned short pr_expl[BT_MAX_PROJ];
     BtItemExplosions expl;
     float conx[BT_MAX_CONS], cony[BT_MAX_CONS];
@@ -1493,7 +1428,7 @@ typedef struct BtState {
      * is state, not a renderer detail.  Consumables always drop with rotation 0
      * (main.gd:655,1460 pass a literal 0), so they need no field of their own. */
     float mat_rot[BT_MAX_MAT];
-    unsigned short matval[BT_MAX_MAT];
+    int matval[BT_MAX_MAT];
     unsigned char matalive[BT_MAX_MAT];
     float mat_arc[BT_MAX_MAT][6];
     unsigned char mat_attr[BT_MAX_MAT];
@@ -1663,7 +1598,7 @@ typedef struct BtState {
      * harvesting_growth, ...). SUM-storage Effects accumulate, REPLACE-storage
      * ones overwrite; the shop/XP/harvest consumers read them from here. */
     float scalar_effect[BT_NITEM_STRS];
-    unsigned short guaranteed_bait_count;
+    int guaranteed_bait_count;
     /* item_service.gd:541,620-625 remove_shop_items is an APPEND_KEY set of
      * item tags, populated by character effects and matched against each
      * candidate item's exported tag ids. */
@@ -1686,7 +1621,7 @@ typedef struct BtState {
     unsigned short prsrc[BT_MAX_PROJ];   /* enemy slot that fired the enemy projectile */
     /* Depth-first death callbacks without GPU-incompatible recursion. Each
      * enemy can enter this stack once before the deferred spawn boundary. */
-    unsigned char death_stack[BT_MAX];
+    unsigned short death_stack[BT_MAX];
     unsigned char death_phase[BT_MAX];
     int n_death_events;
     /* --- deferred death (unit.gd:344-356) --------------------------------
@@ -1701,21 +1636,21 @@ typedef struct BtState {
      * runs the kills; epend_die marks a slot whose lethal hit is already in the
      * queue, which is unit.gd:266-267 `if _pending_die: return [0, 0, false]`
      * (a second hit in the same flush deals NOTHING and cannot queue twice). */
-    unsigned char ekill_q[BT_MAX];
+    unsigned short ekill_q[BT_MAX];
     /* Timer-driven (burning) lethals, drained BEFORE ekill_q: unit.tscn's
      * BurningTimer runs in SceneTree::iteration's "physics_process_internal"
      * pass, so its deferred die() is pushed into the SAME MessageQueue flush
      * AHEAD of the die()s that flush itself queues from the area hits -- see
      * bt_queue_burn_kill. */
-    unsigned char ekill_tq[BT_MAX];
+    unsigned short ekill_tq[BT_MAX];
     unsigned char epend_die[BT_MAX];
     int n_kill_q;
     int n_kill_tq;
     /* Owned multiplicity per item index (ItemData pool bookkeeping: max_nb
      * limits, recycling, ...). Exact, so a purchase is never lost. */
-    unsigned short item_owned[BT_NITEMS];
-    unsigned short item_mutant_owned[BT_NITEMS];
-    unsigned short item_cursed_owned[BT_NITEMS];   /* the cursed copies among them */
+    int item_owned[BT_NITEMS];
+    int item_mutant_owned[BT_NITEMS];
+    int item_cursed_owned[BT_NITEMS];   /* the cursed copies among them */
     /* --- source stat layering (run_data.gd:1305-1313 get_stat/get_stat_gain,
      * temp_stats.gd:37-42, linked_stats.gd:12-78) -------------------------------
      * Every stat is stored raw (no gain, no cap) in three sources, exactly like
@@ -1741,7 +1676,7 @@ typedef struct BtState {
      * change -- never applied inline. Stored as owned multiplicity per effect
      * ROW (exact, bounded by BT_NITEM_EFF_ROWS, so no item/link is ever
      * dropped); link_stat[t] is the RAW LinkedStats contribution. */
-    unsigned short lk_count[BT_NITEM_EFF_ROWS];
+    int lk_count[BT_NITEM_EFF_ROWS];
     float link_stat[BT_NSTATS];
     float link_refresh_timer;   /* linked_stats.gd half-second refresh flag */
     /* TempStatsPerIntervalEffect (temp_stats_per_interval_effect.gd apply):
@@ -1763,7 +1698,8 @@ typedef struct BtState {
     BtEnemyHitFx ehitfx;
     /* One ordinary wisp tuple plus 10 cursed intervals * 3 grant caps. */
     unsigned char gwb_id[31];
-    unsigned short gwb_row[31], gwb_count[31];
+    unsigned short gwb_row[31];
+    int gwb_count[31];
     int gwb_every[31], gwb_gain[31], gwb_limit[31];
     int gwb_kills[31], gwb_grants[31];
     int n_gwb;
@@ -1829,7 +1765,7 @@ typedef struct BtState {
     int phase;              /* 0 = combat, 1 = shop between waves, 2 = level up */
     float dmg_stat;         /* explosion scales x3 this */
     float speed_bonus;
-    float materials;
+    double materials;
     unsigned char materials_depleted;
     float speed_pct, dodge, dmg_pct, crit, luck;
     float melee, ranged, elemental;
@@ -1910,14 +1846,14 @@ typedef struct BtState {
      * in gold at ItemService.get_reroll_price(current_wave, _reroll_count) and
      * its counter is per main.tscn instance, i.e. per wave. */
     int lvl_reroll_count;
-    int lvl_reroll_price;
+    long long lvl_reroll_price;
     /* base_shop.gd:479-481 set_reroll_button_price stores the button's price;
      * it is recomputed (with RunData.current_wave AT THAT MOMENT) when the shop
      * opens (:132), after a reroll (:465), after a purchase (:539) and after a
      * ban (:851).  Storing it keeps the trailing shop frame correct after GO has
      * already incremented current_wave (v5 s1 row 308: wave 2, reroll price still
      * the wave-1 value). */
-    int shop_reroll_price;
+    long long shop_reroll_price;
     /* base_shop.gd:339-349 _on_GoButton_pressed -> get_tree().change_scene():
      * the scene swap is DEFERRED to the end of the frame, so the frame that
      * presses GO still shows the Shop (the traced row's obs[7] is 1 there) and
@@ -1959,7 +1895,7 @@ typedef struct BtState {
     int meca_parts, pending_mutations;
     /* dlc_2_data.gd mutant_item: removed negative-effect instances per item
      * effect row, and the tumor's EFFECT_TUMOR_MUTATION_COUNT. */
-    unsigned short row_mut_removed[BT_NITEM_EFF_ROWS];
+    int row_mut_removed[BT_NITEM_EFF_ROWS];
     int tumor_mutations;
     /* gpe_spawner.gd evolution puddles, [0] acid [1] petrol: pud_state 0 free,
      * 1 live, 2 despawning (collision off until it returns to the pool);
@@ -1975,7 +1911,8 @@ typedef struct BtState {
     unsigned char acid_dot_active, acid_in_puddle, petrol_in_puddle, puddle_bonus_on;
     short acid_puddle_count, petrol_puddle_count;
     double acid_dot_remaining, acid_tick_timer;
-    float acid_damage_per_tick, petrol_malus;
+    double acid_damage_per_tick;
+    float petrol_malus;
     unsigned short evo_mut_misses, evo_meca_misses;
     unsigned char evo_mut_dropped, evo_meca_dropped;
     /* Particle-RNG model for the CPUParticles2D per-particle draws the RL
@@ -2021,13 +1958,9 @@ typedef struct BtState {
     unsigned char order_hurts;
     unsigned short crate_extra_key[8];
     int crates_collected;
-    float xp;
+    double xp;
     int level;
-    /* run_data.gd:767-768 get_next_level_xp_needed: a binary64 threshold
-     * (level + 4)^2 * (1 + next_level_xp_needed/100), NEVER 0 after reset.  It is
-     * float because a profile carrying the next_level_xp_needed effect (Baby
-     * +130, Mutant -66, Technomage +75) levels at a FRACTIONAL XP bound. */
-    float xp_need;
+    double xp_need;
 
     int wave, ticks, kills, waves_cleared, done, won, tick_in_wave, cleared_game;
     int last_damage_second;
@@ -2038,7 +1971,8 @@ typedef struct BtState {
     int elites_killed_this_run, bosses_killed_this_run, loot_aliens_killed_this_run;
     int group_last_second; /* WaveManager._last_time_checked */
     bt_clock_t time_left;   /* engine Timer.time_left: binary64, advanced by the float32 delta */
-    float spawn_timer, wave_duration, episode_return, dmg_taken;
+    float spawn_timer, wave_duration, episode_return;
+    double dmg_taken;
 
     /* WaveTimer's own TickTimer (ui/hud/wave_timer.gd:14-17,31; its main.tscn
      * node carries NO properties, so wait_time 1.0 and one_shot false).  The
@@ -2150,7 +2084,7 @@ typedef struct BtState {
     /* wave group scheduling (BT_GROUPS spans via BT_ZONE_WAVES) */
     unsigned char time_shifter_wave_mapping[BT_WAVES];
     unsigned short live_group[BT_MAX_LIVE_GROUPS];  /* BT_GROUPS index per live slot */
-    unsigned short live_mult[BT_MAX_LIVE_GROUPS];   /* owned multiplicity (extra groups) */
+    int live_mult[BT_MAX_LIVE_GROUPS];   /* owned multiplicity (extra groups) */
     unsigned char group_fired[BT_MAX_LIVE_GROUPS];
     unsigned char group_repeating[BT_MAX_LIVE_GROUPS]; /* remaining repeat count (0 = one-shot) */
     float group_interval[BT_MAX_LIVE_GROUPS];       /* accelerated repeating interval */
@@ -2178,31 +2112,23 @@ typedef struct BtState {
     /* 1 = a generated group did not fit BT_MAX_LIVE_GROUPS (loud, never silent:
      * the supported endless bound is sorted in the generated header). */
     unsigned char group_overflow;
-    /* 1 = bt_reserve_slot had to evict a live enemy for want of a free slot.
-     * A legal run never reaches this: bt_group_perf_cull keeps the plain list at
-     * or below wave_max_enemies and BT_MAX leaves room for every other list. */
-    unsigned char pool_cull_fallback;
-    /* 1 = the slot above was taken by a BOSS/ELITE spawn.  The source has no
-     * slot ceiling at all, so an elite forced to evict a plain enemy means the
-     * inline arena is out of capacity (implementation capacity loss, distinct
-     * from the plain-list cull shape): the endless extra-elite load is
-     * 1 + ceil((w-20)/10) per event, so it happens once the concurrent elite
-     * count exceeds the BT_MAX headroom (28 slots).  Loud, and the capacity
-     * contract maps it to its own BT_CAP bit. */
-    unsigned char elite_slot_pressure;
+    unsigned int pool_cull_fallback, elite_slot_pressure;
+    unsigned int entity_truncations, elite_slot_warnings;
+    unsigned int projectile_truncations, enemy_queue_wraps, summon_queue_wraps;
+    unsigned char zone_overflow;
     /* Per-queue drop counters (loud diagnostics beside pend_overflow): how many
      * enqueues each category had to reject because its queue was full
      * (BT_MAX_PENDING / BT_MAX_BIRTHS).  Reset with pend_overflow each wave. */
-    unsigned short pend_drop_enemy, pend_drop_tree, pend_drop_boss;
-    unsigned short pend_drop_summons, pend_drop_birth;
+    unsigned int pend_drop_enemy, pend_drop_tree, pend_drop_boss;
+    unsigned int pend_drop_summons, pend_drop_birth;
     /* Same, for the other two pending pools and the deferred item-box grant
      * (bt_queue_struct / bt_queue_pet / the level-up box slot path), so a
      * pend_overflow flip always names its site. */
-    unsigned short pend_drop_struct, pend_drop_pet, pend_drop_cons;
+    unsigned int pend_drop_struct, pend_drop_pet, pend_drop_cons;
     /* The three remaining pend_overflow sites outside the spawn queues: the
      * material pool (BT_MAX_MAT), a picked-up item box (BT_MAX_PENDING), and
      * the extra-in-crate key list (its own cap). */
-    unsigned short pend_drop_mat, pend_drop_box, pend_drop_crate;
+    unsigned int pend_drop_mat, pend_drop_box, pend_drop_crate;
     /* Per-site GLOBAL (Math::default_rand) draw counters, cumulative and never
      * reset (zero on a fresh BtState) so a harness can take per-tick deltas and
      * localise an unexpected +3 (one rand_range) in the spawn/birth frames.
@@ -2222,15 +2148,15 @@ typedef struct BtState {
     /* entity_spawner.gd category queues + entity_birth.gd countdown. Drained in
      * source order (trees, bosses, summons, then ordinary x nb_to_spawn) with
      * pop_back (LIFO) per queue, one pass every BT_SPAWN_DELAY frames. */
-    BtPending pend_enemy[BT_MAX_PEND_ENEMY];
+    BtPending pend_enemy[BT_PEND_ENEMY_SLOTS];
     BtPending pend_tree[BT_MAX_PEND_SMALL];
     BtPending pend_boss[BT_MAX_PEND_SMALL];
-    BtPending pend_summons[BT_MAX_PEND_SMALL];
+    BtPending pend_summons[BT_PEND_SUMMON_SLOTS];
     int n_pend_enemy, n_pend_tree, n_pend_boss, n_pend_summons;
     unsigned char pend_overflow;    /* 1 = an enqueue was rejected (never silent) */
     unsigned char pr_overflow;      /* 1 = the projectile pool was full (loud) */
     unsigned int pr_dropped;   /* total dropped spawns this episode (counter to pr_overflow) */
-    unsigned int pr_cre_next;  /* monotone projectile-creation ordinal (per episode) */
+    unsigned int pr_cre_next;  /* monotone projectile-creation ordinal (per wave) */
     BtBirth births[BT_MAX_BIRTHS];
     int n_births;
     /* SoundManager2D: 12 players, FIFO of at most MAX_SOUNDS (16).
@@ -2298,13 +2224,8 @@ typedef struct BtState {
     /* brachiosaurus_foot.gd dino_mom of a pooled instance: _ready sets it once
      * and respawn() keeps the node member (object uid, 0 = none). */
     unsigned int pool_ft_mom_uid[BT_POOL_ID_CAP];
-    /* Fixed-stride per-instance init values. Allocation is monotonically by id
-     * and every run has BT_MAX_KIND_INIT_OPS words, so its offset is exactly
-     * id*BT_MAX_KIND_INIT_OPS. Retain the dense table's placement (including
-     * previous-wave bits) without redundant offset/stride/used metadata or a
-     * dependent memory read on every init-value lookup. The scratch run at
-     * BT_POOL_VAL_WORDS absorbs a failed allocation; pool_val_overflow stays loud. */
-    bt_u64 pool_val[BT_POOL_VAL_WORDS + BT_POOL_VAL_SCRATCH];
+    bt_u64 pool_val[BT_POOL_ID_CAP][BT_POOL_INLINE_OPS];
+    bt_u64 boss_val[BT_MAX][BT_POOL_BOSS_OPS];
     /* Root MovementBehavior belongs to the pooled instance. Only Boss subclasses
      * have state movement nodes (BT_NKIND_STATES; boss.gd state_scenes), and
      * boss.gd:81 queue_frees rather than pooling. Their descriptors are recycled
@@ -2329,14 +2250,14 @@ typedef struct BtState {
     unsigned short pool_np_free;
     int pool_pos;
     unsigned char pool_overflow;
-    unsigned char pool_val_overflow;  /* ragged init-value pool exhausted (loud) */
+    unsigned char pool_val_overflow;  /* unsupported init program width */
     /* item ExtraEnemyEffect groups pending for the NEXT wave (wave_manager.gd:114-121) */
     /* Owned multiplicity per CANONICAL effect row (BT_ITEM_EFF_ROWS) for the two
      * row-indexed mechanics -- exact, no cap, nothing dropped. All row data
      * (key/aux_key/value/value2/custom_key) is read back from BT_ITEM_EFF_ROWS
      * at the consumer, honouring StorageMethod/SumStrategy merges. */
-    unsigned short exg_count[BT_NITEM_EFF_ROWS];   /* ExtraEnemyEffect rows */
-    unsigned short bk_count[BT_NITEM_EFF_ROWS];    /* bucket rows (DOUBLE_*) */
+    int exg_count[BT_NITEM_EFF_ROWS];   /* ExtraEnemyEffect rows */
+    int bk_count[BT_NITEM_EFF_ROWS];    /* bucket rows (DOUBLE_*) */
     /* Per OWNED VARIANT of the rows whose values are read back later (Double
      * Value/KeyValue buckets, ExtraEnemy multiplicity, stat-link rows). Each
      * owned copy registers its own (value,value2) tuple, so mixed cursed /
@@ -2356,14 +2277,14 @@ typedef struct BtState {
     BtRowVariant rvar[BT_RVAR_POOL];
     unsigned char curse_overflow;   /* 1 = a variant was rejected (never silent) */
     /* per-variant application counter for consumable_stats_while_max */
-    unsigned short var_cs[BT_RVAR_POOL];
+    int var_cs[BT_RVAR_POOL];
     /* canonical row indices with count>0, appended once on first ownership; the
      * hot paths iterate only these (data-bounded by BT_NITEM_EFF_ROWS). */
     unsigned short exg_active[BT_NITEM_EFF_ROWS];
     unsigned short bk_active[BT_NITEM_EFF_ROWS];
     int n_exg_active, n_bk_active;
     /* #2 consumable_stats_while_max: applied counter per canonical row */
-    unsigned short cs_count[BT_NITEM_EFF_ROWS];
+    int cs_count[BT_NITEM_EFF_ROWS];
     /* #9/#10 decaying_stats_on_consumable(0)/on_hit(1): temp stat + value for secs */
     unsigned char dt_id[8], dt_onhit[8];
     float dt_val[8], dt_remain[8];
@@ -2378,7 +2299,7 @@ typedef struct BtState {
     unsigned char is_horde_wave;
 
     /* elite/horde schedule (run_data.gd:init_elites_spawn) */
-    unsigned char elite_wave[BT_ELITE_EVENTS];   /* scheduled wave per event */
+    int elite_wave[BT_ELITE_EVENTS];   /* scheduled wave per event */
     unsigned char elite_type[BT_ELITE_EVENTS];   /* 0 elite, 1 horde */
     unsigned short elite_kind[BT_ELITE_EVENTS];
     unsigned char elite_fired[BT_ELITE_EVENTS];
@@ -2395,12 +2316,12 @@ typedef struct BtState {
      * 10 apart, non-overlapping but scheduled a decade ahead).  Dead entries are
      * compacted out on each new schedule: fired ones AND any whose wave has
      * already passed (oe_wave <= the wave that just ended), so a scheduled wave
-     * that was never visited (a skipped/jumped wave, or the oe_wave 255 clamp)
+     * that was never visited (a skipped/jumped wave)
      * cannot accumulate.  With that predicate the live entries are exactly those
      * scheduled ahead of the current wave, so BT_ENDLESS_ELITE_SLOTS (two live
      * decades = 2 * BT_ELITE_EVENTS) is provably always enough; the guard below
      * is a defensive backstop (oe_overflow -- explicit, never a silent drop). */
-    unsigned char oe_wave[BT_ENDLESS_ELITE_SLOTS];
+    int oe_wave[BT_ENDLESS_ELITE_SLOTS];
     unsigned char oe_type[BT_ENDLESS_ELITE_SLOTS];
     unsigned short oe_kind[BT_ENDLESS_ELITE_SLOTS];
     unsigned char oe_fired[BT_ENDLESS_ELITE_SLOTS];
@@ -2427,7 +2348,7 @@ typedef struct BtState {
      * _update_bullet_hell_parameters, and its BulletSpawner nodes. */
     unsigned char bh_active, bh_scene, bh_n, bh_wait, bh_overflow;
     double bh_spawn_rate, bh_speed;
-    float bh_damage;
+    double bh_damage;
     double bh_tick[BT_BH_MAX_EMITTERS];
     float bh_x[BT_BH_MAX_EMITTERS], bh_y[BT_BH_MAX_EMITTERS];
     unsigned char bh_gen[BT_BH_MAX_EMITTERS];
@@ -2487,6 +2408,7 @@ typedef struct BtState {
 BT_HD static unsigned char bt_enemy_set_alive(BT_DEVICE BtState* s, int slot,
                                               unsigned char value) {
     unsigned int bit = 1u << (slot & 31);
+    if (value && slot >= (int)s->phys.gap_begin) s->phys.gap_begin = (unsigned short)(slot + 1);
     if (value) s->e_live_bits[slot >> 5] |= bit;
     else { s->e_live_bits[slot >> 5] &= ~bit; s->e_hidden_bits[slot >> 5] &= ~bit; }
     if (slot >= (int)s->e_used) s->e_used = (unsigned short)(slot + 1);
@@ -2576,18 +2498,9 @@ BT_HD static int bt_lvl_offer_present(BT_DEVICE BtState* s, int slot) {
     return off != 0 && off <= (unsigned short)BT_NUPGRADES;
 }
 
-/* --- ragged pool_val accessor (see pool_val[] in BtState) -------------------
- * bt_pool_val(s,id) is instance `id`'s init-value run (BT_MAX_KIND_INIT_OPS
- * binary64 words, the dense table's stride). */
-BT_HD static inline BT_DEVICE bt_u64* bt_pool_val(BT_DEVICE BtState* s, unsigned short id) {
-    /* id >= BT_POOL_ID_CAP cannot come from bt_enemy_pool_acquire (it rejects
-     * such an id and the caller returns early), but a defensive clamp keeps a
-     * stray id on the scratch run instead of outside the array. */
-    unsigned int off = (unsigned int)id * (unsigned int)BT_MAX_KIND_INIT_OPS;
-    if (id >= (unsigned short)BT_POOL_ID_CAP ||
-        off + BT_MAX_KIND_INIT_OPS > (unsigned int)BT_POOL_VAL_WORDS)
-        off = (unsigned int)BT_POOL_VAL_WORDS;
-    return &s->pool_val[off];
+BT_HD static inline BT_DEVICE bt_u64* bt_pool_val(BT_DEVICE BtState* s, unsigned short id, int op) {
+    if (op < BT_POOL_INLINE_OPS) return &s->pool_val[id][op];
+    return &s->boss_val[s->pool_mv_state[id]][op - BT_POOL_INLINE_OPS];
 }
 
 /* --- ragged variant accessors (see the rvar[] comment in BtState) ----------
@@ -2596,6 +2509,6 @@ BT_HD static inline BT_DEVICE bt_u64* bt_pool_val(BT_DEVICE BtState* s, unsigned
 BT_HD static inline BT_DEVICE BtRowVariant* bt_rvar(BT_DEVICE BtState* s, int row) {
     return &s->rvar[s->rvar_off[row]];
 }
-BT_HD static inline BT_DEVICE unsigned short* bt_varcs(BT_DEVICE BtState* s, int row) {
+BT_HD static inline BT_DEVICE int* bt_varcs(BT_DEVICE BtState* s, int row) {
     return &s->var_cs[s->rvar_off[row]];
 }

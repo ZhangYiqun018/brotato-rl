@@ -42,7 +42,10 @@ static bool compare_contact_limit(int isolated_pairs) {
 static bool compare_steps(const char *name, int steps) {
     candidate = reference;
     for (int t = 0; t < steps; ++t) {
+        unsigned short gap = reference.gap_end;
+        reference.gap_end = 0;
         bt_phys_step(&reference);
+        reference.gap_end = gap;
         bt_phys_begin_step(&candidate);
         bt_phys_grid_contacts(&candidate);
         bt_phys_integrate_velocities(&candidate);
@@ -67,6 +70,14 @@ int main() {
         std::fprintf(stderr, "solver mismatch at %d contacts\n", 253 + pairs);
         return 1;
     }
+    bt_phys_world_init(&reference, BT_DT, 8);
+    reference.body_count = BT_PHYS_MAX_BODIES;
+    for (int i = 0; i < reference.body_count; i++) reference.bodies[i].active = 0;
+    for (int i : {256, BT_PHYS_MAX_BODIES - 1}) {
+        reference.bodies[i] = bt_phys_body_circle(bt_v2(i == 256 ? 100.f : 126.f, 100.f),
+            bt_v2zero(), 20.f, 1.f, 1, 1, BT_PHYS_MODE_CHARACTER);
+    }
+    if (!compare_steps("wide contact indices", 2)) return 1;
     bt_core_init_rng(&state, 1, 0, 1, BT_CHARACTER_DEMON,
                      bt_weapon_id_from_name("weapon_ghost_scepter_1"), 1);
     state.invulnerable = 1;
@@ -76,6 +87,7 @@ int main() {
     float obs[BT_OBS_SIZE], reward, terminal;
     for (int t = 0; t < 1300; ++t) bt_core_step(&state, 0, obs, &reward, &terminal);
     reference = state.phys;
+    if (reference.gap_begin == 0 || reference.gap_begin >= reference.gap_end) return 1;
     if (reference.active_pair_count < BT_PHYS_GRID_THRESHOLD) return 1;
     if (!compare_steps("dense", 40)) return 1;
     reference = state.phys;

@@ -74,7 +74,7 @@ BT_HD static inline int bt_phys_grid_update(BtPhysWorld *w, int n, unsigned shor
     BtPhysGrid g;
     g.occupied = 0;
     int words = (n + 31) / 32;
-    for (int i = 0; i < n; ++i) g.previous[i] = 0;
+    for (int i = bt_phys_next_body(w, 0); i < n; i = bt_phys_next_body(w, i + 1)) g.previous[i] = 0;
     for (int word = 0; word < words; ++word) g.rows[word] = g.columns[word] = 0;
     for (int k = 0; k < w->active_pair_count; ++k) {
         int slot = w->active_pairs[k];
@@ -92,7 +92,7 @@ BT_HD static inline int bt_phys_grid_update(BtPhysWorld *w, int n, unsigned shor
         bt_phys_pair_retire(w, slot, n);
     }
     w->active_pair_count = 0;
-    for (int i = 0; i < n; ++i) {
+    for (int i = bt_phys_next_body(w, 0); i < n; i = bt_phys_next_body(w, i + 1)) {
         unsigned int bit = 1u << (i & 31);
         if (w->bodies[i].active || g.previous[i]) g.rows[i >> 5] |= bit;
         if (w->bodies[i].active) g.columns[i >> 5] |= bit;
@@ -126,7 +126,7 @@ BT_HD static inline void bt_phys_restore_order(BtPhysWorld *w, const unsigned sh
     for (int k = 0; k < count; ++k) {
         unsigned short slot = old[k];
         const BtPhysPair *p = &w->pairs[slot];
-        if (p->born <= born && w->pair_map[bt_phys_pair_index(p->a, p->b)] == slot)
+        if (p->born <= born && bt_phys_pair_slot(w, bt_phys_pair_index(p->a, p->b)) == slot)
             w->active_pairs[added++] = slot;
     }
 }
@@ -134,6 +134,9 @@ BT_HD static inline void bt_phys_restore_order(BtPhysWorld *w, const unsigned sh
 BT_HD static inline void bt_phys_grid_solve(BtPhysWorld *w) {
     /* Setup fixes contact activity and body roles for every solve pass
      * (body_pair_2d_sw.cpp:411-475). Preserve the sorted pair and contact order. */
+#if BT_PHYS_MAX_BODIES > 512
+#error "contact cache requires at most 512 body indices"
+#endif
     unsigned int entries[BT_PHYS_CONTACT_CACHE];
     int count = 0;
     for (int k = 0; k < w->active_pair_count; ++k) {
@@ -144,12 +147,12 @@ BT_HD static inline void bt_phys_grid_solve(BtPhysWorld *w) {
         bt_phys_pair_roles(w, p, &a, &b);
         for (int j = 0; j < p->contact_count; ++j) {
             if (!p->contacts[j].active) continue;
-            if (count == BT_PHYS_CONTACT_CACHE || slot > 65535 / BT_PHYS_MAX_CONTACTS) {
+            if (count == BT_PHYS_CONTACT_CACHE || slot >= (1 << 14) / BT_PHYS_MAX_CONTACTS) {
                 bt_phys_solve_sorted(w);
                 return;
             }
-            entries[count++] = ((unsigned int)(slot * BT_PHYS_MAX_CONTACTS + j) << 16)
-                             | ((unsigned int)(a - w->bodies) << 8) | (unsigned int)(b - w->bodies);
+            entries[count++] = ((unsigned int)(slot * BT_PHYS_MAX_CONTACTS + j) << 18)
+                             | ((unsigned int)(a - w->bodies) << 9) | (unsigned int)(b - w->bodies);
         }
     }
     for (int it = 0; it < w->iterations; ++it) {
@@ -158,8 +161,8 @@ BT_HD static inline void bt_phys_grid_solve(BtPhysWorld *w) {
 #endif
         for (int k = 0; k < count; ++k) {
             unsigned int e = entries[k];
-            unsigned int contact = e >> 16;
-            BtPhysicsBody *a = &w->bodies[(e >> 8) & 255], *b = &w->bodies[e & 255];
+            unsigned int contact = e >> 18;
+            BtPhysicsBody *a = &w->bodies[(e >> 9) & 511], *b = &w->bodies[e & 511];
             BtPhysPair *p = &w->pairs[contact / BT_PHYS_MAX_CONTACTS];
             BtPhysContact *c = &p->contacts[contact % BT_PHYS_MAX_CONTACTS];
             bt_phys_solve_contact(a, b, c, bt_phys_combine_friction(a, b));

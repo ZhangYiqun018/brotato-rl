@@ -106,28 +106,37 @@ BT_HD static float bt_enemy_speed_effects_factor(BT_DEVICE BtState* s) {
 }
 
 /* entity_service.gd:48-98 keeps the product in binary64 through round(). */
+BT_HD static double bt_enemy_curse_root(double curse) {
+    if (curse <= 0) return 0;
+#if defined(__METAL_VERSION__)
+    return metal::sqrt(curse);
+#else
+    return sqrt(curse);
+#endif
+}
+
 BT_HD static double bt_enemy_damage_factor(BT_DEVICE BtState* s) {
     double danger = bt_enemy_percent_factor(BT_DIFFICULTIES[s->difficulty].enemy_damage);
-    double curse = s->curse > 0.0f ? bt_sqrtf(s->curse) / 25.0 : 0.0;
+    double curse = bt_enemy_curse_root(s->curse) / 25.0;
     return danger * bt_enemy_damage_effects_factor(s) *
            (1.0 + bt_endless_factor_precise(s->wave) * (1.0 + curse));
 }
 
 BT_HD static double bt_enemy_health_factor(BT_DEVICE BtState* s) {
     double danger = bt_enemy_percent_factor(BT_DIFFICULTIES[s->difficulty].enemy_health);
-    double curse = s->curse > 0.0f ? bt_sqrtf(s->curse) / 10.0 : 0.0;
+    double curse = bt_enemy_curse_root(s->curse) / 10.0;
     return danger * bt_enemy_health_effects_factor(s) *
            (1.0 + bt_endless_factor_precise(s->wave) * 2.25 * (1.0 + curse));
 }
 
-BT_HD static float bt_enemy_final_damage(BT_DEVICE BtState* s, float from_value, float percent_modifier) {
+BT_HD static double bt_enemy_final_damage(BT_DEVICE BtState* s, double from_value, float percent_modifier) {
     double v = from_value * bt_enemy_damage_factor(s) * bt_enemy_percent_factor(percent_modifier);
-    return (float)(long long)(v + 0.5);
+    return (double)(long long)(v + 0.5);
 }
 
-BT_HD static float bt_enemy_final_health(BT_DEVICE BtState* s, float from_value, float percent_modifier) {
+BT_HD static double bt_enemy_final_health(BT_DEVICE BtState* s, double from_value, float percent_modifier) {
     double v = from_value * bt_enemy_health_factor(s) * bt_enemy_percent_factor(percent_modifier);
-    return (float)(long long)(v + 0.5);
+    return (double)(long long)(v + 0.5);
 }
 
 BT_HD static float bt_enemy_speed_with_effects(BT_DEVICE BtState* s, float from_value,
@@ -167,12 +176,12 @@ BT_HD static float bt_enemy_slot_speed(BT_DEVICE BtState* s, int slot, float bas
  * and applies the bonus-% / armor coefficient. Callers must therefore scale the
  * incoming value BEFORE their own crit/bonus/armor steps.
  * ------------------------------------------------------------------------- */
-BT_HD static float bt_enemy_incoming_damage(BT_DEVICE BtState* s, int slot, float value) {
+BT_HD static double bt_enemy_incoming_damage(BT_DEVICE BtState* s, int slot, double value) {
     if (slot < 0 || slot >= BT_MAX) return value;
     if (s->eelite[slot] == 0) return value;            /* enemy(0) / neutral(0) */
     double mult = bt_temporal_target_damage_mult(s, BT_ISTR_DAMAGE_AGAINST_BOSSES);
     if (mult == 1.0) return value;
-    return (float)(int)(value * mult);
+    return (long long)(value * mult);
 }
 
 BT_HD static int bt_weapon_class_bonus_cursed(BT_DEVICE BtState* s, int enemy_slot,

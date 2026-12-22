@@ -42,7 +42,7 @@ static void check_near(float got, float want, float tol, const char *msg) {
 static float fstep(void) { return 1.0f / 60.0f; }
 
 static int pair_live(const BtPhysWorld* w, int a, int b) {
-    return w->pair_map[bt_phys_pair_index(a, b)] != BT_PHYS_PAIR_FREE;
+    return bt_phys_pair_slot(w, bt_phys_pair_index(a, b)) != BT_PHYS_PAIR_FREE;
 }
 
 /* Enemy body: layer 4, mask 132, MODE_CHARACTER (enemy.tscn:44-47). */
@@ -426,6 +426,29 @@ static void test_memory(void) {
           "all-pairs capacity");
 }
 
+static void test_bucket_collision(void) {
+    static BtPhysWorld w;
+    bt_phys_world_init(&w, fstep(), BT_PHYS_SOLVER_ITERATIONS);
+    int a = 0;
+    while (bt_phys_pair_index(a + 1, a + 2) <= BT_PHYS_PAIR_BUCKETS) a++;
+    int b = a + 1 + BT_PHYS_PAIR_BUCKETS - bt_phys_pair_index(a, a + 1);
+    w.body_count = b + 1;
+    enemy(&w.bodies[0], 100, 0, 20, 1);
+    enemy(&w.bodies[1], 130, 0, 20, 1);
+    enemy(&w.bodies[a], 300, 0, 20, 1);
+    enemy(&w.bodies[b], 330, 0, 20, 1);
+    bt_phys_update_pairs(&w);
+    check(pair_live(&w, 0, 1) && pair_live(&w, a, b), "both colliding keys retain a cache");
+    int kept = bt_phys_pair_slot(&w, BT_PHYS_PAIR_BUCKETS);
+    w.bodies[0].active = 0;
+    bt_phys_update_pairs(&w);
+    check(!pair_live(&w, 0, 1) && bt_phys_pair_slot(&w, BT_PHYS_PAIR_BUCKETS) == kept,
+          "releasing the chain tail preserves the head");
+    w.body_count = 2;
+    bt_phys_update_pairs(&w);
+    check(w.pool_free_n == BT_PHYS_PAIR_POOL, "retire the last colliding key");
+}
+
 static void test_endpoint_capacity(void) {
     static BtPhysWorld w;
     bt_phys_world_init(&w, fstep(), BT_PHYS_SOLVER_ITERATIONS);
@@ -496,6 +519,7 @@ int main(void) {
     test_inactive_retire();
     test_body_count_shrink();
     test_recycled_index();
+    test_bucket_collision();
     test_endpoint_capacity();
     test_pair_frame_local();
     printf("\n%d checks, %d failures\n", g_checks, g_failures);

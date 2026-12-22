@@ -458,6 +458,24 @@ int main(void) {
         check_near(bt_scalar_proj_on_death(&A, 0.0f, 0.0f), 0.0f, 0.0f, "unowned -> no shot");
     }
 
+    // entity_spawner.gd:161-174, entity.gd:63, main.gd:566-589,675
+    {
+        fresh(&A, 114u);
+        bt_scalar_bucket_register(&A, row_beard, 1, 0);
+        A.wave_max_enemies = 1;
+        bt_spawn_kind(&A, kind_anemone, 100, 200);
+        bt_group_perf_cull(&A);
+        check(A.ecount == 1 && !A.enemies_removed_for_perf, "no cull at the cap");
+        bt_spawn_kind(&A, kind_anemone, 150, 200);
+        bt_group_perf_cull(&A);
+        check(A.ecount == 1 && A.enemies_removed_for_perf == 1, "remove only excess plain enemies");
+        check(A.pr_used == 1 && A.pralive[0] && !A.matcount && !A.con_used,
+              "performance death emits the item projectile without loot");
+        check(!A.entity_truncations, "group cleanup does not consume overflow counters");
+        bt_enter_wave(&A, 2);
+        check(!A.enemies_removed_for_perf, "new room resets the performance counter");
+    }
+
     printf("[15] overlapping timed heals retain independent deadlines\n");
     {
         fresh(&A, 115u);

@@ -335,8 +335,8 @@ typedef struct {
      * uses: a Godot instance id increases with creation order for both the
      * victim (e_object_uid / bt_wproj_eid) and the hurtbox
      * (wproj.cre / prcre here). */
-    unsigned short a_cre[BT_HITQ_CAP];   /* player-shot creation ordinal        */
-    unsigned short pa_cre[BT_HITQ_CAP];  /* enemy/neutral shot creation ordinal */
+    unsigned int a_cre[BT_HITQ_CAP];   /* player-shot creation ordinal        */
+    unsigned int pa_cre[BT_HITQ_CAP];  /* enemy/neutral shot creation ordinal */
 } BtHitQueue;
 
 typedef struct {
@@ -351,7 +351,7 @@ typedef struct {
     unsigned char   cache_res[BT_MAX_WPROJ];
     unsigned short  cache_scene[BT_MAX_WPROJ];
     float           cache_delay[BT_MAX_WPROJ];
-    unsigned short  cre[BT_MAX_WPROJ];  /* this shot's creation ordinal        */
+    unsigned int    cre[BT_MAX_WPROJ];  /* this shot's creation ordinal        */
     unsigned int    cre_next;  /* monotone spawn ordinal (per episode)          */
     unsigned int    cache_seq[BT_MAX_WPROJ];
     unsigned int    seq_next;  /* free-order ordinal (monotonic, per episode)   */

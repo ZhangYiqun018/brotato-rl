@@ -39,10 +39,10 @@ static void stats(int zone, int danger, int endless, int wave, int neutral, int 
     s.xp_need = bt_xp_needed_pct(s.character, s.level);
     bt_progress_add_xp(&s, value);
     printf(R"({"category":%d,)", neutral ? 3 : s.eelite[j]);
-    printf(R"("max_health":%.9g,"damage":%g,"speed":%g,"speed_randomization":%d,"armor":%g,"knockback_resistance":%g,"value":%g,"xp":%g,"attack_cd":%g,)",
+    printf(R"("max_health":%.15g,"damage":%.15g,"speed":%g,"speed_randomization":%d,"armor":%g,"knockback_resistance":%g,"value":%g,"xp":%g,"attack_cd":%g,)",
            s.emax[j], s.edmg[j], s.espd[j], k->speed_rand, bt_enemy_armor(k, wave),
            k->knockback_res, value, s.xp, k->attack_cd);
-    printf(R"("endless_factor":%.9g,"health_factor":%.9g,"damage_factor":%.9g,"attacks":[)",
+    printf(R"("endless_factor":%.15g,"health_factor":%.15g,"damage_factor":%.15g,"attacks":[)",
            bt_endless_factor(wave),
            bt_enemy_health_factor(&s),
            bt_enemy_damage_factor(&s));
