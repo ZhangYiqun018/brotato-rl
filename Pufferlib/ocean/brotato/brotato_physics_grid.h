@@ -5,7 +5,8 @@ enum {
     BT_PHYS_GRID_WORDS = (BT_PHYS_MAX_BODIES + 31) / 32,
     BT_PHYS_GRID_SIDE = 32,
     BT_PHYS_GRID_THRESHOLD = 16,
-    BT_PHYS_ORDER_CACHE = 256
+    BT_PHYS_ORDER_CACHE = 512,
+    BT_PHYS_CONTACT_CACHE = 256
 };
 
 typedef struct {
@@ -67,7 +68,9 @@ BT_HD static inline void bt_phys_grid_row(BtPhysWorld *w, const BtPhysGrid *g, i
     }
 }
 
-BT_HD static inline void bt_phys_grid_update(BtPhysWorld *w, int n) {
+BT_HD static inline int bt_phys_grid_update(BtPhysWorld *w, int n, unsigned short *old) {
+    int count = w->active_pair_count <= BT_PHYS_ORDER_CACHE ? w->active_pair_count : -1;
+    unsigned int last = w->born_counter;
     BtPhysGrid g;
     g.occupied = 0;
     int words = (n + 31) / 32;
@@ -76,6 +79,12 @@ BT_HD static inline void bt_phys_grid_update(BtPhysWorld *w, int n) {
     for (int k = 0; k < w->active_pair_count; ++k) {
         int slot = w->active_pairs[k];
         const BtPhysPair *p = &w->pairs[slot];
+        if (k < count) {
+            unsigned int stamp = p->born;
+            if (stamp > last || stamp == 0) count = -1;
+            last = stamp - 1;
+            old[k] = (unsigned short)slot;
+        }
         if (p->a < n && p->b < n) {
             g.previous[p->a] |= 1u << (p->b & 31);
             g.columns[p->b >> 5] |= 1u << (p->b & 31);
@@ -93,19 +102,7 @@ BT_HD static inline void bt_phys_grid_update(BtPhysWorld *w, int n) {
     for (int word = 0; word < words; ++word)
         for (unsigned int bits = g.rows[word]; bits; bits &= bits - 1)
             bt_phys_grid_row(w, &g, 32 * word + bt_phys_first_bit(bits));
-}
-
-BT_HD static inline int bt_phys_save_order(const BtPhysWorld *w, unsigned short *old) {
-    if (w->active_pair_count > BT_PHYS_ORDER_CACHE) return -1;
-    unsigned int last = w->born_counter;
-    for (int k = 0; k < w->active_pair_count; ++k) {
-        unsigned short slot = w->active_pairs[k];
-        unsigned int stamp = w->pairs[slot].born;
-        if (stamp > last || stamp == 0) return -1;
-        last = stamp - 1;
-        old[k] = slot;
-    }
-    return w->active_pair_count;
+    return count;
 }
 
 BT_HD static inline void bt_phys_restore_order(BtPhysWorld *w, const unsigned short *old,
@@ -137,7 +134,7 @@ BT_HD static inline void bt_phys_restore_order(BtPhysWorld *w, const unsigned sh
 BT_HD static inline void bt_phys_grid_solve(BtPhysWorld *w) {
     /* Setup fixes contact activity and body roles for every solve pass
      * (body_pair_2d_sw.cpp:411-475). Preserve the sorted pair and contact order. */
-    unsigned int entries[BT_PHYS_ORDER_CACHE];
+    unsigned int entries[BT_PHYS_CONTACT_CACHE];
     int count = 0;
     for (int k = 0; k < w->active_pair_count; ++k) {
         int slot = w->active_pairs[k];
@@ -147,7 +144,7 @@ BT_HD static inline void bt_phys_grid_solve(BtPhysWorld *w) {
         bt_phys_pair_roles(w, p, &a, &b);
         for (int j = 0; j < p->contact_count; ++j) {
             if (!p->contacts[j].active) continue;
-            if (count == BT_PHYS_ORDER_CACHE || slot > 65535 / BT_PHYS_MAX_CONTACTS) {
+            if (count == BT_PHYS_CONTACT_CACHE || slot > 65535 / BT_PHYS_MAX_CONTACTS) {
                 bt_phys_solve_sorted(w);
                 return;
             }
@@ -173,8 +170,7 @@ BT_HD static inline void bt_phys_grid_solve(BtPhysWorld *w) {
 BT_HD static inline void bt_phys_grid_contacts(BtPhysWorld *w) {
     unsigned short old[BT_PHYS_ORDER_CACHE];
     unsigned int born = w->born_counter;
-    int count = bt_phys_save_order(w, old);
-    bt_phys_grid_update(w, bt_phys_scan_body_count(w));
+    int count = bt_phys_grid_update(w, bt_phys_scan_body_count(w), old);
     bt_phys_setup_pairs(w);
     bt_phys_restore_order(w, old, count, born);
     bt_phys_grid_solve(w);

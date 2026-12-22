@@ -8,12 +8,11 @@
 static BtState state;
 static BtPhysWorld reference, candidate;
 
-static bool compare_contact_limit(int isolated_pairs) {
-    // C(23, 2) = 253 overlapping circles' pairs, plus disjoint two-body groups.
+static void prepare_contacts(int cluster, int isolated_pairs) {
     bt_phys_world_init(&reference, BT_DT, 8);
-    reference.body_count = 23 + 2 * isolated_pairs;
+    reference.body_count = cluster + 2 * isolated_pairs;
     for (int i = 0; i < reference.body_count; ++i) {
-        float x = i < 23 ? 100.f + i : 200.f + 100.f * ((i - 23) / 2) + (i & 1);
+        float x = i < cluster ? 100.f + i : 200.f + 100.f * ((i - cluster) / 2) + (i & 1);
         BtPhysicsBody &body = reference.bodies[i];
         body = bt_phys_body_circle(bt_v2(x, 100.f), bt_v2zero(), 20.f, 1.f, 1, 1, BT_PHYS_MODE_CHARACTER);
         body.vel = bt_v2(-i, i);
@@ -23,6 +22,10 @@ static bool compare_contact_limit(int isolated_pairs) {
     bt_phys_update_pairs(&reference);
     bt_phys_setup_pairs(&reference);
     bt_phys_sort_pairs(&reference);
+}
+
+static bool compare_contact_limit(int isolated_pairs) {
+    prepare_contacts(23, isolated_pairs);
     int active = 0;
     for (int k = 0; k < reference.active_pair_count; ++k) {
         const BtPhysPair &p = reference.pairs[reference.active_pairs[k]];
@@ -51,6 +54,14 @@ static bool compare_steps(const char *name, int steps) {
 }
 
 int main() {
+    for (int pairs : {15, 16, 17}) {
+        prepare_contacts(32, pairs);
+        if (reference.active_pair_count != 496 + pairs) return 1;
+        // Reuse a released slot later in the same scan (step_2d_sw.cpp:78-85).
+        reference.bodies[32].active = 0;
+        reference.bodies[33].pos = reference.bodies[34].pos;
+        if (!compare_steps("order cache boundary", 3)) return 1;
+    }
     for (int pairs : {2, 3, 4}) {
         if (compare_contact_limit(pairs)) continue;
         std::fprintf(stderr, "solver mismatch at %d contacts\n", 253 + pairs);
