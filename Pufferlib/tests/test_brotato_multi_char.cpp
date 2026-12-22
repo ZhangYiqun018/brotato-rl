@@ -336,8 +336,11 @@ int main(void) {
         char f[] = "--env.particles_rng=1";
         char g[] = "--env.endless=0";
         char h[] = "--env.shop_action_budget=7";
-        char* argv[] = {a,b,c,d,e,f,g,h};
-        puf_ini_load_env_with_config(&ini, "brotato", NULL, 8, argv);
+        char k[] = "--env.rw_kill=0.2";
+        char w[] = "--env.rw_wave=8";
+        char v[] = "--env.rw_death=-15";
+        char* argv[] = {a,b,c,d,e,f,g,h,k,w,v};
+        puf_ini_load_env_with_config(&ini, "brotato", NULL, 11, argv);
         Dict* ek = puf_ini_section(&ini, "env", 0);
         init_env(g_envs, 0, ek);
         Env* env = g_envs;
@@ -369,6 +372,10 @@ int main(void) {
         puf_step(env);
         check(g_term_buf[0][0] == 1, "finished first wave-1 start");
         check(s.shop_action_budget == 7 && !s.shop_actions_used, "autoreset preserves configured shop budget");
+        check(s.rew.kill == 0.2f && s.rew.wave == 8 && s.rew.death == -15,
+              "autoreset preserves v2 reward configuration");
+        check(s.log.rew_death == -15 && !s.ep_rew_death && !s.ep_rew_kill,
+              "completed reward remains in log, new episode counters reset");
         check(s.e_used == 0 && s.phys.gap_begin == 0 && s.phys.gap_end == BT_MAX &&
               bt_phys_next_body(&s.phys, 0) == BT_MAX, "terminal reset clears prior physics bounds");
         bt_enemy_set_alive(&s, 9, 1);

@@ -919,8 +919,19 @@ class ParsedMetrics:
     start_wave_mean: Series
     shop_actions: Series
     shop_budget_hit_rate: Series
+    reward_breakdown: dict[str, Series]
     perf_difficulties: dict[str, Series]
     perf_characters: dict[str, Series]
+
+
+_REWARD_BREAKDOWN_KEYS = (
+    "rew_kill",
+    "rew_wave",
+    "rew_death",
+    "rew_buy",
+    "rew_upgrade",
+    "rew_shaping",
+)
 
 
 def _pick_col(fieldnames: list[str], candidates: tuple[str, ...]) -> str | None:
@@ -1030,6 +1041,10 @@ def parse_metrics_csv(
     col_start_wave = _pick_col(fieldnames, ("env/start_wave_mean", "start_wave_mean"))
     col_shop_actions = _pick_col(fieldnames, ("env/shop_actions", "shop_actions"))
     col_shop_budget_hit_rate = _pick_col(fieldnames, ("env/shop_budget_hit_rate", "shop_budget_hit_rate"))
+    rew_cols = {
+        k: _pick_col(fieldnames, (f"env/{k}", k))
+        for k in _REWARD_BREAKDOWN_KEYS
+    }
 
     diff_cols: dict[str, str] = {}
     char_cols: dict[str, str] = {}
@@ -1067,6 +1082,10 @@ def parse_metrics_csv(
     start_wave = Series(source="csv" if col_start_wave else "missing")
     shop_actions = Series(source="csv" if col_shop_actions else "missing")
     shop_budget_hit_rate = Series(source="csv" if col_shop_budget_hit_rate else "missing")
+    reward_breakdown = {
+        k: Series(source="csv" if rew_cols[k] else "missing")
+        for k in _REWARD_BREAKDOWN_KEYS
+    }
     perf_diffs = {k: Series(source="csv") for k in sorted(diff_cols, key=lambda x: int(x[1:]))}
     perf_chars = {k: Series(source="csv") for k in sorted(char_cols)}
 
@@ -1194,6 +1213,12 @@ def parse_metrics_csv(
                 if v is not None:
                     shop_budget_hit_rate.steps.append(step_val)
                     shop_budget_hit_rate.values.append(v)
+            for rk, col in rew_cols.items():
+                if col:
+                    v, _ = _try_float(row.get(col))
+                    if v is not None:
+                        reward_breakdown[rk].steps.append(step_val)
+                        reward_breakdown[rk].values.append(v)
             for dk, col in diff_cols.items():
                 v, _ = _try_float(row.get(col))
                 if v is not None:
@@ -1288,6 +1313,9 @@ def parse_metrics_csv(
             shop_actions = _parse_ini_metric_series(ini, "env/shop_actions")
         if not shop_budget_hit_rate.values:
             shop_budget_hit_rate = _parse_ini_metric_series(ini, "env/shop_budget_hit_rate")
+        for rk in _REWARD_BREAKDOWN_KEYS:
+            if not reward_breakdown[rk].values:
+                reward_breakdown[rk] = _parse_ini_metric_series(ini, f"env/{rk}")
         for key in sorted(ini["metrics"].keys()):
             m_d = _PERF_DIFF_RE.match(key)
             if m_d:
@@ -1337,6 +1365,7 @@ def parse_metrics_csv(
         start_wave_mean=start_wave,
         shop_actions=shop_actions,
         shop_budget_hit_rate=shop_budget_hit_rate,
+        reward_breakdown=reward_breakdown,
         perf_difficulties=perf_diffs,
         perf_characters=perf_chars,
     )
@@ -2080,6 +2109,10 @@ def render_single_markdown(
         breakdown_rows.append(("env/shop_actions", metrics.shop_actions))
     if metrics.shop_budget_hit_rate.values:
         breakdown_rows.append(("env/shop_budget_hit_rate", metrics.shop_budget_hit_rate))
+    for rk in _REWARD_BREAKDOWN_KEYS:
+        ser = metrics.reward_breakdown.get(rk)
+        if ser and ser.values:
+            breakdown_rows.append((f"env/{rk}", ser))
     for k, ser in metrics.perf_difficulties.items():
         breakdown_rows.append((f"env/perf_{k}", ser))
     for k, ser in metrics.perf_characters.items():
@@ -2380,6 +2413,14 @@ def run_show(
                 if (metrics and metrics.shop_budget_hit_rate.values)
                 else None
             ),
+            "reward_breakdown_last": {
+                rk: (
+                    metrics.reward_breakdown[rk].values[-1]
+                    if (metrics and rk in metrics.reward_breakdown and metrics.reward_breakdown[rk].values)
+                    else None
+                )
+                for rk in _REWARD_BREAKDOWN_KEYS
+            },
             "sps_mean": _mean(metrics.sps.values) if (metrics and metrics.sps.values) else None,
             "lr_source": metrics.lr.source if metrics else "missing",
             "ent_coef_source": metrics.ent_coef.source if metrics else "missing",
@@ -2392,6 +2433,11 @@ def run_show(
                 + (["env/snapshot_starts"] if metrics and metrics.snapshot_starts.values else [])
                 + (["env/shop_actions"] if metrics and metrics.shop_actions.values else [])
                 + (["env/shop_budget_hit_rate"] if metrics and metrics.shop_budget_hit_rate.values else [])
+                + [
+                    f"env/{rk}"
+                    for rk in _REWARD_BREAKDOWN_KEYS
+                    if metrics and rk in metrics.reward_breakdown and metrics.reward_breakdown[rk].values
+                ]
                 + [f"env/perf_{k}" for k in (metrics.perf_difficulties if metrics else {})]
                 + [f"env/perf_{k}" for k in (metrics.perf_characters if metrics else {})]
             ),

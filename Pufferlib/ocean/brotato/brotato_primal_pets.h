@@ -61,6 +61,6 @@ BT_HD static void bt_dinosaur_attack(BT_DEVICE BtState* s, int p, BT_THREAD floa
         bt_item_expl_hit_enemy(s, j, damage, crit, s->pet_crit_dmg[p], 0, 0, 0, 0, 0, 0, 1, &killed, 0);
         if (bt_chance(s, s->pet_burn_chance[p]))
             bt_apply_burn_from(s, j, 0x80000000u + (unsigned int)p, s->pet_burn_dmg[p], s->pet_burn_dur[p]);
-        if (killed) *reward += R_KILL;
+        if (killed) { *reward += s->rew.kill; s->ep_rew_kill += s->rew.kill; }
     }
 }

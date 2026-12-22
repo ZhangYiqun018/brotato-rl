@@ -862,9 +862,11 @@ BT_HD static int bt_item_expl_tick_cand(BT_DEVICE BtState* s, BT_THREAD float* r
         /* Herding (brotato.h reward design): a single explosion that catches N
          * enemies pays N * (1 + R_HERD*(N-1)); N==1 is byte-identical to the old
          * flat R_KILL, and simultaneous nodes keep their own N (per node). */
-        if (node_kills > 0)
-            *reward += (float)node_kills * R_KILL
-                     + R_HERD * (float)(node_kills * (node_kills - 1));
+        if (node_kills > 0) {
+            float kr = (float)node_kills * s->rew.kill;
+            *reward += kr + s->rew.herd * (float)(node_kills * (node_kills - 1));
+            s->ep_rew_kill += kr;
+        }
     }
     /* The MessageQueue::flush boundary of this frame's hit batch.  This tick is
      * the LAST hit phase of bt_core_step (the melee / ranged / player-projectile
