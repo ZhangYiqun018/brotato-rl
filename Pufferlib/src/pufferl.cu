@@ -601,6 +601,8 @@ typedef struct PuffeRL {
     nvmlDevice_t nvml_device;
     long epoch;
     long global_step;
+    float current_lr;
+    float current_ent_coef;
     double start_time;
     double last_log_time;
     long last_log_step;
@@ -1528,6 +1530,7 @@ static void puf_sync_schedules(PuffeRL* pufferl, cudaStream_t stream) {
         float lr_min = hypers->min_lr_ratio * hypers->lr;
         lr = cosine_annealing(hypers->lr, lr_min, current_epoch, total_epochs);
     }
+    pufferl->current_lr = lr;
     cudaMemcpyAsync(pufferl->muon.lr, &lr, sizeof(float),
         cudaMemcpyHostToDevice, stream);
 
@@ -1537,6 +1540,7 @@ static void puf_sync_schedules(PuffeRL* pufferl, cudaStream_t stream) {
         current_ent_coef = cosine_annealing(
             hypers->ent_coef, ent_min, current_epoch, total_epochs);
     }
+    pufferl->current_ent_coef = current_ent_coef;
     cudaMemcpyAsync(pufferl->ppo_bufs.ent_coef, &current_ent_coef,
         sizeof(float), cudaMemcpyHostToDevice, stream);
 }
@@ -3555,7 +3559,29 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
 static const char* PUF_METRICS_CSV_HEADER =
     "agent_steps,epoch,uptime,sps,env_n,perf,score,episode_return,"
     "episode_length,endless_wave,loss_total,loss_policy,loss_value,"
-    "loss_entropy,kl,clipfrac,vram_used_gb,vram_total_gb,gpu_percent\n";
+    "loss_entropy,kl,clipfrac,vram_used_gb,vram_total_gb,gpu_percent,"
+    "perf_wave1,perf_snapshot,episode_return_wave1,episode_return_snapshot,"
+    "snapshot_starts,start_wave_mean,lr,ent_coef\n";
+
+static void puf_write_effective_ini(const char* path, Ini* ini) {
+    char tmp_path[4128];
+    snprintf(tmp_path, sizeof(tmp_path), "%s.tmp.%ld", path, (long)getpid());
+    FILE* fp = fopen(tmp_path, "w");
+    assert(fp && "failed to open log for writing");
+    fprintf(fp, "# PufferLib log v1\n");
+    puf_ini_write(fp, ini);
+    fflush(fp);
+    fsync(fileno(fp));
+    fclose(fp);
+    assert(rename(tmp_path, path) == 0 && "failed to rename log ini");
+}
+
+static void puf_csv_write_opt(FILE* fp, Dict* log, const char* key, const char* fmt) {
+    DictItem* it = dict_find(log, key);
+    if (it != NULL) {
+        fprintf(fp, fmt, it->value);
+    }
+}
 
 static void puf_append_metrics_resume_marker(const char* csv_path,
         long agent_steps, long epoch, const char* ckpt_path, const char* layout_hash) {
@@ -3588,7 +3614,7 @@ static void puf_append_metrics_csv(const char* csv_path, Dict* log) {
     }
     fprintf(fp,
         "%.0f,%.0f,%.3f,%.2f,%.0f,%.6f,%.6f,%.6f,%.3f,%.6f,"
-        "%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.3f,%.3f,%.1f\n",
+        "%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.3f,%.3f,%.1f",
         dash_num(log, "agent_steps", 0),
         dash_num(log, "epoch", 0),
         dash_num(log, "uptime", 0),
@@ -3608,6 +3634,15 @@ static void puf_append_metrics_csv(const char* csv_path, Dict* log) {
         dash_num(log, "util/vram_used_gb", 0),
         dash_num(log, "util/vram_total_gb", 0),
         dash_num(log, "util/gpu_percent", 0));
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/perf_wave1", "%.6f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/perf_snapshot", "%.6f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/episode_return_wave1", "%.6f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/episode_return_snapshot", "%.6f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/snapshot_starts", "%.0f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/start_wave_mean", "%.6f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "train/lr", "%.8g");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "train/ent_coef", "%.8g");
+    fputc('\n', fp);
     fclose(fp);
 }
 
@@ -3657,9 +3692,12 @@ TrainResult run_train(Ini* ini, TrainContext* ctx) {
     snprintf(log_dir, sizeof(log_dir), "%s/%s",
         puf_ini_get_str(ini, "base", "log_dir"),
         puf_ini_get_str(ini, "base", "env_name"));
+    char log_path[4096];
+    snprintf(log_path, sizeof(log_path), "%s/%s.ini", log_dir, run_id);
     if (ctx->artifact_owner) {
         mkdir_p(checkpoint_dir);
         mkdir_p(log_dir);
+        puf_write_effective_ini(log_path, ini);
     }
 
     PuffeRL* pufferl = create_pufferl(ini, ctx);
@@ -3848,6 +3886,8 @@ TrainResult run_train(Ini* ini, TrainContext* ctx) {
         dict_set(&new_log, "agent_steps", (double)global_step * pufferl->hypers.world_size);
         dict_set(&new_log, "uptime", now - pufferl->start_time);
         dict_set(&new_log, "epoch", (double)pufferl->epoch);
+        dict_set(&new_log, "train/lr", (double)pufferl->current_lr);
+        dict_set(&new_log, "train/ent_coef", (double)pufferl->current_ent_coef);
 
         vec_log(pufferl->vec, &new_log, 1);
 
@@ -3981,14 +4021,8 @@ TrainResult run_train(Ini* ini, TrainContext* ctx) {
         close_pufferl(ep);
     }
 
-    char log_path[4096];
-    snprintf(log_path, sizeof(log_path), "%s/%s.ini", log_dir, run_id);
     if (ctx->artifact_owner) {
-        FILE* fp = fopen(log_path, "w");
-        assert(fp && "failed to open log for writing");
-        fprintf(fp, "# PufferLib log v1\n");
-        puf_ini_write(fp, ini);
-        fclose(fp);
+        puf_write_effective_ini(log_path, ini);
     }
 
     // Final Protein point (points=1): bot ladder > pool match > train curve.
