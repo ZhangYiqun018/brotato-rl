@@ -160,10 +160,7 @@ BT_HD static inline void btg_birth_advance_par(BtState* s, int mem, BtgShared* s
     btg_bucket_begin(chunk, &lo, &hi, nb, mem);
     int k = 0;
     for (int i = lo; i < hi; i++) {
-        BtBirth* b = &s->births[i];
-        if (b->active != 1) continue;
-        b->timer -= 1.0f;
-        if (b->timer <= 0.0f) sh->list[mem * chunk + k++] = i;
+        if (bt_birth_elapsed(&s->births[i])) sh->list[mem * chunk + k++] = i;
     }
     cnt[mem] = (unsigned char)k;
     btf_group_sync(32);
@@ -171,22 +168,7 @@ BT_HD static inline void btg_birth_advance_par(BtState* s, int mem, BtgShared* s
         for (int w = 0; w < 32; w++) {
             int wn = (int)cnt[w];
             for (int q = 0; q < wn; q++) {
-                int i = sh->list[w * chunk + q];
-                BtBirth* b = &s->births[i];
-                float dx = b->x - s->px;
-                float dy = b->y - (s->py + BT_PLAYER_BODY_Y);
-                float rr = BT_BIRTH_RADIUS + BT_PLAYER_BODY_R;
-                if (b->bclass == 0 && !b->neutral && !b->is_boss &&
-                    dx * dx + dy * dy < rr * rr) {
-                    float nx, ny;
-                    bt_rand_pos(s, BT_EDGE_MAP_DIST, &nx, &ny);   /* get_rand_pos */
-                    s->draw_site[2] += 6u;   /* the core's relocation-site count */
-                    b->x = nx; b->y = ny;
-                    b->timer = (float)BT_BIRTH_FRAMES;
-                } else {
-                    b->active = 2;
-                    bt_birth_audio_enqueue(s, 1);
-                }
+                bt_birth_expire(s, sh->list[w * chunk + q]);
             }
         }
     }

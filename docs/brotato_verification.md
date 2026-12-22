@@ -1,6 +1,6 @@
 # Brotato 验证覆盖与版本更新
 
-适用版本为 v1.2.0.7 双 DLC，Godot 3.7-dev1 提交 `0a9011743f8b62e5f4505fd17ca61fc3621394ef`。以 B 线 `d49fe08` 加本次改动为准。64 个系统中，32 项有确定性 oracle，26 项以行为测试为主，3 项由 R 线做分布对比，3 项缺直接验证。验收目标为单人、74 个角色、危险 6、无尽模式，仿真与真机波次差距不超过 15%。
+适用版本为 v1.2.0.7 双 DLC，Godot 3.7-dev1 提交 `0a9011743f8b62e5f4505fd17ca61fc3621394ef`。以 B19 合并的 B 线 `03a1c2d` 和 R 线 `8bc5674` 为准。64 个系统中，32 项有确定性 oracle，27 项以行为测试为主，3 项由 R 线做分布对比，2 项缺直接验证。验收目标为单人、74 个角色、危险 6、无尽模式，仿真与真机波次差距不超过 15%。
 
 ## 统计方法
 
@@ -8,7 +8,7 @@
 - 表中 `S`、`U`、`E` 分别代指 `singletons`、`entities/units`、`entities/units/enemies`。Godot 文件省略 `.gd`。仿真模块 `core` 对应 `Pufferlib/ocean/brotato/brotato_core.h`，其他头文件短名按此规则展开。`bridge/` 与 `policy/` 均在 `Pufferlib/ocean/brotato/` 下。
 - 测试短名对应 `Pufferlib/tests/test_brotato_<短名>.py` 或 `.cpp`，有后缀的保留原后缀。方括号标识参数组或 C++ 文件内编号。Godot 探针在 `tests/oracle/` 和 `tests/brotato_weapon_oracle_project/`。
 - “例”“组”按输入配置统计。字段比较数来自 `build/oracle/`，C++ 检查数来自 `build/accept/tests/status/*.tsv` 的整个文件，多个系统共享的用例只运行一次。玩家轨迹合计 89 组、9390 帧。配置数、帧数、检查数和独立局数分别计量。
-- R 线依据 `lane/r-real-vs-sim` 的 `779a624`。固定配置为 Demon、幽灵权杖 1、区域 0、危险 6、无尽、脚本动作 3/5/7/1 每次保持 90 帧。`tests/brotato_distribution_game.jsonl` 保存种子 101～108 的 8 局数据。`bridge/compare_distribution.py` 默认 192 局、9999 次置换，实际局数以报告为准。R 线文件和 CUDA 结果单独验收。本轮只跑引擎门禁。
+- R 线分布测试使用真机记录和仿真核。固定配置为 Demon、幽灵权杖 1、区域 0、危险 6、无尽、脚本动作 3/5/7/1 每次保持 90 帧。`tests/brotato_distribution_game.jsonl` 保存种子 101～108 的 8 局数据。`bridge/compare_distribution.py` 默认 192 局、9999 次置换，实际局数以报告为准。引擎门禁包含分布回归测试，CUDA 结果单独验收。
 
 ## 覆盖矩阵
 
@@ -18,7 +18,7 @@
 | --- | --- | --- | --- | --- |
 | 角色初始属性与装备 | items/characters、ui/menus/run、S/run_data | characters、character_runtime | 确定性 | character_oracle，危险 6 双 DLC 全 74 人，比较属性、上限、首件武器、持有道具 |
 | 道具叠加与效果数组 | items/all、effects、S/player_run_data | items、item_effects、effects | 确定性 | item_oracle，Bull、Well Rounded 各 498 例，含空背包、294 单件、200 组 3～6 件、3 组定向组合 |
-| 角色跨波效果 | items/characters、S/run_data | character_runtime、progression | 行为 | characters 全文件 327 项检查，character_waves 另测永久迷雾和 16 个种子各 20 波的资源交换 |
+| 角色跨波效果 | items/characters、S/run_data | character_runtime、progression | 行为 | characters 全文件 332 项检查，character_waves 另测永久迷雾和 16 个种子各 20 波的资源交换 |
 | 难度与深波开局 | items/difficulties、S/run_data | core、waves | 行为 | d6_config 20 项，start_wave 25 项，覆盖难度参数、起波和重置 |
 | 刷怪表与无尽组 | zones、zones/wave_manager | waves、core | 确定性 | enemy_oracle 的 test_wave_groups_match_engine，7 档难度 × 3 区，各 20 波静态表、21～60 波生成记录 |
 | 精英计划与敌群 | S/run_data、S/zone_service | core 的 bt_elite_batch | 确定性 | schedule_oracle[elites] 900 组，含角色覆盖规则、无尽续排、重复批次、按波次排序，summons_oracle 另有 25 组洗牌 |
@@ -44,7 +44,7 @@
 | 投射物穿透与弹射 | projectiles/projectile、weapons/ranged | weapon_projectiles、weapon_ranged | 确定性 | weapon_godot_oracles 测穿透 2 次与弹射 1 次，player_frames_oracle 测 4 个武器系列的随机目标 |
 | 套装、装备与合成 | items/sets、S/run_data | weapon_inventory、weapon_set_runtime | 行为 | weapon_inventory 333 项，含装备、移除和合成，weapon_shop 测铁砧一次性升级 |
 | 特殊武器效果 | effects、weapons | weapon_effects、sticky_grenade、effect_projectiles | 行为 | player_weapon_effects 167 项，effect_consumers_v2 另测黏性手雷和陷阱 |
-| 诅咒、机械化与变异 | dlcs、effects、ui/menus/shop | weapon_meca、mutation、weapon_shop | 行为 | curse_weapons 112 项、meca 3147 项、mutation 132 项，覆盖属性与选项处理 |
+| 诅咒、机械化与变异 | dlcs、effects、ui/menus/shop | weapon_meca、mutation、weapon_shop | 行为 | curse_weapons 112 项、meca 3176 项、mutation 132 项，覆盖属性与选项处理 |
 | 敌方受伤与护甲 | U/unit、E/enemy | core、combat | 确定性 | combat_oracle[enemy] 521 例，直接伤害、护甲与实扣 |
 | 燃烧与传播 | U/unit、effects | burn_sources、core | 确定性 | combat_oracle[burn] 522 例，强度、持续、传播、剩余次数 |
 | 爆炸 | S/weapon_service、effects | item_explosions、core | 确定性 | combat_oracle[explosion] 521 例，伤害、缩放和半径，item_explosions 157 项 |
@@ -79,9 +79,9 @@
 | 价格、回收与刷新费 | S/item_service、ui/menus/shop、S/run_data | progression、weapon_shop | 确定性 | economy_oracle[prices] 5 人 × 9 波次 × 4 配置，111060 次字段比较 |
 | 禁售令牌 | ui/menus/shop/shop_item | progression | 确定性 | economy_oracle[tokens] 3 人 × 2 种状态，12 次比较 |
 | 购买、锁定、合成与回收 | ui/menus/shop/base_shop、S/run_data | weapon_shop、progression | 行为 | shop_lock 43 项，weapon_shop 含 Bull、Knight、Demon、满槽自动合成和价格冻结 |
-| 宝箱选择、回收与机械武器 | main、items/consumables、dlcs | progression、loot、weapon_meca | 行为 | loot 测普通、物品箱和稀有层，characters[14] 测 Survivor 的动作 29、51，progression 测回收 |
+| 宝箱选择、回收与机械武器 | main、items/consumables、dlcs | progression、loot、weapon_meca | 行为 | loot 测普通、物品箱和稀有层，characters[14] 测 Survivor 普通武器箱动作 29 和机械武器箱选项 51，progression 测回收 |
 | 波末转换、升级与进店 | main、ui/menus/shop | progression、character_runtime | 行为 | progression 测延迟结算，economy 的 3 组用例含升级重抽，weapon_shop 测 Demon 金钱换生命 |
-| Gangster 偷窃与额外精英 | dlcs/dlc_1/characters/gangster、ui/menus/shop | progression、state | 无 | 本分支 0 个偷窃动作，角色提取和效果消费各报告 2 行，合并 F 线后复核 |
+| Gangster 偷窃与额外精英 | dlcs/dlc_1/characters/gangster、ui/menus/shop | progression、state、core | 行为 | steal 54 项，测动作 52～55 的掩码、次数、武器合成、被抓概率上限及下一波额外精英 |
 
 ### 随机数、训练接口与整局
 
@@ -92,9 +92,9 @@
 | 音效随机数消耗 | S/sound_service、U/unit、weapons | birth_audio、combat_audio、weapon_audio | 行为 | audio_rng 25 项，另有 birth_audio、combat_audio、weapon_audio 三个专项文件 |
 | 动态效果与触发器 | effects、effect_behaviors | scalar_events、temporal_events | 行为 | scalar_events 113 项、temporal_events 90 项，effect_consumers 和 effect_consumers_v2 验证具体效果 |
 | 状态容量与池溢出 | global/entity_spawner、projectiles | state、capacity、enemy_pool | 行为 | capacity 20 项，core 含满弹池、精英槽压力，accept 限制 BtState 字节数 |
-| 观测编码与动作掩码 | 桥接 rl_obs.gd、rl_run.gd | core、weapon_observe、state | 行为 | bridge_obs_parity 4 例，含 Knight 商店高编号探针，weapon_observe 141 项，policy_export 核对动作映射和掩码 |
+| 观测编码与动作掩码 | 桥接 rl_obs.gd、rl_run.gd | core、weapon_observe、state | 行为 | bridge_obs_parity 4 例，含 Knight 商店高编号探针，weapon_observe 251 项，policy_export 核对动作映射和掩码 |
 | 策略前向计算 | policy/brotato_policy.gd | bridge、策略导出器 | 确定性 | policy_export 的 test_godot_forward_matches_the_reference，1 组导出模型，比较 logits、价值、掩码与动作 |
-| 终止、奖励与自动重置 | main、S/run_data、训练环境 | reward、core | 行为 | reward 19 项、multi_char 54 项，另查角色和波次奖励开关 |
+| 终止、奖励与自动重置 | main、S/run_data、训练环境 | reward、core | 行为 | reward 19 项、multi_char 54 项，snapshot_pool 73 项，覆盖局面池起点与重置 |
 | CPU 与 GPU 一致性 | 共用仿真核 | core、cuda_layout、state | 行为 | cuda.cu 默认 800 万次数学采样、轨迹步数参数 20000，另有 gpu_combat、gpu_physics、gpu_spawn 等，本轮未运行 |
 | 生存波次与战斗时长 | main、桥接 eval_game.py | R 线 distribution_sim.cpp | 分布 | distribution.py 的 test_real_core_against_recording，8 条已有真机记录，分析到达波次、时长和死亡 |
 | 材料、掉落与商店构成 | main、S/item_service | R 线 distribution_stats.py | 分布 | 同一批 8 条记录，比较材料、消耗品、箱子和商店等级，含 16 个道具报价样本 |
@@ -115,12 +115,12 @@
 
 ### 剩余问题
 
-按对训练决策和最终验收的影响排序。前两项分别需要验收策略和跨分支接口。
+按对训练决策和最终验收的影响排序。
 
 | 优先级 | 范围 | 影响与下一项验证 |
 | --- | --- | --- |
 | 1 | 全角色危险 6 无尽策略 | 现有 R 线脚本集中在单一角色和区域。固定同一 checkpoint、解锁状态、首武、难度与区域，逐角色记录配对种子数、到达波次、死亡率、波次相对差和置信区间。单列超时和未结束局，按 15% 目标检查。 |
-| 2 | Gangster 偷窃 | 当前动作表缺偷窃，训练无法选择该操作。合并 F 线后核对成功、失败、次数耗尽、锁定商品、额外精英及下一波观测，再收紧四行基线。 |
+| 2 | Gangster 偷窃 | 仿真核已有行为测试。补采真机商店轨迹，比较偷窃后商品状态、剩余次数、额外精英及下一波观测。 |
 | 3 | 深层无尽与实体容量 | 新计划只差分到 39 波，生成表到 60 波。`oe_wave` 是单字节，超过 255 的事件会被截断到 255。高密度时有实体和弹幕容量上限。补测 250～260 波跨界调度，逐波统计 oe_overflow、elite_slot_pressure、pr_dropped 和队列丢弃数。 |
 | 4 | 同帧入区、密集碰撞与死亡顺序 | 等距敌人同帧进入攻击范围可能改变目标、击杀归属和掉落。补采同帧交换创建顺序、接触加投射物同时致死、多个敌人贴墙的轨迹。 |
 | 5 | 多宠物、复合效果与商店序列 | 召唤物差分以属性为主，组合道具只覆盖两名角色。增加多宠物抢同一目标、触发器叠加、连续锁定刷新和跨波回收的逐帧对照。 |
@@ -163,7 +163,7 @@ BROTATO_GAME_ROOT="$BROTATO_GAME_ROOT" BROTATO_GODOT="$HOME/tools/bin/godot-3.7-
 - `<tool>: gap: unmodeled ...` 标出未知的资源、字段、效果键或脚本。检查 `tests/accept/baseline/gaps.txt` 中的新增和关闭记录，按源码分支实现逻辑与边界测试。更新表头只通过提取器完成。
 - `effect_consumers: gap: unmodeled ... key=... (res://... #次数)` 表示某效果行在运行时函数中缺少对应操作码或键，且缺少有效登记。扫描范围为当前 1493 行。逐项检查 [效果消费者表](brotato_effect_consumers.md) 的路径、类、键、出现次数、消费函数与测试。仅界面用途需要写出源码位置与读取范围。静态引用仍需用真实道具触发行为验证。
 - 新随机调用按 `bridge/check_rng_coverage.py` 的结果核对 `bridge/rng_site_coverage.json`。影响伤害、位置、掉落、生成或商店的调用登记为 MODELLED，给出仿真入口和源码依据。未覆盖文件数基线为 0。
-- 汇总表中任一项失败、oracle 缺失结果或跳过时返回非零。明细见 `build/absorb/oracle.log`、`oracle.xml` 和 `build/oracle/`。当前基线共 4 行 gap，其中 2 行是消费者记录，合并计算时去重。
+- 汇总表中任一项失败、oracle 缺失结果或跳过时返回非零。明细见 `build/absorb/oracle.log`、`oracle.xml` 和 `build/oracle/`。当前提取器和效果消费者的 gap 均为 0。
 
 ### 3. 更新验证样本并重跑
 
@@ -181,7 +181,7 @@ BROTATO_GAME_ROOT="$BROTATO_GAME_ROOT" BROTATO_GODOT="$HOME/tools/bin/godot-3.7-
 
 ### 4. 处理观测、动作与 checkpoint
 
-本分支的 `bridge/state_contract.json` 版本为 6，观测 484 个浮点数，动作 52 个。合并后重新读取实际布局。改变字段位置、缩放、物品 ID 语义、动作含义或掩码时同步更新 `brotato_state.h`、`bt_core_observe`、`bt_action_legal`、桥接的 `rl_obs.gd` 与动作处理、状态契约版本、策略导出器和训练配置。在 `Pufferlib/` 下执行以下命令。
+本分支的 `bridge/state_contract.json` 版本为 7，观测 737 个浮点数，动作 56 个。改变字段位置、缩放、物品 ID 语义、动作含义或掩码时同步更新 `brotato_state.h`、`bt_core_observe`、`bt_action_legal`、桥接的 `rl_obs.gd` 与动作处理、状态契约版本、策略导出器和训练配置。在 `Pufferlib/` 下执行以下命令。
 
 ```bash
 python3 ocean/brotato/bridge/gen_obs_tables.py --output build/brotato_obs_tables.json
@@ -189,16 +189,16 @@ python3 tools/brotato_train_meta.py layout
 python3 tools/brotato_train_meta.py verify-checkpoint --checkpoint "$CKPT" --require-state
 ```
 
-分别保存新旧布局、`layout_hash`、模型和训练状态。本次布局哈希为 `8a09bb5c41c0667b778acad41572d17991857f51c09e2617bca026fdeebe5675`。WSL 读取 Windows 工作树时，若 `base_commit` 显示 `unknown`，在 Windows 侧用 `git rev-parse HEAD` 记录实际提交。哈希覆盖字段描述、动作映射和契约版本，另需比对资源 ID 语义和合法动作掩码。
+分别保存新旧布局、`layout_hash`、模型和训练状态。本次布局哈希为 `36e3ef764e26fb65e3daec660d6513ed9aba2d6e6bad2c76413e63a86f1616b7`。WSL 读取 Windows 工作树时，若 `base_commit` 显示 `unknown`，在 Windows 侧用 `git rev-parse HEAD` 记录实际提交。哈希覆盖字段描述、动作映射和契约版本，另需比对资源 ID 语义和合法动作掩码。
 
 校验通过且语义一致才原样续训。布局不兼容时从新模型开始，或按显式映射迁移输入列和输出行，初始化新增参数，重建不兼容的优化器状态，另存新模型和元数据。用固定观测重新验证前向、合法动作、序列化与短程续训，重新采集对应版本的轨迹。
 
 ### 5. 引擎门禁与最终验收
 
-在 `Pufferlib/` 的登录 shell 中执行。以下基线提交用于本次 B18，后续版本替换为更新前已经验收的提交。
+在 `Pufferlib/` 的登录 shell 中执行。以下基线提交用于本次 B19，后续版本替换为更新前已经验收的提交。
 
 ```bash
-BROTATO_TEST_JOBS=4 bash tests/accept/accept.sh --engine --base d49fe08
+BROTATO_TEST_JOBS=4 bash tests/accept/accept.sh --engine --base 8bc5674
 ```
 
-检查 `build/accept/tests/status` 和 `tests.log`，核实实际执行与跳过原因。确认 gap、失败名单和 RNG 覆盖只收紧、角色下限只提高、状态大小符合预算，再加 `--update-baseline` 更新并审查差异。本次角色下限为 74，状态大小为 1561336 字节。另行使用具备发行包和 GDRE 的环境运行 `BROTATO_RUN_LIVE_TESTS=1` 的 live_bridge 7 项，合并时执行 CPU/GPU 一致性检查。R 线先复核脚本分布，再按相同模型和实际客户端配置做策略验收，保存分角色结果、有效局数和版本信息。
+检查 `build/accept/tests/status` 和 `tests.log`，核实实际执行与跳过原因。确认 gap、失败名单和 RNG 覆盖只收紧、角色下限只提高、状态大小符合预算，再加 `--update-baseline` 更新并审查差异。本次角色下限为 74，状态大小为 1561384 字节。另行使用具备发行包和 GDRE 的环境运行 `BROTATO_RUN_LIVE_TESTS=1` 的 live_bridge 9 项，合并时执行 CPU/GPU 一致性检查。R 线先复核脚本分布，再按相同模型和实际客户端配置做策略验收，保存分角色结果、有效局数和版本信息。

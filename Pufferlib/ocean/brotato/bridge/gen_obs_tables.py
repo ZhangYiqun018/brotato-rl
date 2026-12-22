@@ -65,6 +65,7 @@ DEFAULT_ITEMS = str(REPO_ROOT / "ocean" / "brotato" / "brotato_items.h")
 DEFAULT_UPGRADES = str(REPO_ROOT / "ocean" / "brotato" / "brotato_upgrades.h")
 DEFAULT_WEAPONS = str(REPO_ROOT / "ocean" / "brotato" / "brotato_weapons.h")
 DEFAULT_CHARACTERS = str(REPO_ROOT / "ocean" / "brotato" / "brotato_characters.h")
+DEFAULT_WAVES = str(REPO_ROOT / "ocean" / "brotato" / "brotato_waves.h")
 DEFAULT_CORE_HEADER = str(REPO_ROOT / "ocean" / "brotato" / "brotato.h")
 DEFAULT_CORE = str(REPO_ROOT / "ocean" / "brotato" / "brotato_core.h")
 DEFAULT_STATE = str(REPO_ROOT / "ocean" / "brotato" / "brotato_state.h")
@@ -198,12 +199,38 @@ def parse_characters(path: Path) -> list[dict]:
     return out
 
 
+def parse_enemies(path: Path) -> list[dict]:
+    """BT_KINDS host name/id/scene rows in canonical order (index == ekind)."""
+    text = path.read_text(encoding="utf-8")
+
+    def str_table(sym: str) -> list[str]:
+        m = re.search(rf"{re.escape(sym)}\[BT_NKINDS\]\s*=\s*\{{(.*?)\}};", text, re.S)
+        if m is None:
+            raise RuntimeError(f"{path}: missing {sym}[BT_NKINDS]")
+        return re.findall(r'"([^"]*)"', m.group(1))
+
+    names = str_table("BT_KIND_NAME")
+    ids = str_table("BT_KIND_ID")
+    scenes = str_table("BT_KIND_SCENE")
+    declared = _defined_count(text, "BT_NKINDS")
+    if not names or len(names) != len(ids) or len(names) != len(scenes):
+        raise RuntimeError(
+            f"{path}: inconsistent BT_KIND_* table lengths ({len(names)}, {len(ids)}, {len(scenes)})")
+    if declared is not None and declared != len(names):
+        raise RuntimeError(
+            f"{path}: parsed {len(names)} BT_KINDS rows but #define BT_NKINDS is {declared}")
+    return [
+        {"index": i, "name": names[i], "id": ids[i], "scene": scenes[i]}
+        for i in range(len(names))
+    ]
+
+
 def parse_obs_constants(*paths: Path) -> dict:
     """Reads the observation-relevant #defines so the bridge scales exactly like this core."""
     wanted = ("BT_ARENA_W", "BT_ARENA_H", "BT_MAX", "BT_WAVES", "BT_SLOTS", "BT_MAX_PROJ",
               "BT_MAX_CONS", "BT_ACTIONS", "BT_NITEMS", "BT_NWEAPONS", "BT_NCHARACTERS",
-              "BT_OBS_PROJ_MAX_D2", "BT_OBS_ID_LO_MASK", "BT_OBS_ID_HI_SHIFT",
-              "BT_OBS_T_ID_HI", "BT_OBS_SIZE_PINNED")
+              "BT_NKINDS", "BT_OBS_PROJ_MAX_D2", "BT_OBS_ID_LO_MASK", "BT_OBS_ID_HI_SHIFT",
+              "BT_OBS_T_ID_HI", "BT_OBS_T_STEAL", "BT_OBS_T_V7", "BT_OBS_SIZE_PINNED")
     found = {}
     for path in paths:
         if not path.is_file():
@@ -301,7 +328,8 @@ def parse_unpooled(path: Path) -> list[dict]:
 def build(items_path: Path, upgrades_path: Path, core_header: Path | None = None,
           core_path: Path | None = None, state_path: Path | None = None,
           weapons_path: Path | None = None,
-          characters_path: Path | None = None) -> dict:
+          characters_path: Path | None = None,
+          waves_path: Path | None = None) -> dict:
     items, effects = parse_items(items_path)
     upgrades = parse_upgrades(upgrades_path)
     unpooled = parse_unpooled(upgrades_path)
@@ -347,6 +375,13 @@ def build(items_path: Path, upgrades_path: Path, core_header: Path | None = None
             characters_path.read_bytes()).hexdigest()
         payload["characters"] = characters
         payload["counts"]["characters"] = len(characters)
+    if waves_path is not None and waves_path.is_file():
+        enemies = parse_enemies(waves_path)
+        payload["source"]["waves"] = display_path(waves_path)
+        payload["source"]["waves_sha256"] = hashlib.sha256(
+            waves_path.read_bytes()).hexdigest()
+        payload["enemies"] = enemies
+        payload["counts"]["enemies"] = len(enemies)
 
     if core_header is not None and core_header.is_file():
         payload["source"]["core_header"] = display_path(core_header)
@@ -356,7 +391,7 @@ def build(items_path: Path, upgrades_path: Path, core_header: Path | None = None
     # the constants and headers it was ported from, because the policy artifact
     # was trained against whichever revision was live at training time.
     revision = {"obs_constants": parse_obs_constants(
-        *[p for p in (state_path, core_path, items_path, weapons_path, characters_path) if p])}
+        *[p for p in (state_path, core_path, items_path, weapons_path, characters_path, waves_path) if p])}
     for label, path in (("core_header", core_header), ("core", core_path), ("state", state_path)):
         if path is not None and path.is_file():
             revision[label + "_path"] = display_path(path)
@@ -376,6 +411,9 @@ def main(argv=None) -> int:
     parser.add_argument("--characters", default=DEFAULT_CHARACTERS,
                         help="brotato_characters.h: BT_CHARACTERS rows (canonical "
                              "character ids for the profile observation)")
+    parser.add_argument("--waves", default=DEFAULT_WAVES,
+                        help="brotato_waves.h: BT_KIND_NAME/ID/SCENE rows (canonical "
+                             "enemy kind ids for v7 H12)")
     parser.add_argument("--core-header", default=DEFAULT_CORE_HEADER,
                         help="brotato.h (revision provenance only)")
     parser.add_argument("--core", default=DEFAULT_CORE, help="brotato_core.h (observer source)")
@@ -388,13 +426,13 @@ def main(argv=None) -> int:
     try:
         # The observation needs all four tables; a missing generated
         # header is a hard error so the bridge can never run on a stale schema.
-        for label, path in (("weapons", args.weapons), ("characters", args.characters)):
+        for label, path in (("weapons", args.weapons), ("characters", args.characters), ("waves", args.waves)):
             if not Path(path).is_file():
-                raise RuntimeError(f"{path} does not exist; the weapon/shop/profile "
+                raise RuntimeError(f"{path} does not exist; the weapon/shop/profile/enemy "
                                    f"observation block needs the {label} table")
         payload = build(Path(args.items), Path(args.upgrades), Path(args.core_header),
                         Path(args.core), Path(args.state),
-                        Path(args.weapons), Path(args.characters))
+                        Path(args.weapons), Path(args.characters), Path(args.waves))
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"generate failed: {exc}", file=sys.stderr)
         return EXIT_ERROR
@@ -422,7 +460,8 @@ def main(argv=None) -> int:
           f"unpooled_upgrades={payload['counts']['unpooled_upgrades']} "
           f"stats={payload['counts']['stats']} "
           f"weapons={payload['counts']['weapons']} "
-          f"characters={payload['counts']['characters']}")
+          f"characters={payload['counts']['characters']} "
+          f"enemies={payload['counts'].get('enemies', 0)}")
     return EXIT_OK
 
 

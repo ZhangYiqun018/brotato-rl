@@ -1189,17 +1189,23 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
 
     printf("[45] v1.2 seed-1 elite and boss selection order\n");
     {
-        // Godot 3.7-dev1，Bull、区域 0、危险 5、种子 1。run_data.gd:2216,1030,955-957。
+        /* v1.2.0.7 Godot，bridge/elite_schedule.gd，种子 1，Bull，危险 5。 */
         bt_core_init(&A, 1u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
         const int waves[3] = { 11, 15, 18 };
-        const char* kinds[3] = { "butcher", "rhino", "croc" };
+        const char* ids[3] = { "elite_butcher", "elite_rhino", "elite_croco" };
         for (int i = 0; i < 3; i++) {
             check(A.elite_wave[i] == waves[i], "elite wave matches original-game RNG");
             check(A.elite_type[i] == 0, "elite/horde choice matches original game");
-            check(A.elite_kind[i] == find_kind(kinds[i]), "elite kind matches the engine draw");
+            check(strcmp(BT_KIND_ID[A.elite_kind[i]], ids[i]) == 0, "精英抽取顺序与 Godot 一致");
+            int in_roster = 0;
+            for (int e = 0; e < (int)BT_ZONE_NELITES[0]; e++)
+                if (A.elite_kind[i] == BT_ZONE_ELITES[0][e]) in_roster = 1;
+            check(in_roster, "elite kind is drawn from the zone-0 roster");
+            for (int j = 0; j < i; j++)
+                check(A.elite_kind[i] != A.elite_kind[j], "elite roster removal: no kind is drawn twice");
         }
-        check((int)A.boss_kind[0] == find_kind("predator"), "first boss matches the engine draw");
-        check((int)A.boss_kind[1] == find_kind("invoker"), "second boss matches the engine draw");
+        check((int)A.boss_kind[0] == find_kind("predator"), "首个首领为 boss_crab");
+        check((int)A.boss_kind[1] == find_kind("invoker"), "第二个首领为 boss_wizard");
     }
 
     printf("[46] a full projectile pool is an explicit failure, never a silent drop\n");

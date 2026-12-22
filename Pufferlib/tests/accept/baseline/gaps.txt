@@ -1,5 +1,1 @@
 # extractor gap lines (tests/accept/accept.py)
-effect_consumers: gap: unmodeled Effect key=ITEM_STEALS (res://dlcs/dlc_1/characters/gangster/effects/gangster_effect_0.tres #1)
-effect_consumers: gap: unmodeled Effect key=ITEM_STEALS_SPAWNS_RANDOM_ELITE (res://dlcs/dlc_1/characters/gangster/effects/gangster_effect_0b.tres #1)
-extract_characters: gap: unmodeled character_effect unregistered key=item_steals (res://dlcs/dlc_1/characters/gangster/effects/gangster_effect_0.tres)
-extract_characters: gap: unmodeled character_effect unregistered key=item_steals_spawns_random_elite (res://dlcs/dlc_1/characters/gangster/effects/gangster_effect_0b.tres)

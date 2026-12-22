@@ -267,7 +267,12 @@ int main(void) {
             int dec = (int)floorf(lo + 0.5f) + ((int)floorf(hi + 0.5f) << 7);
             if (dec != it + 1) bad++;
         }
-        check(bad == 0, "all 74 characters, 320 weapons, 294 items survive bf16 round-trip with 0 collisions");
+        for (int ek = 0; ek < BT_NKINDS; ek++) {
+            float vf = __bfloat162float(__float2bfloat16((float)(ek + 1)));
+            int dec = (int)floorf(vf + 0.5f);
+            if (dec != ek + 1) bad++;
+        }
+        check(bad == 0, "all 74 characters, 320 weapons, 294 items, 128 enemies survive bf16 round-trip with 0 collisions");
     }
 
     printf("[2] numerical gradient check on real BtState v6 observations\n");
@@ -299,6 +304,7 @@ int main(void) {
     unsigned short chars[4] = { BT_CHARACTER_DEMON, BT_CHARACTER_KNIGHT, BT_CHARACTER_BULL, (unsigned short)(BT_NCHARACTERS - 1) };
     unsigned short wpns[4]  = { 0, 128, 257, (unsigned short)(BT_NWEAPONS - 1) };
     unsigned short items[4] = { 0, 127, 256, (unsigned short)(BT_NITEMS - 1) };
+    unsigned char ekinds[4] = { 0, 34, 101, (unsigned char)(BT_NKINDS - 1) };
 
     for (int b = 0; b < B; b++) {
         bt_core_init(&g_state, (bt_u64)(100 + b), 0, 1, chars[b], BT_WEAPON_NONE);
@@ -307,6 +313,15 @@ int main(void) {
             g_state.wpn_id[1] = wpns[(b + 1) % 4];
             g_state.wpn_count = 2;
         }
+        g_state.e_used = 2;
+        bt_enemy_set_alive(&g_state, 0, 1);
+        g_state.ekind[0] = ekinds[b];
+        g_state.ex[0] = g_state.px + 40.0f; g_state.ey[0] = g_state.py;
+        g_state.ehp[0] = 50.0f; g_state.emax[0] = 100.0f;
+        bt_enemy_set_alive(&g_state, 1, 1);
+        g_state.ekind[1] = ekinds[(b + 1) % 4];
+        g_state.ex[1] = g_state.px + 90.0f; g_state.ey[1] = g_state.py;
+        g_state.ehp[1] = 50.0f; g_state.emax[1] = 100.0f;
         g_state.phase = 1;
         g_state.shop_kind[0] = BT_SHOP_ITEM;
         g_state.shop_id[0] = items[b];
@@ -337,8 +352,8 @@ int main(void) {
     enc.backward(w, acts, d_out_3d, 0);
     cudaDeviceSynchronize();
 
-    /* Probe gradients across all 4 parameter tensors, including row 0 (empty slot) and >256 IDs. */
-    std::vector<int> proj_idx = { 0, 7, 150, 461, 477, 650, H * BT_ENC_PACKED_D - 5 };
+    /* Probe gradients across all 5 parameter tensors, including row 0 (empty slot) and >256 IDs. */
+    std::vector<int> proj_idx = { 0, 7, 150, 461, 595, 750, H * BT_ENC_PACKED_D - 5 };
     std::vector<int> char_idx = { 0, 5, (BT_CHARACTER_DEMON + 1) * BT_ENC_EMB_D + 3,
                                   (BT_CHARACTER_KNIGHT + 1) * BT_ENC_EMB_D + 11,
                                   BT_NCHARACTERS * BT_ENC_EMB_D + 15 };
@@ -346,13 +361,16 @@ int main(void) {
                                   258 * BT_ENC_EMB_D + 9, BT_NWEAPONS * BT_ENC_EMB_D + 14 };
     std::vector<int> item_idx = { 0, 6, 1 * BT_ENC_EMB_D + 1, 128 * BT_ENC_EMB_D + 8,
                                   257 * BT_ENC_EMB_D + 12, BT_NITEMS * BT_ENC_EMB_D + 15 };
+    std::vector<int> enemy_idx = { 0, 3, 1 * BT_ENC_EMB_D + 2, 35 * BT_ENC_EMB_D + 6,
+                                   102 * BT_ENC_EMB_D + 9, BT_NKINDS * BT_ENC_EMB_D + 15 };
 
     check_param_grad(&enc, w, acts, obs_p, d_out_h, B, H, w->proj_w.data, acts->proj_wgrad.data, proj_idx, "proj_w");
     check_param_grad(&enc, w, acts, obs_p, d_out_h, B, H, w->char_emb.data, acts->char_emb_grad.data, char_idx, "char_emb");
     check_param_grad(&enc, w, acts, obs_p, d_out_h, B, H, w->wpn_emb.data, acts->wpn_emb_grad.data, wpn_idx, "wpn_emb");
     check_param_grad(&enc, w, acts, obs_p, d_out_h, B, H, w->item_emb.data, acts->item_emb_grad.data, item_idx, "item_emb");
+    check_param_grad(&enc, w, acts, obs_p, d_out_h, B, H, w->enemy_emb.data, acts->enemy_emb_grad.data, enemy_idx, "enemy_emb");
 
-    /* Verify empty slot row 0 stays strictly zero gradient in all three embedding tables. */
+    /* Verify empty slot row 0 stays strictly zero gradient in all four embedding tables. */
     std::vector<float> row0(BT_ENC_EMB_D);
     int row0_zero = 1;
     cudaMemcpy(row0.data(), acts->char_emb_grad.data, row0.size() * sizeof(float), cudaMemcpyDeviceToHost);
@@ -361,6 +379,8 @@ int main(void) {
     for (float v : row0) if (v != 0.0f) row0_zero = 0;
     cudaMemcpy(row0.data(), acts->item_emb_grad.data, row0.size() * sizeof(float), cudaMemcpyDeviceToHost);
     for (float v : row0) if (v != 0.0f) row0_zero = 0;
+    cudaMemcpy(row0.data(), acts->enemy_emb_grad.data, row0.size() * sizeof(float), cudaMemcpyDeviceToHost);
+    for (float v : row0) if (v != 0.0f) row0_zero = 0;
     check(row0_zero, "embedding row 0 (empty sentinel) receives strictly zero gradient");
 
     cudaFree(obs_dev);
@@ -368,6 +388,7 @@ int main(void) {
     cudaFree(acts->char_grad_f);
     cudaFree(acts->wpn_grad_f);
     cudaFree(acts->item_grad_f);
+    cudaFree(acts->enemy_grad_f);
     cudaFree(params.base);
     cudaFree(acts_alloc.base);
     cudaFree(grads_alloc.base);

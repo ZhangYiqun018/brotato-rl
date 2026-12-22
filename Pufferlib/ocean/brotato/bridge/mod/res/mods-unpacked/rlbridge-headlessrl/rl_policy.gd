@@ -184,7 +184,7 @@ func load_artifact_fast(artifact_path: String, so_path: String) -> Dictionary:
 							_gdnative_ready = true
 							loaded = true
 							obs_size = int(lay.get("obs_size", n_obs))
-							actions = int(lay.get("actions", 31))
+							actions = int(lay.get("actions", 56))
 							hidden = int(lay.get("hidden", 256))
 							layers = int(lay.get("layers", 1))
 							continuous = bool(lay.get("continuous", false))

@@ -47,7 +47,7 @@ int main() {
           "poacher_zone_materials leaves distant kills unchanged");
 
     BtState trees;
-    // zone_3_jungle/0000_all/unit_1.tres:11–13，增加 3 棵后，(1..2 + 3) × 0.33 至少生成一棵。
+    // zone_3_jungle/0000_all/unit_1.tres:11–13，entity_spawner.gd:192–197，增加 3 棵后，(1..2 + 3) × 0.33 至少生成一棵。
     bt_core_init(&trees, 19u, 2, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
     trees.wave = 4;
     trees.scalar_effect[BT_ISTR_TREES] = 3.0f;

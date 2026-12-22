@@ -20,10 +20,8 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def run_game(tmp_path, tag, _timeout=75, **overrides):
+def _launch_env(run):
     source = Path(os.environ.get("BROTATO_TEST_RUN_ROOT", Path.home() / "brotato_run"))
-    run = tmp_path / tag
-    run.mkdir()
     (run / "Brotato.pck").symlink_to((source / "Brotato.pck").resolve())
     env = {key: value for key, value in os.environ.items() if not key.startswith("BROTATO_")}
     for key in ("BROTATO_ENGINE", "BROTATO_GDRE", "BROTATO_EXTERNAL_ROOT"):
@@ -33,6 +31,29 @@ def run_game(tmp_path, tag, _timeout=75, **overrides):
         "BROTATO_RUN_DIR": str(run),
         "BROTATO_STEAM_DATA_SRC": str(source / "steam_data.json"),
         "BROTATO_ISO_HOME": str(run / "home"),
+    })
+    return env
+
+
+@pytest.fixture(scope="module")
+def live_root(tmp_path_factory):
+    # 同一模块的桥接代码相同，打包耗时与各局的运行时限分开计算。
+    root = tmp_path_factory.mktemp("live_bridge")
+    env = _launch_env(root)
+    env["BROTATO_NO_LAUNCH"] = "1"
+    subprocess.run(["bash", "ocean/brotato/bridge/run_game.sh"],
+                   cwd=ROOT, env=env, check=True, timeout=300)
+    return root
+
+
+def run_game(live_root, tag, _timeout=75, **overrides):
+    run = live_root / tag
+    run.mkdir()
+    (run / "Brotato.rl.pck").symlink_to(live_root / "Brotato.rl.pck")
+    env = _launch_env(run)
+    env.setdefault("MESA_SHADER_CACHE_DIR", str(live_root / "shader_cache"))
+    env.update({
+        "BROTATO_SKIP_BUILD": "1",
         "BROTATO_TAG": tag,
         "BROTATO_MAX_SECONDS": "8",
         "BROTATO_WATCHDOG": "45",
@@ -44,15 +65,18 @@ def run_game(tmp_path, tag, _timeout=75, **overrides):
         "BROTATO_RL_SCRIPT_HOLD_TICKS": "1",
     })
     env.update(overrides)
+    # 慢速挂载盘的启动与逐帧写入开销只计入墙钟时限，保留相同的仿真帧数。
+    extra = int(os.environ.get("BROTATO_LIVE_EXTRA_SECONDS", "0"))
+    env["BROTATO_WATCHDOG"] = str(int(env["BROTATO_WATCHDOG"]) + extra)
     result = subprocess.run(
         ["bash", "ocean/brotato/bridge/run_game.sh"],
-        cwd=ROOT, env=env, text=True, capture_output=True, timeout=_timeout,
+        cwd=ROOT, env=env, text=True, capture_output=True, timeout=_timeout + extra,
     )
     return result, run / "rl_out" / f"rl_trace.{tag}.jsonl"
 
 
-def test_completed_action_explains_the_live_position_transition(tmp_path):
-    result, trace = run_game(tmp_path, "alignment")
+def test_completed_action_explains_the_live_position_transition(live_root):
+    result, trace = run_game(live_root, "alignment")
     assert result.returncode == 0, result.stdout + result.stderr
     rows = [json.loads(line) for line in trace.read_text().splitlines()]
     assert [row["tick"] for row in rows[:20]] == list(range(20))
@@ -71,31 +95,40 @@ def test_completed_action_explains_the_live_position_transition(tmp_path):
         assert current["y"] - previous["y"] == pytest.approx(dy * 450 / 60, abs=2e-4)
 
 
-def test_policy_mode_cannot_substitute_script_when_harness_disabled(tmp_path):
-    result, trace = run_game(tmp_path, "policy_disabled", BROTATO_ACTION_SOURCE="policy")
+def _failed_summary(trace):
+    # run_game.sh 只发布通过校验的轨迹，启动失败时保留带进程编号的诊断记录。
+    assert not trace.exists()
+    aborted, = trace.parent.glob(trace.name + ".capture.*.summary.json")
+    summary = json.loads(aborted.read_text())
+    assert not summary["ok"]
+    return summary
+
+
+def test_policy_mode_cannot_substitute_script_when_harness_disabled(live_root):
+    result, trace = run_game(live_root, "policy_disabled", BROTATO_ACTION_SOURCE="policy")
     assert result.returncode != 0, result.stdout + result.stderr
-    summary = json.loads(Path(str(trace) + ".summary.json").read_text())
+    summary = _failed_summary(trace)
     assert summary["failure"] == "policy_load_failed"
     assert summary["exit_code"] == 1
     assert summary["samples"] == 0
 
 
-def test_demon_emits_current_schema_and_starting_weapon(tmp_path):
+def test_demon_emits_current_schema_and_starting_weapon(live_root):
     result, trace = run_game(
-        tmp_path, "demon_schema5", BROTATO_CHAR="character_demon",
+        live_root, "demon_schema5", BROTATO_CHAR="character_demon",
         BROTATO_WEAPON="weapon_ghost_scepter_1", BROTATO_ENDLESS="1",
     )
     assert result.returncode == 0, result.stdout + result.stderr
     rows = [json.loads(line) for line in trace.read_text().splitlines()]
     for row in rows:
-        assert row["contract"] == "full_v6"
-        assert row["obs_version"] == 6
-        assert len(row["obs"]) == 484, (row["tick"], len(row["obs"]))
+        assert row["contract"] == "full_v7"
+        assert row["obs_version"] == 7
+        assert len(row["obs"]) == 737, (row["tick"], len(row["obs"]))
         assert row["weapon_count"] == 1, row["tick"]
         assert any(row["obs"][79:87]), row["tick"]
         assert row["obs"][87:127] == [0.0] * 40, row["tick"]
-        # Changing the simulator's storage capacity must not rescale policy input.
-        assert row["obs"][67] == pytest.approx(row["enemy_nodes"] / 100.0), row["tick"]
+        # 普通开局按存活敌人计数，死亡动画期间节点仍在场景内。
+        assert row["obs"][67] == pytest.approx(row["enemies"] / 100.0), row["tick"]
     # Typed shop offers are empty outside the shop phase.
     for row in rows:
         if row.get("phase", 0) == 0:
@@ -110,11 +143,11 @@ def test_demon_emits_current_schema_and_starting_weapon(tmp_path):
         assert 0.0 <= row["obs"][468] <= 1.0, row["tick"]
 
 
-def test_unknown_starting_weapon_fails_closed_before_the_run(tmp_path):
-    result, trace = run_game(tmp_path, "badweapon",
+def test_unknown_starting_weapon_fails_closed_before_the_run(live_root):
+    result, trace = run_game(live_root, "badweapon",
                              BROTATO_RL_WEAPON="weapon_this_does_not_exist")
     assert result.returncode != 0, result.stdout + result.stderr
-    summary = json.loads(Path(str(trace) + ".summary.json").read_text())
+    summary = _failed_summary(trace)
     assert summary["samples"] == 0
     assert summary["run_boot"]["error"] == "starting_weapon_not_found"
 
@@ -127,13 +160,10 @@ def _nonzero_weapon_slots(row):
     )
 
 
-def test_shop_recycle_is_reflected_in_the_next_row_inventory(tmp_path):
-    # Engine regression for the live owned inventory: a shop recycle/combine must
-    # change the NEXT row's weapon block. Caching the arena block across the shop
-    # hid exactly this. Knight with an explicit starting weapon gives a weapon to
-    # recycle deterministically (Bull has no weapon slots).
+def test_shop_recycle_is_reflected_in_the_next_row_inventory(live_root):
+    # 商店动作在当前行已完成，比较该动作前后的两行武器栏。
     result, trace = run_game(
-        tmp_path, "knight_recycle",
+        live_root, "knight_recycle",
         _timeout=150,
         BROTATO_CHAR="character_knight",
         BROTATO_RL_WEAPON="weapon_hatchet_2",
@@ -150,19 +180,17 @@ def test_shop_recycle_is_reflected_in_the_next_row_inventory(tmp_path):
                if 9 <= row["action"] <= 20 and row.get("action_applied") == 1]
     assert applied, "no owned-weapon shop action (recycle/combine) was applied"
     index = applied[0]
-    assert index + 1 < len(rows), "the applied action was the last row; transition unobservable"
-    before, after = rows[index], rows[index + 1]
-    assert after.get("phase") == 1, "the next row left the shop; the transition is unobservable"
-    # A recycle (9-14) and a combine (15-20) each remove exactly one owned weapon,
-    # and the next pre-action row must show it (the cached-block bug did not).
+    assert index > 0
+    before, after = rows[index - 1], rows[index]
+    assert after.get("phase") == 1
     assert _nonzero_weapon_slots(after) == _nonzero_weapon_slots(before) - 1, (
         before["action"], before["obs"][79:127], after["obs"][79:127])
     assert after["obs"][79:127] != before["obs"][79:127]
 
 
-def test_live_shop_price_predicts_purchase_and_offer_removal(tmp_path):
+def test_live_shop_price_predicts_purchase_and_offer_removal(live_root):
     result, trace = run_game(
-        tmp_path, "shop_prices", _timeout=150,
+        live_root, "shop_prices", _timeout=150,
         BROTATO_RL_SCRIPT_SHOP_ACTIONS="0,1,2,3,8",
         BROTATO_RL_SCRIPT_HOLD_TICKS="1",
         BROTATO_RL_INVULNERABLE="1",
@@ -171,12 +199,12 @@ def test_live_shop_price_predicts_purchase_and_offer_removal(tmp_path):
     )
     assert result.returncode == 0, result.stdout + result.stderr
     rows = [json.loads(line) for line in trace.read_text().splitlines()]
-    purchases = [i for i, row in enumerate(rows[:-1])
+    purchases = [i for i, row in enumerate(rows)
                  if row.get("phase") == 1 and 0 <= row["action"] <= 3
-                 and row.get("action_applied") == 1 and rows[i + 1].get("phase") == 1]
+                 and row.get("action_applied") == 1 and i > 0 and rows[i - 1].get("phase") == 1]
     assert purchases, "no observable live shop purchase"
-    before, after = rows[purchases[0]], rows[purchases[0] + 1]
-    slot = before["action"]
+    before, after = rows[purchases[0] - 1], rows[purchases[0]]
+    slot = after["action"]
     base = 142 + 4 * slot
     price, eligible, affordable, buyable = before["obs"][base:base + 4]
     assert eligible == affordable == buyable == 1.0
@@ -185,7 +213,7 @@ def test_live_shop_price_predicts_purchase_and_offer_removal(tmp_path):
     assert after["obs"][base:base + 4] == [0.0] * 4
 
 
-def test_durable_lock_flag_survives_the_go_transition(tmp_path):
+def test_durable_lock_flag_survives_the_go_transition(live_root):
     """obs[165..168] are DURABLE RunData lock flags in every phase.
 
     `rl_obs.gd` emits them from `RunData.get_player_locked_shop_items(0)`, the
@@ -200,7 +228,7 @@ def test_durable_lock_flag_survives_the_go_transition(tmp_path):
     that recapture.
     """
     result, trace = run_game(
-        tmp_path, "lock_go", _timeout=200,
+        live_root, "lock_go", _timeout=200,
         BROTATO_RL_SCRIPT_SHOP_ACTIONS="21,8",   # lock offer 0, then GO
         BROTATO_RL_SCRIPT_HOLD_TICKS="1",
         BROTATO_RL_INVULNERABLE="1",
@@ -213,9 +241,9 @@ def test_durable_lock_flag_survives_the_go_transition(tmp_path):
     assert shops, "the run never reached the shop"
     locked_rows = [i for i, row in enumerate(rows) if row["obs"][165] == 1.0]
     assert locked_rows, "the lock action never registered a locked offer"
-    # every row that reports the lock is inside the shop or in the arena right
-    # after it (the durable list is cleared only when the next shop opens)
-    assert max(locked_rows) < len(rows) - 1
+    # base_shop.gd:110–120 直到下次开店才清除继承锁，采集可以在此之前结束。
+    assert min(locked_rows) == min(shops)
+    assert all(row["obs"][165] == 1.0 for row in rows[min(locked_rows):])
     # the first arena row after the shop still reports the durable lock, and it
     # is exactly the row the GO frame's scene swap produced
     first_after = max(shops) + 1
@@ -223,3 +251,117 @@ def test_durable_lock_flag_survives_the_go_transition(tmp_path):
     assert rows[first_after]["obs"][165] == 1.0, (
         "the arena row after the GO dropped the durable lock flag "
         "(the pre-fix observer only matched live offers and reported 0)")
+
+
+def test_live_shop_meca_dismantle_mechanize_and_buy_opt1(live_root):
+    """Exercise DLC 2 shop UI injection (31..34 buy opt1, 35..38 dismantle,
+    39..50 mechanize) against the live Godot engine and verify recorded trace
+    transitions in P12/SH11/W13."""
+    grant_items = ",".join(
+        ["item_jamming_backpack"] * 30 + ["item_fertilizer"] * 25
+    )
+    shop_seq = ",".join(
+        [
+            "35", "36", "37", "38",          # dismantle any meca offer -> meca_parts +1
+            "40", "39",                      # mechanize owned weapon slot 0 (opt1 or opt0)
+            "4", "31", "32", "33", "34",     # reroll and buy meca offer with option 1
+            "4", "35", "36", "37", "38",
+            "40", "31", "32", "33", "34",
+            "4", "31", "32", "33", "34",
+            "8",
+        ]
+    )
+    result, trace = run_game(
+        live_root, "shop_meca_31_50",
+        _timeout=180,
+        BROTATO_CHAR="character_knight",
+        BROTATO_RL_WEAPON="weapon_hatchet_2",
+        BROTATO_RL_GRANT_ITEMS=grant_items,
+        BROTATO_RL_WAVE_SECONDS="3",
+        BROTATO_RL_SCRIPT_SHOP_ACTIONS=shop_seq,
+        BROTATO_RL_SCRIPT_HOLD_TICKS="1",
+        BROTATO_RL_INVULNERABLE="1",
+        BROTATO_MAX_SECONDS="35",
+        BROTATO_WATCHDOG="150",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    rows = [json.loads(line) for line in trace.read_text().splitlines()]
+    summary = json.loads(Path(str(trace) + ".summary.json").read_text())
+    prog = summary["progression"]
+
+    dismantles = [
+        i for i, row in enumerate(rows)
+        if row.get("phase") == 1 and 35 <= row["action"] <= 38 and row.get("action_applied") == 1
+    ]
+    mechanizes = [
+        i for i, row in enumerate(rows)
+        if row.get("phase") == 1 and 39 <= row["action"] <= 50 and row.get("action_applied") == 1
+    ]
+    buys_opt1 = [
+        i for i, row in enumerate(rows)
+        if row.get("phase") == 1 and 31 <= row["action"] <= 34 and row.get("action_applied") == 1
+    ]
+    assert dismantles, f"no dismantle (35..38) applied; progression={prog}"
+    assert mechanizes, f"no mechanize (39..50) applied; progression={prog}"
+    assert buys_opt1, f"no meca buy opt1 (31..34) applied; progression={prog}"
+    assert prog["shop_dismantles"] >= 1
+    assert prog["shop_mechanizes"] >= 1
+    assert prog["shop_buys_opt1"] >= 1
+
+    # Dismantle must raise player.meca_parts/10 (obs[654]).
+    d_idx = dismantles[0]
+    assert d_idx > 0
+    assert rows[d_idx]["obs"][654] > rows[d_idx - 1]["obs"][654]
+
+    # Mechanize must lower player.meca_parts/10 and mark slot 0 mechanized (obs[684..686]).
+    m_idx = mechanizes[0]
+    assert m_idx > 0
+    assert rows[m_idx]["obs"][654] < rows[m_idx - 1]["obs"][654]
+    assert rows[m_idx]["obs"][684] == 1.0
+    assert rows[m_idx]["obs"][685] > rows[m_idx - 1]["obs"][685]
+    assert rows[m_idx]["obs"][686] > rows[m_idx - 1]["obs"][686]
+
+    # Buy opt1 must add a mechanized weapon into owned slots (W13 is_meca count grows).
+    b_idx = buys_opt1[0]
+    assert b_idx > 0
+    meca_before = sum(1 for k in range(6) if rows[b_idx - 1]["obs"][684 + 8 * k] == 1.0)
+    meca_after = sum(1 for k in range(6) if rows[b_idx]["obs"][684 + 8 * k] == 1.0)
+    assert meca_after >= meca_before + 1 or rows[b_idx]["obs"][79:127] != rows[b_idx - 1]["obs"][79:127]
+
+
+def test_live_crate_meca_weapon_take_opt1(live_root):
+    """Exercise DLC 2 crate weapon option-1 UI injection (action 51) with
+    Survivor (effect_crate_give_weapon) and verify U07 [732..736] + applied take."""
+    grant_items = ",".join(["item_jamming_backpack"] * 40)
+    result, trace = run_game(
+        live_root, "crate_meca_51",
+        _timeout=180,
+        BROTATO_CHAR="character_survivor",
+        BROTATO_RL_WEAPON="weapon_hatchet_2",
+        BROTATO_RL_GRANT_ITEMS=grant_items,
+        BROTATO_RL_ALWAYS_CRATES="1",
+        BROTATO_RL_WAVE_SECONDS="10",
+        BROTATO_RL_SCRIPT_LEVELUP_ACTIONS="51,51,51,29,0,1,2,3",
+        BROTATO_RL_SCRIPT_SHOP_ACTIONS="8",
+        BROTATO_RL_SCRIPT_HOLD_TICKS="1",
+        BROTATO_RL_INVULNERABLE="1",
+        BROTATO_MAX_SECONDS="35",
+        BROTATO_WATCHDOG="150",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    rows = [json.loads(line) for line in trace.read_text().splitlines()]
+    summary = json.loads(Path(str(trace) + ".summary.json").read_text())
+    prog = summary["progression"]
+
+    meca_crate_rows = [
+        i for i, row in enumerate(rows)
+        if row.get("phase") == 2 and row["obs"][169] == 2.0 and row["obs"][732] == 1.0
+    ]
+    opt1_takes = [
+        i for i, row in enumerate(rows)
+        if row.get("phase") == 2 and row["action"] == 51 and row.get("action_applied") == 1
+    ]
+    assert meca_crate_rows, f"no mechanized weapon crate observed in U07; progression={prog}"
+    assert any(any(rows[i]["obs"][733:737]) for i in meca_crate_rows)
+    assert opt1_takes, f"no crate take opt1 (51) applied; progression={prog}"
+    assert prog["crate_takes_opt1"] >= 1

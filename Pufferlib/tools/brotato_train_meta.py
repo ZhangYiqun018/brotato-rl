@@ -56,8 +56,12 @@ def read_supported_characters(core_dir: Path) -> list[dict[str, Any]]:
     if tbl_match is None:
         raise RuntimeError(f"cannot parse BT_CHARACTERS from {core_dir / 'brotato_characters.h'}")
 
-    # Each BtCharacterDef row starts with BT_HOST_ONLY("id", "token",) followed by numeric fields;
-    # start_first and start_count are at indices 21 and 22 of the numeric sequence after the strings.
+    # 提取器会在起始武器之前插入角色效果字段，按声明名读取数值列。
+    definition = re.search(r"typedef struct BtCharacterDef\s*\{(.*?)\}\s*BtCharacterDef;", header, re.DOTALL)
+    if definition is None or wpn_match is None:
+        raise RuntimeError("缺少角色定义或起始武器表")
+    fields = re.findall(r"^\s*(?:unsigned\s+)?(?:char|short|int|float|double)\s+(\w+)\s*;",
+                        definition.group(1), re.MULTILINE)
     entry_re = re.compile(
         r'\{\s*BT_HOST_ONLY\(\s*"([^"]+)"\s*,\s*"([^"]+)"\s*,\s*\)(.*?)\}',
         re.DOTALL,
@@ -67,10 +71,13 @@ def read_supported_characters(core_dir: Path) -> list[dict[str, Any]]:
         char_id, token, body = match.group(1), match.group(2), match.group(3)
         body_clean = re.sub(r"/\*.*?\*/", "", body, flags=re.DOTALL)
         nums = [t.strip() for t in body_clean.split(",") if t.strip()]
-        weapon_slots = int(nums[0], 0) if len(nums) > 0 else 6
-        start_first = int(nums[21], 0) if len(nums) > 22 else 0
-        start_count = int(nums[22], 0) if len(nums) > 22 else 0
-        weapons = start_weapons[start_first : start_first + start_count] if start_count > 0 else []
+        values = dict(zip(fields, nums, strict=True))
+        weapon_slots = int(values["weapon_slots"], 0)
+        start_first = int(values["start_first"], 0)
+        start_count = int(values["start_count"], 0)
+        if start_first + start_count > len(start_weapons):
+            raise RuntimeError(f"{char_id} 的起始武器范围越界")
+        weapons = start_weapons[start_first : start_first + start_count]
         characters.append(
             {
                 "index": idx,
@@ -214,12 +221,12 @@ def verify_checkpoint(
     expected_layout_hash: str | None = None,
     require_state: bool = False,
 ) -> dict[str, Any]:
-    if not ckpt_path.is_file():
-        raise RuntimeError(f"checkpoint file missing: {ckpt_path}")
+    if not ckpt_path.is_file() or ckpt_path.stat().st_size <= 0:
+        raise RuntimeError(f"checkpoint file missing or empty: {ckpt_path}")
     if require_state:
         state_path = Path(str(ckpt_path) + ".state")
-        if not state_path.is_file():
-            raise RuntimeError(f"checkpoint state sidecar missing: {state_path}")
+        if not state_path.is_file() or state_path.stat().st_size <= 0:
+            raise RuntimeError(f"checkpoint state sidecar missing or empty: {state_path}")
 
     layout = read_layout(puffer_dir)
     meta_path = Path(str(ckpt_path) + ".meta.json")
@@ -290,6 +297,38 @@ def _sample_points(points: list[dict[str, float]], max_points: int) -> list[dict
     return out
 
 
+def read_metrics_csv(csv_path: Path) -> tuple[list[dict[str, str]], list[dict[str, Any]]]:
+    data_lines: list[str] = []
+    resume_points: list[dict[str, Any]] = []
+    with csv_path.open("r", encoding="utf-8", newline="") as f:
+        for line_no, raw_line in enumerate(f, start=1):
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            if stripped.startswith("#"):
+                body = stripped.lstrip("#").strip()
+                if body.startswith("resume"):
+                    entry: dict[str, Any] = {"line": line_no, "raw": stripped}
+                    for part in body.split(",")[1:]:
+                        if "=" not in part:
+                            continue
+                        k, v = part.split("=", 1)
+                        k = k.strip()
+                        v = v.strip()
+                        if k in ("agent_steps", "epoch"):
+                            try:
+                                entry[k] = int(v)
+                            except ValueError:
+                                entry[k] = v
+                        else:
+                            entry[k] = v
+                    resume_points.append(entry)
+                continue
+            data_lines.append(raw_line)
+    rows = list(csv.DictReader(data_lines))
+    return rows, resume_points
+
+
 def build_smoke_report(
     puffer_dir: Path,
     csv_path: Path,
@@ -306,8 +345,7 @@ def build_smoke_report(
     resumed_from: str = "",
 ) -> dict[str, Any]:
     layout = read_layout(puffer_dir)
-    with csv_path.open("r", encoding="utf-8", newline="") as f:
-        rows = list(csv.DictReader(f))
+    rows, resume_points = read_metrics_csv(csv_path)
     if not rows:
         raise RuntimeError(f"metrics csv is empty: {csv_path}")
 
@@ -364,6 +402,8 @@ def build_smoke_report(
         "difficulty": difficulty,
         "endless": endless,
         "resumed_from_checkpoint": resumed_from if resumed_from else None,
+        "resume_count": len(resume_points),
+        "resume_points": resume_points,
         "rows": len(rows),
         "start_step": int(steps[0]),
         "end_step": int(steps[-1]),

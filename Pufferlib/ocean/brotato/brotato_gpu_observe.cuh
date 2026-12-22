@@ -121,6 +121,28 @@ BT_HD static inline int btgo_key_less(float d1, int p1, float d2, int p2) {
     return p1 < p2;   /* d1 == d2, or unordered (NaN) */
 }
 
+BT_HD static inline int btgo_boss_key_less(int pr1, float d1, int p1, int pr2, float d2, int p2) {
+    if (pr1 != pr2) return pr1 < pr2;
+    return btgo_key_less(d1, p1, d2, p2);
+}
+
+BT_HD static inline void btgo_warp_argmin_boss(int* pr, float* d, int* p, int lane, int bp) {
+#if defined(__CUDA_ARCH__)
+    (void)lane;
+    if (bp > 1) {
+#pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            int   opr = __shfl_down_sync(BTGO_FULL_MASK, *pr, off);
+            float od  = __shfl_down_sync(BTGO_FULL_MASK, *d, off);
+            int   op  = __shfl_down_sync(BTGO_FULL_MASK, *p, off);
+            if (btgo_boss_key_less(opr, od, op, *pr, *d, *p)) { *pr = opr; *d = od; *p = op; }
+        }
+    }
+#else
+    (void)pr; (void)d; (void)p; (void)lane; (void)bp;
+#endif
+}
+
 // Warp-wide (bp==32) reduction of the (distance, position) key; leaves the
 // group minimum in *d/*p on every lane. No-op at bp==1 (the group is one lane).
 // bp must be 1 or 32: this is a single-warp reduction by construction.
@@ -227,7 +249,7 @@ BT_HD static void btgo_observe_enemies(BT_DEVICE BtState* s, BT_DEVICE float* o,
         btgo_sync(bp);
     }
     // Emit the 5 fields of every reported slot (unreported slots stay 0 from
-    // the caller's zero-fill).
+    // the caller's zero-fill), plus the 7 v7 extended fields for the same slots.
     for (int k = mem; k < out * 5; k += bp) {
         int sl = k / 5, f = k % 5;
         int e = scr->ci[sl];
@@ -239,6 +261,174 @@ BT_HD static void btgo_observe_enemies(BT_DEVICE BtState* s, BT_DEVICE float* o,
         else             v = (float)(s->eelite[e] == 1 ? 1 : 0);
         o[BT_OBS_PLAYER + BT_OBS_ITEMS + BT_OBS_UPGRADES + 5 * sl + f] = v;
     }
+    for (int k = mem; k < out * 7; k += bp) {
+        int sl = k / 7, f = k % 7;
+        o[BT_OBS_V7_ENEXT_BASE + 7 * sl + f] = bt_obs_v7_enemy_ext(s, scr->ci[sl], f);
+    }
+    for (int sl = mem; sl < out; sl += bp) {
+        o[BT_OBS_V7_ENKIND_BASE + sl] = bt_obs_v7_enemy_kind(s, scr->ci[sl]);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Nearest 4 enemy birth red-cross warnings (v7 H11: BT_OBS_V7_BIRTH_BASE..+15).
+// ---------------------------------------------------------------------------
+BT_HD static void btgo_observe_v7_births(BT_DEVICE BtState* s, BT_DEVICE float* o,
+        int mem, int lane, int bp) {
+    int nb = s->n_births;
+    if (nb < 0) nb = 0;
+    if (nb > BT_MAX_BIRTHS) nb = BT_MAX_BIRTHS;
+    int chosen[4] = { -1, -1, -1, -1 };
+    for (int slot = 0; slot < 4; slot++) {
+        float bd = (float)INFINITY;
+        int bpos = 0x7fffffff;
+        for (int i = mem; i < nb; i += bp) {
+            if (i == chosen[0] || i == chosen[1] || i == chosen[2] || i == chosen[3]) continue;
+            if (!bt_obs_v7_birth_is_enemy(&s->births[i])) continue;
+            float dx = s->births[i].x - s->px, dy = s->births[i].y - s->py;
+            float d = dx * dx + dy * dy;
+            if (bpos == 0x7fffffff || btgo_key_less(d, i, bd, bpos)) { bd = d; bpos = i; }
+        }
+        btgo_warp_argmin(&bd, &bpos, lane, bp);
+        if (mem == 0 && bpos != 0x7fffffff) {
+            int bb = BT_OBS_V7_BIRTH_BASE + 4 * slot;
+            float rem = s->births[bpos].timer;
+            if (rem < 0.0f) rem = 0.0f;
+            o[bb + 0] = 1.0f;
+            o[bb + 1] = (s->births[bpos].x - s->px) / BT_ARENA_W;
+            o[bb + 2] = (s->births[bpos].y - s->py) / BT_ARENA_H;
+            o[bb + 3] = rem / 60.0f;
+        }
+#if defined(__CUDA_ARCH__)
+        int picked = (bp > 1) ? __shfl_sync(BTGO_FULL_MASK, bpos, 0) : bpos;
+#else
+        int picked = bpos;
+#endif
+        if (picked == 0x7fffffff) break;
+        chosen[slot] = picked;
+    }
+    btgo_sync(bp);
+}
+
+// ---------------------------------------------------------------------------
+// Nearest 4 terrain hazards: holes / acid / petrol (v7 H13: BT_OBS_V7_HAZARD_BASE..+15).
+// ---------------------------------------------------------------------------
+BT_HD static void btgo_observe_v7_hazards(BT_DEVICE BtState* s, BT_DEVICE float* o,
+        int mem, int lane, int bp) {
+    int chosen[4] = { -1, -1, -1, -1 };
+    for (int slot = 0; slot < 4; slot++) {
+        float bd = (float)INFINITY;
+        int bpos = 0x7fffffff;
+        for (int idx = mem; idx < BT_OBS_V7_HAZARD_TOTAL; idx += bp) {
+            if (idx == chosen[0] || idx == chosen[1] || idx == chosen[2] || idx == chosen[3]) continue;
+            float ht, hx, hy, hr;
+            if (!bt_obs_v7_hazard_at(s, idx, &ht, &hx, &hy, &hr)) continue;
+            float dx = hx - s->px, dy = hy - s->py;
+            float d = dx * dx + dy * dy;
+            if (bpos == 0x7fffffff || btgo_key_less(d, idx, bd, bpos)) { bd = d; bpos = idx; }
+        }
+        btgo_warp_argmin(&bd, &bpos, lane, bp);
+        if (mem == 0 && bpos != 0x7fffffff) {
+            float ht = 0.0f, hx = 0.0f, hy = 0.0f, hr = 0.0f;
+            (void)bt_obs_v7_hazard_at(s, bpos, &ht, &hx, &hy, &hr);
+            int hb = BT_OBS_V7_HAZARD_BASE + 4 * slot;
+            o[hb + 0] = ht;
+            o[hb + 1] = (hx - s->px) / BT_ARENA_W;
+            o[hb + 2] = (hy - s->py) / BT_ARENA_H;
+            o[hb + 3] = hr / 200.0f;
+        }
+#if defined(__CUDA_ARCH__)
+        int picked = (bp > 1) ? __shfl_sync(BTGO_FULL_MASK, bpos, 0) : bpos;
+#else
+        int picked = bpos;
+#endif
+        if (picked == 0x7fffffff) break;
+        chosen[slot] = picked;
+    }
+    btgo_sync(bp);
+}
+
+// ---------------------------------------------------------------------------
+// 8-sector live enemy threat density (v7 P1 E10) + nearest tree & count (T01).
+// ---------------------------------------------------------------------------
+BT_HD static void btgo_observe_v7_sectors_trees(BT_DEVICE BtState* s, BT_DEVICE float* o,
+        int mem, int lane, int bp) {
+    int sec[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+    int tcnt = 0;
+    float tbd = (float)INFINITY;
+    int tbpos = 0x7fffffff;
+    for (int i = mem; i < BT_MAX; i += bp) {
+        if (!s->ealive[i]) continue;
+        float dx = s->ex[i] - s->px, dy = s->ey[i] - s->py;
+        if (s->eneutral[i]) {
+            tcnt++;
+            float d = dx * dx + dy * dy;
+            if (tbpos == 0x7fffffff || btgo_key_less(d, i, tbd, tbpos)) { tbd = d; tbpos = i; }
+        } else {
+            sec[bt_obs_v7_sector(dx, dy)]++;
+        }
+    }
+    btgo_warp_argmin(&tbd, &tbpos, lane, bp);
+#if defined(__CUDA_ARCH__)
+    if (bp > 1) {
+#pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            tcnt += __shfl_down_sync(BTGO_FULL_MASK, tcnt, off);
+#pragma unroll
+            for (int k = 0; k < 8; k++)
+                sec[k] += __shfl_down_sync(BTGO_FULL_MASK, sec[k], off);
+        }
+    }
+#endif
+    if (mem == 0) {
+        for (int k = 0; k < 8; k++)
+            o[BT_OBS_V7_ENSECTOR_BASE + k] = (float)sec[k] / 20.0f;
+        if (tbpos != 0x7fffffff) {
+            o[BT_OBS_V7_TREES_BASE + 0] = (s->ex[tbpos] - s->px) / BT_ARENA_W;
+            o[BT_OBS_V7_TREES_BASE + 1] = (s->ey[tbpos] - s->py) / BT_ARENA_H;
+        }
+        o[BT_OBS_V7_TREES_BASE + 2] = (float)tcnt / 20.0f;
+    }
+    btgo_sync(bp);
+}
+
+// ---------------------------------------------------------------------------
+// Global top-2 live boss/elite targets (v7 H6: BT_OBS_V7_BOSS_BASE..+9).
+// ---------------------------------------------------------------------------
+BT_HD static void btgo_observe_bosses(BT_DEVICE BtState* s, BT_DEVICE float* o,
+        int mem, int lane, int bp) {
+    int chosen0 = -1;
+    for (int slot = 0; slot < 2; slot++) {
+        int bpr = 2, bpos = 0x7fffffff;
+        float bd = 1e18f;
+        for (int i = mem; i < BT_MAX; i += bp) {
+            if (i == chosen0 || !s->ealive[i] || s->eneutral[i]) continue;
+            unsigned char el = s->eelite[i];
+            if (el != 1u && el != 2u) continue;
+            int pr = el == 2u ? 0 : 1;
+            float dx = s->ex[i] - s->px, dy = s->ey[i] - s->py;
+            float d = dx * dx + dy * dy;
+            if (btgo_boss_key_less(pr, d, i, bpr, bd, bpos)) {
+                bpr = pr; bd = d; bpos = i;
+            }
+        }
+        btgo_warp_argmin_boss(&bpr, &bd, &bpos, lane, bp);
+        if (mem == 0 && bpos != 0x7fffffff) {
+            int bb = BT_OBS_V7_BOSS_BASE + 5 * slot;
+            o[bb + 0] = 1.0f;
+            o[bb + 1] = s->eelite[bpos] == 2u ? 1.0f : 0.0f;
+            o[bb + 2] = (s->ex[bpos] - s->px) / BT_ARENA_W;
+            o[bb + 3] = (s->ey[bpos] - s->py) / BT_ARENA_H;
+            o[bb + 4] = s->ehp[bpos] / s->emax[bpos];
+        }
+#if defined(__CUDA_ARCH__)
+        chosen0 = (bp > 1) ? __shfl_sync(BTGO_FULL_MASK, bpos, 0) : bpos;
+#else
+        chosen0 = bpos;
+#endif
+        if (chosen0 == 0x7fffffff) break;
+    }
+    btgo_sync(bp);
 }
 
 // ---------------------------------------------------------------------------
@@ -264,6 +454,8 @@ BT_HD static void btgo_observe_projectiles(BT_DEVICE BtState* s, BT_DEVICE float
                 o[base + 0] = (s->prx[bpos] - s->px) / BT_ARENA_W;
                 o[base + 1] = (s->pry[bpos] - s->py) / BT_ARENA_H;
                 o[base + 2] = s->prdmg[bpos] / 10.0f;
+                o[BT_OBS_V7_PVEL_BASE + 2 * slot + 0] = s->prvx[bpos] / 500.0f;
+                o[BT_OBS_V7_PVEL_BASE + 2 * slot + 1] = s->prvy[bpos] / 500.0f;
                 s->pralive[bpos] = 2;
             } else {
                 o[base + 0] = 0.0f; o[base + 1] = 0.0f; o[base + 2] = 0.0f;
@@ -275,25 +467,71 @@ BT_HD static void btgo_observe_projectiles(BT_DEVICE BtState* s, BT_DEVICE float
         if (s->pralive[i] == 2) s->pralive[i] = 1;
     btgo_sync(bp);
 
-    // nearest consumable
+    // nearest consumable + v7 kind & nearest crate
     float bd = 1e18f;
     int bpos = 0x7fffffff;
+    float cbd = 1e18f;
+    int cbpos = 0x7fffffff;
     for (int i = mem; i < BT_MAX_CONS; i += bp) {
         if (!s->conalive[i]) continue;
         float dx = s->conx[i] - s->px, dy = s->cony[i] - s->py;
         float d = dx * dx + dy * dy;
         if (btgo_key_less(d, i, bd, bpos)) { bd = d; bpos = i; }
+        if ((s->conkind[i] == 1u || s->conkind[i] == 2u) &&
+            btgo_key_less(d, i, cbd, cbpos)) {
+            cbd = d; cbpos = i;
+        }
     }
     btgo_warp_argmin(&bd, &bpos, lane, bp);
+    btgo_warp_argmin(&cbd, &cbpos, lane, bp);
     if (mem == 0) {
         int base = BT_OBS_PLAYER + BT_OBS_ITEMS + BT_OBS_UPGRADES +
                    BT_OBS_ENEMIES + BT_OBS_WAVE + BT_OBS_PROJ;
         if (bpos != 0x7fffffff) {
             o[base + 0] = (s->conx[bpos] - s->px) / BT_ARENA_W;
             o[base + 1] = (s->cony[bpos] - s->py) / BT_ARENA_H;
+            o[BT_OBS_V7_CONS_BASE + 0] = bt_obs_v7_cons_kind_code(s->conkind[bpos]);
         } else {
             o[base + 0] = 0.0f; o[base + 1] = 0.0f;
         }
+        if (cbpos != 0x7fffffff) {
+            o[BT_OBS_V7_CONS_BASE + 1] = 1.0f;
+            o[BT_OBS_V7_CONS_BASE + 2] = (s->conx[cbpos] - s->px) / BT_ARENA_W;
+            o[BT_OBS_V7_CONS_BASE + 3] = (s->cony[cbpos] - s->py) / BT_ARENA_H;
+            o[BT_OBS_V7_CONS_BASE + 4] = s->conkind[cbpos] == 2u ? 1.0f : 0.0f;
+        }
+    }
+    btgo_sync(bp);
+
+    // v7 H8: nearest floor material + floor count & total value
+    float mbd = 1e18f;
+    int mbpos = 0x7fffffff;
+    int mcnt = 0, mval = 0;
+    for (int i = mem; i < BT_MAX_MAT; i += bp) {
+        if (!s->matalive[i]) continue;
+        mcnt++;
+        mval += (int)s->matval[i];
+        float dx = s->matx[i] - s->px, dy = s->maty[i] - s->py;
+        float d = dx * dx + dy * dy;
+        if (btgo_key_less(d, i, mbd, mbpos)) { mbd = d; mbpos = i; }
+    }
+    btgo_warp_argmin(&mbd, &mbpos, lane, bp);
+#if defined(__CUDA_ARCH__)
+    if (bp > 1) {
+#pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            mcnt += __shfl_down_sync(BTGO_FULL_MASK, mcnt, off);
+            mval += __shfl_down_sync(BTGO_FULL_MASK, mval, off);
+        }
+    }
+#endif
+    if (mem == 0) {
+        if (mbpos != 0x7fffffff) {
+            o[BT_OBS_V7_MAT_BASE + 0] = (s->matx[mbpos] - s->px) / BT_ARENA_W;
+            o[BT_OBS_V7_MAT_BASE + 1] = (s->maty[mbpos] - s->py) / BT_ARENA_H;
+        }
+        o[BT_OBS_V7_MAT_BASE + 2] = (float)mcnt / 50.0f;
+        o[BT_OBS_V7_MAT_BASE + 3] = (float)mval / 100.0f;
     }
     btgo_sync(bp);
 }
@@ -463,6 +701,45 @@ BT_HD static void btgo_observe_target(BT_DEVICE BtState* s, BT_DEVICE float* o,
         }
         o[hi_base + kh] = hv;
     }
+    int st_base = hi_base + BT_OBS_T_ID_HI;
+    for (int ks = mem; ks < BT_OBS_T_STEAL; ks += bp) {
+        float sv = 0.0f;
+        if (ks == 0) {
+            sv = (s->phase == 1 && s->shop_item_steals > 0) ? (float)s->shop_item_steals : 0.0f;
+        } else {
+            int si = ks - 1;
+            sv = (s->phase == 1 && bt_action_legal(s, BT_ACT_STEAL0 + si))
+                ? bt_shop_steal_caught_chance(s, si) : 0.0f;
+        }
+        o[st_base + ks] = sv;
+    }
+    for (int k = mem; k < BT_OBS_T_V7_STATS; k += bp)
+        o[BT_OBS_V7_STATS_BASE + k] = bt_obs_v7_stat(s, k);
+    for (int k = mem; k < BT_OBS_T_V7_CAPS; k += bp)
+        o[BT_OBS_V7_CAPS_BASE + k] = bt_obs_v7_cap(s, k);
+    if (mem == 0)
+        o[BT_OBS_V7_HIT_BASE] = bt_obs_v7_hitprot(s);
+    for (int k = mem; k < BT_OBS_T_V7_LVLEXT; k += bp)
+        o[BT_OBS_V7_LVL_BASE + k] = bt_obs_v7_lvlext(s, k / 2, k % 2);
+    for (int k = mem; k < BT_OBS_T_V7_WAVEEXT; k += bp)
+        o[BT_OBS_V7_WAVE_BASE + k] = bt_obs_v7_wave_ext(s, k);
+    for (int k = mem; k < BT_OBS_T_V7_WPNCANCOMB; k += bp)
+        o[BT_OBS_V7_CANCOMB_BASE + k] = bt_weapon_can_combine(s, k) ? 1.0f : 0.0f;
+    if (mem == 0) {
+        o[BT_OBS_V7_PENDING_BASE + 0] = (s->pending_upgrades > 0 ? (float)s->pending_upgrades : 0.0f) / 5.0f;
+        o[BT_OBS_V7_PENDING_BASE + 1] = (s->pending_items > 0 ? (float)s->pending_items : 0.0f) / 5.0f;
+        o[BT_OBS_V7_CRATEREC_BASE] = (float)bt_obs_v7_crate_recycle_value(s) / 100.0f;
+        o[BT_OBS_V7_MECARES_BASE + 0] = (float)s->meca_parts / 10.0f;
+        o[BT_OBS_V7_MECARES_BASE + 1] = (float)s->pending_mutations / 5.0f;
+    }
+    for (int k = mem; k < BT_OBS_T_V7_SECSTATS; k += bp)
+        o[BT_OBS_V7_SECSTATS_BASE + k] = bt_obs_v7_secstat(s, k);
+    for (int k = mem; k < BT_OBS_T_V7_SHOP_MECA; k += bp)
+        o[BT_OBS_V7_SHOPMECA_BASE + k] = bt_obs_v7_shop_meca(s, k / 7, k % 7);
+    for (int k = mem; k < BT_OBS_T_V7_WPN_MECA; k += bp)
+        o[BT_OBS_V7_WPNMECA_BASE + k] = bt_obs_v7_wpn_meca(s, k / 8, k % 8);
+    for (int k = mem; k < BT_OBS_T_V7_CRATE_MECA; k += bp)
+        o[BT_OBS_V7_CRATEMECA_BASE + k] = bt_obs_v7_crate_meca(s, k);
 }
 
 // ---------------------------------------------------------------------------
@@ -558,9 +835,10 @@ BT_HD void btgo_observe_warp(BT_DEVICE BtState* s, BT_DEVICE float* o,
         o[b + 1] = bt_clampf(v / 10.0f, -1.0f, 1.0f);
     }
 
-    // --- enemies (35..64) ----------------------------------------------------
+    // --- enemies (35..64) + v7 enemy ext + global bosses --------------------
     btgo_observe_enemies(s, o, scr, mem, lane, bp);
     btgo_sync(bp);
+    btgo_observe_bosses(s, o, mem, lane, bp);
 
     // --- wave (65..67) -------------------------------------------------------
     for (int k = mem; k < BT_OBS_WAVE; k += bp) {
@@ -582,8 +860,11 @@ BT_HD void btgo_observe_warp(BT_DEVICE BtState* s, BT_DEVICE float* o,
     // --- weapons / shop / profile / shop-action (79..160) -------------------
     btgo_observe_weapons(s, o, mem, bp);
 
-    // --- Demon/endless target block (161..197) ------------------------------
+    // --- Demon/endless target block (161..BT_OBS_SIZE-1) --------------------
     btgo_observe_target(s, o, mem, bp);
+    btgo_observe_v7_births(s, o, mem, lane, bp);
+    btgo_observe_v7_hazards(s, o, mem, lane, bp);
+    btgo_observe_v7_sectors_trees(s, o, mem, lane, bp);
 }
 
 // ---------------------------------------------------------------------------
