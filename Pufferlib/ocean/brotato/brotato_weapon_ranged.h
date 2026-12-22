@@ -264,7 +264,7 @@ BT_HD static int bt_ranged_pick_target(BT_DEVICE BtState* s, float ox, float oy,
     float best_d2 = 0.0f;
     float min2 = min_range * min_range;
     for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
-        if (!s->ealive[j] || s->e_charmed[j]) continue;
+        if (!s->ealive[j]) continue;
         /* Range.body_entered is delivered by Physics2DServer::flush_queries
          * before the Node callback walk (main.cpp:2392-2394). A deferred birth
          * is visible in this frame's scene snapshot, but its newly created
@@ -288,7 +288,7 @@ BT_HD static int bt_ranged_pick_target(BT_DEVICE BtState* s, float ox, float oy,
         float reach = detect_range + G->body_radius;
         if (bx * bx + by * by > reach * reach) continue;
         if (d2 <= min2) continue;
-        if (best < 0 || d2 < best_d2) { best = j; best_d2 = d2; }
+        if ((best < 0 || d2 < best_d2) && !s->e_charmed[j]) { best = j; best_d2 = d2; }
     }
     if (best < 0) { *out_slot = (unsigned short)BT_RANGED_NO_TARGET; *out_dist = 0.0f; return 0; }
     *out_slot = (unsigned short)best;

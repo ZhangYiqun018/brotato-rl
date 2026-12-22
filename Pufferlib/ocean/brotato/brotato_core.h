@@ -3611,6 +3611,7 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
      * uses).  shop_steps <= 0 therefore selects the SOURCE delay, and an explicit
      * positive value overrides it. */
     s->shop_steps = shop_steps < 1 ? BT_SHOP_BUY_DELAY_TICKS : shop_steps;
+    s->shop_action_budget = 0;
     s->ban_mode = 1;   /* rl_env.gd:34 default_settings() forces
                         * ProgressData.settings.ban_mode_toggled = true for every RL
                         * run, and rl_run.gd:467 copies that into uses_ban, so the
@@ -3663,6 +3664,9 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
     s->log.episode_return_snapshot = 0.0f;
     s->log.entity_truncations = s->log.elite_slot_warnings = 0.0f;
     s->log.projectile_truncations = s->log.enemy_queue_wraps = s->log.summon_queue_wraps = 0.0f;
+    s->log.shop_actions = 0.0f;
+    s->log.shop_visits = 0.0f;
+    s->log.shop_budget_hits = 0.0f;
     /* Keep rew fields deterministic across CPU/CUDA/Metal before any host
      * bt_reward_cfg_init runs; default scale 1.0 preserves bare-core tests. */
     s->rew.gamma = 0.99f;
@@ -4184,6 +4188,10 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
         s->lvl_offers[i] = 0;
     }
     s->shop_bought = 0; s->shop_timer = 0; s->reroll_count = 0;
+    s->shop_actions_used = 0;
+    s->ep_shop_actions = 0;
+    s->ep_shop_visits = 0;
+    s->ep_shop_budget_hits = 0;
     s->shop_go_pending = 0; s->shop_go_wave_reset = 0;
     s->paid_rerolls = 0; s->free_rerolls_remaining = 0;
     s->initial_free_rerolls = 0; s->has_bonus_free_reroll = 0;
@@ -4270,6 +4278,9 @@ BT_HD void bt_core_add_log(BT_DEVICE BtState* s) {
         s->log.perf_snapshot += (float)s->wave;
         s->log.episode_return_snapshot += s->episode_return;
     }
+    s->log.shop_actions += (float)s->ep_shop_actions;
+    s->log.shop_visits += (float)s->ep_shop_visits;
+    s->log.shop_budget_hits += (float)s->ep_shop_budget_hits;
 }
 /* spawner.gd:9-18: a spawner's death emits its child spawns (forward decl). */
 BT_HD static void bt_spawn_death_children(BT_DEVICE BtState* s, float x, float y, int kind, int src,
@@ -9027,7 +9038,6 @@ BT_HD static int bt_charm_overlap(BT_CONST_PTR(BtBodyPhysics) G, BT_CONST_PTR(Bt
 }
 
 BT_HD static void bt_charm_contact_step(BT_DEVICE BtState* s, BT_THREAD float* reward) {
-    if (!s->charm_count[0]) return;
     for (int i = bt_enemy_next(s, 0, 1); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, 1)) {
         if (!s->ealive[i] || s->eneutral[i] || s->esup[i]) continue;
         if (!bt_enemy_charmed(s, i)) continue;
@@ -9523,9 +9533,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
     }
     /* SceneTree's process-group snapshot excludes births attached this walk. */
     bt_birth_advance(s);
-    });
-    BT_SERIAL( bt_charm_contact_step(s, &r); );
-    BT_SERIAL({
+    if (s->charm_count[0]) bt_charm_contact_step(s, &r);
     for (int i = bt_enemy_next(s, 0, 1); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, 1)) {
         if (!s->ealive[i]) continue;
         /* The enemy contact-Hitbox AREA (a child of a MODE_CHARACTER body) is
@@ -10783,6 +10791,12 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
         return 0;
     }
     /* phase 1: the shop */
+    if (id == BT_ACT_SKIP) return 1;
+    /* Training-only action budget: once exhausted, refuse every other shop
+     * action so lock/unlock oscillation cannot stall an episode. Game rules
+     * have no cap (shop_action_budget == 0). */
+    if (s->shop_action_budget > 0 && s->shop_actions_used >= s->shop_action_budget)
+        return 0;
     int ready = s->shop_timer <= 0;
     if (id <= 3) {
         int slot = id;
@@ -10808,7 +10822,6 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
         long long rr = s->shop_reroll_price > 0 ? s->shop_reroll_price : bt_discounted_reroll(s, s->paid_rerolls);
         return s->materials >= rr;
     }
-    if (id == BT_ACT_SKIP) return 1;
     if (id >= BT_ACT_RECYCLE0 && id < BT_ACT_RECYCLE0 + 6) {
         int slot = id - BT_ACT_RECYCLE0;
         return slot < (int)s->wpn_count && s->wpn_id[slot] != BT_WEAPON_NONE;

@@ -106,7 +106,8 @@ static int is_allowed_restore_diff_field(const char* name) {
         "episode_return", "dmg_taken", "endless_max_wave", "pr_dropped",
         "entity_truncations", "elite_slot_warnings", "projectile_truncations",
         "enemy_queue_wraps", "summon_queue_wraps",
-        "draw_site", "ep_start_wave", "snap_last_wave", "ep_from_snapshot"
+        "draw_site", "ep_start_wave", "snap_last_wave", "ep_from_snapshot",
+        "shop_actions_used", "ep_shop_actions", "ep_shop_visits", "ep_shop_budget_hits"
     };
     const size_t n = sizeof(ALLOWED) / sizeof(ALLOWED[0]);
     for (size_t i = 0; i < n; i++) {
