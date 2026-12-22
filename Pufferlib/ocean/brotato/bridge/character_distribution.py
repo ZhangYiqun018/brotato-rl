@@ -22,7 +22,7 @@ ROSTER = {
 }
 
 
-def play(root, path, seeds, parallel):
+def play(root, path, seeds, parallel, roster):
     env = {k: v for k, v in os.environ.items() if not k.startswith("BROTATO_RL_")}
     env.update(BROTATO_RL_DISTRIBUTION="1", BROTATO_RL_CHARACTER_DISTRIBUTION="1",
                BROTATO_RL_UNTIL_WAVE="20", BROTATO_RL_SCRIPT_ACTIONS=PROFILE["script_actions"],
@@ -30,7 +30,7 @@ def play(root, path, seeds, parallel):
     wait_for_game_memory()
     subprocess.run([sys.executable, str(HERE / "eval_game.py"), "--game-only", "--action-source",
                     "script", "--danger", "6", "--endless", "--invulnerable", "--characters",
-                    ",".join(ROSTER), "--weapons", ",".join(ROSTER.values()), "--run-root", str(root),
+                    ",".join(roster), "--weapons", ",".join(ROSTER[c] for c in roster), "--run-root", str(root),
                     "--seeds", ",".join(map(str, seeds)), "--parallel", str(game_parallel(parallel)),
                     "--max-seconds", "1600", "--watchdog", "4200", "--sample-every", "240",
                     "--tag-prefix", "r", "--json", str(path)], env=env, check=True)
@@ -40,6 +40,8 @@ def crate_retries(row):
     summary = json.loads(Path(row["summary"]).read_text())
     progression = summary["progression"]
     waves = summary["distribution"]["by_wave"].values()
+    if progression["shop_buys"]:
+        raise ValueError(f"出现脚本外的购买，见 {row['summary']}")
     if progression["shop_steals"] != sum(w["steals"] for w in waves):
         raise ValueError(f"偷窃次数不一致，见 {row['summary']}")
     if not progression["failures"]:
@@ -96,20 +98,23 @@ def main():
     parser.add_argument("--first-seed", type=int, default=601)
     parser.add_argument("--episodes", type=int, default=8, help="每个角色每侧局数")
     parser.add_argument("--parallel", type=int, default=6)
+    parser.add_argument("--characters", nargs="+", choices=ROSTER, default=list(ROSTER))
     args = parser.parse_args()
+    if len(set(args.characters)) != len(args.characters):
+        parser.error("--characters 角色重复")
     if args.episodes < 1:
         parser.error("--episodes 必须为正数")
     root = args.run_root.resolve()
     root.mkdir(parents=True, exist_ok=True)
     path = args.game_json or root / "game.json"
-    seeds = list(range(args.first_seed, args.first_seed + len(ROSTER) * args.episodes))
+    seeds = list(range(args.first_seed, args.first_seed + len(args.characters) * args.episodes))
     if not args.game_json:
-        play(root, path, seeds, args.parallel)
+        play(root, path, seeds, args.parallel, args.characters)
     rows = sorted(json.loads(path.read_text())["game"], key=lambda row: row["seed"])
     if [row["seed"] for row in rows] != seeds:
         raise ValueError("种子范围不符或记录缺失")
     exe = compile_sim(root)
-    records = [collect(row, character, exe) for row, character in zip(rows, list(ROSTER) * args.episodes, strict=True)]
+    records = [collect(row, character, exe) for row, character in zip(rows, args.characters * args.episodes, strict=True)]
     (root / "pairs.json").write_text(json.dumps(records, ensure_ascii=False) + "\n")
 
 
