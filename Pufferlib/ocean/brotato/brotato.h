@@ -797,6 +797,12 @@ void puf_log(Log* log, Dict* out) {
     dict_set(out, "shop_actions", log->shop_actions);
     dict_set(out, "shop_budget_hit_rate",
              log->shop_visits > 0.0f ? (log->shop_budget_hits / log->shop_visits) : 0.0f);
+    dict_set(out, "rew_kill", log->rew_kill);
+    dict_set(out, "rew_wave", log->rew_wave);
+    dict_set(out, "rew_death", log->rew_death);
+    dict_set(out, "rew_buy", log->rew_buy);
+    dict_set(out, "rew_upgrade", log->rew_upgrade);
+    dict_set(out, "rew_shaping", log->rew_shaping);
     dict_set(out, "rw_total", log->rw_total);
     for (int i = 0; i < BT_RW_NTERMS; i++) dict_set(out, BT_RW_TERM_NAME[i], log->rw[i]);
 }

@@ -180,6 +180,12 @@ BT_HD static inline void bt_snap_post_restore(BT_DEVICE BtState* s,
     s->ep_shop_actions = 0;
     s->ep_shop_visits = (s->phase == 1) ? 1 : 0;
     s->ep_shop_budget_hits = 0;
+    s->ep_rew_kill = 0.0f;
+    s->ep_rew_wave = 0.0f;
+    s->ep_rew_death = 0.0f;
+    s->ep_rew_buy = 0.0f;
+    s->ep_rew_upgrade = 0.0f;
+    s->ep_rew_shaping = 0.0f;
 }
 
 #if !defined(__CUDA_ARCH__)

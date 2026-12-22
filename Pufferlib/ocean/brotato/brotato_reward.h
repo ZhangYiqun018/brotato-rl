@@ -229,13 +229,14 @@ BT_HD static float bt_reward_shaping(BT_DEVICE BtState* s, const BT_THREAD float
         f += d;
     }
     s->log.rw_total += f;
+    s->ep_rew_shaping += f;
     return f;
 }
 
 BT_HD static float bt_reward_wave_bonus(BT_DEVICE BtState* s) {
     float w = (float)s->wave;
     float extra = s->rew.wave_scale;
-    float base = s->rew.wave > 0.0f ? s->rew.wave : R_WAVE;
+    float base = s->rew.wave;
     if (extra <= 0.0f || s->wave <= BT_WAVES) return base;
     return base * (1.0f + extra * (w - (float)BT_WAVES) * 0.1f);
 }
@@ -245,11 +246,20 @@ BT_HD static void bt_reward_cfg_off(BT_DEVICE BtState* s) {
     s->rew.hp = s->rew.harvest = s->rew.luck = 0.0f;
     s->rew.materials = s->rew.items = s->rew.pivot = 0.0f;
     s->rew.wave_scale = 0.0f;
-    s->rew.wave = 0.0f;
+    s->rew.wave = R_WAVE;
     s->rew.damage = 0.0f;
     s->rew.auto_role = 0.0f;
     s->rew.scale = 1.0f;
     s->rew.decay_mult = 1.0f;
+    s->rew.kill = R_KILL;
+    s->rew.herd = R_HERD;
+    s->rew.dmg = R_DMG;
+    s->rew.regen = R_REGEN;
+    s->rew.win = R_WIN;
+    s->rew.death = R_DEATH;
+    s->rew.buy = R_BUY;
+    s->rew.upgrade = R_UPGRADE;
+    s->rew.dodge = R_DODGE;
     s->rew.decay_steps = (bt_u64)0;
     for (int k = 0; k < BT_RW_NITEMS; k++) s->rew.item_w[k] = 0.0f;
     for (int k = 0; k < BT_RW_NPIVOT; k++) s->rew.pivot_family[k] = 0xFFFFu;
@@ -273,10 +283,19 @@ BT_HOST_ONLY(static inline void bt_reward_cfg_init(BT_DEVICE BtState* s, Dict* k
     BT_RW_NUM(items, "rw_items", 0.0f);
     BT_RW_NUM(pivot, "rw_pivot", 0.0f);
     BT_RW_NUM(wave_scale, "rw_wave_scale", 0.0f);
-    BT_RW_NUM(wave, "rw_wave", 0.0f);
+    BT_RW_NUM(wave, "rw_wave", R_WAVE);
     BT_RW_NUM(damage, "rw_damage", 0.0f);
     BT_RW_NUM(auto_role, "rw_auto_role", 0.0f);
     BT_RW_NUM(scale, "rw_scale", BT_RW_DEFAULT_SCALE);
+    BT_RW_NUM(kill, "rw_kill", R_KILL);
+    BT_RW_NUM(herd, "rw_herd", R_HERD);
+    BT_RW_NUM(dmg, "rw_dmg", R_DMG);
+    BT_RW_NUM(regen, "rw_regen", R_REGEN);
+    BT_RW_NUM(win, "rw_win", R_WIN);
+    BT_RW_NUM(death, "rw_death", R_DEATH);
+    BT_RW_NUM(buy, "rw_buy", R_BUY);
+    BT_RW_NUM(upgrade, "rw_upgrade", R_UPGRADE);
+    BT_RW_NUM(dodge, "rw_dodge", R_DODGE);
     it = dict_find(kv, "rw_decay_steps");
     s->rew.decay_steps = (it != NULL && it->value > 0.0) ? (bt_u64)it->value : (bt_u64)0;
     s->rew.decay_mult = 1.0f;

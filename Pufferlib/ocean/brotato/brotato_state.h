@@ -602,6 +602,9 @@ typedef struct {
 #define R_WAVE 8.0f
 #define R_WIN 50.0f
 #define R_DEATH (-5.0f)
+#define R_BUY 0.5f
+#define R_UPGRADE 0.5f
+#define R_DODGE 0.05f
 
 /* ---- potential-based reward shaping (ocean/brotato/brotato_reward.h) --------
  * Ng, Harada & Russell (1999): adding F(s,s') = gamma*Phi(s') - Phi(s) to a
@@ -619,6 +622,20 @@ typedef struct {
 #define BT_RW_GUIDE_ALL 0xFFFFu
 #define BT_RW_GUIDE_NONE 0xFFFEu
 struct BtReward {
+    /* Keep `on` and hot base reward weights together in the first 64 B cache line
+     * because `bt_reward_phi` reads `on` every step on CUDA. */
+    int on;
+    float kill;
+    float dmg;
+    float regen;
+    float dodge;
+    float herd;
+    float death;
+    float wave;
+    float wave_scale;
+    float win;
+    float buy;
+    float upgrade;
     float gamma;
     float hp;
     float harvest;
@@ -626,19 +643,16 @@ struct BtReward {
     float materials;
     float items;
     float pivot;
-    float wave_scale;
-    float wave;
     float damage;
     float auto_role;
     float scale;
     float decay_mult;
+    int harvest_max_wave;
     bt_u64 decay_steps;
     float item_w[BT_RW_NITEMS];
     unsigned short pivot_family[BT_RW_NPIVOT];
     unsigned short guide_char;
-    int harvest_max_wave;
     int late_wave;
-    int on;
 };
 
 /* Only non-poolable kinds need more than nine values (brachiosaurus.tscn).
@@ -674,6 +688,13 @@ struct Log {
     float shop_actions;
     float shop_visits;
     float shop_budget_hits;
+    /* Per-episode reward breakdown (averaged over completed episodes in Log). */
+    float rew_kill;
+    float rew_wave;
+    float rew_death;
+    float rew_buy;
+    float rew_upgrade;
+    float rew_shaping;
 };
 
 /* gain_stat_for_every_stat_effect mechanics live in brotato_item_effects.h:
@@ -1977,6 +1998,7 @@ typedef struct BtState {
     int group_last_second; /* WaveManager._last_time_checked */
     bt_clock_t time_left;   /* engine Timer.time_left: binary64, advanced by the float32 delta */
     float spawn_timer, wave_duration, episode_return;
+    float ep_rew_kill, ep_rew_wave, ep_rew_death, ep_rew_buy, ep_rew_upgrade, ep_rew_shaping;
     double dmg_taken;
 
     /* WaveTimer's own TickTimer (ui/hud/wave_timer.gd:14-17,31; its main.tscn
