@@ -778,7 +778,7 @@ static double dense_batch(int n, int offset, int warmup, int steps, int wave) {
     return wall;
 }
 
-static __global__ void d3_release_last_slot(Env* envs) {
+__global__ void d3_release_last_slot(Env* envs) {
     BtState* s = &envs[threadIdx.x].state;
     bt_enemy_set_alive(s, BT_MAX - 1, 1);
     bt_enemy_set_alive(s, BT_MAX - 1, 0);
@@ -1528,7 +1528,7 @@ int main(int argc, char **argv) {
     for (int mode = 0; mode < 4; mode++) {
         const int n = 12;
         Dict* kw = make_kwargs(ZONE, SHOP_STEPS, "demon", "weapon_ghost_scepter_1", 0, 0);
-        dict_set_str(kw, "characters", "demon,bull,knight,ghost,engineer,ranger,brawler,mage,old,loud,speedy,captain");
+        dict_set_str(kw, "characters", "demon,bull,knight,ghost,engineer,ranger,brawler,mage,baby,one_arm,speedy,captain");
         const char* weapons[] = {"", "none", "auto", "auto"};
         dict_set_str(kw, "starting_weapons", weapons[mode]);
         dict_set_str(kw, "roster_weighting", mode == 3 ? "adaptive" : "uniform");
@@ -1599,6 +1599,11 @@ int main(int argc, char **argv) {
                 } else if (t) {
                     bt_roster_reset(s, &batch.config, &draws[i]);
                     bt_core_observe(s, o);
+                }
+                // baby/effects/baby_effect_3.tres:7-11 and one_arm/one_arm_effect_3.tres:7-11
+                if (!step && (s->character == BT_CHARACTER_BABY || s->character == BT_CHARACTER_ONE_ARM)) {
+                    require(s->weapon_slot_limit == 1, "D3 single initial slot", i);
+                    if (mode >= 2) require(s->wpn_count == 1, "D3 auto fills single slot", i);
                 }
                 std::string bad = compare_state_bytes(*s, gpu[i].state, nullptr);
                 if (!bad.empty()) fail("D3 mode " + std::to_string(mode) + " t=" + std::to_string(t) + " " + bad, i);

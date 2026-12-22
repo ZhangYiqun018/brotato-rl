@@ -89,13 +89,13 @@
  *
  * BtState FIELDS THIS MODULE OWNS (parent adds them to brotato_state.h; dense,
  * parallel to wpn_id[], moved/erased with the copy by the hooks below):
- *   unsigned char wrng_shoot[BT_SLOTS];      Weapon._is_shooting
- *   unsigned char wrng_phase[BT_SLOTS];      recoil tween stage (0 out, 1 back)
- *   float         wrng_anim[BT_SLOTS];       ticks left of the recoil animation
- *   float         wrng_spread[BT_SLOTS];     Weapon._current_shoot_spread
- *   float         wrng_rot[BT_SLOTS];        Weapon.rotation (radians)
- *   int           wrng_shots[BT_SLOTS];      Weapon._nb_shots_taken
- *   int           wrng_attack_id[BT_SLOTS];  ShootingBehavior.__next_attack_id
+ *   unsigned char wrng_shoot[BT_WEAPON_CAPACITY];      Weapon._is_shooting
+ *   unsigned char wrng_phase[BT_WEAPON_CAPACITY];      recoil tween stage (0 out, 1 back)
+ *   float         wrng_anim[BT_WEAPON_CAPACITY];       ticks left of the recoil animation
+ *   float         wrng_spread[BT_WEAPON_CAPACITY];     Weapon._current_shoot_spread
+ *   float         wrng_rot[BT_WEAPON_CAPACITY];        Weapon.rotation (radians)
+ *   int           wrng_shots[BT_WEAPON_CAPACITY];      Weapon._nb_shots_taken
+ *   int           wrng_attack_id[BT_WEAPON_CAPACITY];  ShootingBehavior.__next_attack_id
  * It writes s->wpn_cd[slot] in TICKS (the shared per-slot cooldown clock) and
  * nothing else in the shared slot record.
  *
@@ -153,41 +153,12 @@
 #define bt_ranged_exp2(x) exp2f(x)
 #endif
 
-/* ---------------------------------------------------------------------------
- * Attach ring.  player.tscn Weapons/<count>/Attach<i>.position (the Weapons
- * child of the player sits at (0,-24)); weapons_container.gd
- * update_weapons_positions rebuilds it on every add/remove, so the offset is a
- * function of the LIVE weapon count.
- * ------------------------------------------------------------------------- */
-#define BT_RANGED_MAX_ATTACH 6
-typedef struct { float x, y; } BtRangedAttach;
-BT_TABLE BtRangedAttach BT_RANGED_ATTACH[7][BT_RANGED_MAX_ATTACH] = {
-    { {0,0},{0,0},{0,0},{0,0},{0,0},{0,0} },
-    { {0,30},{0,0},{0,0},{0,0},{0,0},{0,0} },             /* 1 weapon  */
-    { {40,20},{-40,20},{0,0},{0,0},{0,0},{0,0} },         /* 2 weapons */
-    { {40,20},{-40,20},{0,-45},{0,0},{0,0},{0,0} },       /* 3 weapons */
-    { {40,35},{-40,35},{-40,-30},{40,-30},{0,0},{0,0} },  /* 4 weapons */
-    { {35,35},{-35,35},{-55,-20},{55,-20},{0,-55},{0,0} },/* 5 weapons */
-    { {35,45},{-35,45},{-60,0},{60,0},{-35,-45},{35,-45} }/* 6 weapons */
-};
-#define BT_RANGED_WEAPONS_OX 0.0f
-#define BT_RANGED_WEAPONS_OY (-24.0f)
+#include "brotato_weapon_origin.h"
 
-BT_HD static BT_CONST_PTR(BtRangedAttach) bt_ranged_attach_of(int count, int slot) {
-    int c = count < 1 ? 1 : (count > 6 ? 6 : count);
-    int s = slot < 0 ? 0 : (slot > 5 ? 5 : slot);
-    return &BT_RANGED_ATTACH[c][s];
-}
-
-/* weapon.gd:239-241 attach(): weapon.position = attach_to - _attach.position, so
- * the weapon node's global_position is player + Weapons(0,-24) + ring - the
- * scene's own Attach offset. */
 BT_HD static void bt_ranged_origin(BT_DEVICE const BtState* s, int count, int slot,
                                    BT_CONST_PTR(BtWeaponGeom) G,
                                    BT_THREAD float* ox, BT_THREAD float* oy) {
-    BT_CONST_PTR(BtRangedAttach) a = bt_ranged_attach_of(count, slot);
-    *ox = s->px + BT_RANGED_WEAPONS_OX + a->x - G->attach_x;
-    *oy = s->py + BT_RANGED_WEAPONS_OY + a->y - G->attach_y;
+    bt_weapon_origin(s, count, slot, G, ox, oy);
 }
 
 /* Muzzle.global_position = origin + R(rotation) * (muzzle_x, muzzle_y), with
@@ -590,7 +561,8 @@ BT_HD static void bt_ranged_step(BT_DEVICE BtState* s, int moving, int facing) {
     if (count <= 0) return;
     int can_move_attack = bt_ranged_can_move_attack(s);
 
-    for (int slot = 0; slot < count && slot < BT_SLOTS; slot++) {
+    BT_WEAPON_LOOP
+    for (int slot = 0; slot < count && slot < BT_WEAPON_CAPACITY; slot++) {
         unsigned short wid = s->wpn_id[slot];
         if (wid == BT_WEAPON_NONE || wid >= BT_NWEAPONS) continue;
         if (BT_WEAPONS[wid].kind != BT_WEAPON_KIND_RANGED) continue;
@@ -701,7 +673,7 @@ BT_HD static void bt_ranged_step(BT_DEVICE BtState* s, int moving, int facing) {
 BT_HD static void bt_ranged_flush_slot(BT_DEVICE BtState* s, int slot) {
     unsigned short wid;
     BtPlayerWeaponStats st;
-    if (slot < 0 || slot >= BT_SLOTS) return;
+    if (slot < 0 || slot >= BT_WEAPON_CAPACITY) return;
     if (!s->wrng_pend[slot]) return;
     s->wrng_pend[slot] = 0;
     wid = s->wpn_id[slot];
@@ -724,7 +696,7 @@ BT_HD static void bt_ranged_flush_slot(BT_DEVICE BtState* s, int slot) {
 BT_HD static void bt_ranged_flush(BT_DEVICE BtState* s) {
     int count = (int)s->wpn_count;
     if (count <= 0) return;
-    if (count > BT_SLOTS) count = BT_SLOTS;
+    if (count > BT_WEAPON_CAPACITY) count = BT_WEAPON_CAPACITY;
     for (int slot = 0; slot < count; slot++) bt_ranged_flush_slot(s, slot);
 }
 
@@ -753,7 +725,7 @@ BT_HD static void bt_ranged_clear_slot(BT_DEVICE BtState* s, int slot) {
  * has already stored the copy and incremented wpn_count when it calls this.
  * Consumes EXACTLY ONE rand_range (weapon.gd:137-142 + :318-336). */
 BT_HD static void bt_weapon_ranged_slot_reset(BT_DEVICE BtState* s, int slot) {
-    if (slot < 0 || slot >= BT_SLOTS) return;
+    if (slot < 0 || slot >= BT_WEAPON_CAPACITY) return;
     unsigned short wid = s->wpn_id[slot];
     if (wid == BT_WEAPON_NONE || wid >= BT_NWEAPONS) return;
     if (BT_WEAPONS[wid].kind != BT_WEAPON_KIND_RANGED) return;
@@ -806,7 +778,7 @@ BT_HD static void bt_weapon_ranged_slot_reset(BT_DEVICE BtState* s, int slot) {
  * like a run's row 0.
  * ------------------------------------------------------------------------- */
 BT_HD static void bt_ranged_wave_begin_slot(BT_DEVICE BtState* s, int slot) {
-    if (slot < 0 || slot >= BT_SLOTS) return;
+    if (slot < 0 || slot >= BT_WEAPON_CAPACITY) return;
     unsigned short wid = s->wpn_id[slot];
     if (wid == BT_WEAPON_NONE || wid >= BT_NWEAPONS) return;
     if (BT_WEAPONS[wid].kind != BT_WEAPON_KIND_RANGED) return;
@@ -828,12 +800,13 @@ BT_HD static void bt_ranged_wave_begin_slot(BT_DEVICE BtState* s, int slot) {
  * bt_weapon_wave_begin dispatcher calls the per-slot hook in slot order). */
 BT_HD static void bt_ranged_wave_begin(BT_DEVICE BtState* s) {
     int count = (int)s->wpn_count;
-    for (int slot = 0; slot < count && slot < BT_SLOTS; slot++)
+    BT_WEAPON_LOOP
+    for (int slot = 0; slot < count && slot < BT_WEAPON_CAPACITY; slot++)
         bt_ranged_wave_begin_slot(s, slot);
 }
 
 BT_HD static void bt_weapon_ranged_slot_move(BT_DEVICE BtState* s, int from, int to) {
-    if (from < 0 || from >= BT_SLOTS || to < 0 || to >= BT_SLOTS || from == to) return;
+    if (from < 0 || from >= BT_WEAPON_CAPACITY || to < 0 || to >= BT_WEAPON_CAPACITY || from == to) return;
     s->wrng_shoot[to] = s->wrng_shoot[from];
     s->wrng_phase[to] = s->wrng_phase[from];
     s->wrng_anim[to] = s->wrng_anim[from];
@@ -847,7 +820,7 @@ BT_HD static void bt_weapon_ranged_slot_move(BT_DEVICE BtState* s, int from, int
 /* Vacated slot: zero the runtime arrays; never a reset draw (Inventory: removes
  * and combines only erase -- an appended result gets its own reset). */
 BT_HD static void bt_weapon_ranged_slot_erase(BT_DEVICE BtState* s, int slot) {
-    if (slot < 0 || slot >= BT_SLOTS) return;
+    if (slot < 0 || slot >= BT_WEAPON_CAPACITY) return;
     bt_ranged_clear_slot(s, slot);
 }
 
@@ -855,7 +828,7 @@ BT_HD static void bt_weapon_ranged_slot_erase(BT_DEVICE BtState* s, int slot) {
  * reset_cooldown() only.  ZERO RNG draws.  Call it only when a stat that feeds
  * the weapon actually changed (otherwise cooldowns shorten needlessly). */
 BT_HD static void bt_weapon_ranged_stats_changed(BT_DEVICE BtState* s, int slot) {
-    if (slot < 0 || slot >= BT_SLOTS) return;
+    if (slot < 0 || slot >= BT_WEAPON_CAPACITY) return;
     unsigned short wid = s->wpn_id[slot];
     if (wid == BT_WEAPON_NONE || wid >= BT_NWEAPONS) return;
     if (BT_WEAPONS[wid].kind != BT_WEAPON_KIND_RANGED) return;
@@ -866,7 +839,7 @@ BT_HD static void bt_weapon_ranged_stats_changed(BT_DEVICE BtState* s, int slot)
 
 /* bt_core_reset / a fresh main.tscn: every ranged runtime array zeroed. */
 BT_HD static void bt_ranged_reset(BT_DEVICE BtState* s) {
-    for (int i = 0; i < BT_SLOTS; i++) bt_ranged_clear_slot(s, i);
+    for (int i = 0; i < BT_WEAPON_CAPACITY; i++) bt_ranged_clear_slot(s, i);
 }
 
 /* ---------------------------------------------------------------------------
@@ -878,7 +851,7 @@ BT_HD static void bt_ranged_reset(BT_DEVICE BtState* s) {
 BT_HD static void bt_ranged_sprite_offset(BT_DEVICE BtState* s, int slot,
                                           BT_THREAD float* dx, BT_THREAD float* dy) {
     *dx = 0.0f; *dy = 0.0f;
-    if (slot < 0 || slot >= BT_SLOTS) return;
+    if (slot < 0 || slot >= BT_WEAPON_CAPACITY) return;
     if (!s->wrng_shoot[slot]) return;
     unsigned short wid = s->wpn_id[slot];
     if (wid == BT_WEAPON_NONE || wid >= BT_NWEAPONS) return;

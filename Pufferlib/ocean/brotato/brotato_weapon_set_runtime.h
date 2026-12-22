@@ -66,7 +66,7 @@ BT_HD static void bt_weapon_set_refresh(BT_DEVICE BtState* s) {
 
     /* 2. count weapons per set over the dense live slots */
     int n = (int)s->wpn_count;
-    if (n > BT_SLOTS) n = BT_SLOTS;
+    if (n > BT_WEAPON_CAPACITY) n = BT_WEAPON_CAPACITY;
     int total = 0;
     for (int q = 0; q < n; q++)
         if (s->wpn_id[q] != BT_WEAPON_NONE) total++;

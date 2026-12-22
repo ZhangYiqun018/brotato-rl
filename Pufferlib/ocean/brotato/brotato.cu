@@ -1514,7 +1514,7 @@ void puf_render(Env* env) {
          * Sprite.offset is applied in the sprite's own frame in the source, so
          * the centre is root + R(angle) * (position + offset). */
         int nw = (int)s.wpn_count;
-        for (int w = 0; w < nw && w < BT_SLOTS; w++) {
+        for (int w = 0; w < nw && w < BT_WEAPON_CAPACITY; w++) {
             unsigned short wid = s.wpn_id[w];
             if (wid == BT_WEAPON_NONE || wid >= BT_NWEAPONS) continue;
             Texture2D tex = g_spr.weapon[wid];
@@ -1565,7 +1565,7 @@ void puf_render(Env* env) {
      * open; each owned slot also gets a HUD marker. The CUDA pass compiles the
      * numeric-only tables, so markers are labelled by canonical id, exactly like
      * the item offers below. */
-    for (int i = 0; i < (int)s.wpn_count && i < BT_SLOTS; i++) {
+    for (int i = 0; i < (int)s.wpn_count && i < BT_WEAPON_CAPACITY; i++) {
         unsigned short wid = s.wpn_id[i];
         if (wid == BT_WEAPON_NONE || wid >= BT_NWEAPONS) continue;
         if (s.wpn_melee_shooting[i]) {

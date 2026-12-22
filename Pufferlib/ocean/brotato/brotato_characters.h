@@ -482,7 +482,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 24, 3, 1, 0, 1, 0, 0, 0, 1, 1 },  /* res://items/characters/artificer/artificer_data.tres */
     { BT_HOST_ONLY("character_baby", "baby",)
-      6, 0, 0, 0, 99, 0, 0, 0,
+      1, 0, 0, 0, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 255, 255, 0, 18, 1,
       0x0000u, 10, 1, 8, 1, 105, 33,
       0, 0, 0, 0, 0, 0, 130, 0, 0,
@@ -746,7 +746,7 @@ BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {
       0, 0, 0, 0, 0, 0, 0, 0, 0,
       0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0u, 0x0u, 183, 3, 11, 0, 11, 0, 2, 0, 1, 1 },  /* res://items/characters/old/old_data.tres */
     { BT_HOST_ONLY("character_one_arm", "one_arm",)
-      6, 0, 0, 0, 99, 0, 0, 0,
+      1, 0, 0, 0, 99, 0, 0, 0,
       255, 255, 0, 255, 255, 0, 255, 255, 0, 117, 5,
       0x0000u, 78, 1, 72, 1, 1011, 30,
       0, 0, 0, 0, 0, 0, 0, 0, 0,

@@ -214,12 +214,11 @@ BT_HD static void btgo_observe_enemies(BT_DEVICE BtState* s, BT_DEVICE float* o,
     if (hi > BT_MAX) hi = BT_MAX;
     int mine = 0;
     for (int i = lo; i < hi; i++)
-        mine += !s->eneutral[i] && (s->ealive[i] || s->edying[i] != 0) ? 1 : 0;
+        mine += bt_obs_enemy(s, i);
     int base = btgo_excl_scan(mine, mem, bp, &scr->n);
     int pos = base;
     for (int i = lo; i < hi; i++) {
-        if (!s->ealive[i] && s->edying[i] == 0) continue;
-        if (s->eneutral[i]) continue;
+        if (!bt_obs_enemy(s, i)) continue;
         float dx = s->ex[i] - s->px, dy = s->ey[i] - s->py;
         scr->ci[pos] = i;
         scr->cd[pos] = dx * dx + dy * dy;
@@ -364,7 +363,7 @@ BT_HD static void btgo_observe_v7_sectors_trees(BT_DEVICE BtState* s, BT_DEVICE 
             tcnt++;
             float d = dx * dx + dy * dy;
             if (tbpos == 0x7fffffff || btgo_key_less(d, i, tbd, tbpos)) { tbd = d; tbpos = i; }
-        } else {
+        } else if (!s->e_charmed[i]) {
             sec[bt_obs_v7_sector(dx, dy)]++;
         }
     }
@@ -402,7 +401,7 @@ BT_HD static void btgo_observe_bosses(BT_DEVICE BtState* s, BT_DEVICE float* o,
         int bpr = 2, bpos = 0x7fffffff;
         float bd = 1e18f;
         for (int i = mem; i < BT_MAX; i += bp) {
-            if (i == chosen0 || !s->ealive[i] || s->eneutral[i]) continue;
+            if (i == chosen0 || !s->ealive[i] || s->eneutral[i] || s->e_charmed[i]) continue;
             unsigned char el = s->eelite[i];
             if (el != 1u && el != 2u) continue;
             int pr = el == 2u ? 0 : 1;
@@ -584,7 +583,7 @@ BT_HD static void btgo_observe_weapons(BT_DEVICE BtState* s, BT_DEVICE float* o,
         } else if (rec == 10) {                          /* profile */
             int base = BTGO_WEAPON_BASE + BT_OBS_WEAPONS + BT_OBS_SHOP_EXT;
             o[base + 0] = (float)(s->character + 1u);
-            o[base + 1] = (float)s->weapon_slot_limit / (float)BT_CHARACTER_SLOT_DEFAULT;
+            o[base + 1] = (float)bt_weapon_slot_cap(s) / (float)BT_CHARACTER_SLOT_DEFAULT;
         } else if (rec == 11) {                          /* currency flag */
             int base = BTGO_WEAPON_BASE + BT_OBS_WEAPONS + BT_OBS_SHOP_EXT + BT_OBS_PROFILE;
             o[base] = s->phase == 1 && bt_character_hp_shop(s->character) ? 1.0f : 0.0f;
@@ -780,7 +779,7 @@ BT_HD void btgo_observe_warp(BT_DEVICE BtState* s, BT_DEVICE float* o,
         /* obs[0] = RunData.get_player_current_health / get_player_max_health:
          * the LiveStats current health while a wave runs, the stat-layer max in
          * the shop (run_data.gd:295-298), exactly like bt_core_observe. */
-        case 0:  v = (s->phase == 1 ? s->max_hp : s->hp) / s->max_hp; break;
+        case 0:  v = bt_obs_health(s); break;
         case 1:  v = s->max_hp * 0.015625f; break;
         case 2:  v = s->regen / 30.0f; break;
         case 3:  v = bt_core_stat_read(s, 2) / 20.0f; break;

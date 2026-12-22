@@ -521,9 +521,11 @@ def read_character(resolver, class_by_path, res_path):
                 if value > 0 and wtype in (WEAPON_TYPE_MELEE, WEAPON_TYPE_RANGED):
                     out["weapon_type_bonuses"].append(wtype)
             # Plain Effect rows: permanent stat adds (SUM), the weapon-slot
-            # REPLACE, and the boolean restriction keys.
+            # SUM/REPLACE, and the boolean restriction keys.
             if cls in ("Effect", "NullEffect") and key in CHAR_STAT_ID and storage == STORAGE_SUM:
                 out["stats"].append((CHAR_STAT_ID[key], 0, float(value)))
+            elif key == "weapon_slot" and storage == STORAGE_SUM:
+                out["weapon_slots"] += value
             elif key == "weapon_slot" and storage == STORAGE_REPLACE:
                 out["weapon_slots"] = value
             elif key == "no_melee_weapons":

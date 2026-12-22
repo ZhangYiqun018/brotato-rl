@@ -267,7 +267,7 @@ BT_HD static unsigned int bt_rngcount_melee_swing_terms(int has_target, int is_b
  * pure term form above. */
 BT_HD static unsigned int bt_rngcount_ranged_shot(BT_DEVICE BtState* s, int slot,
                                                   int delayed_fresh) {
-    if (slot < 0 || slot >= BT_SLOTS) return 0u;
+    if (slot < 0 || slot >= BT_WEAPON_CAPACITY) return 0u;
     unsigned short wid = s->wpn_id[slot];
     if (wid == BT_WEAPON_NONE || wid >= BT_NWEAPONS) return 0u;
     if (BT_WEAPONS[wid].kind != BT_WEAPON_KIND_RANGED) return 0u;
@@ -294,7 +294,7 @@ BT_HD static unsigned int bt_rngcount_ranged_shot(BT_DEVICE BtState* s, int slot
 /* State adapter for 4b. */
 BT_HD static unsigned int bt_rngcount_melee_swing(BT_DEVICE BtState* s, int slot,
                                                   int has_target) {
-    if (slot < 0 || slot >= BT_SLOTS) return 0u;
+    if (slot < 0 || slot >= BT_WEAPON_CAPACITY) return 0u;
     unsigned short wid = s->wpn_id[slot];
     if (wid == BT_WEAPON_NONE || wid >= BT_NWEAPONS) return 0u;
     if (BT_WEAPONS[wid].kind != BT_WEAPON_KIND_MELEE) return 0u;

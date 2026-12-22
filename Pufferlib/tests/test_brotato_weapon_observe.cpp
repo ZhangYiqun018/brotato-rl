@@ -155,7 +155,7 @@ int main(void) {
     S.shop_id[1] = 3;
     S.shop_cursed[1] = 0;
     S.character = (unsigned short)BT_CHARACTER_KNIGHT;
-    S.weapon_slot_limit = 6;
+    S.scalar_effect[BT_ISTR_WEAPON_SLOT] = 6;
     float half_period = 0.0f;
     {
         BtPlayerWeaponStats st;
@@ -439,7 +439,7 @@ int main(void) {
               "nothing to buy/lock/ban/recycle/combine without a live offer or an owned weapon");
 
         S.character = (unsigned short)BT_CHARACTER_DEMON;
-        S.weapon_slot_limit = 6;
+        S.scalar_effect[BT_ISTR_WEAPON_SLOT] = 6;
         S.shop_kind[0] = (unsigned char)BT_SHOP_ITEM; S.shop_id[0] = 5;
         S.shop_kind[1] = (unsigned char)BT_SHOP_WEAPON; S.shop_id[1] = 118;   /* ghost scepter tier 1 */
         bt_action_mask(&S, mask);
@@ -856,6 +856,46 @@ int main(void) {
     check_near(o[735], 16.0f / 20.0f, 1e-6f, "v7 U07 crate mopt1_stat (15+1)/20");
     check_near(o[736], 7.0f / 20.0f, 1e-6f, "v7 U07 crate mopt1_val 7/20");
     check(!any_nonzero(o, 656, 684), "v7 SH11 shop meca fields zero outside shop phase");
+
+    /* player.gd:481-492, debug_service.gd:8 */
+    bt_core_init(&S, 9004u, 0, 1, BT_CHARACTER_DROID, BT_WEAPON_NONE);
+    bt_core_observe(&S, o);
+    check_near(o[0], 1.0f, 0.0f, "Droid starts with 30 materials");
+    S.materials = 1.0f;
+    bt_core_observe(&S, o);
+    check_near(o[0], 1.0f / 30.0f, 0.0f, "Droid has one material left");
+    S.phase = 1;
+    S.materials = 60;
+    bt_core_observe(&S, o);
+    check_near(o[0], 2.0f, 0.0f, "Droid shop resources have no health cap");
+
+    /* enemy.gd:157-162, unit.gd:259-274 */
+    bt_core_init(&S, 9005u, 0, 1, BT_CHARACTER_ROMANTIC, BT_WEAPON_NONE);
+    S.e_used = 7;
+    for (int i = 0; i < 7; i++) {
+        bt_enemy_set_alive(&S, i, 1);
+        S.ex[i] = S.px + (float)(i + 1);
+        S.ey[i] = S.py;
+        S.ehp[i] = S.emax[i] = 10.0f;
+        S.eneutral[i] = 0;
+        S.e_charmed[i] = i == 0;
+    }
+    S.e_cmdvx[1] = 220;
+    S.e_cmdvy[1] = -100;
+    S.e_cmd_kbx[1] = 20;
+    S.e_cmd_factor[1] = 1;
+    bt_slow_enemy_time(&S, 75, 1);
+    bt_core_observe(&S, o);
+    check_near(o[35], 2.0f / BT_ARENA_W, 0, "nearest ally excluded");
+    check_near(o[60], 7.0f / BT_ARENA_W, 0, "sixth hostile retained");
+    check_near(o[67], 0.06f, 1e-6f, "six hostiles");
+    check_near(o[631 + bt_obs_v7_sector(1, 0)], 0.3f, 0, "ally excluded from density");
+    check_near(o[520], 70.0f / 500, 0, "slow movement without slowing knockback");
+    check_near(o[521], -25.0f / 500, 0, "slow vertical speed");
+    S.e_cmd_factor[1] = 0.25f;
+    S.e_cmdvx[1] = 70;
+    bt_core_observe(&S, o);
+    check_near(o[520], 70.0f / 500, 0, "do not apply slow twice");
 
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

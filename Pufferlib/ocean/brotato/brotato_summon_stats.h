@@ -3,7 +3,8 @@
 // builder_turret.gd:66-89. Compare value first, then damage, without decreasing tier.
 BT_HD static unsigned short bt_builder_weapon(BT_DEVICE BtState* s) {
     unsigned short best = BT_WEAPON_NONE;
-    for (int i = 0; i < (int)s->wpn_count && i < BT_SLOTS; i++) {
+    BT_WEAPON_LOOP
+    for (int i = 0; i < (int)s->wpn_count && i < BT_WEAPON_CAPACITY; i++) {
         unsigned short id = s->wpn_id[i];
         if (id >= BT_NWEAPONS || BT_WEAPONS[id].kind != BT_WEAPON_KIND_RANGED) continue;
         if (best == BT_WEAPON_NONE) { best = id; continue; }

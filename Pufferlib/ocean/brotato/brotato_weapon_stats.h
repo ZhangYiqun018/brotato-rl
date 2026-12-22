@@ -33,11 +33,11 @@
  *
  * BtState FIELDS THIS MODULE READS (parent adds; no core/state edit here):
  *   Slot state (frozen by WeaponInventory):
- *     unsigned short wpn_id[BT_SLOTS];              canonical BT_WEAPONS row, BT_WEAPON_NONE = empty
- *     unsigned char  wpn_cursed[BT_SLOTS];
- *     float          wpn_wmod[BT_SLOTS];            per-copy weapon-STATS curse draw (dlc_1_data.gd:58-60)
- *     float          wpn_fxcurse[BT_SLOTS][BT_WEAPON_FX_CURSE_MAX];  per top-level effect curse draws (:62-67)
- *     float          wpn_cd[BT_SLOTS];              Weapon._current_cooldown, TICKS (owned by the step)
+ *     unsigned short wpn_id[BT_WEAPON_CAPACITY];              canonical BT_WEAPONS row, BT_WEAPON_NONE = empty
+ *     unsigned char  wpn_cursed[BT_WEAPON_CAPACITY];
+ *     float          wpn_wmod[BT_WEAPON_CAPACITY];            per-copy weapon-STATS curse draw (dlc_1_data.gd:58-60)
+ *     float          wpn_fxcurse[BT_WEAPON_CAPACITY][BT_WEAPON_FX_CURSE_MAX];  per top-level effect curse draws (:62-67)
+ *     float          wpn_cd[BT_WEAPON_CAPACITY];              Weapon._current_cooldown, TICKS (owned by the step)
  *     unsigned char  wpn_count;                     dense live slots 0..wpn_count-1
  *   Read through WeaponInventory's accessors (bt_weapon_stats_curse_modifier /
  *   bt_weapon_fx_curse) -- never a fresh RNG draw here.
@@ -939,7 +939,8 @@ BT_HD static void bt_ws_resolve_core(BT_DEVICE BtState* s, BT_CONST_PTR(BtItemWe
         case BT_ITEMEFF_WEAPON_STACK: {
             /* value * max(0, (#weapons with the same family id) - 1) */
             int n = 0;
-            for (int q = 0; q < (int)s->wpn_count && q < BT_SLOTS; q++) {
+            BT_WEAPON_LOOP
+            for (int q = 0; q < (int)s->wpn_count && q < BT_WEAPON_CAPACITY; q++) {
                 unsigned short w2 = s->wpn_id[q];
                 if (w2 == BT_WEAPON_NONE || (int)w2 >= BT_NWEAPONS) continue;
                 if (BT_WEAPONS[w2].weapon_id == E->aux_key) n++;
@@ -1156,7 +1157,7 @@ BT_HD static void bt_weapon_stats_resolve(BT_DEVICE BtState* s, unsigned short w
  * bt_weapon_fx_curse -- WeaponInventory owns those draws; never redraw here). */
 BT_HD static void bt_weapon_stats_resolve_slot(BT_DEVICE BtState* s, int slot,
                                                BT_THREAD BtPlayerWeaponStats* o) {
-    if (slot < 0 || slot >= BT_SLOTS || slot >= (int)s->wpn_count) { bt_ws_clear(o); return; }
+    if (slot < 0 || slot >= BT_WEAPON_CAPACITY || slot >= (int)s->wpn_count) { bt_ws_clear(o); return; }
     unsigned short wid = s->wpn_id[slot];
     if (wid == BT_WEAPON_NONE || (int)wid >= BT_NWEAPONS) { bt_ws_clear(o); return; }
     BT_CONST_PTR(BtWeaponDef) W = &BT_WEAPONS[wid];
@@ -1263,7 +1264,7 @@ BT_HD static int bt_weapon_stats_onhit(BT_DEVICE BtState* s, int slot,
     out->burn_chance = 0.0f; out->burn_dmg = 0.0f; out->burn_dur = 0.0f;
     out->max_range = 0.0f; out->speed = 0.0f;
     out->projectile_scene = BT_ITEM_EFF_NONE;
-    if (slot < 0 || slot >= BT_SLOTS || slot >= (int)s->wpn_count) return 0;
+    if (slot < 0 || slot >= BT_WEAPON_CAPACITY || slot >= (int)s->wpn_count) return 0;
     unsigned short wid = s->wpn_id[slot];
     if (wid == BT_WEAPON_NONE || (int)wid >= BT_NWEAPONS) return 0;
     BT_CONST_PTR(BtWeaponDef) W = &BT_WEAPONS[wid];
@@ -1314,7 +1315,7 @@ BT_HD static int bt_weapon_stats_onhit(BT_DEVICE BtState* s, int slot,
 BT_HD static int bt_weapon_stats_variants(BT_DEVICE BtState* s, int slot,
                                           BT_THREAD int* x_out,
                                           BT_THREAD BtPlayerWeaponStats* out, int max) {
-    if (max <= 0 || slot < 0 || slot >= BT_SLOTS || slot >= (int)s->wpn_count) return 0;
+    if (max <= 0 || slot < 0 || slot >= BT_WEAPON_CAPACITY || slot >= (int)s->wpn_count) return 0;
     unsigned short wid = s->wpn_id[slot];
     if (wid == BT_WEAPON_NONE || (int)wid >= BT_NWEAPONS) return 0;
     BT_CONST_PTR(BtWeaponDef) W = &BT_WEAPONS[wid];
@@ -1362,7 +1363,7 @@ BT_HD static int bt_weapon_stats_variants(BT_DEVICE BtState* s, int slot,
  * `cooldown_left` = s->wpn_cd[slot] (Weapon._current_cooldown, ticks). */
 BT_HD static int bt_weapon_stats(BT_DEVICE BtState* s, int slot,
                                  BT_THREAD BtPlayerWeaponStats* out) {
-    if (slot < 0 || slot >= BT_SLOTS || slot >= (int)s->wpn_count) {
+    if (slot < 0 || slot >= BT_WEAPON_CAPACITY || slot >= (int)s->wpn_count) {
         bt_ws_clear(out);
         return 0;
     }
