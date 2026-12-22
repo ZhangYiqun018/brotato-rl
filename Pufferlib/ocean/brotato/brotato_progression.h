@@ -298,11 +298,11 @@ BT_HD static int bt_progress_item_candidate(BT_DEVICE BtState* s, int item, int 
  * between a weapon-capable profile and Bull; the per-slot draw order below is
  * identical in both branches (type draw, rand_wanted, tier, [item: wanted-tag,
  * pick, axolotl 50% reroll], curse), so Bull's stream is byte-identical. */
-BT_HD static int bt_progress_shop_kind(BT_DEVICE BtState* s, int offered, int roll) {
+BT_HD static int bt_progress_shop_kind(BT_DEVICE BtState* s, int offered, int roll, int guaranteed) {
     if (bt_weapon_slot_cap(s) <= 0 ||
         s->scalar_effect[BT_ISTR_EFFECT_NO_WEAPON_IN_SHOP] > 0.0f) return BT_SHOP_ITEM;
     int early = s->wave <= BT_WSHOP_MAX_WAVE_TWO_WEAPONS_GUARANTEED;
-    if (!early && s->guaranteed_bait_count > 0) return BT_SHOP_ITEM;
+    if (!early && guaranteed) return BT_SHOP_ITEM;
     return offered < bt_wshop_weapons_guaranteed(s) || (!early && roll) ? BT_SHOP_WEAPON : BT_SHOP_ITEM;
 }
 
@@ -386,10 +386,19 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
         relock[k] = (unsigned char)(k + 1);
     }
     int weapons_offered = nb_locked_weapons;
+    // item_service.gd:371,408–410，每次填充都复制保证列表，每个键占一个槽位。
+    int guaranteed = s->guaranteed_bait_count > 0;
     for (int slot = nl; slot < 4; slot++) {
-        int roll = s->wave > BT_WSHOP_MAX_WAVE_TWO_WEAPONS_GUARANTEED && !s->guaranteed_bait_count &&
+        int roll = s->wave > BT_WSHOP_MAX_WAVE_TWO_WEAPONS_GUARANTEED && !guaranteed &&
                    bt_loot_roll(s, BT_WSHOP_CHANCE_WEAPON);
-        int kind = bt_progress_shop_kind(s, weapons_offered, roll);
+        int kind = bt_progress_shop_kind(s, weapons_offered, roll, guaranteed);
+        if (kind == BT_SHOP_ITEM && guaranteed) {
+            s->shop_kind[slot] = BT_SHOP_ITEM;
+            s->shop_id[slot] = BT_ITEM_IDX_BAIT;
+            guaranteed = 0;
+            bt_meca_offer_modify(s, slot);
+            continue;
+        }
         if (kind == BT_SHOP_WEAPON) weapons_offered++;
 
         float rand_wanted = bt_math_randf(&s->rng);   /* _get_rand_item_for_wave rand_wanted */
@@ -409,11 +418,7 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
                             previous_kind, previous_id, previous_mask, slot);
                 if (count) break;
             }
-            if (s->guaranteed_bait_count > 0) {
-                s->shop_kind[slot] = BT_SHOP_ITEM;
-                s->shop_id[slot] = BT_ITEM_IDX_BAIT;
-                s->guaranteed_bait_count--;
-            } else if (count <= 0) {
+            if (count <= 0) {
                 /* The source's final fallback is _tiers_data[tier][ITEMS]; every
                  * source Tier 0..3 pool is non-empty, but an empty pool must be
                  * an explicit empty offer, never a stale id in this slot. */

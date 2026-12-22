@@ -2632,7 +2632,9 @@ BT_HD static void bt_bullet_hell_start(BT_DEVICE BtState* s);
 /* player.gd:236 get_move_speed with the core's player terms: the DEFERRED
  * LiveStats speed and player.gd:1416-1424 petrol divisor. */
 BT_HD static float bt_player_move_speed(BT_DEVICE BtState* s) {
-    return bt_maxf(0.0f, BT_PLAYER_SPEED * (1.0f + s->p_speed_pct * 0.01f) / (1.0f + s->petrol_malus));
+    // player.gd:384、live_stats.gd:4，写入整数速度后再应用减速。
+    float speed = (float)(BT_PLAYER_SPEED * (1.0 + (double)s->p_speed_pct / 100.0));
+    return bt_maxf(0.0f, bt_floorf(speed) / (1.0f + s->petrol_malus));
 }
 
 /* main.gd:295-311 resolves permanent fog before starting any bullet hell. */
@@ -3708,16 +3710,6 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
     s->evo_mut_dropped = 0; s->evo_meca_dropped = 0;   /* run_data.gd:627-628 */
     bt_puddle_reset(s);   /* a fresh main.tscn: no puddle, a fresh Player */
     bt_item_fire_puddle_reset(s);
-    /* player.gd:110 Player._ready: the per-wave hit_protection charges are
-     * re-armed from the owned effect value (tardigrade; a run can own more
-     * than one copy, max_nb -1). */
-    {
-        float hp_eff = s->scalar_effect[BT_ISTR_HIT_PROTECTION];
-        int hp_n = (int)hp_eff;
-        if (hp_n < 0) hp_n = 0;
-        if (hp_n > 255) hp_n = 255;
-        s->hit_prot = (unsigned char)hp_n;
-    }
     s->items_spawned_this_wave = 0;
     /* main.gd:154,164 draws the background before the first wave mapping. */
     (void)bt_rng_next(&s->rng);
@@ -3763,6 +3755,16 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
      * get_next_cooldown(at_wave_begin = true) in slot order.  Wave 1's copies are
      * created by bt_character_starting_apply above, which already draws. */
     else bt_weapon_wave_begin(s);
+    /* player.gd:110 Player._ready: the per-wave hit_protection charges are
+     * re-armed from the owned effect value (tardigrade; a run can own more
+     * than one copy, max_nb -1). */
+    {
+        float hp_eff = s->scalar_effect[BT_ISTR_HIT_PROTECTION];
+        int hp_n = (int)hp_eff;
+        if (hp_n < 0) hp_n = 0;
+        if (hp_n > 255) hp_n = 255;
+        s->hit_prot = (unsigned char)hp_n;
+    }
     bt_build_live_groups(s);
     /* #1 gain_random_primary_stats_on_go_to_next_wave: [count, chance%]
      * (main.gd:254-260: `chance = gain_stat[1]` then
@@ -4180,7 +4182,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     for (int i = 0; i < 4; i++) {
         s->shop_kind[i] = BT_SHOP_NONE; s->shop_id[i] = 0;
         s->shop_price_wave[i] = 0;   /* 0 = unstamped (shop_item.gd:23 default is 1) */
-        s->lvl_offers[i] = 0;
+        s->lvl_offers[i] = s->lvl_prev[i] = 0;
     }
     s->shop_bought = 0; s->shop_timer = 0; s->reroll_count = 0;
     s->shop_go_pending = 0; s->shop_go_wave_reset = 0;
@@ -6540,10 +6542,7 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
             if (iwb >= 0) { bt_iwb_add(s, iwb, E->key, nv); break; }
         }
         if (E->storage == 1 && E->custom_key == BT_ISTR_GUARANTEED_SHOP_ITEMS) {
-            if (E->key == BT_ISTR_ITEM_BAIT) {
-                int count = E->ca_count > 0 ? BT_ITEM_CUSTOMARGS[E->ca_first].arg_value : 1;
-                s->guaranteed_bait_count += count;
-            }
+            if (E->key == BT_ISTR_ITEM_BAIT) s->guaranteed_bait_count += nv;
             break;
         }
         /* A plain Effect whose key is a *_cap stat (items/all/ghost_outfit:
@@ -6789,6 +6788,7 @@ BT_HD static void bt_apply_effect_row(BT_DEVICE BtState* s, unsigned short it, u
             if (row_only) bt_add_projectile_emitter_row(s, row, cursed ? mod : 0.0f);
             else bt_add_projectile_emitter(s, it, cursed ? mod : 0.0f);
         break;
+    case BT_ITEMEFF_CHARM:
     case BT_ITEMEFF_DOUBLE_VALUE:
     case BT_ITEMEFF_DOUBLE_KEY_VALUE: {
         if (E->opcode == BT_ITEMEFF_DOUBLE_VALUE && E->key == BT_ISTR_GOLD &&
@@ -6822,6 +6822,10 @@ BT_HD static int bt_consumable_copy_type(unsigned short it) {
 }
 
 BT_HD static void bt_apply_item(BT_DEVICE BtState* s, unsigned short it) {
+    bt_apply_item_effects(s, it, 0);
+}
+
+BT_HD static void bt_apply_item_effects(BT_DEVICE BtState* s, unsigned short it, int fixed_curse) {
     BT_CONST_PTR(BtItem) item = &BT_ITEMS[it];
     float before[BT_NSTATS];
     for (int q = 0; q < BT_NSTATS; q++) before[q] = bt_core_stat_read(s, q);
@@ -6841,7 +6845,10 @@ BT_HD static void bt_apply_item(BT_DEVICE BtState* s, unsigned short it) {
         int cursed = s->curse_apply;
         float mod = 0.0f;
         if (cursed) {
-            mod = bt_curse_modifier(s);
+            // run_data.gd:2404、dlc_1_data.gd:416–420，初始诅咒道具按第 0 波计算且不抽样。
+            mod = fixed_curse ? (BT_DLC1_CURSE_CURSED_ITEM_BASE_PERCENT_MODIFIER -
+                                 BT_DLC1_CURSE_CURSED_ITEM_PERCENT_MODIFIER_INCREASE_EACH_WAVE) / 100.0f
+                              : bt_curse_modifier(s);
             if (mod > s->curse_maxmod) s->curse_maxmod = mod;
         }
         /* boosted value/value2 for this effect (identity when not cursed) */

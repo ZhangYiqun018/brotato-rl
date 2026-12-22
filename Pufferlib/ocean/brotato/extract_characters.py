@@ -189,11 +189,11 @@ IMPLEMENTED_EFFECT_KEYS = {
     "enemy_health": ("bt_enemy_health_effects_factor", "test_brotato_characters"),
     "enemy_speed": ("bt_enemy_speed_effects_factor", "test_brotato_characters"),
     "explosion_damage": ("bt_explosion_damage", "test_brotato_characters"),
-    "bonus_non_elemental_damage_against_burning_targets": ("bt_character_burning_target_bonus", "test_brotato_characters"),
-    "burn_weapon_give_primitive_bonus": ("bt_character_burn_primitive_bonus", "test_brotato_characters"),
+    "bonus_non_elemental_damage_against_burning_targets": ("bt_character_apply", "test_brotato_characters"),
+    "burn_weapon_give_primitive_bonus": ("bt_character_apply", "test_brotato_characters"),
     "fog_of_war_permanent": ("bt_nightmare_wave_start", "test_brotato_character_waves"),
     "effect_mixing_up_wave": ("bt_init_time_shifter_wave_mapping", "test_brotato_character_waves"),
-    "fire_puddle_on_burning_death": ("bt_character_fire_puddle_on_burning_death", "test_brotato_characters"),
+    "fire_puddle_on_burning_death": ("bt_character_apply", "test_brotato_characters"),
     "explosion_size": ("bt_character_apply", "test_brotato_characters"),
     "structure_attack_speed": ("bt_character_apply", "test_brotato_characters"),
     "gain_pct_gold_start_wave": ("bt_progress_piggy_bank", "test_brotato_characters"),
@@ -618,6 +618,7 @@ def build(args):
             raise ExtractError("%s: my_id %r != canonical %r" % (rel, char["id"], canon_id))
         char["token"] = token
         char["effect_rows"] = []
+        char["gain_masks"] = []
         for path in char["effect_paths"]:
             row = item_data["character_rows"][path]
             effect = item_data["builder"].rows[row]
@@ -635,14 +636,17 @@ def build(args):
                 if key not in weapon_ids:
                     raise ExtractError("%s: starting weapon %s is not in the weapon pool" % (rel, key))
                 char["start_effect_weapons"].append(weapon_ids[key])
+            gain_mask = 0
             if effect["opcode"] == CLASS_STAT_GAINS:
                 modified = _STR_RE.findall(props.get("stats_modified", "") or "")
-                if not any(stat in NONCORE_GAIN_KEYS for stat in modified):
+                gain_mask = sum(1 << i for i, key in enumerate(NONCORE_GAIN_KEYS) if key in modified)
+                if not gain_mask:
                     continue
             if effect["opcode"] == "Effect" and key in CHAR_STAT_ID and \
                     get_int(props, "storage_method", 0) == STORAGE_SUM:
                 continue
             char["effect_rows"].append(row)
+            char["gain_masks"].append(gain_mask)
 
         # Banned items -> BT_ITEMS indices (same space as BT_BULL_BANNED_ITEMS).
         banned = []
@@ -930,6 +934,11 @@ def emit_characters(data, out_path, game_root):
                  % (max(1, len(starts)),
                     ", ".join(str(w[1]) for w in starts) if starts else "0"))
     lines.append("")
+    for i, key in enumerate(NONCORE_GAIN_KEYS):
+        lines.append("#define BT_CHAR_GAIN_%s %du" % (key.upper(), 1 << i))
+    masks = [str(mask) for char in characters for mask in char["gain_masks"]]
+    lines.append("BT_TABLE unsigned char BT_CHARACTER_GAIN_MASK[%d] = { %s };" %
+                 (len(masks), ", ".join(masks)))
     lines.append("BT_TABLE unsigned short BT_CHARACTER_EFFECT_ROWS[%d] = { %s };" %
                  (max(1, len(effect_rows)),
                   ", ".join(str(i) for i in effect_rows) if effect_rows else "0"))

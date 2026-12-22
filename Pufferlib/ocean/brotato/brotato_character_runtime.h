@@ -59,6 +59,7 @@ BT_HD static void bt_core_stat_add(BT_DEVICE BtState* s, int id, float v);
 BT_HD static void bt_core_stat_add_temp(BT_DEVICE BtState* s, int id, float v);
 BT_HD static void bt_core_stat_sync(BT_DEVICE BtState* s);
 BT_HD static void bt_apply_item(BT_DEVICE BtState* s, unsigned short it);
+BT_HD static void bt_apply_item_effects(BT_DEVICE BtState* s, unsigned short it, int fixed_curse);
 BT_HD static void bt_wstats_class_bonus_add(BT_DEVICE BtState* s, unsigned short set_id,
                                             unsigned short key, int value);
 BT_HD static void bt_wstats_type_bonus_add(BT_DEVICE BtState* s, int weapon_type,
@@ -114,29 +115,13 @@ BT_HD static float bt_progress_xp_gain(BT_DEVICE BtState* s) {
     return s->scalar_effect[BT_ISTR_XP_GAIN];
 }
 
-BT_HD static void bt_character_burning_target_bonus(BT_DEVICE BtState* s) {
-    s->character_burning_target_bonus += 200.0f;
-}
-
-BT_HD static void bt_character_burn_primitive_bonus(BT_DEVICE BtState* s) {
-    s->character_burn_primitive_bonus = 1;
-}
-
-BT_HD static void bt_character_fire_puddle_on_burning_death(BT_DEVICE BtState* s) {
-    s->character_fire_puddle_chance = 50;
-    s->character_fire_puddle_burning = 5;
-}
-
 BT_HD static void bt_character_apply_noncore_stat_gains(BT_DEVICE BtState* s,
-                                                         BT_CONST_PTR(BtItemEff) effect) {
-    if (s->character != BT_CHARACTER_ARMS_DEALER) return;
-    if (effect->key != BT_ISTR_EFFECT_INCREASE_STAT_GAINS &&
-        effect->custom_key != BT_ISTR_EFFECT_INCREASE_STAT_GAINS) return;
-    float multiplier = 1.0f + (float)effect->value * 0.01f;
-    s->gain_explosion_damage *= multiplier;
-    s->gain_piercing_damage *= multiplier;
-    s->gain_bounce_damage *= multiplier;
-    s->gain_damage_against_bosses *= multiplier;
+                                                         unsigned char mask, int value) {
+    float delta = (float)value * 0.01f;
+    if (mask & BT_CHAR_GAIN_EXPLOSION_DAMAGE) s->gain_explosion_damage += delta;
+    if (mask & BT_CHAR_GAIN_PIERCING_DAMAGE) s->gain_piercing_damage += delta;
+    if (mask & BT_CHAR_GAIN_BOUNCE_DAMAGE) s->gain_bounce_damage += delta;
+    if (mask & BT_CHAR_GAIN_DAMAGE_AGAINST_BOSSES) s->gain_damage_against_bosses += delta;
 }
 
 /* stat_gains_modification_effect.gd / effect.gd SUM on a stat key:
@@ -145,6 +130,10 @@ BT_HD static void bt_character_apply_noncore_stat_gains(BT_DEVICE BtState* s,
 BT_HD static void bt_character_apply(BT_DEVICE BtState* s) {
     unsigned short c = bt_character_index(s->character);
     BT_CONST_PTR(BtCharacterDef) d = &BT_CHARACTERS[c];
+    s->character_burning_target_bonus = 0.0f;
+    s->character_burn_primitive_bonus = 0;
+    s->character_fire_puddle_chance = 0;
+    s->character_fire_puddle_burning = 0;
     for (int i = 0; i < (int)d->stat_count; i++) {
         BT_CONST_PTR(BtCharacterStat) row = &BT_CHARACTER_STATS[d->stat_first + i];
         if (row->stat >= BT_NSTATS) continue;
@@ -170,19 +159,20 @@ BT_HD static void bt_character_apply(BT_DEVICE BtState* s) {
             continue;
         }
         if (effect->opcode == BT_ITEMEFF_STAT_GAINS_MODIFICATION) {
-            bt_character_apply_noncore_stat_gains(s, effect);
+            bt_character_apply_noncore_stat_gains(s, BT_CHARACTER_GAIN_MASK[d->effect_first + i], effect->value);
             continue;
         }
         if (effect->key == BT_ISTR_BONUS_NON_ELEMENTAL_DAMAGE_AGAINST_BURNING_TARGETS) {
-            bt_character_burning_target_bonus(s);
+            s->character_burning_target_bonus += (float)effect->value;
             continue;
         }
         if (effect->key == BT_ISTR_BURN_WEAPON_GIVE_PRIMITIVE_BONUS) {
-            bt_character_burn_primitive_bonus(s);
+            s->character_burn_primitive_bonus = (unsigned char)effect->value;
             continue;
         }
         if (effect->key == BT_ISTR_FIRE_PUDDLE_ON_BURNING_DEATH) {
-            bt_character_fire_puddle_on_burning_death(s);
+            s->character_fire_puddle_chance = effect->chance_pct;
+            s->character_fire_puddle_burning = effect->burning;
             continue;
         }
         BtShopItemCopy copy = {0, 0, 0, 0};
@@ -470,7 +460,7 @@ BT_HD static void bt_character_starting_apply(BT_DEVICE BtState* s) {
             unsigned char cursed = BT_CHARACTER_START_ITEM_CURSED[d->start_item_cursed_first + i];
             unsigned char old_curse = s->curse_apply;
             s->curse_apply = cursed;
-            bt_apply_item(s, item);
+            bt_apply_item_effects(s, item, cursed);
             s->curse_apply = old_curse;
         }
     }

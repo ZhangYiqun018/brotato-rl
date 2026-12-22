@@ -258,9 +258,12 @@ BT_HD static void bt_weapon_statfx_apply(BT_DEVICE BtState* s, unsigned short id
                 E->key == BT_ISTR_ENEMY_HEALTH)
             continue;
         int sid = bt_core_id_from_istr(E->key);
-        if (sid == 255) continue;                /* no core stat id: not this rail */
+        if (sid == 255 && E->key != BT_ISTR_KNOCKBACK) continue;
         float em = (fxcurse && k < BT_WEAPON_FX_CURSE_MAX) ? fxcurse[k] : 0.0f;
         float nv = (float)bt_curse_value(E->value, E->sign, em, 0, BT_SIGN_POSITIVE);
-        bt_core_stat_add(s, sid, dir >= 0 ? nv : -nv);
+        if (E->key == BT_ISTR_KNOCKBACK)
+            s->scalar_effect[E->key] += dir >= 0 ? nv : -nv;
+        else
+            bt_core_stat_add(s, sid, dir >= 0 ? nv : -nv);
     }
 }

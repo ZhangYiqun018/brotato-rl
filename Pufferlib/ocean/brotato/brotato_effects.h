@@ -17,7 +17,7 @@
 
 /* Utils.LARGE_NUMBER is the "no cap" sentinel (init_stats: hp_cap, speed_cap,
  * crit_chance_cap). dodge_cap is 60 (%). */
-#define BT_STAT_CAP_NONE 1000000000.0f
+#define BT_STAT_CAP_NONE 99999999.0f
 #define BT_DODGE_CAP_DEFAULT 60.0f
 
 /* utils.gd:469-484 get_capped_stat: stat caps come from the *_cap effect, which
