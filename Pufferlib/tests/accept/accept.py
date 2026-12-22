@@ -42,6 +42,8 @@ Usage (from Pufferlib/, inside WSL):
 
 import json
 
+from effect_consumers import check_consumers
+
 import argparse
 import hashlib
 import os
@@ -385,6 +387,7 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     report = []
     gaps = check_regen(game_root, report)
+    gaps.update(check_consumers(REPO))
     check_gaps(gaps, report)
     oracle_chars = check_tests(game_root, args.engine, report) if not args.skip_tests else None
     uncovered = check_rng(game_root, report)

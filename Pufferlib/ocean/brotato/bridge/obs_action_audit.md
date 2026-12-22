@@ -504,3 +504,59 @@ STILL OPEN (other owners): endless waves (EndlessMode), the 165..173 state and
 the new action mechanics (AuditShop), the GPU action mask (CudaParity - pufferl
 gives GPU envs no host-side mask output; the CPU path is wired), the two stale
 bridge constants `rl_inject.gd:30` / `rl_trace.gd:22` (LinuxGame).
+
+# v6 Multi-character + Gangster shop steal extension (obs 489, actions 56)
+
+## Action space (`BT_ACTIONS = 56`, `brotato_state.h`)
+
+| Action | Phase | Sim (`bt_action_legal` / `bt_progress_shop_action_core`) | Bridge (`rl_progress.gd` / `mod_main.gd`) |
+|---|---|---|---|
+| 0..30 | combat/shop/level-up/crate | unchanged v4/v5 semantics | unchanged |
+| 31..34 | shop (DLC 2) | buy meca offer `id-31` with `EffectOption 1` | `rl_progress.gd:_buy_shop_slot(shop, action - 31, 1)` -> `ShopItem._on_EffectButton1_pressed()` + `ShopItemsContainer.on_shop_item_buy_button_pressed(slot)` |
+| 35..38 | shop (DLC 2) | dismantle meca offer `id-35` | `rl_progress.gd:_dismantle_shop_slot(shop, action - 35)` -> `ShopItemsContainer.on_shop_item_dismantle_button_pressed(slot)` |
+| 39..50 | shop (DLC 2) | mechanize owned slot `(id-39)/2` with option `(id-39)%2` | `rl_progress.gd:_mechanize_weapon_slot(shop, (action-39)/2, (action-39)%2)` -> `ItemPopup.display_element` + `_on_UpgradeButton_pressed()` + `_on_EffectButton0/1_pressed()` |
+| 51 | crate (DLC 2) | take meca crate weapon with `EffectOption 1` (`bt_meca_crate_modify` + `bt_progress_crate_take(..., 1)`) | `rl_progress.gd:_crate_action(container, 51)` -> `container._on_MecaEffectButton1_pressed()` + `container._on_TakeButton_pressed()` |
+| 52..55 | shop (DLC 1 Gangster) | `BT_ACT_STEAL0 + i`: steal shop offer `i` (`base_shop.gd:697-730`, `shop_items_container.gd:101-118`). Legal iff `phase == 1`, `shop_timer <= 0`, `shop_item_steals > 0`, and slot `i` has a live item or buy-eligible weapon (`bt_wshop_slot_can_buy`); currency is not required. Non-Gangster characters have `item_steals == 0` so 52..55 are always masked. | `rl_progress.gd:_steal_shop_slot(shop, action - 52)` -> `ShopItemsContainer.on_shop_item_steal_button_pressed(slot)`; `mod_main.gd:_progression_action` allows `52..55` in shop; `rl_inject.gd` sets `ACTION_COUNT = 56` and treats `9..55` as HOLD in combat. |
+
+## Observation tail (`BT_OBS_SIZE_PINNED = 489`, `BT_OBS_T_STEAL = 5`)
+
+Appended after the v6 484-float layout (`0..483` unchanged; `brotato_net.cu` keeps `BT_ENC_HI_BASE = 473` and folds `484..488` into continuous inputs):
+
+| Slot | Field | Sim (`bt_core_observe` / `brotato_gpu_observe.cuh`) | Bridge (`rl_obs.gd`) |
+|---|---|---|---|
+| 484 | `shop.item_steals` | `phase == 1 && shop_item_steals > 0 ? (float)shop_item_steals : 0.0f` | `phase == 1 ? float(shop_container.item_steals) : 0.0` |
+| 485..488 | `shop0..3.steal_caught_chance` | `phase == 1 && bt_action_legal(s, BT_ACT_STEAL0 + i) ? bt_shop_steal_caught_chance(s, i) : 0.0f` (`min(0.95, base + (wave*0.1)*(price/300)*((tier+1)*0.25))`) | `ItemService.get_chance_getting_caught(offer, RunData.current_wave, steal_elite_eff)` when `phase == 1`, `item_steals > 0`, not delay active, and slot `i` is live & eligible; else `0.0` |
+
+Exported artifact mask (`export_policy.py`): clause `1_shop` tests `obs[484] != 0` and `obs[485+i] != 0` for actions `52+i`, matching `bt_action_legal` across steal count, slot liveness, weapon eligibility and buy-delay timer.
+
+
+
+# v7 Observation completeness extension (F4 final frozen, obs 489 -> 737, actions 56)
+
+Appended at indices `489..736` (+248 floats, `BT_OBS_T_V7 = 248`, `BT_OBS_SIZE_PINNED = 737`) without moving `0..488`:
+
+| Slots | Block | Fields | Sim (`bt_core_observe` / `brotato_gpu_observe.cuh`) | Bridge (`rl_obs.gd`) |
+|---|---|---|---|---|
+| 489..501 | H1 (13) | Missing primary stats (`speed/100`, `dodge/100`, `dmg_pct/100`, `melee/20`, `ranged/20`, `elemental/20`, `crit/100`, `curse/100`, `attack_speed/100`, `engineering/20`, `lifesteal/100`, `range/200`, `evolution/100`) | `bt_obs_v7_stat` (`bt_core_stat_read / div`) | `Utils.get_stat(key_hash, 0) / div` |
+| 502..505 | H2 (4) | Core stat caps (`dodge_cap/100`, `hp_cap/64` or 0, `speed_cap_active`, `speed_cap/100` or 0) | `bt_obs_v7_cap` (`bt_stat_cap`) | `RunData.get_player_effect(*_cap_hash, 0)` |
+| 506 | H3 (1) | Hit protection charges / 10 | `bt_obs_v7_hitprot` (`hit_prot` in arena/lvl, `hit_protection` effect in shop) | `player._hit_protection` / `RunData.get_player_effect(hit_protection_hash, 0)` |
+| 507..514 | H4 (8) | Level-up 4 x (`tier/4`, unclamped `value/60`) | `bt_obs_v7_lvlext` | `_upgrade_offer_v7_pair` |
+| 515..556 | H5 (42) | Nearest 6 enemies x 7 (`is_boss`, `is_cursed`, `is_burning`, `evo_camp`, `is_slowed`, `vx/500`, `vy/500`) | `bt_obs_v7_enemy_ext` on same `ci[0..5]` | `enemy_features_with_ext` on same sorted nodes |
+| 557..566 | H6 (10) | Global top-2 live boss/elite targets x 5 (`present`, `is_boss`, `dx/W`, `dy/H`, `hp/max_hp`) | `(is_boss desc, d2 asc, slot asc)` | `boss_features_v7` |
+| 567..572 | H7 (6) | Nearest 3 enemy projectile velocities (`vx/500`, `vy/500`) | `s->prvx/y` on same 3 slots | `projectile_features_with_vel` (`node.velocity`) |
+| 573..576 | H8 (4) | Floor materials (`nearest dx/W`, `dy/H`, `count/50`, `total_value/100`) | `s->matalive/x/y/val` | `material_features_v7` (`scene._active_golds`) |
+| 577..581 | H9 (5) | Nearest consumable kind + nearest floor crate (`present`, `dx/W`, `dy/H`, `is_legendary`) | `bt_obs_v7_cons_kind_code` + crate argmin | `consumable_features_with_ext` |
+| 582..586 | H10 (5) | Wave flags & next-wave forecast (`is_horde`, `is_fog`, `next_elite`, `next_horde`, `next_boss`) | `bt_obs_v7_wave_ext` | `wave_forecast_v7` |
+| 587..602 | H11 (16) | Nearest 4 enemy birth red-cross warnings x 4 (`present`, `dx/W`, `dy/H`, `rem_frames/60`) | `bt_obs_v7_birth_is_enemy` + 4-round argmin | `birth_features_v7` (`scene._births_container`) |
+| 603..608 | H12 (6) | Nearest 6 enemy kind IDs (`BT_KINDS` index + 1 in `[1..128]`, 0 empty; embedded via `enemy_emb`) | `bt_obs_v7_enemy_kind` on same `ci[0..5]` | `enemy_features_with_ext` (`enemy_by_scene`/`enemy_by_id`) |
+| 609..624 | H13 (16) | Nearest 4 terrain hazards x 4 (`type` 1 Hole / 2 Acid / 3 Petrol, `dx/W`, `dy/H`, `radius/200`) | `bt_obs_v7_hazard_at` + 4-round argmin | `hazard_features_v7` (`ZoneService.forbidden_circles` + `scene._gpe_container`) |
+| 625..630 | W12 (6) | Per-slot weapon combine legality (`0/1`) | `bt_weapon_can_combine(s, k)` | `weapon_can_combine_v7` (`RunData.can_combine`) |
+| 631..638 | E10 (8) | 8 algebraic octant live-enemy densities (`count/20`) | `bt_obs_v7_sector` on live non-neutral enemies | `enemy_sector_density_v7` |
+| 639..641 | T01 (3) | Nearest live tree (`dx/W`, `dy/H`) + live tree `count/20` | `ealive && eneutral` scan | `tree_features_v7` (`EntitySpawner.neutrals`) |
+| 642..643 | U05 (2) | Pending level-ups `/5`, pending crates `/5` | `s->pending_upgrades/5`, `s->pending_items/5` | `pending_counts_v7` |
+| 644 | U06 (1) | Open crate recycling value `/100` | `bt_obs_v7_crate_recycle_value(s)/100` | `_live_crate_offer` (`ItemService.get_item_box_recycling_value`) |
+| 645..653 | S10 (9) | Combat core secondary stats (`pickup_range/200`, `explosion_damage/100`, `explosion_size/100`, `bounce/5`, `piercing/5`, `piercing_damage/100`, `damage_against_bosses/100`, `consumable_heal/20`, `knockback/20`) | `bt_obs_v7_secstat` (`scalar_effect * gain / div`) | `Utils.get_stat(Keys.*_hash, 0) / div` |
+| 654..655 | P12 (2) | DLC2 resources (`meca_parts/10`, `pending_mutations/5`) | `s->meca_parts/10`, `s->pending_mutations/5` | `RunData.get_player_meca_parts(0)/10`, `players_data[0].pending_mutations/5` |
+| 656..683 | SH11 (28) | 4 shop offers x 7 (`is_meca`, `dismantle_price/100`, `can_dismantle`, `mopt0/1` `(stat+1)/20, val/20`) | `bt_obs_v7_shop_meca` | `shop_meca_features_v7` |
+| 684..731 | W13 (48) | 6 weapon slots x 8 (`is_meca`, `meca_rank/8`, `meca_power/20`, `can_mechanize`, `mopt0/1` `(stat+1)/20, val/20`) | `bt_obs_v7_wpn_meca` | `weapon_meca_features_v7` |
+| 732..736 | U07 (5) | Crate weapon option-1 legality (`can_take_opt1`) + 4 crate meca option preview fields | `bt_obs_v7_crate_meca` | `_live_crate_offer` |

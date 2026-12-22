@@ -1792,6 +1792,233 @@ int main(int argc, char **argv) {
 
     }
 
+    // -----------------------------------------------------------------------
+    // I. Training start-state snapshot pool: CPU-vs-CUDA save/restore parity,
+    //    RNG reseed on reuse, episode stat reset, pool_size=0 off-mode, and
+    //    grouped logging (start_wave_mean, snapshot_starts, perf_wave1/perf_snapshot).
+    // -----------------------------------------------------------------------
+    {
+        const int NS = 4;
+        const int POOL_SZ = 4;
+        const int MIN_W = 2;
+        const int EVERY_W = 2;
+        const float PROB = 1.0f;
+
+        // I1. Disabled mode (snapshot_pool_size=0) allocates no device pool.
+        {
+            Dict *dk0 = make_kwargs(ZONE, SHOP_STEPS, "demon", "weapon_ghost_scepter_1", 1, 0, 0, 0);
+            dict_set(dk0, "snapshot_pool_size", 0.0);
+            obs_t *obs_d = nullptr;
+            float *act_d = nullptr, *rew_d = nullptr, *term_d = nullptr;
+            ck(cudaMalloc(&obs_d, (size_t)NS * BT_OBS_SIZE * sizeof(obs_t)), "i1 obs");
+            ck(cudaMalloc(&act_d, (size_t)NS * NUM_ATNS * sizeof(float)), "i1 act");
+            ck(cudaMalloc(&rew_d, (size_t)NS * sizeof(float)), "i1 rew");
+            ck(cudaMalloc(&term_d, (size_t)NS * sizeof(float)), "i1 term");
+            Env *envs_d = puf_vec_create(NS, dk0, obs_d, act_d, rew_d, term_d);
+            require(g_gpu.snap_states_d == nullptr && g_gpu.snap_cfg.pool_size == 0,
+                    "I1: snapshot_pool_size=0 allocates no device snapshot pool");
+            puf_close(envs_d);
+            cudaFree(obs_d); cudaFree(act_d); cudaFree(rew_d); cudaFree(term_d);
+            dict_clear(dk0); std::free(dk0);
+        }
+
+        // I2. Enabled mode: save on shop entry, restore on reset, bit-exact parity vs host twin.
+        {
+            Dict *dk = make_kwargs(ZONE, SHOP_STEPS, "demon", "weapon_ghost_scepter_1", 1, 0, 0, 0, 0, 1, 1);
+            dict_set(dk, "snapshot_pool_size", (double)POOL_SZ);
+            dict_set(dk, "snapshot_min_wave", (double)MIN_W);
+            dict_set(dk, "snapshot_start_prob", (double)PROB);
+            dict_set(dk, "snapshot_every_waves", (double)EVERY_W);
+
+            obs_t *obs_d = nullptr;
+            float *act_d = nullptr, *rew_d = nullptr, *term_d = nullptr;
+            unsigned char *mask_d = nullptr;
+            ck(cudaMalloc(&obs_d, (size_t)NS * BT_OBS_SIZE * sizeof(obs_t)), "i2 obs");
+            ck(cudaMalloc(&act_d, (size_t)NS * NUM_ATNS * sizeof(float)), "i2 act");
+            ck(cudaMalloc(&rew_d, (size_t)NS * sizeof(float)), "i2 rew");
+            ck(cudaMalloc(&term_d, (size_t)NS * sizeof(float)), "i2 term");
+            ck(cudaMalloc(&mask_d, (size_t)NS * BT_ACTIONS), "i2 mask");
+            ck(cudaMemset(mask_d, 1, (size_t)NS * BT_ACTIONS), "i2 mask init");
+            Env *envs_d = puf_vec_create(NS, dk, obs_d, act_d, rew_d, term_d);
+            puf_bind_action_mask(mask_d, BT_ACTIONS);
+            require(g_gpu.snap_states_d != nullptr && g_gpu.snap_cfg.pool_size == POOL_SZ,
+                    "I2: device snapshot pool allocated");
+
+            // Host twin mirrors the exact GPU batch snapshot-pool algorithm.
+            std::vector<Env> host_envs((size_t)NS);
+            std::vector<BtState> host_pool((size_t)POOL_SZ);
+            std::vector<unsigned short> host_char((size_t)POOL_SZ, 0);
+            int host_count = 0;
+            BtRng host_pool_rng;
+            bt_rng_seed(&host_pool_rng, BT_SNAP_POOL_SEED);
+            std::vector<BtRng> host_env_rng((size_t)NS);
+            std::vector<float> host_obs((size_t)NS * BT_OBS_SIZE, 0.0f);
+            std::vector<float> host_rew((size_t)NS, 0.0f);
+            std::vector<float> host_term((size_t)NS, 0.0f);
+
+            // Patch wave_ovr=0.2f on both device and host so waves finish quickly into shop.
+            std::vector<Env> dev_envs((size_t)NS);
+            ck(cudaMemcpy(dev_envs.data(), envs_d, (size_t)NS * sizeof(Env), cudaMemcpyDeviceToHost), "i2 d2h init");
+            for (int i = 0; i < NS; i++) {
+                dev_envs[i].state.wave_ovr = 0.2f;
+                host_envs[i] = dev_envs[i];
+                bt_snap_env_rng_init(&host_env_rng[i], seed_for(i));
+            }
+            ck(cudaMemcpy(envs_d, dev_envs.data(), (size_t)NS * sizeof(Env), cudaMemcpyHostToDevice), "i2 h2d ovr");
+
+            // Reset (pool empty -> wave 1 on both sides).
+            puf_reset(envs_d);
+            ck(cudaDeviceSynchronize(), "i2 reset 0");
+            for (int i = 0; i < NS; i++) {
+                bt_core_reset(&host_envs[i].state);
+                bt_core_observe(&host_envs[i].state, &host_obs[(size_t)i * BT_OBS_SIZE]);
+            }
+
+            // Advance until all envs reach wave 2 shop (and save into pool).
+            std::vector<float> acts_h((size_t)NS, 0.0f);
+            int saved_steps = 0;
+            for (int t = 0; t < 600 && host_count < NS; t++) {
+                std::vector<unsigned char> wsave((size_t)NS, 0), wload((size_t)NS, 0);
+                for (int i = 0; i < NS; i++) {
+                    BtState *hs = &host_envs[i].state;
+                    int act = BT_ACT_HOLD;
+                    if (hs->phase == 2) act = (hs->crate_kind != BT_SHOP_NONE) ? BT_ACT_CRATE_TAKE : 0;
+                    else if (hs->phase == 1 && hs->wave < MIN_W) act = BT_ACT_SKIP;
+                    acts_h[i] = (float)act;
+                    int prev_phase = hs->phase;
+                    bt_core_step(hs, act, &host_obs[(size_t)i * BT_OBS_SIZE], &host_rew[i], &host_term[i]);
+                    if (host_term[i] != 0.0f) wload[i] = 1;
+                    else wsave[i] = (unsigned char)bt_snap_should_save(hs, prev_phase, MIN_W, EVERY_W);
+                }
+                for (int i = 0; i < NS; i++) {
+                    if (!wsave[i]) continue;
+                    int slot = bt_snap_alloc_slot(POOL_SZ, &host_count, &host_pool_rng);
+                    host_envs[i].state.snap_last_wave = (unsigned short)(host_envs[i].state.wave > 0 ? host_envs[i].state.wave : 1);
+                    host_pool[slot] = host_envs[i].state;
+                    host_char[slot] = host_envs[i].state.character;
+                }
+                for (int i = 0; i < NS; i++) {
+                    if (!wload[i]) continue;
+                    int slot = bt_snap_pick_slot(host_count, host_char.data(),
+                                                 host_envs[i].state.character, PROB, &host_env_rng[i]);
+                    if (slot >= 0) {
+                        BtSnapPreserve saved;
+                        bt_snap_capture_preserve(&host_envs[i].state, &saved);
+                        host_envs[i].state = host_pool[slot];
+                        bt_snap_post_restore(&host_envs[i].state, &saved, &host_env_rng[i]);
+                        bt_core_observe(&host_envs[i].state, &host_obs[(size_t)i * BT_OBS_SIZE]);
+                    }
+                }
+                ck(cudaMemcpy(act_d, acts_h.data(), (size_t)NS * sizeof(float), cudaMemcpyHostToDevice), "i2 h2d act");
+                puf_step(envs_d);
+                ck(cudaDeviceSynchronize(), "i2 step sync");
+                saved_steps++;
+            }
+            require(host_count == NS, "I2: host pool filled with wave>=2 shop snapshots");
+            int dev_count = 0;
+            ck(cudaMemcpy(&dev_count, g_gpu.snap_count_d, sizeof(int), cudaMemcpyDeviceToHost), "i2 d2h count");
+            require(dev_count == host_count, "I2: CUDA snapshot pool count matches CPU");
+
+            // Saved pool slots must be bit-exact between CPU and CUDA.
+            std::vector<BtState> dev_pool((size_t)POOL_SZ);
+            ck(cudaMemcpy(dev_pool.data(), g_gpu.snap_states_d, (size_t)POOL_SZ * sizeof(BtState),
+                          cudaMemcpyDeviceToHost), "i2 d2h pool");
+            for (int k = 0; k < dev_count; k++) {
+                std::string bad = compare_state_bytes(host_pool[k], dev_pool[k], nullptr);
+                if (!bad.empty()) fail("I2 saved snapshot CPU/CUDA parity slot " + std::to_string(k) + ": " + bad);
+            }
+
+            // Trigger reset (start_prob=1.0) so all envs restore from device pool without host round-trip.
+            puf_reset(envs_d);
+            ck(cudaDeviceSynchronize(), "i2 reset restore");
+            for (int i = 0; i < NS; i++) {
+                bt_core_reset(&host_envs[i].state);
+                int slot = bt_snap_pick_slot(host_count, host_char.data(),
+                                             host_envs[i].state.character, PROB, &host_env_rng[i]);
+                require(slot >= 0, "I2: host restore must pick a slot", i);
+                BtSnapPreserve saved;
+                bt_snap_capture_preserve(&host_envs[i].state, &saved);
+                host_envs[i].state = host_pool[slot];
+                bt_snap_post_restore(&host_envs[i].state, &saved, &host_env_rng[i]);
+                bt_core_observe(&host_envs[i].state, &host_obs[(size_t)i * BT_OBS_SIZE]);
+            }
+
+            bt_gpu_layout_pack(envs_d, 0, NS);
+            ck(cudaMemcpy(dev_envs.data(), envs_d, (size_t)NS * sizeof(Env), cudaMemcpyDeviceToHost), "i2 d2h restored");
+            std::vector<float> dev_obs((size_t)NS * BT_OBS_SIZE);
+            ck(cudaMemcpy(dev_obs.data(), obs_d, (size_t)NS * BT_OBS_SIZE * sizeof(float), cudaMemcpyDeviceToHost), "i2 d2h obs");
+            for (int i = 0; i < NS; i++) {
+                std::string bad = compare_state_bytes(host_envs[i].state, dev_envs[i].state, nullptr);
+                if (!bad.empty()) fail("I2 restored BtState CPU/CUDA parity: " + bad, i);
+                require(dev_envs[i].state.ep_from_snapshot == 1 && dev_envs[i].state.ep_start_wave >= MIN_W,
+                        "I2: restored env marks ep_from_snapshot and ep_start_wave", i);
+                require(dev_envs[i].state.episode_return == 0.0f && dev_envs[i].state.ticks == 0 &&
+                        dev_envs[i].state.kills == 0 && dev_envs[i].state.dmg_taken == 0.0f,
+                        "I2: restored env zeroes episode stats", i);
+                // RNG must be reseeded away from every saved snapshot's RNG.
+                for (int k = 0; k < dev_count; k++) {
+                    require(dev_envs[i].state.rng.state != dev_pool[k].rng.state,
+                            "I2: restored env rng differs from saved snapshot rng", i);
+                }
+                for (int j = 0; j < BT_OBS_SIZE; j++) {
+                    if (!feq(dev_obs[(size_t)i * BT_OBS_SIZE + j], host_obs[(size_t)i * BT_OBS_SIZE + j]))
+                        fail("I2 restored obs mismatch at " + std::to_string(j), i);
+                }
+            }
+            require(dev_envs[0].state.rng.state != dev_envs[1].state.rng.state,
+                    "I2: distinct envs derive distinct RNG states on restore");
+
+            // Step 30 more ticks (GO into next wave) and verify post-restore CPU/CUDA parity.
+            for (int t = 0; t < 30; t++) {
+                for (int i = 0; i < NS; i++) {
+                    int act = (t == 0) ? BT_ACT_SKIP : action_for(t, i);
+                    acts_h[i] = (float)act;
+                    bt_core_step(&host_envs[i].state, act, &host_obs[(size_t)i * BT_OBS_SIZE],
+                                 &host_rew[i], &host_term[i]);
+                }
+                ck(cudaMemcpy(act_d, acts_h.data(), (size_t)NS * sizeof(float), cudaMemcpyHostToDevice), "i2 post act");
+                puf_step(envs_d);
+                ck(cudaDeviceSynchronize(), "i2 post step");
+            }
+            bt_gpu_layout_pack(envs_d, 0, NS);
+            ck(cudaMemcpy(dev_envs.data(), envs_d, (size_t)NS * sizeof(Env), cudaMemcpyDeviceToHost), "i2 d2h post");
+            for (int i = 0; i < NS; i++) {
+                std::string bad = compare_state_bytes(host_envs[i].state, dev_envs[i].state, nullptr);
+                if (!bad.empty()) fail("I2 post-restore step CPU/CUDA parity: " + bad, i);
+            }
+
+            // I3. Verify grouped log reduction on CUDA (wave-1 vs snapshot perf separation).
+            for (int i = 0; i < NS; i++) std::memset(&dev_envs[i].log, 0, sizeof(Log));
+            // Env 0: wave-1 reaching wave 4 + snapshot from wave 6 reaching wave 10.
+            dev_envs[0].state.ep_start_wave = 1; dev_envs[0].state.ep_from_snapshot = 0; dev_envs[0].state.wave = 4;
+            bt_core_add_log(&dev_envs[0].state);
+            dev_envs[0].state.ep_start_wave = 6; dev_envs[0].state.ep_from_snapshot = 1; dev_envs[0].state.wave = 10;
+            bt_core_add_log(&dev_envs[0].state);
+            // Env 1: wave-1 reaching wave 8.
+            dev_envs[1].state.ep_start_wave = 1; dev_envs[1].state.ep_from_snapshot = 0; dev_envs[1].state.wave = 8;
+            bt_core_add_log(&dev_envs[1].state);
+            // Env 2: snapshot from wave 8 reaching wave 14.
+            dev_envs[2].state.ep_start_wave = 8; dev_envs[2].state.ep_from_snapshot = 1; dev_envs[2].state.wave = 14;
+            bt_core_add_log(&dev_envs[2].state);
+            ck(cudaMemcpy(envs_d, dev_envs.data(), (size_t)NS * sizeof(Env), cudaMemcpyHostToDevice), "i3 push log");
+            Dict extra = {0};
+            puf_vec_log_extra(envs_d, NS, &extra);
+            require(feq((float)dict_get(&extra, "start_wave_mean"), 4.0f), "I3 CUDA start_wave_mean == (1+6+1+8)/4 == 4");
+            require(feq((float)dict_get(&extra, "snapshot_starts"), 2.0f), "I3 CUDA snapshot_starts == 2");
+            require(feq((float)dict_get(&extra, "perf"), 6.0f), "I3 CUDA perf == (4+8)/2 == 6");
+            require(feq((float)dict_get(&extra, "perf_wave1"), 6.0f), "I3 CUDA perf_wave1 == 6");
+            require(feq((float)dict_get(&extra, "perf_snapshot"), 12.0f), "I3 CUDA perf_snapshot == (10+14)/2 == 12");
+            require(feq((float)dict_get(&extra, "perf_demon"), 6.0f), "I3 CUDA perf_demon == 6 (unpolluted)");
+            dict_clear(&extra);
+
+            puf_close(envs_d);
+            cudaFree(obs_d); cudaFree(act_d); cudaFree(rew_d); cudaFree(term_d); cudaFree(mask_d);
+            dict_clear(dk); std::free(dk);
+            std::printf("I. snapshot pool (n=%d, pool=%d, %d save steps): CPU/CUDA save+restore bit-exact, "
+                        "RNG reseeded, grouped logs PASS\n", NS, POOL_SZ, saved_steps);
+        }
+    }
+
     std::printf("PASS: device kernel is bit-exact with the host core over every compared field\n");
     return 0;
 }

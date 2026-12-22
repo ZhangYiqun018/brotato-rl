@@ -49,13 +49,8 @@
  * garden's own drop draws.  Only the pool slot is created here; the shared
  * consumable pickup path (bt_loot_consumable_take) handles the rest. */
 BT_HD static void bt_garden_emit_fruit(BT_DEVICE BtState* s, float x, float y) {
-    /* ItemService.get_consumable_for_tier(Tier.COMMON): pick_random over the
-     * tier-0 pool, which is {fruit} for the base game and the Abyss DLC alike
-     * (item_service.tscn:710; the DLC consumables poisoned_fruit / cursed_chest
-     * are reached through update_consumable_to_get, never the tier pool, and
-     * only roll when a producer of `poisoned_fruit` is owned, which draws
-     * nothing at 0).  One draw regardless of pool size. */
-    (void)bt_rng_bounded(&s->rng, 1u);
+    /* main.gd:1840–1855 和 dlc_1_data.gd:27–38，花园也应用毒果替换。 */
+    int fruit = bt_loot_consumable_for_tier(s, BT_LOOT_TIER_COMMON);
     float dist = bt_rand_range(s, 100.0f, 150.0f);
     float dx = bt_rand_range(s, x - dist, x + dist);
     float dy = bt_rand_range(s, y - dist, y + dist);
@@ -63,7 +58,7 @@ BT_HD static void bt_garden_emit_fruit(BT_DEVICE BtState* s, float x, float y) {
         if (s->conalive[c]) continue;
         s->conx[c] = x;
         s->cony[c] = y;
-        s->conkind[c] = (unsigned char)BT_CONS_FRUIT;
+        s->conkind[c] = (unsigned char)fruit;
         s->conalive[c] = 1;
         if (c >= (int)s->con_used) s->con_used = (unsigned short)(c + 1);
         s->con_seq[c] = s->con_seq_next++;
@@ -115,10 +110,7 @@ BT_HD static void bt_structure_spawning_tick_cand(BT_DEVICE BtState* s,
         /* turret.gd:155-157 animation_finished -> turret.gd:121-128
          * _get_next_cooldown: rand_range(max(1, mc * 0.7), mc * 1.3),
          * mc = apply_structure_attack_speed_effects(stats.cooldown). */
-        int base = (E->stats != BT_ITEM_EFF_NONE && E->stats < BT_NITEM_WSTATS)
-                       ? (int)BT_ITEM_WSTATS[E->stats].cooldown
-                       : 0;
-        float mc = (float)bt_apply_structure_attack_speed(s, base);
+        float mc = (float)bt_turret_cooldown(s, p);
         float lo = mc * 0.7f;
         if (lo < 1.0f) lo = 1.0f;
         float hi = mc * 1.3f;

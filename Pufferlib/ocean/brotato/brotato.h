@@ -57,6 +57,14 @@ typedef float obs_t;
 #include "brotato_core.h"
 #include "brotato_sprites.h"
 #include "brotato_env_roster.h"
+#include "brotato_snapshot_pool.h"
+
+#if !defined(__CUDA_ARCH__) && !defined(_WIN32) && !defined(PLATFORM_WEB)
+#include <pthread.h>
+#define BT_CPU_SNAP_HAS_MUTEX 1
+#else
+#define BT_CPU_SNAP_HAS_MUTEX 0
+#endif
 
 #define PUF_HAS_VEC_LOG_EXTRA 1
 #define PUF_HAS_STEP_HOOK 1
@@ -65,6 +73,7 @@ typedef float obs_t;
 #define BT_HEIGHT 640
 
 typedef struct { int frame; } Client;
+typedef struct BtCpuSnapshotPool BtCpuSnapshotPool;
 
 /* Host wrapper of the portable BtState (brotato_state.h). Host-only members:
  * Agent buffers (pointers), the renderer Client and the harness-visible rng/tag
@@ -81,6 +90,8 @@ typedef struct Env {
     int tag;
     int boundary_reached;
     int num_agents;
+    BtRng snap_rng;
+    BtCpuSnapshotPool* snap_pool;
 } Env;
 typedef Env Brotato;
 
@@ -107,6 +118,103 @@ typedef Env Brotato;
  * wrappers use bt_capacity_mask() from the freestanding brotato_capacity.h that
  * brotato_core.h already pulled in. */
 #include "brotato_capacity_host.h"
+
+struct BtCpuSnapshotPool {
+    BtSnapConfig cfg;
+    BtState* states;
+    unsigned short* slot_char;
+    int count;
+    BtRng pool_rng;
+    int ref_count;
+#if BT_CPU_SNAP_HAS_MUTEX
+    pthread_mutex_t mu;
+#endif
+};
+
+static BtCpuSnapshotPool g_cpu_snap_pool = {
+    {0, BT_SNAP_DEFAULT_MIN_WAVE, BT_SNAP_DEFAULT_START_PROB, BT_SNAP_DEFAULT_EVERY_WAVES},
+    NULL, NULL, 0, {0, 0}, 0
+#if BT_CPU_SNAP_HAS_MUTEX
+    , PTHREAD_MUTEX_INITIALIZER
+#endif
+};
+
+static inline void bt_cpu_snap_lock(BtCpuSnapshotPool* pool) {
+#if BT_CPU_SNAP_HAS_MUTEX
+    pthread_mutex_lock(&pool->mu);
+#else
+    (void)pool;
+#endif
+}
+
+static inline void bt_cpu_snap_unlock(BtCpuSnapshotPool* pool) {
+#if BT_CPU_SNAP_HAS_MUTEX
+    pthread_mutex_unlock(&pool->mu);
+#else
+    (void)pool;
+#endif
+}
+
+static inline BtCpuSnapshotPool* bt_cpu_snap_pool_acquire(const BtSnapConfig* cfg) {
+    if (cfg == NULL || cfg->pool_size <= 0) return NULL;
+    BtCpuSnapshotPool* pool = &g_cpu_snap_pool;
+    bt_cpu_snap_lock(pool);
+    if (pool->ref_count == 0) {
+        pool->states = (BtState*)calloc((size_t)cfg->pool_size, sizeof(BtState));
+        pool->slot_char = (unsigned short*)calloc((size_t)cfg->pool_size, sizeof(unsigned short));
+        if (pool->states == NULL || pool->slot_char == NULL) {
+            fprintf(stderr, "brotato: failed to allocate CPU snapshot pool (%d slots)\n", cfg->pool_size);
+            exit(1);
+        }
+        pool->cfg = *cfg;
+        pool->count = 0;
+        bt_rng_seed(&pool->pool_rng, BT_SNAP_POOL_SEED);
+    }
+    pool->ref_count++;
+    bt_cpu_snap_unlock(pool);
+    return pool;
+}
+
+static inline void bt_cpu_snap_pool_release(BtCpuSnapshotPool* pool) {
+    if (pool == NULL) return;
+    bt_cpu_snap_lock(pool);
+    if (pool->ref_count > 0) pool->ref_count--;
+    if (pool->ref_count == 0) {
+        free(pool->states);
+        free(pool->slot_char);
+        pool->states = NULL;
+        pool->slot_char = NULL;
+        pool->count = 0;
+    }
+    bt_cpu_snap_unlock(pool);
+}
+
+static inline void bt_cpu_snap_save(BtCpuSnapshotPool* pool, BtState* s) {
+    s->snap_last_wave = (unsigned short)(s->wave > 0 ? s->wave : 1);
+    bt_cpu_snap_lock(pool);
+    int slot = bt_snap_alloc_slot(pool->cfg.pool_size, &pool->count, &pool->pool_rng);
+    if (slot >= 0) {
+        memcpy(&pool->states[slot], s, sizeof(BtState));
+        pool->slot_char[slot] = s->character;
+    }
+    bt_cpu_snap_unlock(pool);
+}
+
+static inline int bt_cpu_snap_try_load(BtCpuSnapshotPool* pool, BtState* s, BtRng* env_snap_rng) {
+    BtSnapPreserve saved;
+    bt_cpu_snap_lock(pool);
+    int slot = bt_snap_pick_slot(pool->count, pool->slot_char, s->character,
+                                 pool->cfg.start_prob, env_snap_rng);
+    if (slot < 0) {
+        bt_cpu_snap_unlock(pool);
+        return 0;
+    }
+    bt_snap_capture_preserve(s, &saved);
+    memcpy(s, &pool->states[slot], sizeof(BtState));
+    bt_cpu_snap_unlock(pool);
+    bt_snap_post_restore(s, &saved, env_snap_rng);
+    return 1;
+}
 
 /* Draw with the game's own art. Textures were extracted from the shipped
  * pack (STEX -> embedded WebP -> PNG) into ~/brotato_textures/png. */
@@ -244,16 +352,32 @@ void add_log(Brotato* env) {
 
 void puf_reset(Brotato* env) {
     bt_core_reset(&env->state);
+    if (env->snap_pool != NULL) {
+        (void)bt_cpu_snap_try_load(env->snap_pool, &env->state, &env->snap_rng);
+    }
     bt_core_observe(&env->state, env->agents[0].observations);
     bt_action_mask(&env->state, env->agents[0].action_mask);
     bt_capacity_require_clean(&env->state, "puf_reset");
 }
 
 void puf_step(Brotato* env) {
+    int prev_phase = env->state.phase;
     float* actions = env->agents[0].actions;
     int action = actions ? (int)actions[0] : 0;
     bt_core_step(&env->state, action, env->agents[0].observations,
                  env->agents[0].rewards, env->agents[0].terminals);
+    if (env->snap_pool != NULL) {
+        float term = env->agents[0].terminals ? env->agents[0].terminals[0] : 0.0f;
+        if (term != 0.0f) {
+            if (bt_cpu_snap_try_load(env->snap_pool, &env->state, &env->snap_rng)) {
+                bt_core_observe(&env->state, env->agents[0].observations);
+            }
+        } else if (bt_snap_should_save(&env->state, prev_phase,
+                                       env->snap_pool->cfg.min_wave,
+                                       env->snap_pool->cfg.every_waves)) {
+            bt_cpu_snap_save(env->snap_pool, &env->state);
+        }
+    }
     /* Publish the phase's legal ids for the next decision (the trainer owns the
      * buffer and assigns agents[0].action_mask after puf_init). */
     bt_action_mask(&env->state, env->agents[0].action_mask);
@@ -568,17 +692,36 @@ void puf_render(Brotato* env) {
 }
 
 void puf_close(Brotato* env) {
+    if (env->snap_pool != NULL) {
+        bt_cpu_snap_pool_release(env->snap_pool);
+        env->snap_pool = NULL;
+    }
     if (env->client != NULL) { free(env->client); env->client = NULL; }
     if (IsWindowReady()) CloseWindow();
 }
 
 void puf_log(Log* log, Dict* out) {
-    dict_set(out, "perf", log->perf);
+    if (log->snapshot_starts > 0.0f) {
+        float fresh_n = log->n - log->snapshot_starts;
+        if (fresh_n > 1e-6f) {
+            float perf_w1 = (log->perf - log->perf_snapshot) / fresh_n;
+            dict_set(out, "perf", perf_w1);
+            dict_set(out, "perf_wave1", perf_w1);
+        } else {
+            dict_set(out, "perf", 0.0f);
+        }
+        dict_set(out, "perf_snapshot", log->perf_snapshot / log->snapshot_starts);
+    } else {
+        dict_set(out, "perf", log->perf);
+        if (log->n > 0.0f) dict_set(out, "perf_wave1", log->perf);
+    }
     dict_set(out, "score", log->score);
     dict_set(out, "episode_return", log->episode_return);
     dict_set(out, "episode_length", log->episode_length);
     dict_set(out, "n", log->n);
     dict_set(out, "endless_wave", log->endless_wave);
+    dict_set(out, "start_wave_mean", log->start_wave);
+    dict_set(out, "snapshot_starts", log->snapshot_starts);
     dict_set(out, "rw_total", log->rw_total);
     for (int i = 0; i < BT_RW_NTERMS; i++) dict_set(out, BT_RW_TERM_NAME[i], log->rw[i]);
 }
@@ -590,13 +733,41 @@ void puf_vec_log_extra(Env* envs, int count, Dict* out) {
         perf_sum[c] = 0.0;
         n_sum[c] = 0.0;
     }
+    double total_n = 0.0;
+    double snap_n = 0.0;
+    double fresh_perf = 0.0;
+    double snap_perf = 0.0;
+    double start_wave_sum = 0.0;
     for (int i = 0; i < count; i++) {
         float n = envs[i].log.n;
         if (n <= 0.0f) continue;
+        float sn = envs[i].log.snapshot_starts;
+        float fn = n - sn;
+        float fp = envs[i].log.perf - envs[i].log.perf_snapshot;
+        total_n += (double)n;
+        snap_n += (double)sn;
+        fresh_perf += (double)fp;
+        snap_perf += (double)envs[i].log.perf_snapshot;
+        start_wave_sum += (double)envs[i].log.start_wave;
         unsigned short cid = envs[i].state.character;
-        if (cid >= (unsigned short)BT_NCHARACTERS) continue;
-        perf_sum[cid] += (double)envs[i].log.perf;
-        n_sum[cid] += (double)n;
+        if (cid >= (unsigned short)BT_NCHARACTERS || fn <= 0.0f) continue;
+        perf_sum[cid] += (double)fp;
+        n_sum[cid] += (double)fn;
+    }
+    if (total_n > 0.0) {
+        double fresh_n = total_n - snap_n;
+        dict_set(out, "start_wave_mean", (float)(start_wave_sum / total_n));
+        dict_set(out, "snapshot_starts", (float)snap_n);
+        if (fresh_n > 0.0) {
+            float pw1 = (float)(fresh_perf / fresh_n);
+            dict_set(out, "perf", pw1);
+            dict_set(out, "perf_wave1", pw1);
+        } else {
+            dict_set(out, "perf", 0.0f);
+        }
+        if (snap_n > 0.0) {
+            dict_set(out, "perf_snapshot", (float)(snap_perf / snap_n));
+        }
     }
     for (int c = 0; c < BT_NCHARACTERS; c++) {
         if (n_sum[c] <= 0.0) continue;
@@ -658,6 +829,12 @@ void puf_init(Env* env, Dict* kwargs) {
     /* Seed input: the harness (metal_env) writes env->rng before puf_init. Keep
      * the historical fallback exactly so env i matches the CPU trainer. */
     if (env->rng == 0) env->rng = 1u + (unsigned int)env->tag;
+    {
+        BtSnapConfig snap_cfg;
+        bt_snap_cfg_resolve(kwargs, &snap_cfg);
+        bt_snap_env_rng_init(&env->snap_rng, (bt_u64)env->rng);
+        env->snap_pool = bt_cpu_snap_pool_acquire(&snap_cfg);
+    }
     bt_core_init_rng(&env->state, (bt_u64)env->rng, zone, shop_steps, character, starting_weapon,
                  (unsigned char)audio_rng);
     /* Set after bt_core_init (whose arity stays unchanged); bt_core_reset
@@ -666,6 +843,8 @@ void puf_init(Env* env, Dict* kwargs) {
     /* Same "after bt_core_init" placement and same reset-preserved contract as
      * particles_rng (bt_core_init defaults it to 0; bt_core_reset leaves it). */
     env->state.invulnerable = (unsigned char)(invulnerable ? 1 : 0);
+    DictItem* order_hurts = dict_find(kwargs, "order_hurts");
+    if (order_hurts) env->state.order_hurts = (unsigned char)(order_hurts->value != 0.0);
     /* ProgressData.is_evolution_active, an OPTIONAL [env] key: default 1 (both
      * DLCs active); 0 runs without the DLC 2 rules and draws. */
     {

@@ -245,9 +245,14 @@ BT_HD static float bt_scalar_heal(BT_DEVICE BtState* s, float value) {
  * box 100). Returns HP restored instantly (0 while a heal-over-time chain runs).
  * ------------------------------------------------------------------------- */
 BT_HD static float bt_scalar_consumable_heal(BT_DEVICE BtState* s, float base_heal) {
-    float total = bt_floorf(base_heal + s->scalar_effect[BT_ISTR_CONSUMABLE_HEAL]);
+    float total = bt_maxf(0.0f, bt_floorf(base_heal + s->scalar_effect[BT_ISTR_CONSUMABLE_HEAL]));
     float pct = s->scalar_effect[BT_ISTR_CONSUMABLE_HEAL_PERCENT];
-    if (pct != 0.0f) total = bt_floorf(total * bt_maxf(0.0f, 1.0f + pct * 0.01f));
+    if (pct != 0.0f) {
+        double factor = 1.0 + (double)pct / 100.0;
+        double exact = total * (factor > 0.0 ? factor : 0.0) + s->consumable_heal_remainder;
+        total = (float)bt_ws_floor_d(exact + 0.0001);
+        s->consumable_heal_remainder = bt_maxf(0.0f, (float)(exact - total));
+    }
     if (total <= 0.0f) return 0.0f;
     float duration = s->scalar_effect[BT_ISTR_CONSUMABLE_HEAL_OVER_TIME];
     if (duration > 0.0f) {
@@ -297,23 +302,18 @@ BT_HD static float bt_scalar_item_box_gold(BT_DEVICE BtState* s, int conkind) {
     return g > 0.0f ? g : 0.0f;
 }
 
-/* ---------------------------------------------------------------------------
- * Gold pickup (main.gd:798-854 + run_data.gd:829-835).
- * Source order: (increase_material_value -- no producer, skipped) ->
- * apply_common_gold_pickup_effects (chance_double_gold x2) ->
- * heal_when_pickup_gold (chance -> heal 1) -> dmg_when_pickup_gold
- * (handle_stat_damages) -> reload_when_pickup_gold (weapon-only) ->
- * materials += value, xp += value.
- * Returns the value to credit to materials AND xp (1:1).
- * ------------------------------------------------------------------------- */
+BT_HD static int bt_material_credit(BT_DEVICE BtState* s, int base, int boost) {
+    double value = base + base * (s->scalar_effect[BT_ISTR_INCREASE_MATERIAL_VALUE] / 100.0);
+    return value > 0 ? (int)-bt_ws_floor_d(-value * boost) : 0;  /* main.gd:1122 */
+}
+
 BT_HD static int bt_scalar_gold_pickup(BT_DEVICE BtState* s, int base_value) {
     /* main.gd:801-804: the pickup SOUND pick precedes every other draw of
      * on_gold_picked_up (apply_common_gold_pickup_effects / heal / dmg). */
     bt_combat_audio_gold_pickup(s);
     int boost = 1;
-    if (bt_chance(s, s->scalar_effect[BT_ISTR_CHANCE_DOUBLE_GOLD] * 0.01f)) boost = 2;
-    float material_factor = 1.0f + s->scalar_effect[BT_ISTR_INCREASE_MATERIAL_VALUE] * 0.01f;
-    int value = (int)((float)base_value * material_factor * (float)boost);
+    if (bt_chance_pct(s, (int)s->scalar_effect[BT_ISTR_CHANCE_DOUBLE_GOLD])) boost = 2;
+    int value = bt_material_credit(s, base_value, boost);
     if (bt_chance(s, s->scalar_effect[BT_ISTR_HEAL_WHEN_PICKUP_GOLD] * 0.01f))
         (void)bt_scalar_heal(s, 1.0f);
     (void)bt_scalar_chance_damages(s, BT_ISTR_DMG_WHEN_PICKUP_GOLD);
@@ -418,7 +418,7 @@ BT_HD static float bt_scalar_target_bonus_pct(BT_DEVICE BtState* s, int j) {
         for (int c = 0, n = bt_row_owned(s, r); c < n; c++) {
             int bv = 0, bv2 = 0;
             if (!bt_row_get(s, r, E, c, &bv, &bv2)) break;
-            float thr = maxhp * ((float)bv2 * 0.01f);
+            double thr = maxhp * ((double)bv2 / 100.0);
             if ((above && hp >= thr) || (below && hp <= thr)) pct += (float)bv;
         }
     }
@@ -479,7 +479,7 @@ BT_HD static float bt_scalar_chance_damages(BT_DEVICE BtState* s, unsigned short
     if (total <= 0.0f) return 0.0f;
 
     BT_CONST_PTR(BtUnitKind) K = bt_kunit(s, target);
-    float armor = K->armor + K->armor_grow * (float)(s->wave - 1);
+    float armor = bt_enemy_armor(K, s->wave);
     float taken = bt_scalar_apply_target_bonus(s, target, total) - armor;
     if (taken < 1.0f) taken = 1.0f;
     s->ehp[target] -= taken;
@@ -519,7 +519,7 @@ BT_HD static void bt_scalar_on_dodge(BT_DEVICE BtState* s, int enemy_slot) {
     }
     if (have_target && total_dmg > 0.0f) {
         BT_CONST_PTR(BtUnitKind) K = bt_kunit(s, enemy_slot);
-        float armor = K->armor + K->armor_grow * (float)(s->wave - 1);
+        float armor = bt_enemy_armor(K, s->wave);
         float taken = bt_scalar_apply_target_bonus(s, enemy_slot, total_dmg) - armor;
         if (taken < 1.0f) taken = 1.0f;
         s->ehp[enemy_slot] -= taken;
@@ -577,22 +577,8 @@ BT_HD static float bt_scalar_lose_hp_tick(BT_DEVICE BtState* s) {
     if (s->tick_in_wave <= 0 || (s->tick_in_wave % 60) != 0) return 0.0f;
     float value = bt_floorf(s->scalar_effect[BT_ISTR_LOSE_HP_PER_SECOND]);
     if (value <= 0.0f) return 0.0f;
-    float taken = value;
-    if (taken > s->hp) taken = s->hp;
-    if (taken <= 0.0f) return 0.0f;
-    s->hp -= taken;
-    s->dmg_taken += taken;
-    /* player.gd:475-485 (dmg_taken > 0): the explode_on_hit / explode_when_below_hp
-     * pass.  This tick damages the player DIRECTLY (bypass_invincibility, no
-     * bt_player_damage call), so the pass is taken here: the character's own row
-     * first, then every owned item copy through the canonical list -- never the
-     * removed `extra_explosions` repeat. */
-    {
-        int nb = bt_item_expl_player_nb(s);
-        if (bt_character_explode_on_hit(s->character)) (void)bt_explode(s);
-        if (nb > 0) (void)bt_item_expl_player_hit(s, nb);
-    }
-    return taken;
+    float reward = 0.0f;
+    return bt_player_take_damage(s, value, 0, 0, 1, -1, &reward);
 }
 
 /* ---------------------------------------------------------------------------
@@ -647,7 +633,7 @@ BT_HD static float bt_scalar_special_proj_damage(BT_DEVICE BtState* s, unsigned 
      * before apply_scaling_stats_to_damage; bt_scaling_damage only folds the
      * ratio boost into each scaling row. */
     int base_dmg = bt_curse_stat((float)(int)W->damage, mod);
-    float d = (float)bt_scaling_damage(s, base_dmg, W->scaling_first, W->scaling_count, mod);
+    float d = (float)bt_scaling_damage(s, base_dmg, W->scaling_first, W->scaling_count, mod, 0);
     d = bt_roundf(d * bt_summon_percent_bonus(s, 0, 0));
     return d < 1.0f ? 1.0f : d;
 }

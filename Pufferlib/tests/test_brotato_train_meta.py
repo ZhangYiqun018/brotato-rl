@@ -10,7 +10,12 @@ import unittest
 from pathlib import Path
 
 PUFFER_DIR = Path(__file__).resolve().parents[1]
-META_TOOL = PUFFER_DIR / "tools" / "brotato_train_meta.py"
+TOOLS_DIR = PUFFER_DIR / "tools"
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+import brotato_train_sync  # noqa: E402
+
+META_TOOL = TOOLS_DIR / "brotato_train_meta.py"
 NOTEBOOK_PATH = PUFFER_DIR / "colab" / "brotato_train.ipynb"
 D6_CONFIG_PATH = PUFFER_DIR / "config" / "brotato_d6_endless.ini"
 
@@ -135,6 +140,368 @@ class TestBrotatoTrainInfra(unittest.TestCase):
             self.assertNotEqual(bad.returncode, 0)
             self.assertIn("layout_hash", bad.stderr)
 
+            # Binary obs_size mismatch and missing .state sidecar must be rejected when requested.
+            meta.write_text(
+                json.dumps(
+                    {
+                        "base_commit": layout["base_commit"],
+                        "obs_size": layout["obs_size"],
+                        "actions": layout["actions"],
+                        "num_atns": layout["num_atns"],
+                        "layout_hash": layout["layout_hash"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            miss_state = run_meta(
+                "verify-checkpoint",
+                "--checkpoint", str(ckpt),
+                "--bin-obs-size", str(layout["obs_size"]),
+                "--bin-actions", str(layout["actions"]),
+                "--bin-num-atns", str(layout["num_atns"]),
+                "--expected-layout-hash", layout["layout_hash"],
+                "--require-state",
+                check=False,
+            )
+            self.assertNotEqual(miss_state.returncode, 0)
+            self.assertIn(".state", miss_state.stderr)
+
+            Path(str(ckpt) + ".state").write_bytes(b"state-bytes")
+            ok_bin = run_meta(
+                "verify-checkpoint",
+                "--checkpoint", str(ckpt),
+                "--bin-obs-size", str(layout["obs_size"]),
+                "--bin-actions", str(layout["actions"]),
+                "--bin-num-atns", str(layout["num_atns"]),
+                "--expected-layout-hash", layout["layout_hash"],
+                "--require-state",
+            )
+            self.assertTrue(json.loads(ok_bin.stdout)["ok"])
+
+            bad_bin_obs = run_meta(
+                "verify-checkpoint",
+                "--checkpoint", str(ckpt),
+                "--bin-obs-size", str(layout["obs_size"] + 84),
+                "--bin-actions", str(layout["actions"]),
+                "--bin-num-atns", str(layout["num_atns"]),
+                "--expected-layout-hash", layout["layout_hash"],
+                "--require-state",
+                check=False,
+            )
+            self.assertNotEqual(bad_bin_obs.returncode, 0)
+            self.assertIn("obs_size", bad_bin_obs.stderr)
+
+    def test_run_schedule_smoke_and_train_modes(self) -> None:
+        smoke = brotato_train_sync.resolve_run_schedule("smoke", None, 20, 360)
+        self.assertEqual(smoke["total_timesteps"], 1_000_000_000)
+        self.assertEqual(smoke["max_minutes"], 20.0)
+
+        train = brotato_train_sync.resolve_run_schedule("train", None, 20, 360)
+        self.assertEqual(train["total_timesteps"], 1_000_000_000_000)
+        self.assertEqual(train["max_minutes"], 360.0)
+
+        explicit_train = brotato_train_sync.resolve_run_schedule("train", 5_000_000_000, 20, 0)
+        self.assertEqual(explicit_train["total_timesteps"], 5_000_000_000)
+        self.assertEqual(explicit_train["max_minutes"], 0.0)
+
+        with self.assertRaises(ValueError):
+            brotato_train_sync.resolve_run_schedule("invalid", None, 20, 360)
+        with self.assertRaises(ValueError):
+            brotato_train_sync.resolve_run_schedule("train", 0, 20, 360)
+        with self.assertRaises(ValueError):
+            brotato_train_sync.resolve_run_schedule("train", None, 20, -5)
+
+    def test_incremental_sync_priority_atomic_and_full_finally(self) -> None:
+        csv_header = (
+            "agent_steps,epoch,uptime,sps,env_n,perf,score,episode_return,"
+            "episode_length,endless_wave,loss_total,loss_policy,loss_value,"
+            "loss_entropy,kl,clipfrac,vram_used_gb,vram_total_gb,gpu_percent\n"
+        )
+        row1 = "1048576,1,10.0,500000,10,1.5,12,10.0,900,1.5,0.2,0.02,0.18,2.1,0.001,0.01,10.5,24.0,95\n"
+        row2 = "2097152,2,20.0,510000,12,2.0,18,16.0,1100,2.0,0.15,0.01,0.14,2.0,0.001,0.01,10.8,24.0,97\n"
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            local_ckpt = root / "local" / "checkpoints" / "brotato" / "run_x"
+            local_log = root / "local" / "logs" / "brotato"
+            drive_ckpt = root / "drive" / "checkpoints" / "brotato" / "run_x"
+            drive_log = root / "drive" / "logs" / "brotato"
+            local_ckpt.mkdir(parents=True)
+            local_log.mkdir(parents=True)
+            drive_ckpt.mkdir(parents=True)
+            drive_log.mkdir(parents=True)
+
+            (local_log / "run_x_metrics.csv").write_text(csv_header + row1, encoding="utf-8")
+            (local_log / "run_x.ini").write_text("[env]\ndifficulty = 6\nendless = 1\n", encoding="utf-8")
+            (local_ckpt / "0000000001048576.bin").write_bytes(b"ckpt1-weights")
+            (local_ckpt / "0000000001048576.bin.state").write_bytes(b"ckpt1-state")
+            (local_ckpt / "0000000001048576.bin.meta.json").write_text('{"obs_size": 1}', encoding="utf-8")
+            (local_ckpt / "0000000002097152.bin.tmp.12345").write_bytes(b"partial")
+
+            syncer = brotato_train_sync.DriveSyncer(
+                local_ckpt_dir=local_ckpt,
+                drive_ckpt_dir=drive_ckpt,
+                local_log_dir=local_log,
+                drive_log_dir=drive_log,
+                run_id="run_x",
+            )
+
+            res1 = syncer.sync_to_drive(timeout_sec=15.0, full=False)
+            self.assertFalse(res1.timed_out)
+            self.assertEqual(res1.warnings, [])
+            self.assertEqual(res1.copied_priority, ["run_x_metrics.csv", "run_x.ini"])
+            self.assertEqual(
+                res1.copied_checkpoints,
+                ["0000000001048576.bin", "0000000001048576.bin.meta.json", "0000000001048576.bin.state"],
+            )
+            self.assertFalse((drive_ckpt / "0000000002097152.bin.tmp.12345").exists())
+            self.assertEqual([p.name for p in drive_log.iterdir() if ".tmp." in p.name], [])
+
+            # Remove ckpt1 on simulated Drive to prove periodic sync uses tracked filenames without scanning Drive.
+            (drive_ckpt / "0000000001048576.bin").unlink()
+            (local_log / "run_x_metrics.csv").write_text(csv_header + row1 + row2, encoding="utf-8")
+            (local_ckpt / "0000000002097152.bin").write_bytes(b"ckpt2-weights")
+            (local_ckpt / "0000000002097152.bin.state").write_bytes(b"ckpt2-state")
+            (local_ckpt / "0000000002097152.bin.meta.json").write_text('{"obs_size": 1}', encoding="utf-8")
+
+            res2 = syncer.sync_to_drive(timeout_sec=15.0, full=False)
+            self.assertFalse(res2.timed_out)
+            self.assertEqual(res2.copied_priority, ["run_x_metrics.csv", "run_x.ini"])
+            self.assertEqual(
+                res2.copied_checkpoints,
+                ["0000000002097152.bin", "0000000002097152.bin.meta.json", "0000000002097152.bin.state"],
+            )
+            self.assertIn("0000000001048576.bin", res2.skipped_checkpoints)
+            self.assertFalse((drive_ckpt / "0000000001048576.bin").exists())
+            self.assertIn("2097152", (drive_log / "run_x_metrics.csv").read_text(encoding="utf-8"))
+
+            # Final full sync restores any missing Drive checkpoint before smoke-report runs.
+            res_full = syncer.sync_to_drive(timeout_sec=15.0, full=True)
+            self.assertFalse(res_full.timed_out)
+            self.assertEqual(res_full.copied_checkpoints, ["0000000001048576.bin"])
+            self.assertTrue((drive_ckpt / "0000000001048576.bin").is_file())
+
+            report_out = root / "drive" / "smoke_reports" / "train_run_x.json"
+            run_meta(
+                "smoke-report",
+                "--csv", str(drive_log / "run_x_metrics.csv"),
+                "--out", str(report_out),
+                "--run-id", "run_x",
+                "--gpu-name", "NVIDIA L4",
+                "--cuda-arch", "sm_89",
+                "--config-path", "config/brotato_d6_endless.ini",
+                "--character", "demon",
+                "--starting-weapon", "weapon_ghost_scepter",
+                "--difficulty", "6",
+                "--endless", "1",
+            )
+            rep = json.loads(report_out.read_text(encoding="utf-8"))
+            self.assertEqual(rep["rows"], 2)
+            self.assertEqual(rep["end_step"], 2097152)
+
+    def test_sync_timeout_preserves_priority_and_does_not_block(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            local_ckpt = root / "local_ckpt"
+            local_log = root / "local_log"
+            drive_ckpt = root / "drive_ckpt"
+            drive_log = root / "drive_log"
+            local_ckpt.mkdir()
+            local_log.mkdir()
+            drive_ckpt.mkdir()
+            drive_log.mkdir()
+
+            (local_log / "run_t_metrics.csv").write_text("agent_steps\n1\n", encoding="utf-8")
+            (local_log / "run_t.ini").write_text("[env]\ndifficulty = 6\n", encoding="utf-8")
+            (local_ckpt / "0000000001048576.bin").write_bytes(b"slow-weights")
+
+            # Real subprocess helper that stalls on .bin to simulate a hung Drive FUSE mount.
+            helper = root / "slow_copy_helper.py"
+            helper.write_text(
+                "import argparse, os, shutil, time\n"
+                "from pathlib import Path\n"
+                "p = argparse.ArgumentParser()\n"
+                "p.add_argument('--src', required=True)\n"
+                "p.add_argument('--dst', required=True)\n"
+                "a = p.parse_args()\n"
+                "src, dst = Path(a.src), Path(a.dst)\n"
+                "if src.name.endswith('.bin'):\n"
+                "    time.sleep(5.0)\n"
+                "dst.parent.mkdir(parents=True, exist_ok=True)\n"
+                "tmp = dst.parent / f'.{dst.name}.tmp.{os.getpid()}'\n"
+                "shutil.copy2(src, tmp)\n"
+                "os.replace(tmp, dst)\n",
+                encoding="utf-8",
+            )
+
+            syncer = brotato_train_sync.DriveSyncer(
+                local_ckpt_dir=local_ckpt,
+                drive_ckpt_dir=drive_ckpt,
+                local_log_dir=local_log,
+                drive_log_dir=drive_log,
+                run_id="run_t",
+                copy_helper_cmd=[sys.executable, str(helper)],
+            )
+            res = syncer.sync_to_drive(timeout_sec=1.0, full=False)
+            self.assertTrue(res.timed_out)
+            self.assertLess(res.elapsed_sec, 3.0)
+            self.assertEqual(res.copied_priority, ["run_t_metrics.csv", "run_t.ini"])
+            self.assertTrue((drive_log / "run_t_metrics.csv").is_file())
+            self.assertTrue((drive_log / "run_t.ini").is_file())
+            self.assertFalse((drive_ckpt / "0000000001048576.bin").exists())
+            self.assertNotIn("0000000001048576.bin", syncer.synced_ckpt_files)
+            self.assertTrue(any("超时" in w for w in res.warnings))
+
+    def test_sync_from_drive_pulls_logs_and_only_latest_ckpt(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            local_ckpt = root / "local_ckpt"
+            local_log = root / "local_log"
+            drive_ckpt = root / "drive_ckpt"
+            drive_log = root / "drive_log"
+            drive_ckpt.mkdir()
+            drive_log.mkdir()
+
+            (drive_log / "run_r_metrics.csv").write_text("agent_steps\n100\n", encoding="utf-8")
+            (drive_log / "run_r.ini").write_text("[env]\ndifficulty = 6\n", encoding="utf-8")
+            for step in ("0000000001048576", "0000000002097152"):
+                (drive_ckpt / f"{step}.bin").write_bytes(step.encode())
+                (drive_ckpt / f"{step}.bin.state").write_bytes(b"st-" + step.encode())
+                (drive_ckpt / f"{step}.bin.meta.json").write_text("{}", encoding="utf-8")
+
+            syncer = brotato_train_sync.DriveSyncer(
+                local_ckpt_dir=local_ckpt,
+                drive_ckpt_dir=drive_ckpt,
+                local_log_dir=local_log,
+                drive_log_dir=drive_log,
+                run_id="run_r",
+            )
+            info = syncer.sync_from_drive(pull_latest_ckpt=True, timeout_sec=15.0)
+            self.assertEqual(info["pulled_logs"], ["run_r_metrics.csv", "run_r.ini"])
+            self.assertEqual(
+                info["pulled_checkpoints"],
+                ["0000000002097152.bin", "0000000002097152.bin.state", "0000000002097152.bin.meta.json"],
+            )
+            self.assertFalse((local_ckpt / "0000000001048576.bin").exists())
+            self.assertEqual(info["known_drive_ckpt_files"], 6)
+
+            # Subsequent periodic sync skips the pulled latest checkpoint because it is already on Drive.
+            res = syncer.sync_to_drive(timeout_sec=15.0, full=False)
+            self.assertEqual(res.copied_checkpoints, [])
+            self.assertIn("0000000002097152.bin", res.skipped_checkpoints)
+
+    def test_prepare_resume_from_drive_and_layout_mismatch_rejection(self) -> None:
+        layout = json.loads(run_meta("layout").stdout)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            drive_root = root / "drive"
+            local_ckpt = root / "local" / "ckpts"
+            local_resume = root / "local" / "resume"
+            old_run_dir = drive_root / "checkpoints" / "brotato" / "d6_endless_z0_b80549a"
+            old_run_dir.mkdir(parents=True)
+
+            # Fresh mode when no RESUME_FROM and no local checkpoints.
+            fresh = brotato_train_sync.prepare_resume(
+                puffer_dir=PUFFER_DIR,
+                drive_root=drive_root,
+                local_ckpt_dir=local_ckpt,
+                local_resume_dir=local_resume,
+                resume_from="",
+                bin_obs_size=layout["obs_size"],
+                bin_actions=layout["actions"],
+                bin_num_atns=layout["num_atns"],
+                expected_layout_hash=layout["layout_hash"],
+            )
+            self.assertEqual(fresh["mode"], "fresh")
+            self.assertEqual(fresh["load_model_path"], "None")
+
+            ckpt = old_run_dir / "0000004344250368.bin"
+            state = Path(str(ckpt) + ".state")
+            meta = Path(str(ckpt) + ".meta.json")
+            ckpt.write_bytes(b"weights-payload")
+            state.write_bytes(b"state-payload")
+            valid_meta = {
+                "base_commit": layout["base_commit"],
+                "obs_size": layout["obs_size"],
+                "actions": layout["actions"],
+                "num_atns": layout["num_atns"],
+                "layout_hash": layout["layout_hash"],
+            }
+            meta.write_text(json.dumps(valid_meta), encoding="utf-8")
+
+            # Valid explicit resume (relative to drive_root) stages all 3 sidecar files.
+            rel_path = "checkpoints/brotato/d6_endless_z0_b80549a/0000004344250368.bin"
+            explicit = brotato_train_sync.prepare_resume(
+                puffer_dir=PUFFER_DIR,
+                drive_root=drive_root,
+                local_ckpt_dir=local_ckpt,
+                local_resume_dir=local_resume,
+                resume_from=rel_path,
+                bin_obs_size=layout["obs_size"],
+                bin_actions=layout["actions"],
+                bin_num_atns=layout["num_atns"],
+                expected_layout_hash=layout["layout_hash"],
+            )
+            self.assertEqual(explicit["mode"], "explicit")
+            staged = Path(explicit["load_model_path"])
+            self.assertEqual(staged, local_resume / "0000004344250368.bin")
+            self.assertTrue(staged.is_file())
+            self.assertTrue(Path(str(staged) + ".state").is_file())
+            self.assertTrue(Path(str(staged) + ".meta.json").is_file())
+
+            # Mismatched obs_size (e.g., old checkpoint under new v6 obs_size=484) must fail before staging.
+            bad_resume_dir = root / "local" / "resume_bad_obs"
+            bad_meta_obs = dict(valid_meta, obs_size=484 if layout["obs_size"] != 484 else 400)
+            meta.write_text(json.dumps(bad_meta_obs), encoding="utf-8")
+            with self.assertRaises(RuntimeError) as ctx_obs:
+                brotato_train_sync.prepare_resume(
+                    puffer_dir=PUFFER_DIR,
+                    drive_root=drive_root,
+                    local_ckpt_dir=local_ckpt,
+                    local_resume_dir=bad_resume_dir,
+                    resume_from=str(ckpt),
+                    bin_obs_size=layout["obs_size"],
+                    bin_actions=layout["actions"],
+                    bin_num_atns=layout["num_atns"],
+                    expected_layout_hash=layout["layout_hash"],
+                )
+            self.assertIn("obs_size", str(ctx_obs.exception))
+            self.assertFalse(bad_resume_dir.exists())
+
+            # Mismatched layout_hash with same obs_size must also fail.
+            bad_meta_hash = dict(valid_meta, layout_hash="f" * 64)
+            meta.write_text(json.dumps(bad_meta_hash), encoding="utf-8")
+            with self.assertRaises(RuntimeError) as ctx_hash:
+                brotato_train_sync.prepare_resume(
+                    puffer_dir=PUFFER_DIR,
+                    drive_root=drive_root,
+                    local_ckpt_dir=local_ckpt,
+                    local_resume_dir=bad_resume_dir,
+                    resume_from=str(ckpt),
+                    bin_obs_size=layout["obs_size"],
+                    bin_actions=layout["actions"],
+                    bin_num_atns=layout["num_atns"],
+                    expected_layout_hash=layout["layout_hash"],
+                )
+            self.assertIn("layout_hash", str(ctx_hash.exception))
+
+            # Missing .state sidecar must fail.
+            meta.write_text(json.dumps(valid_meta), encoding="utf-8")
+            state.unlink()
+            with self.assertRaises(RuntimeError) as ctx_state:
+                brotato_train_sync.prepare_resume(
+                    puffer_dir=PUFFER_DIR,
+                    drive_root=drive_root,
+                    local_ckpt_dir=local_ckpt,
+                    local_resume_dir=bad_resume_dir,
+                    resume_from=str(ckpt),
+                    bin_obs_size=layout["obs_size"],
+                    bin_actions=layout["actions"],
+                    bin_num_atns=layout["num_atns"],
+                    expected_layout_hash=layout["layout_hash"],
+                )
+            self.assertIn(".state", str(ctx_state.exception))
+
     def test_smoke_report_and_comparison(self) -> None:
         header = (
             "agent_steps,epoch,uptime,sps,env_n,perf,score,episode_return,"
@@ -210,6 +577,24 @@ class TestBrotatoTrainInfra(unittest.TestCase):
         self.assertIn('GIT_REF = "feat/v1.2-core"', joined)
         self.assertIn('RUN_MODE = "smoke"', joined)
         self.assertIn('PTXAS_FAST_COMPILE = "mid"', joined)
+        self.assertIn("TOTAL_TIMESTEPS = None", joined)
+        self.assertIn("TRAIN_MINUTES = 360", joined)
+        self.assertIn("STOP_MARGIN_MINUTES = None", joined)
+        self.assertIn('RESUME = "auto"', joined)
+        self.assertIn('RESUME_FROM = ""', joined)
+        self.assertIn("SYNC_TIMEOUT_SEC = 45", joined)
+        self.assertIn("FINAL_SYNC_TIMEOUT_SEC = 180", joined)
+        self.assertIn("DriveSyncer", joined)
+        self.assertIn("GracefulTrainController", joined)
+        self.assertIn("compute_stop_budget", joined)
+        self.assertIn("max_train_seconds", joined)
+        self.assertIn("stop_margin_seconds", joined)
+        self.assertIn("read_metrics_csv", joined)
+        self.assertIn("prepare_resume", joined)
+        self.assertIn("resolve_run_schedule", joined)
+        self.assertIn("full=True", joined)
+        self.assertIn("EXPORT_POLICY = True", joined)
+        self.assertNotIn("rsync", joined)
         self.assertIn('"sm_80"', joined)
         self.assertIn('"sm_89"', joined)
         self.assertIn('"sm_90"', joined)
@@ -218,6 +603,10 @@ class TestBrotatoTrainInfra(unittest.TestCase):
         self.assertNotIn("ghp_", joined)
         self.assertNotIn("AIza", joined)
 
+        default_ini = (PUFFER_DIR / "config" / "default.ini").read_text(encoding="utf-8")
+        self.assertIn("max_train_seconds = 0", default_ini)
+        self.assertIn("stop_margin_seconds = 0", default_ini)
+
         build_sh = (PUFFER_DIR / "build.sh").read_text(encoding="utf-8")
         self.assertIn('if [ -n "${PTXAS_FAST_COMPILE:-}" ]', build_sh)
         self.assertNotIn("PTXAS_FAST_COMPILE:-mid", build_sh)
@@ -225,6 +614,274 @@ class TestBrotatoTrainInfra(unittest.TestCase):
         d6_text = D6_CONFIG_PATH.read_text(encoding="utf-8")
         self.assertIn("difficulty = 6", d6_text)
         self.assertIn("endless = 1", d6_text)
+
+    def test_resume_auto_skips_incomplete_and_validates_layout(self) -> None:
+        layout = json.loads(run_meta("layout").stdout)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            drive_root = root / "drive"
+            run_id = "demon_v7_run1"
+            drive_ckpt_dir = drive_root / "checkpoints" / "brotato" / run_id
+            local_ckpt = root / "local" / "ckpt"
+            local_resume = root / "local" / "resume"
+            drive_ckpt_dir.mkdir(parents=True)
+            local_ckpt.mkdir(parents=True)
+
+            def _write_triplet(
+                directory: Path,
+                name: str,
+                step: int,
+                epoch: int,
+                layout_hash: str,
+                include_state: bool = True,
+                corrupt_meta: bool = False,
+            ) -> Path:
+                ckpt = directory / name
+                ckpt.write_bytes(f"weights-{step}".encode("utf-8"))
+                if include_state:
+                    Path(str(ckpt) + ".state").write_bytes(f"state-{step}".encode("utf-8"))
+                meta_path = Path(str(ckpt) + ".meta.json")
+                if corrupt_meta:
+                    meta_path.write_text("{truncated-json", encoding="utf-8")
+                else:
+                    meta_path.write_text(
+                        json.dumps(
+                            {
+                                "base_commit": layout["base_commit"],
+                                "obs_size": layout["obs_size"],
+                                "actions": layout["actions"],
+                                "num_atns": layout["num_atns"],
+                                "layout_hash": layout_hash,
+                                "global_step": step,
+                                "epoch": epoch,
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                return ckpt
+
+            _write_triplet(drive_ckpt_dir, "0000000000001000.bin", 1000, 1, layout["layout_hash"])
+            ckpt_2000 = _write_triplet(drive_ckpt_dir, "0000000000002000.bin", 2000, 2, layout["layout_hash"])
+            _write_triplet(drive_ckpt_dir, "0000000000003000.bin", 3000, 3, layout["layout_hash"], include_state=False)
+            _write_triplet(drive_ckpt_dir, "0000000000004000.bin", 4000, 4, layout["layout_hash"], corrupt_meta=True)
+
+            res = brotato_train_sync.prepare_resume(
+                puffer_dir=PUFFER_DIR,
+                drive_root=drive_root,
+                local_ckpt_dir=local_ckpt,
+                local_resume_dir=local_resume,
+                resume_from="",
+                resume_mode="auto",
+                drive_ckpt_dir=drive_ckpt_dir,
+                run_id=run_id,
+                bin_obs_size=layout["obs_size"],
+                bin_actions=layout["actions"],
+                bin_num_atns=layout["num_atns"],
+                expected_layout_hash=layout["layout_hash"],
+            )
+            self.assertEqual(res["mode"], "auto")
+            self.assertEqual(Path(res["source_checkpoint"]), ckpt_2000)
+            staged = Path(res["load_model_path"])
+            self.assertEqual(staged, local_resume / "0000000000002000.bin")
+            self.assertEqual(staged.read_bytes(), b"weights-2000")
+            self.assertEqual(Path(str(staged) + ".state").read_bytes(), b"state-2000")
+            self.assertEqual(len(res["skipped_incomplete"]), 2)
+
+            # RESUME=off must start fresh even when valid checkpoints exist.
+            fresh = brotato_train_sync.prepare_resume(
+                puffer_dir=PUFFER_DIR,
+                drive_root=drive_root,
+                local_ckpt_dir=local_ckpt,
+                local_resume_dir=local_resume,
+                resume_from="",
+                resume_mode="off",
+                drive_ckpt_dir=drive_ckpt_dir,
+                run_id=run_id,
+                bin_obs_size=layout["obs_size"],
+                bin_actions=layout["actions"],
+                bin_num_atns=layout["num_atns"],
+                expected_layout_hash=layout["layout_hash"],
+            )
+            self.assertEqual(fresh["mode"], "fresh")
+            self.assertEqual(fresh["load_model_path"], "None")
+
+            # Direct checkpoints/<run_id>/ layout fallback must also work.
+            compat_run = "compat_run"
+            compat_dir = drive_root / "checkpoints" / compat_run
+            compat_dir.mkdir(parents=True)
+            compat_ckpt = _write_triplet(compat_dir, "0000000000005000.bin", 5000, 5, layout["layout_hash"])
+            compat_res = brotato_train_sync.prepare_resume(
+                puffer_dir=PUFFER_DIR,
+                drive_root=drive_root,
+                local_ckpt_dir=root / "local" / "empty_ckpt",
+                local_resume_dir=root / "local" / "compat_resume",
+                resume_from="",
+                resume_mode="auto",
+                drive_ckpt_dir=drive_root / "checkpoints" / "brotato" / compat_run,
+                run_id=compat_run,
+                bin_obs_size=layout["obs_size"],
+                bin_actions=layout["actions"],
+                bin_num_atns=layout["num_atns"],
+                expected_layout_hash=layout["layout_hash"],
+            )
+            self.assertEqual(compat_res["mode"], "auto")
+            self.assertEqual(Path(compat_res["source_checkpoint"]), compat_ckpt)
+
+            # If only mismatched-layout checkpoints exist, auto resume must fail closed.
+            bad_run = "mismatch_run"
+            bad_dir = drive_root / "checkpoints" / "brotato" / bad_run
+            bad_dir.mkdir(parents=True)
+            _write_triplet(bad_dir, "0000000000006000.bin", 6000, 6, "e" * 64)
+            with self.assertRaises(RuntimeError) as ctx_bad:
+                brotato_train_sync.prepare_resume(
+                    puffer_dir=PUFFER_DIR,
+                    drive_root=drive_root,
+                    local_ckpt_dir=root / "local" / "empty_ckpt2",
+                    local_resume_dir=root / "local" / "bad_resume",
+                    resume_from="",
+                    resume_mode="auto",
+                    drive_ckpt_dir=bad_dir,
+                    run_id=bad_run,
+                    bin_obs_size=layout["obs_size"],
+                    bin_actions=layout["actions"],
+                    bin_num_atns=layout["num_atns"],
+                    expected_layout_hash=layout["layout_hash"],
+                )
+            self.assertIn("layout_hash", str(ctx_bad.exception))
+
+    def test_stop_budget_and_graceful_signal_sync_e2e(self) -> None:
+        b360 = brotato_train_sync.compute_stop_budget(360.0)
+        self.assertEqual(b360["limit_sec"], 21600.0)
+        self.assertEqual(b360["margin_sec"], 600.0)
+        self.assertEqual(b360["save_at_sec"], 21000.0)
+        self.assertGreater(b360["watchdog_sec"], b360["save_at_sec"])
+        self.assertLessEqual(b360["watchdog_sec"], b360["limit_sec"])
+
+        b120 = brotato_train_sync.compute_stop_budget(120.0)
+        self.assertEqual(b120["margin_sec"], 360.0)
+
+        b20 = brotato_train_sync.compute_stop_budget(20.0)
+        self.assertEqual(b20["margin_sec"], 60.0)
+
+        b2 = brotato_train_sync.compute_stop_budget(2.0)
+        self.assertEqual(b2["margin_sec"], 30.0)
+
+        b0 = brotato_train_sync.compute_stop_budget(0.0)
+        self.assertEqual(b0["limit_sec"], 0.0)
+        self.assertEqual(b0["margin_sec"], 0.0)
+
+        with self.assertRaises(ValueError):
+            brotato_train_sync.compute_stop_budget(10.0, margin_minutes=10.0)
+
+        # End-to-end real subprocess test: watchdog sends SIGTERM -> child saves triplet & CSV -> DriveSyncer syncs.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            local_ckpt = root / "local" / "ckpt"
+            drive_ckpt = root / "drive" / "ckpt"
+            local_log = root / "local" / "log"
+            drive_log = root / "drive" / "log"
+            for d in (local_ckpt, drive_ckpt, local_log, drive_log):
+                d.mkdir(parents=True)
+
+            run_id = "sig_test_run"
+            child_script = root / "dummy_trainer.py"
+            child_script.write_text(
+                "import json, signal, sys, time\n"
+                "from pathlib import Path\n"
+                "ckpt_dir = Path(sys.argv[1])\n"
+                "csv_path = Path(sys.argv[2])\n"
+                "stop = False\n"
+                "def _h(sig, _f):\n"
+                "    global stop\n"
+                "    stop = True\n"
+                "signal.signal(signal.SIGTERM, _h)\n"
+                "signal.signal(signal.SIGINT, _h)\n"
+                "print('started', flush=True)\n"
+                "deadline = time.time() + 10.0\n"
+                "while not stop and time.time() < deadline:\n"
+                "    time.sleep(0.05)\n"
+                "ckpt = ckpt_dir / '0000000000009999.bin'\n"
+                "ckpt.write_bytes(b'final-weights')\n"
+                "Path(str(ckpt) + '.state').write_bytes(b'final-state')\n"
+                "Path(str(ckpt) + '.meta.json').write_text(json.dumps({'global_step': 9999}), encoding='utf-8')\n"
+                "csv_path.write_text('agent_steps,epoch\\n# resume,agent_steps=9999,epoch=9,checkpoint=0000000000009999.bin\\n', encoding='utf-8')\n"
+                "sys.exit(0 if stop else 2)\n",
+                encoding="utf-8",
+            )
+
+            syncer = brotato_train_sync.DriveSyncer(
+                local_ckpt_dir=local_ckpt,
+                drive_ckpt_dir=drive_ckpt,
+                local_log_dir=local_log,
+                drive_log_dir=drive_log,
+                run_id=run_id,
+            )
+            csv_local = local_log / f"{run_id}_metrics.csv"
+            proc = subprocess.Popen(
+                [sys.executable, str(child_script), str(local_ckpt), str(csv_local)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            logs: list[str] = []
+            controller = brotato_train_sync.GracefulTrainController(
+                proc=proc,
+                budget={"limit_sec": 0.4, "margin_sec": 0.2, "save_at_sec": 0.2, "watchdog_sec": 0.25},
+                log_fn=logs.append,
+            )
+            controller.install()
+            try:
+                rc = proc.wait(timeout=10)
+            finally:
+                controller.cleanup()
+            self.assertEqual(rc, 0)
+            self.assertIsNotNone(controller.stop_reason)
+
+            final_sync = syncer.sync_to_drive(timeout_sec=15.0, full=True)
+            self.assertFalse(final_sync.timed_out)
+            self.assertEqual((drive_ckpt / "0000000000009999.bin").read_bytes(), b"final-weights")
+            self.assertEqual((drive_ckpt / "0000000000009999.bin.state").read_bytes(), b"final-state")
+            self.assertTrue((drive_ckpt / "0000000000009999.bin.meta.json").is_file())
+            self.assertIn("# resume,agent_steps=9999", (drive_log / f"{run_id}_metrics.csv").read_text(encoding="utf-8"))
+
+    def test_metrics_csv_resume_marker_in_smoke_report(self) -> None:
+        header = (
+            "agent_steps,epoch,uptime,sps,env_n,perf,score,episode_return,"
+            "episode_length,endless_wave,loss_total,loss_policy,loss_value,"
+            "loss_entropy,kl,clipfrac,vram_used_gb,vram_total_gb,gpu_percent\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            csv_path = Path(td) / "resumed_metrics.csv"
+            csv_path.write_text(
+                header
+                + "1048576,1,10.0,500000,10,1.2,12,10.0,900,1.2,0.2,0.02,0.18,2.1,0.001,0.01,10.5,40.0,95\n"
+                + "# resume,agent_steps=1048576,epoch=1,checkpoint=0000000001048576.bin,layout_hash=abc123\n"
+                + "2097152,2,20.0,510000,12,1.8,18,16.0,1100,1.8,0.15,0.01,0.14,2.0,0.001,0.01,10.8,40.0,97\n",
+                encoding="utf-8",
+            )
+            rep = Path(td) / "resumed_report.json"
+            run_meta(
+                "smoke-report",
+                "--csv", str(csv_path),
+                "--out", str(rep),
+                "--run-id", "resumed_run",
+                "--gpu-name", "NVIDIA A100-SXM4-40GB",
+                "--cuda-arch", "sm_80",
+                "--config-path", "config/brotato_d6_endless.ini",
+                "--character", "demon",
+                "--starting-weapon", "weapon_ghost_scepter",
+                "--difficulty", "6",
+                "--endless", "1",
+                "--resumed-from", "0000000001048576.bin",
+            )
+            data = json.loads(rep.read_text(encoding="utf-8"))
+            self.assertFalse(data["has_nan_or_inf"])
+            self.assertTrue(data["step_monotonic"])
+            self.assertEqual(data["rows"], 2)
+            self.assertEqual(data["resume_count"], 1)
+            self.assertEqual(data["resume_points"][0]["agent_steps"], 1048576)
+            self.assertEqual(data["resume_points"][0]["epoch"], 1)
+            self.assertEqual(data["resume_points"][0]["checkpoint"], "0000000001048576.bin")
 
 
 if __name__ == "__main__":

@@ -13,20 +13,26 @@ SPEC.loader.exec_module(TRACE)
 
 
 def row(tick=0, **changes):
-    result = dict(tick=tick, action=30, obs=[0.0] * 484, hp=10,
+    result = dict(tick=tick, action=55, obs=[0.0] * 737, hp=10,
                   wave=1, enemies=0, obs_complete=1,
-                  contract="full_v6", obs_version=6)
+                  contract="full_v7", obs_version=7)
     result.update(changes)
     return result
 
 
 def test_current_schema_accepts_crate_action_and_preserves_identity():
     records = [row()]
-    assert TRACE.validate(records, Path("trace"), 484, False, 31) == (484, [])
-    assert TRACE.summarise(records, 484, False)["contract"] == "full_v6"
+    assert TRACE.validate(records, Path("trace"), 737, False, 56) == (737, [])
+    assert TRACE.summarise(records, 737, False)["contract"] == "full_v7"
 
 
 @pytest.mark.parametrize("changes", [
+    {"obs": [0.0] * 654},
+    {"obs": [0.0] * 625},
+    {"obs": [0.0] * 587},
+    {"contract": "full_v6"},
+    {"obs_version": 6},
+    {"obs": [0.0] * 489},
     {"contract": "full_v5"},
     {"obs_version": 5},
     {"obs": [0.0] * 203},
@@ -37,16 +43,17 @@ def test_current_schema_accepts_crate_action_and_preserves_identity():
     {"obs_version": 3},
     {"obs_version": True},
     {"obs": [0.0] * 161},
-    {"action": 31},
+    {"obs": [0.0] * 484},
+    {"action": 56},
 ])
 def test_incompatible_row_is_rejected_even_after_valid_prefix(changes):
     with pytest.raises(TRACE.TraceError):
-        TRACE.validate([row(), row(1, **changes)], Path("trace"), 484, False, 31)
+        TRACE.validate([row(), row(1, **changes)], Path("trace"), 737, False, 56)
 
 
 def test_partial_diagnostics_cannot_enter_full_observation_pipeline():
     records = [row(contract="partial_v0", obs_version=0,
                    obs=[0.0] * 6, obs_complete=0)]
-    assert TRACE.validate(records, Path("trace"), 6, True, 31) == (6, [])
+    assert TRACE.validate(records, Path("trace"), 6, True, 56) == (6, [])
     with pytest.raises(TRACE.TraceError):
-        TRACE.validate(records, Path("trace"), 484, False, 31)
+        TRACE.validate(records, Path("trace"), 737, False, 56)

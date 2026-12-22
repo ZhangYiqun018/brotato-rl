@@ -125,6 +125,9 @@ DISPATCHER_CLASSES = {
     "FirePuddleOnBurningDeathEffect", "FireTrailEffect", "ItemExplodingAndBurnEffect",
 }
 DEPENDENCY_KEYS = {"dig_sites", "poacher_zone_materials", "trees_start_wave", "map_size"}
+IMPLEMENTED_CHARACTER_DEPENDENCIES = {
+    "beast_master": ("bt_character_starting_apply", "test_brotato_character_summons"),
+}
 DYNAMIC_STAT_SOURCES = {
     key: ("bt_link_special_source", "test_brotato_characters") for key in (
         "crates_collected", "different_item", "duplicate_item", "free_weapon_slots",
@@ -148,6 +151,11 @@ IMPLEMENTED_EFFECT_KEYS = {
     "EFFECT_WEAPON_CLASS_BONUS": ("bt_character_apply", "test_brotato_characters"),
     "effect_weapon_class_bonus": ("bt_character_apply", "test_brotato_characters"),
     "weapon_slot": ("bt_character_weapon_slots", "test_brotato_characters"),
+    "weapon_slot_upgrades": ("bt_progress_roll_upgrade", "test_brotato_progression"),
+    "destroy_weapons": ("bt_wshop_shop_entry", "test_brotato_weapon_inventory"),
+    "weapon_set_bonus": ("bt_weapon_set_refresh", "test_brotato_weapon_inventory"),
+    "weapon_class_naval": ("bt_weapon_class_bonus_cursed", "test_brotato_enemy_curse"),
+    "weapon_harpoon_gun": ("bt_specific_items_price_pct", "test_brotato_economy_oracle"),
     "no_melee_weapons": ("bt_character_no_melee", "test_brotato_characters"),
     "no_ranged_weapons": ("bt_character_no_ranged", "test_brotato_characters"),
     "min_weapon_tier": ("bt_character_min_weapon_tier", "test_brotato_characters"),
@@ -183,6 +191,8 @@ IMPLEMENTED_EFFECT_KEYS = {
     "explosion_damage": ("bt_explosion_damage", "test_brotato_characters"),
     "bonus_non_elemental_damage_against_burning_targets": ("bt_character_burning_target_bonus", "test_brotato_characters"),
     "burn_weapon_give_primitive_bonus": ("bt_character_burn_primitive_bonus", "test_brotato_characters"),
+    "fog_of_war_permanent": ("bt_nightmare_wave_start", "test_brotato_character_waves"),
+    "effect_mixing_up_wave": ("bt_init_time_shifter_wave_mapping", "test_brotato_character_waves"),
     "fire_puddle_on_burning_death": ("bt_character_fire_puddle_on_burning_death", "test_brotato_characters"),
     "explosion_size": ("bt_character_apply", "test_brotato_characters"),
     "structure_attack_speed": ("bt_character_apply", "test_brotato_characters"),
@@ -211,6 +221,11 @@ IMPLEMENTED_EFFECT_KEYS = {
     "no_cure_between_wave": ("bt_progress_shop_go", "test_brotato_progression"),
     "no_fruit_attracted_end_of_wave": ("bt_loot_wave_end_begin", "test_brotato_loot"),
     "pacifist": ("bt_progress_end_wave", "test_brotato_progression"),
+    "cryptid": ("bt_progress_end_wave", "test_brotato_character_summons"),
+    "time_shift_on_hit": ("bt_player_damage", "test_brotato_time_shift"),
+    "group_structures": ("bt_summon_pos", "test_brotato_character_summons"),
+    "max_turret_count": ("bt_restrict_turret_count", "test_brotato_character_summons"),
+    "beast_master_effect": ("bt_scaling_damage", "test_brotato_character_summons"),
     "poisoned_fruit": ("bt_loot_consumable_for_tier", "test_brotato_characters"),
     "gold": ("bt_character_step_gold", "test_brotato_characters"),
     "percent_materials": ("bt_temporal_gold_stat_tick", "test_brotato_characters"),
@@ -227,6 +242,19 @@ IMPLEMENTED_EFFECT_KEYS = {
     "effect_mutate_end_of_wave": ("bt_mut_wave_end", "test_brotato_mutation"),
     "dual_evolution": ("bt_evo_dual", "test_brotato_evolution"),
     "stat_evolution": ("bt_core_stat_add", "test_brotato_evolution"),
+    "item_bait": ("bt_character_apply", "test_brotato_characters"),
+    "upgraded_baits": ("bt_build_live_groups", "test_brotato_progression"),
+    "item_fish_hook": ("bt_character_starting_apply", "test_brotato_characters"),
+    "": ("bt_character_apply", "test_brotato_characters"),
+    "meca_only": ("bt_evo_meca_only", "test_brotato_evolution"),
+    "meca_parts_on_level_up": ("bt_progress_award_levels", "test_brotato_progression"),
+    "no_level_upgrades": ("bt_progress_award_levels", "test_brotato_progression"),
+    "extra_loot_aliens": ("bt_build_live_groups", "test_brotato_g6"),
+    "stronger_elites_on_kill": ("bt_spawn_kind_at", "test_brotato_g6"),
+    "stronger_loot_aliens_on_kill": ("bt_spawn_kind_at", "test_brotato_g6"),
+    "more_horde": ("bt_schedule_elites", "test_brotato_g6"),
+    "item_steals": ("bt_progress_steal_shop_offer", "test_brotato_steal"),
+    "item_steals_spawns_random_elite": ("bt_shop_steal_caught_chance", "test_brotato_steal"),
 }
 DESCRIPTIVE_EFFECT_KEYS = {
     "burn_weapon": (
@@ -239,7 +267,9 @@ DESCRIPTIVE_EFFECT_KEYS = {
 IMPLEMENTED_CUSTOM_KEYS = {
     "starting_item": ("bt_character_starting_apply", "test_brotato_characters"),
     "starting_weapon": ("bt_character_starting_apply", "test_brotato_characters"),
+    "cursed_starting_item": ("bt_character_starting_apply", "test_brotato_characters"),
     "convert_stats_end_of_wave": ("bt_character_convert_end_of_wave", "test_brotato_characters"),
+    "convert_stats_half_wave": ("bt_character_convert_half_wave", "test_brotato_characters"),
 }
 # Characters whose run start still differs from the pinned engine (none since
 # lane/b-characters 2817828; tests/test_brotato_character_oracle.py checks all).
@@ -389,11 +419,13 @@ def read_character(resolver, class_by_path, res_path):
         "stats": [],                # (stat id, kind, value)
         "link": None,
         "convert": None,
+        "half_convert": None,
         "explode": None,
         "ban_groups": _STR_RE.findall(props.get("banned_item_groups", "") or ""),
         "ban_items": _STR_RE.findall(props.get("banned_items", "") or ""),
         "ban_consumables": _ban_consumables(res_path, props),
         "ban_meca_stats": _ban_meca_stats(res_path, props),
+        "ban_upgrades": _STR_RE.findall(props.get("banned_upgrades", "") or ""),
         "want_tags": _STR_RE.findall(props.get("wanted_tags", "") or ""),
         "starting_weapons": read_starting_weapons(resolver, pf, props),
         "effect_paths": [],
@@ -453,12 +485,16 @@ def read_character(resolver, class_by_path, res_path):
                         "perm_only": 1 if get_bool(eprops, "perm_stats_only", True) else 0,
                     }
         elif cls == CLASS_CONVERT_STAT:
-            if custom_key not in IMPLEMENTED_CUSTOM_KEYS or not (
-                    custom_key == "convert_stats_end_of_wave" and key == "materials"):
+            valid_end = custom_key == "convert_stats_end_of_wave" and key == "materials" and \
+                get_str(eprops, "to_stat", "") in CHAR_STAT_ID
+            valid_half = custom_key == "convert_stats_half_wave" and key in CHAR_STAT_ID and \
+                get_str(eprops, "to_stat", "") in CHAR_STAT_ID
+            if custom_key not in IMPLEMENTED_CUSTOM_KEYS or not (valid_end or valid_half):
                 gap("character_effect", "unregistered key=%s" % key, epath)
-            if out["convert"] is not None:
-                raise ExtractError("%s: two stat conversions in one character" % res_path)
-            out["convert"] = {
+            target = "half_convert" if custom_key == "convert_stats_half_wave" else "convert"
+            if out[target] is not None:
+                raise ExtractError("%s: two %s stat conversions in one character" % (res_path, target))
+            out[target] = {
                 "from": _char_stat_id(epath, key, allow_materials=True),
                 "to": _char_stat_id(epath, get_str(eprops, "to_stat", "")),
                 "pct": int(get_float(eprops, "pct_converted", 0.0)),
@@ -520,7 +556,7 @@ def read_character(resolver, class_by_path, res_path):
                 gap("character_effect", "unregistered key=%s" % key, epath)
             if key in DEPENDENCY_KEYS and key not in IMPLEMENTED_EFFECT_KEYS:
                 gap("character_effect_dependency", key, epath)
-            if my_id == "character_beast_master":
+            if my_id == "character_beast_master" and "beast_master" not in IMPLEMENTED_CHARACTER_DEPENDENCIES:
                 gap("character_effect_dependency", "beast_master", epath)
     return out
 
@@ -814,6 +850,9 @@ def emit_characters(data, out_path, game_root):
     lines.append("    unsigned char convert_from;       /* core stat id, 255 = materials/gold */")
     lines.append("    unsigned char convert_to;         /* core stat id added (stat_max_hp) */")
     lines.append("    unsigned char convert_pct;        /* percent of the source converted */")
+    lines.append("    unsigned char half_convert_from;  /* cyborg half-wave source stat */")
+    lines.append("    unsigned char half_convert_to;    /* cyborg half-wave target stat */")
+    lines.append("    unsigned char half_convert_pct;")
     lines.append("    unsigned char stat_first;         /* first BT_CHARACTER_STATS row */")
     lines.append("    unsigned char stat_count;")
     lines.append("    unsigned short ban_group_mask;    /* BT_ITEM_GROUP_* bitmask */")
@@ -827,6 +866,8 @@ def emit_characters(data, out_path, game_root):
     lines.append("    short link_nb;")
     lines.append("    short convert_value;              /* source chunk size (13) */")
     lines.append("    short convert_to_value;           /* added per chunk (1) */")
+    lines.append("    short half_convert_value;         /* cyborg source chunk size (1) */")
+    lines.append("    short half_convert_to_value;      /* cyborg target chunk size (2) */")
     lines.append("    short next_level_xp_pct;          /* run_data.gd:767 next_level_xp_needed SUM (baby +130, mutant -66, technomage +75) */")
     lines.append("    short explode_damage;             /* bull_explosion_stats.damage */")
     lines.append("    short explode_range;              /* bull_explosion_stats.max_range */")
@@ -898,10 +939,18 @@ def emit_characters(data, out_path, game_root):
     lines.append("BT_TABLE unsigned short BT_CHARACTER_START_EFFECT_WEAPONS[%d] = { %s };" %
                  (max(1, len(start_effect_weapons)), ", ".join(str(i) for i in start_effect_weapons) if start_effect_weapons else "0"))
     lines.append("")
+    lines.append("BT_TABLE unsigned int BT_CHARACTER_BANNED_UPGRADES[BT_NCHARACTERS] = {")
+    for char in characters:
+        mask = 0
+        for name in char["ban_upgrades"]:
+            mask |= 1 << upgrades.STAT_ID[name.replace("upgrade_", "stat_", 1)]
+        lines.append("    %du, /* %s */" % (mask, char["id"]))
+    lines.append("};")
     lines.append("BT_TABLE BtCharacterDef BT_CHARACTERS[BT_NCHARACTERS] = {")
     for index, char in enumerate(characters):
         link = char["link"] or {}
         conv = char["convert"] or {}
+        half = char["half_convert"] or {}
         ex = char["explode"] or {}
         s0, sc = spans[index]
         b0, bc = ban_spans[index]
@@ -917,16 +966,18 @@ def emit_characters(data, out_path, game_root):
                         char["max_weapon_tier"], char["hp_shop"],
                         1 if char["explode"] else 0,
                         (ex.get("scale_missing_hp", 0) if ex else 0)))
-        lines.append("      %d, %d, %d, %d, %d, %d, %d, %d,"
-                     % (link.get("target", BT_STAT_NONE), link.get("source", BT_STAT_NONE),
+        lines.append("      %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d," %
+                     (link.get("target", BT_STAT_NONE), link.get("source", BT_STAT_NONE),
                         link.get("perm_only", 0),
                         conv.get("from", BT_STAT_NONE), conv.get("to", BT_STAT_NONE),
-                        conv.get("pct", 0), s0, sc))
+                        conv.get("pct", 0), half.get("from", BT_STAT_NONE),
+                        half.get("to", BT_STAT_NONE), half.get("pct", 0), s0, sc))
         lines.append("      0x%04Xu, %d, %d, %d, %d, %d, %d,"
                      % (char["ban_group_mask"], b0, bc, w0, wc, t0, tc))
-        lines.append("      %d, %d, %d, %d, %d, %d, %d,"
-                     % (link.get("value", 0), link.get("nb", 0),
+        lines.append("      %d, %d, %d, %d, %d, %d, %d, %d, %d," %
+                     (link.get("value", 0), link.get("nb", 0),
                         conv.get("value", 0), conv.get("to_value", 0),
+                        half.get("value", 0), half.get("to_value", 0),
                         char["next_level_xp_pct"],
                         ex.get("damage", 0), ex.get("max_range", 0)))
         lines.append("      %s, %s, %s, %s, %s, %du, 0x%xu, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d },  /* %s */"
@@ -973,7 +1024,7 @@ def validate_registrations():
             with open(os.path.join(source_root, name), encoding="utf-8", errors="replace") as handle:
                 source_text += handle.read()
     test_root = os.path.join(os.path.dirname(source_root), "..", "tests")
-    registries = (IMPLEMENTED_EFFECT_KEYS, NONCORE_GAIN_KEYS,
+    registries = (IMPLEMENTED_EFFECT_KEYS, IMPLEMENTED_CHARACTER_DEPENDENCIES, NONCORE_GAIN_KEYS,
                   DYNAMIC_STAT_SOURCES, LINK_TARGET_KEYS)
     for registry in registries:
         for function_name, test_name in registry.values():

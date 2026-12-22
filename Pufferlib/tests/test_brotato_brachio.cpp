@@ -239,7 +239,8 @@ int main(void) {
               "jumps appear_distance outside, appearing");
         for (int t = 1; t < BT_EDGE_APPEAR_FRAMES; t++) bt_brachio_tween_step(&A, b);
         check(!(A.e_edge_flags[b] & BT_EDGE_AT_EDGE), "still tweening one step short");
-        check_near(A.ex[b], rx + BT_EDGE_APPEAR_DIST / (float)BT_EDGE_APPEAR_FRAMES, 1e-2f, "linear");
+        /* enemy_motion.gd 的 edge 场景在第 45 帧到达边界，第 46 帧结束补间。 */
+        check_near(A.ex[b], rx, 1e-2f, "linear");
         bt_brachio_tween_step(&A, b);
         check(A.ex[b] == rx && A.ey[b] == 700.0f && (A.e_edge_flags[b] & BT_EDGE_AT_EDGE) &&
               !(A.e_edge_flags[b] & BT_EDGE_APPEARING), "_on_tween_finished at the edge");

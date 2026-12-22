@@ -153,11 +153,11 @@
  * tree one idle frame later.  bt_enemy_clean_up_room adds this to edying. */
 #define BT_POOL_DEATH_IDLE_EXTRA 1
 
-/* Structure.gd:9 PENDING_DIE_DURATION = 3.0 s: Structure.deferred_die() leaves
+/* structure.gd:20 PENDING_DIE_DURATION = 5.0 s: Structure.deferred_die() leaves
  * `structures` at once (it emits `died`, structure.gd:72-76) but only plays the
- * death animation 3.0 s later, so its node reaches the pool
+ * death animation 5.0 s later, so its node reaches the pool
  * BT_POOL_PENDING_FRAMES + BT_POOL_DEATH_FRAMES ticks after the eviction. */
-#define BT_POOL_PENDING_FRAMES 180
+#define BT_POOL_PENDING_FRAMES 300
 
 /* Live structure/pet entities (entity_spawner.gd:10 MAX_STRUCTURES) and owned
  * structure/pet EFFECT instances (Keys.structures_hash + Keys.stat_pets_hash).
@@ -213,6 +213,7 @@ typedef struct {
     float         health_boost;     /* ScapegoatEffect.health_boost             */
     unsigned int  wuid;     /* owning weapon copy's uid, BT_WEAPON_UID_NONE for an item */
     int           meca;     /* the owning weapon's meca_power (dlc_2_data.gd:253-273)   */
+    unsigned int fruits_eaten;
 } BtSummonFx;
 
 /* One owned VARIANT of a canonical effect row. The source applies one effect
@@ -234,7 +235,7 @@ typedef struct { int value, value2; unsigned short count; } BtRowVariant;
 #define BT_RVAR_POOL 1024
 #endif
 #define BT_RVAR_MIN_CAP 4
-/* Acquisition-order values for the three consumable shop items. */
+/* Acquisition-order values for the consumable shop items. */
 typedef struct { int price, curse, hp_start, modifier; } BtShopItemCopy;
 
 /* Core stat ids: 0..12 unchanged, 13 = DLC curse, 14..18 the five stats the
@@ -349,8 +350,9 @@ BT_HD static inline int bt_geom_index(int kind) {
  *                       31..34 with its second, 35..38 dismantle offer id-35,
  *                       39..50 mechanize owned slot (id-39)/2 with option (id-39)%2
  *   DLC 2 crate:        29 take a meca crate weapon with option 0, 51 option 1
+ *   DLC 1 Gangster:     52..55 steal offer (id-52) when item_steals > 0
  * Masked ids must be ignored by the core as well as by the policy. */
-#define BT_ACTIONS 52
+#define BT_ACTIONS 56
 #define BT_ACT_HOLD 0
 #define BT_ACT_MOVE_N 1
 #define BT_ACT_MOVE_COUNT 9        /* combat ids 1..8 */
@@ -367,6 +369,8 @@ BT_HD static inline int bt_geom_index(int kind) {
 #define BT_ACT_DISMANTLE0 35       /* shop ids 35..38: dismantle meca offer id-35 */
 #define BT_ACT_MECHANIZE0 39       /* shop ids 39..50: slot (id-39)/2, option (id-39)%2 */
 #define BT_ACT_CRATE_TAKE_OPT1 51
+#define BT_ACT_STEAL0 52           /* shop ids 52..55: steal offer id-52 (base_shop.gd:697-730) */
+#define BT_STEAL_ELITE_MAX 4
 #define BT_SHOP_NONE 0
 /* shop_items_container.gd:27-28 `_buy_delay_timer.wait_time = 0.05` -> the
  * number of 60 Hz frames Godot's Timer needs to reach its timeout
@@ -723,6 +727,10 @@ struct Log {
      * plain floats so the harness's (const float*)log aggregation covers them. */
     float rw_total;
     float rw[BT_RW_NTERMS];
+    /* Snapshot-pool episode grouping: plain floats so flat Log reduction covers them. */
+    float start_wave;
+    float snapshot_starts;
+    float perf_snapshot;
 };
 
 /* gain_stat_for_every_stat_effect mechanics live in brotato_item_effects.h:
@@ -768,9 +776,57 @@ struct Log {
 #define BT_OBS_T_BAN 1
 #define BT_OBS_T_LVLOFF 4
 #define BT_OBS_T_ID_HI 11
+#define BT_OBS_T_STEAL 5           /* remaining steals + 4 per-slot caught chance */
+/* v7 observation completeness block (docs/brotato_obs_audit.md H1..H13 + P1 + DLC2 Meca, +248):
+ * 13 missing primary stats, 4 stat caps, 1 hit protection, 8 level-up tier/val,
+ * 42 enemy extended states (6x7), 10 global boss/elite slots (2x5), 6 enemy
+ * projectile velocities (3x2), 4 floor materials, 5 consumable kind + nearest
+ * crate, 5 wave flags + next-wave elite/horde/boss forecast, 16 nearest enemy
+ * birth warnings (4x4), 6 nearest enemy kind IDs (6x1, embedded in brotato_net),
+ * 16 nearest terrain hazards: holes/acid/petrol puddles (4x4), 6 weapon
+ * can-combine flags (W12), 8 enemy 360-deg sector densities (E10), 3 nearest
+ * tree + count (T01), 2 pending level-ups/crates (U05), 1 crate recycling value
+ * (U06), 9 combat core secondary stats (S10), 2 DLC2 meca resources (P12),
+ * 28 shop meca offers/dismantle/options (SH11, 4x7), 48 weapon meca state &
+ * previews (W13, 6x8), 5 crate meca state & options (U07). */
+#define BT_OBS_T_V7_STATS      13
+#define BT_OBS_T_V7_CAPS        4
+#define BT_OBS_T_V7_HITPROT     1
+#define BT_OBS_T_V7_LVLEXT      8
+#define BT_OBS_T_V7_ENEXT      42
+#define BT_OBS_T_V7_BOSS       10
+#define BT_OBS_T_V7_PROJVEL     6
+#define BT_OBS_T_V7_MAT         4
+#define BT_OBS_T_V7_CONSEXT     5
+#define BT_OBS_T_V7_WAVEEXT     5
+#define BT_OBS_T_V7_BIRTH      16
+#define BT_OBS_T_V7_ENKIND      6
+#define BT_OBS_T_V7_HAZARD     16
+#define BT_OBS_T_V7_WPNCANCOMB  6
+#define BT_OBS_T_V7_ENSECTOR    8
+#define BT_OBS_T_V7_TREES       3
+#define BT_OBS_T_V7_PENDING     2
+#define BT_OBS_T_V7_CRATEREC    1
+#define BT_OBS_T_V7_SECSTATS    9
+#define BT_OBS_T_V7_MECA_RES    2
+#define BT_OBS_T_V7_SHOP_MECA  28
+#define BT_OBS_T_V7_WPN_MECA   48
+#define BT_OBS_T_V7_CRATE_MECA  5
+#define BT_OBS_T_V7 248
+#if BT_OBS_T_V7 != (BT_OBS_T_V7_STATS + BT_OBS_T_V7_CAPS + BT_OBS_T_V7_HITPROT + \
+                    BT_OBS_T_V7_LVLEXT + BT_OBS_T_V7_ENEXT + BT_OBS_T_V7_BOSS + \
+                    BT_OBS_T_V7_PROJVEL + BT_OBS_T_V7_MAT + BT_OBS_T_V7_CONSEXT + \
+                    BT_OBS_T_V7_WAVEEXT + BT_OBS_T_V7_BIRTH + BT_OBS_T_V7_ENKIND + \
+                    BT_OBS_T_V7_HAZARD + BT_OBS_T_V7_WPNCANCOMB + BT_OBS_T_V7_ENSECTOR + \
+                    BT_OBS_T_V7_TREES + BT_OBS_T_V7_PENDING + BT_OBS_T_V7_CRATEREC + \
+                    BT_OBS_T_V7_SECSTATS + BT_OBS_T_V7_MECA_RES + BT_OBS_T_V7_SHOP_MECA + \
+                    BT_OBS_T_V7_WPN_MECA + BT_OBS_T_V7_CRATE_MECA)
+#error "BT_OBS_T_V7 literal pin disagrees with sum of BT_OBS_T_V7_* blocks"
+#endif
 #define BT_OBS_TARGET (BT_OBS_T_STATS + BT_OBS_T_LOCKS + BT_OBS_T_CRATE + \
                        BT_OBS_T_LVLRR + BT_OBS_T_ITEMS + BT_OBS_T_BAN + \
-                       BT_OBS_T_LVLOFF + BT_OBS_T_ID_HI)
+                       BT_OBS_T_LVLOFF + BT_OBS_T_ID_HI + BT_OBS_T_STEAL + \
+                       BT_OBS_T_V7)
 #define BT_OBS_SIZE (BT_OBS_PLAYER + BT_OBS_ITEMS + BT_OBS_UPGRADES + \
                      BT_OBS_ENEMIES + BT_OBS_WAVE + BT_OBS_PROJ + BT_OBS_CONS + \
                      BT_OBS_WEAPONS + BT_OBS_SHOP_EXT + BT_OBS_PROFILE + \
@@ -780,11 +836,12 @@ struct Log {
  * BT_OBS_SIZE_PINNED, rl_obs.gd asserts its own OBS_SIZE against it, and
  * tests/test_brotato_weapon_observe.cpp asserts BT_OBS_SIZE == this pin, so the
  * bridge can never drift from the sim.  Bump both together. */
-#define BT_OBS_SIZE_PINNED 484
+#define BT_OBS_SIZE_PINNED 737
 
 /* run_data.gd:19 BAN_MAX_TOKEN: the ban-button budget, and the divisor of the
  * BT_OBS_T_BAN observation field (ban_tokens / BT_BAN_MAX_TOKEN). */
 #define BT_BAN_MAX_TOKEN 8
+#define BT_BAN_CAPACITY 13
 BT_HOT_TYPE(float, BtHotEx, BT_MAX, BT_HOT_EX);
 BT_HOT_TYPE(float, BtHotEy, BT_MAX, BT_HOT_EY);
 BT_HOT_TYPE(float, BtHotEhp, BT_MAX, BT_HOT_EHP);
@@ -796,9 +853,21 @@ BT_HOT_TYPE(unsigned char, BtHotEkind, BT_MAX, BT_HOT_EKIND);
 BT_HOT_TYPE(unsigned char, BtHotEdying, BT_MAX, BT_HOT_EDYING);
 
 
+typedef struct {
+    unsigned int source;
+    float damage;
+    unsigned short ticks, next;
+} BtBurnSource;
+
+#define BT_BURN_SOURCES (BT_MAX * BT_SLOTS)
+#if BT_BURN_SOURCES > 65535 || BT_MAX_PET > 255
+#error "Burn record or summon source index exceeds its storage"
+#endif
 typedef struct BtState {
     /* numeric episode log; read by the harness, never touched by bt_core_reset */
     struct Log log;
+
+    float consumable_heal_remainder;
 
     /* portable PCG32 stream + one-shot seed bookkeeping (see brotato_rng.h).
      * `utils_rng` is a SECOND stream for the calls the original bytecode routed
@@ -886,11 +955,8 @@ typedef struct BtState {
      * frames of one thrust while the core held 1.37237, and the aim difference
      * is what made the core miss an enemy the game hit. */
     float wpn_melee_spread[BT_SLOTS];
-    /* Source-object uid of `wpn_melee_target` captured at the swing start: the
-     * swing keeps turning toward that NODE even after it dies (weapon.gd:256-258
-     * only checks is_instance_valid), so the uid -- not the slot -- decides
-     * whether the target is still the same object. */
-    unsigned int wpn_melee_target_uid[BT_SLOTS];
+    /* weapon.gd:185-194 两类武器在攻击期间都跟随同一节点，槽位可被回收。 */
+    unsigned int wpn_target_uid[BT_SLOTS];
     /* weapon.gd:359 `_hitbox.set_knockback(Vector2(cos(rotation), sin(rotation)),
      * ...)` runs in shoot(), so the hitbox's knockback direction is the weapon
      * rotation AT THE SHOT -- it does NOT follow the per-frame re-aim the swing
@@ -899,7 +965,7 @@ typedef struct BtState {
      * 1.37237 rad (78.6 deg); the corpse it kills at row 183 drifts at 90.53
      * deg, which is exactly 0.2*(78.6) + 0.8*(player->victim 93.48). */
     float wpn_melee_shoot_dir[BT_SLOTS];
-    unsigned short wpn_melee_target[BT_SLOTS], wpn_melee_shots[BT_SLOTS];
+    unsigned short wpn_target[BT_SLOTS], wpn_melee_shots[BT_SLOTS];
     /* Per-swing per-target gate keyed by the source-OBJECT identity
      * (bt_object_uid), not the reusable live slot: a weapon.gd ignored_objects
      * equivalent.  BT_WPROJ_OBJECT_WORDS is the shared ((BT_OBJECT_UID_MAX + 32)
@@ -930,6 +996,7 @@ typedef struct BtState {
     unsigned char wtb_type[16];
     unsigned short wtb_key[16]; int wtb_val[16], n_wtb;
     unsigned short wcb_set[16], wcb_key[16]; int wcb_val[16], n_wcb;
+    unsigned short sip_key[8]; int sip_val[8], n_sip;
     unsigned short soh_key[16]; int soh_val[16], n_soh;
     unsigned short wss_key[16]; float wss_pct[16]; int n_wss;
     int min_wcd[16], n_min_wcd, max_wcd[16], n_max_wcd;
@@ -1349,7 +1416,10 @@ typedef struct BtState {
     float e_dmg_pct[BT_MAX];
     /* Deferred stargazer-death -> linked-lung death queue (iron_lung.gd:47-50);
      * drained once per frame by the lifecycle tick, never recursively. */
-    unsigned short lk_q[BT_MAX];
+#if BT_MAX > 255
+#error "Enemy slot or queue count exceeds byte storage"
+#endif
+    unsigned char lk_q[BT_MAX];
     unsigned char n_lk_q;
     /* --- player visual/footstep state (owner: brotato_player_visual.h) ----- */
     float player_fx_time, player_fx_inactive, player_fx_age[10];
@@ -1454,6 +1524,7 @@ typedef struct BtState {
      * samples pets at THIS pair, one integration behind pet_x/pet_y. */
     float pet_hx[BT_MAX_PET], pet_hy[BT_MAX_PET];
     unsigned char pet_lm_pressed[BT_MAX_PET];
+    unsigned int dart_inside[BT_MAX_PET][(BT_MAX + 31) / 32];
     float pet_dmg[BT_MAX_PET], pet_range[BT_MAX_PET];
     float pet_cd[BT_MAX_PET], pet_timer[BT_MAX_PET];
     float pet_pspeed[BT_MAX_PET], pet_spread[BT_MAX_PET];
@@ -1488,7 +1559,7 @@ typedef struct BtState {
      * `_angle` (wandering_bot.gd:4-8).  A structure node re-enters its scene's
      * stack 1.0 s after death (entity.tscn's `death` animation calls
      * death_animation_finished at t=1.0 s -> free_entity -> add_node_to_pool)
-     * and 4.0 s after a Structure.deferred_die() (PENDING_DIE_DURATION 3.0 s
+     * and 6.0 s after a Structure.deferred_die() (PENDING_DIE_DURATION 5.0 s
      * then that same death).  The pool is per WAVE: Main is rebuilt every wave
      * (main.gd:1304 -> ui/menus/shop/base_shop.gd:346) and Main._exit_tree
      * (main.gd:1727-1737) queue_frees the whole pool, so
@@ -1511,7 +1582,7 @@ typedef struct BtState {
      *                       pending (turret.gd:78 `not _pending_die`) but a
      *                       Garden does NOT (garden.gd:9-10).
      *   pet_pool_die_at[p]  the s->ticks bt_struct_pool_tick calls die() on
-     *                       (3.0 s after the eviction).
+     *                       (5.0 s after the eviction).
      *   pet_pool_stamp      monotonic pet_pool_seq allocation stamp.
      *   pet_pool_overflow   1 = no free slot could host the new instance. The
      *                       source's pool is unbounded (scene.instance() on a
@@ -1538,7 +1609,7 @@ typedef struct BtState {
     unsigned char pet_dead[BT_MAX_PET];     /* Scapegoat: unit dead (reviving) */
     unsigned char pet_zone_in[BT_MAX_PET];  /* DocMoth: boost zone covers the player */
     unsigned char pet_tree_in[BT_MAX_PET];  /* Lootworm: TreeArea2D holds >=1 tree */
-    unsigned char pet_melee[BT_MAX_PET];    /* Lootworm: melee swing in progress */
+    unsigned char pet_melee[BT_MAX_PET];    /* Lootworm swing flag or Bonk Dog charge frames */
     unsigned char pet_mad[BT_MAX_PET];      /* CatlingGun: player/pet inside PlayerTriggerZone */
     unsigned char pet_subclass[BT_MAX_PET]; /* Pet subclass behaviour selector */
     unsigned char pet_weapon_ready[BT_MAX_PET]; /* Ammosaurus copied weapon initialised */
@@ -1550,7 +1621,7 @@ typedef struct BtState {
     float pet_float_hp[BT_MAX_PET];         /* Scapegoat _floating_health */
     float pet_hurt_cd[BT_MAX_PET];          /* Scapegoat INVULNERABLE_COOLDOWN */
     float pet_revive_dur[BT_MAX_PET];       /* Scapegoat revive_duration (this instance) */
-    float pet_melee_cd[BT_MAX_PET];         /* Lootworm melee cooldown (s) */
+    float pet_melee_cd[BT_MAX_PET];         /* Lootworm cooldown / Mosquitor phase (s), secondary attack wait (ticks) */
     float pet_hit_dmg[BT_MAX_PET];          /* Lootworm _hitbox.damage (persists within a wave) */
     short pet_melee_tgt[BT_MAX_PET];        /* Lootworm: tree slot for the deferred hit (-1 none) */
     float pet_wb_dist[BT_MAX_PET];          /* WanderingBot: class-init `distance` (rand_range 100..200) */
@@ -1592,6 +1663,7 @@ typedef struct BtState {
      * harvesting_growth, ...). SUM-storage Effects accumulate, REPLACE-storage
      * ones overwrite; the shop/XP/harvest consumers read them from here. */
     float scalar_effect[BT_NITEM_STRS];
+    unsigned short guaranteed_bait_count;
     /* item_service.gd:541,620-625 remove_shop_items is an APPEND_KEY set of
      * item tags, populated by character effects and matched against each
      * candidate item's exported tag ids. */
@@ -1614,7 +1686,7 @@ typedef struct BtState {
     unsigned short prsrc[BT_MAX_PROJ];   /* enemy slot that fired the enemy projectile */
     /* Depth-first death callbacks without GPU-incompatible recursion. Each
      * enemy can enter this stack once before the deferred spawn boundary. */
-    unsigned short death_stack[BT_MAX];
+    unsigned char death_stack[BT_MAX];
     unsigned char death_phase[BT_MAX];
     int n_death_events;
     /* --- deferred death (unit.gd:344-356) --------------------------------
@@ -1642,6 +1714,7 @@ typedef struct BtState {
     /* Owned multiplicity per item index (ItemData pool bookkeeping: max_nb
      * limits, recycling, ...). Exact, so a purchase is never lost. */
     unsigned short item_owned[BT_NITEMS];
+    unsigned short item_mutant_owned[BT_NITEMS];
     unsigned short item_cursed_owned[BT_NITEMS];   /* the cursed copies among them */
     /* --- source stat layering (run_data.gd:1305-1313 get_stat/get_stat_gain,
      * temp_stats.gd:37-42, linked_stats.gd:12-78) -------------------------------
@@ -1704,14 +1777,21 @@ typedef struct BtState {
     /* burning on hit (BT_ITEM_BURNING): per-enemy remaining FRAMES (BurningData
      * duration * the unit.tscn BurningTimer period) + the damage of one tick */
     float eburn[BT_MAX], eburndmg[BT_MAX];
+    unsigned short eburn_spread[BT_MAX];
+    BtBurnSource burn_sources[BT_BURN_SOURCES];
+    unsigned short burn_head[BT_MAX], burn_free, burn_used;
+    unsigned short crate_dig[BT_MAX];
+    unsigned char pr_summon[BT_MAX_PROJ];
     float burn_chance, burn_dmg, burn_dur;   /* player's burn chance/damage/ticks */
     unsigned char fire_pud_alive[40];
+    unsigned int fire_pud_source[40], fire_pud_inside[40][(BT_MAX + 31) / 32];
     float fire_pud_x[40], fire_pud_y[40], fire_pud_t[40];
     float fire_pud_dmg[40], fire_pud_dur[40];
     float fire_pud_scale_x[40], fire_pud_scale_y[40];
     unsigned short fire_pud_burning[40];
     unsigned char fire_pud_count;
     unsigned char fire_pud_overflow;
+    unsigned char burned_weapon;
     float character_burning_target_bonus;
     unsigned char character_burn_primitive_bonus;
     unsigned char character_fire_puddle_chance;
@@ -1790,7 +1870,8 @@ typedef struct BtState {
     int initial_free_rerolls;
     unsigned char has_bonus_free_reroll;
     BtShopItemCopy shop_copies[3][BT_MAX_PENDING];
-    unsigned short shop_copy_head[3], shop_copy_count[3];
+    unsigned char scanner_curse[BT_MAX_PENDING], scanner_knockback[BT_MAX_PENDING];
+    unsigned short shop_copy_head[4], shop_copy_count[4];
     int pending_items;      /* item boxes deferred to wave end      */
     unsigned char pending_item_kind[BT_MAX_PENDING]; /* FIFO; legendary boxes retain tier */
     int items_spawned_this_wave;
@@ -1803,7 +1884,8 @@ typedef struct BtState {
      * fill_shop_items keeps player_locked_items and fills only the rest), so
      * locked[i] == 1 means slot i still holds its original offer. Gated by the
      * disable_item_locking effect (no producer on any reached profile). */
-    unsigned char shop_locked[4];
+    unsigned char shop_locked[4], shop_carried[4], shop_carried_kind[4];
+    int curse_locked_shop_items_pity;
     /* Crate (item box) offer held during the level-up phase instead of being
      * auto-taken: upgrades_ui_player_container.gd:88-95 show_consumable_data ->
      * ItemService.process_item_box, taken by :183-190 or recycled by :192-199
@@ -1812,6 +1894,17 @@ typedef struct BtState {
     unsigned char crate_kind;
     unsigned short crate_id;
     unsigned char crate_cursed;
+    /* DLC 2 mechanized weapon crate (item_service.gd:349-364,689 ->
+     * dlc_2_data.gd:438-503 meca_item): when a weapon crate rolls mechanized,
+     * crate_meca = 1 and its two EffectOption rows sit here. */
+    unsigned char crate_meca;
+    unsigned char crate_mopt_stat[2];
+    int crate_mopt_val[2];
+    /* base_shop.gd:57,698-726: remaining steals in the current shop visit and
+     * neutral elites queued for the next wave by getting caught stealing. */
+    unsigned char shop_item_steals;
+    unsigned char pending_steal_elite_count;
+    short pending_steal_elites[BT_STEAL_ELITE_MAX];
     /* UpgradesUIPlayerContainer._reroll_count/_reroll_price
      * (upgrades_ui_player_container.gd:16,57-75): the level-up reroll is charged
      * in gold at ItemService.get_reroll_price(current_wave, _reroll_count) and
@@ -1860,6 +1953,7 @@ typedef struct BtState {
      * run: 0 skips every evolution rule and draw.  spawn_evo is the camp the
      * spawn being activated inherits (bt_spawn_kind_src). */
     unsigned char evo_active, spawn_evo;
+    unsigned char disabled_shop_dlcs;  /* 1 Abyssal Terrors, 2 Primal Dread */
     /* PlayerRunData.meca_parts / pending_mutations, the run-wide pity counters
      * (run_data.gd:220-221) and this wave's drops (run_data.gd:222-223). */
     int meca_parts, pending_mutations;
@@ -1916,18 +2010,16 @@ typedef struct BtState {
      * ItemParentData.unlocked_by_default (progress_data.gd:884-895).  Only this
      * single bit of ProgressData.items_unlocked is representable here. */
     unsigned char lock_default_items;
-    /* Banned offer identities (run_data.gd:475,559-560 + shop_item.gd:204-210):
-     * players_data[].banned_items, keyed by my_id_hash; the offer is dropped
-     * from BOTH _get_rand_item_for_wave pools (:316-330).  Stored as canonical
-     * (kind, idx) because item and weapon hashes live in different spaces. */
-    unsigned char ban_kind[8];
-    unsigned short ban_id[8];
+    /* run_data.gd:22-24,305-312: 8 initial bans plus waves 4, 8, 12, 16, 20. */
+    unsigned char ban_token_last_gain_wave;
     unsigned char ban_count;
+    unsigned short ban_id[BT_BAN_CAPACITY];
     /* Granted-but-not-shown extra crate items (upgrades_ui.gd:100-105,141-159):
      * after the crate item, EACH granted key becomes its own take/recycle
      * offer, resolved at show time. */
-    unsigned short crate_extra_key[8];
     unsigned char crate_extra_count;
+    unsigned char order_hurts;
+    unsigned short crate_extra_key[8];
     int crates_collected;
     float xp;
     int level;
@@ -1938,6 +2030,12 @@ typedef struct BtState {
     float xp_need;
 
     int wave, ticks, kills, waves_cleared, done, won, tick_in_wave, cleared_game;
+    int last_damage_second;
+    int enemy_slow_frames;
+    float enemy_time_factor;
+    unsigned char low_hp_slow_triggered;
+    unsigned char half_wave_converted;
+    int elites_killed_this_run, bosses_killed_this_run, loot_aliens_killed_this_run;
     int group_last_second; /* WaveManager._last_time_checked */
     bt_clock_t time_left;   /* engine Timer.time_left: binary64, advanced by the float32 delta */
     float spawn_timer, wave_duration, episode_return, dmg_taken;
@@ -2050,6 +2148,7 @@ typedef struct BtState {
     unsigned char difficulty;
 
     /* wave group scheduling (BT_GROUPS spans via BT_ZONE_WAVES) */
+    unsigned char time_shifter_wave_mapping[BT_WAVES];
     unsigned short live_group[BT_MAX_LIVE_GROUPS];  /* BT_GROUPS index per live slot */
     unsigned short live_mult[BT_MAX_LIVE_GROUPS];   /* owned multiplicity (extra groups) */
     unsigned char group_fired[BT_MAX_LIVE_GROUPS];
@@ -2110,8 +2209,8 @@ typedef struct BtState {
      * Unit: global PCG outputs, i.e. 3 per rand_range/randd, 1 per randf.
      *   [0] bt_spawn_poll's Utils.shuffled_range(4) shuffle  (3 per poll frame)
      *   [1] the per-birth pop rotation entity_birth.gd:47  (3 per popped birth)
-     *   [2] a finished birth's overlap relocation, entity_birth.gd:102 via
-     *       ZoneService.get_rand_pos() -> bt_rand_pos            (6 per event)
+     *   [2] entity_birth.gd:94, ZoneService.get_rand_pos() -> bt_rand_pos
+     *       (cell selection, rejection and resampling draws)
      *   [3] the enemy-init op draws (unit.gd:77 / enemy.gd:25 / movement and
      *       attack get_cd ops) — 3 per executed op, 0 for the COND_SHOTS
      *       long-cooldown branch that samples nothing.  Where this lands
@@ -2374,6 +2473,10 @@ typedef struct BtState {
     float edpos[BT_MAX];
     float edspd[BT_MAX];
     float edidl[BT_MAX];
+    /* Per-episode snapshot-pool tracking (appended at tail for layout prefix stability). */
+    unsigned short ep_start_wave;
+    unsigned short snap_last_wave;
+    unsigned char ep_from_snapshot;
 } BtState;
 
 /* Keep membership and the source-compatible byte flags together. Callers that

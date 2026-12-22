@@ -511,15 +511,21 @@ def _raw_animation_times(props_text, where):
 
 
 def _anim_frames(seconds, speed, where):
-    """Godot frame index of an animation time at ``playback_speed`` ``speed``.
-
-    The player advances by the frame delta (1/60) * speed and fires a key on
-    the first frame whose position reaches it, so the index is
-    ``ceil(t * 60 / speed)``; the epsilon removes the float error when that is
-    an exact integer (24 frames for the 0.4 s charge prep, 48 for 0.8 s)."""
     if not speed > 0.0:
         raise ExtractError("%s: attack_anim_speed must be positive" % where)
-    return int(math.ceil(seconds * 60.0 / speed - 1e-9))
+
+    def f32(x):
+        return struct.unpack("<f", struct.pack("<f", x))[0]
+
+    # AnimationPlayer 在 play() 当帧已推进一次，位置按 real_t 逐次累加。
+    step = f32(f32(1 / 60) * f32(speed))
+    key = f32(seconds)
+    pos = 0.0
+    for frame in range(65536):
+        pos = f32(pos + step)
+        if pos >= key:
+            return frame
+    raise ExtractError("%s: animation time exceeds u16 frames" % where)
 
 
 def _shoot_animation_frames(resolver, kind_scene, speed, where):
@@ -754,7 +760,11 @@ def scene_states(resolver, scene_res, table):
         st = table.get("States/" + name, {})
         hp_start = get_float(st, "hp_start", 0.5)
         timer_start = get_float(st, "timer_start", 45.0)
-        atk = extract_attack(resolver, attack_node(table, "States/%s/AttackBehavior" % name),
+        node = attack_node(table, "States/%s/AttackBehavior" % name)
+        # boss_state.tscn:15-16 keeps shared exports when the shooting script is replaced.
+        if behavior_code(node.get("script")) == BEH_CHARGE and "max_range" not in node:
+            node = dict(node, max_range=str(_SHOOT_DEFAULTS["max_range"]))
+        atk = extract_attack(resolver, node,
                              scene_res, "%s States/%s" % (scene_res, name))
         states.append({"hp_start": hp_start, "timer_start": timer_start,
                        "attack": atk, "path": "States/%s/AttackBehavior" % name})
@@ -1492,20 +1502,24 @@ def parse_orbit_state_mul(resolver, table, scene):
     return out
 
 
-def parse_finish_shot(resolver, table, scene):
+def parse_script_shot(resolver, table, scene, member, trigger):
     script = table.get(".", {}).get("script")
     if not isinstance(script, tuple) or script[0] != "ext":
         return None
     text = open(resolver.find(script[1]), "r", encoding="utf-8", errors="replace").read()
-    if "finished_shooting" not in text or "second_phase_shooting_behavior.shoot()" not in text:
+    if member + ".shoot()" not in text:
         return None
-    m = re.search(r"onready\s+var\s+second_phase_shooting_behavior\s*=\s*\$(\w+)", text)
-    if not m:
-        raise ExtractError("%s: second phase behavior node missing" % scene)
+    m = re.search(r"onready\s+var\s+" + member + r"\s*=\s*\$(\w+)", text)
+    if not m or trigger not in text:
+        raise ExtractError("%s: unexpected trigger or missing node for %s" % (scene, member))
     row = extract_attack(resolver, table.get(m.group(1), {}), scene, "%s %s" % (scene, m.group(1)))
     if row is None or row["beh"] != BEH_SHOOT:
-        raise ExtractError("%s: second phase behavior is not ShootingAttackBehavior" % scene)
+        raise ExtractError("%s: %s is not ShootingAttackBehavior" % (scene, member))
     return row
+
+
+def parse_finish_shot(resolver, table, scene):
+    return parse_script_shot(resolver, table, scene, "second_phase_shooting_behavior", "finished_shooting")
 
 
 STATE_TIMER_BOSS = 0
@@ -1847,10 +1861,7 @@ def extract_brachio(resolver, table, scene, kind_index):
                          ("disappear_distance", 800.0), ("disappear_duration", 0.75)):
         edge[key] = get_float(mov, key, default)
     for key in ("appear_duration", "disappear_duration"):
-        frames = edge[key] * 60.0
-        if frames != int(frames):
-            raise ExtractError("%s: %s %s is not whole frames" % (scene, key, edge[key]))
-        edge[key + "_f"] = int(frames)
+        edge[key + "_f"] = _anim_frames(edge[key], 1.0, scene) + 1
     laser = extract_attack(resolver, table.get("LaserPhaseBehavior/AttackBehaviorNormal", {}), scene,
                            "%s LaserPhaseBehavior/AttackBehaviorNormal" % scene)
     if laser is None or laser["beh"] != BEH_SHOOT:
@@ -2100,9 +2111,7 @@ def parse_death_spawn(resolver, table, scene):
 # --------------------------------------------------------------------------
 # Wave / group / unit resources
 # --------------------------------------------------------------------------
-def parse_unit(resolver, res_path):
-    parsed = resolver.parse(res_path)
-    rp = parsed.root_props
+def parse_unit(parsed, rp, res_path):
     if get_str(rp, "unit_scene_name", "") == "" and "unit_scene" not in rp:
         raise ExtractError("%s: not a wave unit resource" % res_path)
     scene = _one_ref(parsed, rp.get("unit_scene"), res_path)
@@ -2122,7 +2131,18 @@ def parse_unit(resolver, res_path):
 def parse_group(resolver, res_path):
     parsed = resolver.parse(res_path)
     rp = parsed.root_props
-    units = [parse_unit(resolver, u) for u in _refs(parsed, rp.get("wave_units_data"))]
+    units = []
+    # zone_1_crash/012/d2_group_1.tres:31 混用外部与内嵌资源，入队顺序取决于原数组顺序。
+    for kind, index in re.findall(r"(Ext|Sub)Resource\(\s*(\d+)\s*\)", rp.get("wave_units_data", "")):
+        if kind == "Ext":
+            path = parsed.ext_path(index)
+            unit = resolver.parse(path)
+            units.append(parse_unit(unit, unit.root_props, path))
+            continue
+        block = parsed.subs.get(int(index))
+        if block is None:
+            raise ExtractError(f"{res_path}: missing WaveUnitData SubResource({index})")
+        units.append(parse_unit(parsed, block["props"], f"{res_path}::{index}"))
     return {
         "timing": get_int(rp, "spawn_timing", 1),
         "chance": get_float(rp, "spawn_chance", 1.0),
@@ -3469,6 +3489,7 @@ def build(args):
     kind_death_delayed_shot = {}
     kind_death_delay = {}
     kind_finish_shot = {}
+    kind_spawn_shot = {}
     kind_lockshot = {}
     kind_trex_rows = {}
     kind_evo_atk = {}
@@ -3496,6 +3517,12 @@ def build(args):
                 kind_death_delay[scene] = death["delay_frames"]
         kind_states[scene] = scene_states(resolver, scene, table)
         kind_finish_shot[scene] = parse_finish_shot(resolver, table, scene)
+        kind_spawn_shot[scene] = parse_script_shot(
+            resolver, table, scene, "_spawning_shooting_behavior",
+            "if _current_state == 0:\n\t\t_spawning_shooting_behavior.shoot()")
+        if kind_spawn_shot[scene] and (not kind_states[scene] or
+                                      kind_states[scene][0]["attack"]["beh"] != BEH_SPAWN):
+            raise ExtractError("%s: expected spawning behavior in state 0" % scene)
         kind_evo_atk[scene] = {
             "root": evo_variant_rows(resolver, table, "AttackBehavior", scene),
             "states": [evo_variant_rows(resolver, table, st["path"], scene)
@@ -3599,6 +3626,8 @@ def build(args):
             kind_attack[scene]["proj_sweep"] = sweep_of(kind_attack[scene])
         if scene in kind_land_shot:
             kind_land_shot[scene]["proj_sweep"] = sweep_of(kind_land_shot[scene])
+        if kind_spawn_shot[scene]:
+            kind_spawn_shot[scene]["proj_sweep"] = sweep_of(kind_spawn_shot[scene])
         if scene in kind_death_shot:
             kind_death_shot[scene]["proj_sweep"] = sweep_of(kind_death_shot[scene])
         if scene in kind_death_cross_shot:
@@ -3666,6 +3695,10 @@ def build(args):
         "neutral_kinds": neutral_kinds,
         "kind_index": kind_index,
         "neutral_index": {s: i for i, s in enumerate(neutral_kinds)},
+        "single_boss": [next((scene for _, scene, ref in bosses[z]
+                              if get_bool(resolver.parse(ref).root_props, "force_single_boss", False)), None)
+                        for z in zone_ids],
+        "elite_group": parse_group(resolver, "res://zones/common/elite/group_elite.tres"),
         "endless_group": endless_group,
         "endless_unit": endless_unit,
         "kind_class": kind_class,
@@ -3689,6 +3722,7 @@ def build(args):
         "kind_speed_events": {s: parse_speed_events(resolver, scene_info(s)["table"], s)
                               for s in enemy_kinds},
         "kind_finish_shot": kind_finish_shot,
+        "kind_spawn_shot": kind_spawn_shot,
         "kind_trex": kind_trex_rows,
         "kind_evo_atk": kind_evo_atk,
         "kind_brachio": kind_brachio,
@@ -3848,7 +3882,7 @@ def emit_waves(data, out_path):
     L.append("    unsigned short value;          /* material value per kill */")
     L.append("    unsigned short gold_spread;    /* extra material spread */")
     L.append("    float knockback_res;           /* knockback_resistance (0..1 factor) */")
-    L.append("    float base_drop_chance, item_drop_chance;")
+    L.append("    double base_drop_chance, item_drop_chance;")
     L.append("    float armor, armor_grow;       /* armor, armor_increase_each_wave */")
     L.append("    unsigned char can_drop_consumables, always_drop_consumables;")
     L.append("    unsigned char min_tier, max_tier; /* consumable tier bounds */")
@@ -3858,13 +3892,13 @@ def emit_waves(data, out_path):
     L.append("BT_TABLE BtUnitKind BT_KINDS[BT_NKINDS] = {")
     for scene in kinds:
         s = data["kind_stats"][scene]
-        L.append("    { %sf, %sf, %sf, %d, %sf, %sf, %sf, %d, %d, %sf, %sf, %sf, %sf, %sf, %d, %d, %d, %d },  /* %s */"
+        L.append("    { %sf, %sf, %sf, %d, %sf, %sf, %sf, %d, %d, %sf, %s, %s, %sf, %sf, %d, %d, %d, %d },  /* %s */"
                  % (fmt_float(s["health"]), fmt_float(s["health_increase_each_wave"]),
                     fmt_float(s["speed"]), s["speed_randomization"],
                     fmt_float(s["damage"]), fmt_float(s["damage_increase_each_wave"]),
                     fmt_float(s["attack_cd"]), s["value"], s["gold_spread"],
                     fmt_float(s["knockback_resistance"]),
-                    fmt_float(s["base_drop_chance"]), fmt_float(s["item_drop_chance"]),
+                    repr(float(s["base_drop_chance"])), repr(float(s["item_drop_chance"])),
                     fmt_float(s["armor"]), fmt_float(s["armor_increase_each_wave"]),
                     1 if s["can_drop_consumables"] else 0,
                     1 if s["always_drop_consumables"] else 0,
@@ -4405,13 +4439,13 @@ def emit_waves(data, out_path):
         L.append("BT_TABLE BtUnitKind BT_NEUTRALS[BT_NNEUTRALS] = {")
         for scene in neutrals:
             s = data["kind_stats"][scene]
-            L.append("    { %sf, %sf, %sf, %d, %sf, %sf, %sf, %d, %d, %sf, %sf, %sf, %sf, %sf, %d, %d, %d, %d },  /* %s */"
+            L.append("    { %sf, %sf, %sf, %d, %sf, %sf, %sf, %d, %d, %sf, %s, %s, %sf, %sf, %d, %d, %d, %d },  /* %s */"
                      % (fmt_float(s["health"]), fmt_float(s["health_increase_each_wave"]),
                         fmt_float(s["speed"]), s["speed_randomization"],
                         fmt_float(s["damage"]), fmt_float(s["damage_increase_each_wave"]),
                         fmt_float(s["attack_cd"]), s["value"], s["gold_spread"],
                         fmt_float(s["knockback_resistance"]),
-                        fmt_float(s["base_drop_chance"]), fmt_float(s["item_drop_chance"]),
+                        repr(float(s["base_drop_chance"])), repr(float(s["item_drop_chance"])),
                         fmt_float(s["armor"]), fmt_float(s["armor_increase_each_wave"]),
                         1 if s["can_drop_consumables"] else 0,
                         1 if s["always_drop_consumables"] else 0,
@@ -4463,13 +4497,15 @@ def emit_waves(data, out_path):
     L.append("BT_TABLE unsigned char BT_ZONE_NBOSSES[BT_ZONES] = { %s };"
              % ", ".join(str(len(idx_list(data["bosses"], z))) for z in zone_ids))
     L.append("")
+    L.append("BT_TABLE short BT_ZONE_SINGLE_BOSS[BT_ZONES] = { %s };"
+             % ", ".join(str(data["kind_index"].get(scene, -1)) for scene in data["single_boss"]))
     L.append("/* Elite/horde schedule (run_data.gd:init_elites_spawn, base_wave=10).")
     L.append(" * Elite i spawns at wave base_wave + [lo..hi]; events 0/1 are HORDES")
     L.append(" * with probability BT_ELITE_HORDE_CHANCE, event 2 is always an elite.")
     L.append(" * Count per difficulty: <2 -> 0, 2-3 -> 1, >=4 -> 3. */")
     L.append("#define BT_ELITE_BASE_WAVE 10")
     L.append("#define BT_ELITE_HORDE_CHANCE 0.4f")
-    L.append("#define BT_ELITE_EVENTS 3")
+    L.append("#define BT_ELITE_EVENTS 6")
     diffs = data["difficulties"]
     L.append("#define BT_NDIFFICULTIES %d" % len(diffs))
     # run_data.gd get_nb_elites_per_batch: < 2 -> 0, < 4 -> 1, else 3.
@@ -4719,7 +4755,6 @@ def emit_waves(data, out_path):
     # so only the templates' constant fields and the per-zone scene roster are
     # data.  main.gd:484-491 uses the same generator with wave_duration 90 for
     # the wave-20 boss-kill transition groups.
-    eg = data["endless_group"]
     eu = data["endless_unit"]
     L.append("/* Endless wave resources (zone_service.tscn: endless_groups =")
     L.append(" * [zones/common/endless/group_endless.tres], endless_unit_groups =")
@@ -4727,20 +4762,22 @@ def emit_waves(data, out_path):
     L.append(" * endless_enemy_scenes).  ZoneService.get_additional_groups builds every")
     L.append(" * extra group from these two templates; the per-copy fields are overwritten")
     L.append(" * at runtime, so only these constants and the roster are data. */")
-    L.append("BT_TABLE BtSpawnGroup BT_ENDLESS_GROUP_TMPL[1] = {")
-    L.append("    { 0, %d, %sf, %d, %sf, %sf, %sf, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d },  /* %s */"
-             % (eg["timing"], fmt_float(eg["chance"]), eg["repeat"],
-                fmt_float(eg["repeat_interval"]), fmt_float(eg["reduce_interval"]),
-                fmt_float(eg["min_interval"]), eg["area"],
-                1 if eg["spawn_edge"] else 0,
-                1 if eg["spawn_together"] else 0, 1 if eg["spawn_at_player_v"] else 0,
-                eg["spawn_dist"],
-                1 if eg["is_neutral"] else 0, 1 if eg["is_boss"] else 0,
-                1 if eg["is_horde"] else 0, 1 if eg["is_loot"] else 0,
-                1 if eg["prevent_if_elite"] else 0, 1 if eg["prevent_if_horde"] else 0,
-                eg["min_difficulty"], eg["max_difficulty"], eg["min_wave"], eg["max_wave"],
-                0, 0, 0, eg["src"].split("/")[-1]))
-    L.append("};")
+    for name, eg in (("BT_ELITE_GROUP_TMPL", data["elite_group"]),
+                     ("BT_ENDLESS_GROUP_TMPL", data["endless_group"])):
+        L.append("BT_TABLE BtSpawnGroup %s[1] = {" % name)
+        L.append("    { 0, %d, %sf, %d, %sf, %sf, %sf, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d },  /* %s */"
+                 % (eg["timing"], fmt_float(eg["chance"]), eg["repeat"],
+                    fmt_float(eg["repeat_interval"]), fmt_float(eg["reduce_interval"]),
+                    fmt_float(eg["min_interval"]), eg["area"],
+                    1 if eg["spawn_edge"] else 0,
+                    1 if eg["spawn_together"] else 0, 1 if eg["spawn_at_player_v"] else 0,
+                    eg["spawn_dist"],
+                    1 if eg["is_neutral"] else 0, 1 if eg["is_boss"] else 0,
+                    1 if eg["is_horde"] else 0, 1 if eg["is_loot"] else 0,
+                    1 if eg["prevent_if_elite"] else 0, 1 if eg["prevent_if_horde"] else 0,
+                    eg["min_difficulty"], eg["max_difficulty"], eg["min_wave"], eg["max_wave"],
+                    0, 0, 0, eg["src"].split("/")[-1]))
+        L.append("};")
     L.append("/* unit_endless.tres: the runtime assigns unit_scene (-> BT_ZONE_ENDLESS_KINDS)")
     L.append(" * and min_number/max_number per copy (zone_service.gd:84-89). */")
     L.append("BT_TABLE BtSpawnUnit BT_ENDLESS_UNIT_TMPL[1] = {")
@@ -4848,6 +4885,7 @@ def emit_attacks(data, out_path):
 
     for scene in kinds:
         for a in [data["kind_attack"].get(scene), data["kind_land_shot"].get(scene),
+                  data["kind_spawn_shot"].get(scene),
                   data["kind_death_shot"].get(scene),
                   data["kind_death_cross_shot"].get(scene),
                   data["kind_death_delayed_shot"].get(scene)] + \
@@ -5062,17 +5100,19 @@ def emit_attacks(data, out_path):
         else:
             L.append("    { %d, %d, %d },  /* %s */" % (row["long"], row["idle"], row["state"], stem(scene)))
     L.append("};")
-    finish = [s for s in kinds if data["kind_finish_shot"].get(s) is not None]
-    L.append("#define BT_NFINISH_SHOTS %d" % max(1, len(finish)))
-    L.append("BT_TABLE BtAttack BT_FINISH_SHOTS[BT_NFINISH_SHOTS] = {")
-    for scene in finish:
-        L.append("    %s,  /* %s */" % (_attack_row(data["kind_finish_shot"][scene], stem(scene), inline=True), stem(scene)))
-    if not finish:
-        L.append("    %s," % _attack_row(None, "none", inline=True))
-    L.append("};")
-    L.append("BT_TABLE short BT_KIND_FINISH_SHOT[BT_NATTACKS] = {")
-    L.append("    " + ", ".join(str(finish.index(s)) if s in finish else "-1" for s in kinds))
-    L.append("};")
+    for event in ("FINISH", "SPAWN"):
+        shots = data["kind_%s_shot" % event.lower()]
+        scenes = [s for s in kinds if shots.get(s) is not None]
+        L.append("#define BT_N%s_SHOTS %d" % (event, max(1, len(scenes))))
+        L.append("BT_TABLE BtAttack BT_%s_SHOTS[BT_N%s_SHOTS] = {" % (event, event))
+        for scene in scenes:
+            L.append("    %s,  /* %s */" % (_attack_row(shots[scene], stem(scene), inline=True), stem(scene)))
+        if not scenes:
+            L.append("    %s," % _attack_row(None, "none", inline=True))
+        L.append("};")
+        L.append("BT_TABLE short BT_KIND_%s_SHOT[BT_NATTACKS] = {" % event)
+        L.append("    " + ", ".join(str(scenes.index(s)) if s in scenes else "-1" for s in kinds))
+        L.append("};")
     trex = [s for s in kinds if data["kind_trex"].get(s)]
     if len({(data["kind_trex"][s]["change_cd0"], data["kind_trex"][s]["last_cd0"],
              data["kind_trex"][s]["max_count"]) for s in trex}) > 1:
@@ -5114,8 +5154,10 @@ def emit_attacks(data, out_path):
         L.append("#define BT_EDGE_BORDER_OFFSET (%sf)" % fmt_float(e["border_offset"]))
         L.append("#define BT_EDGE_APPEAR_DIST %sf" % fmt_float(e["appear_distance"]))
         L.append("#define BT_EDGE_APPEAR_FRAMES %d" % e["appear_duration_f"])
+        L.append("#define BT_EDGE_APPEAR_DURATION %sf" % fmt_float(e["appear_duration"]))
         L.append("#define BT_EDGE_DISAPPEAR_DIST %sf" % fmt_float(e["disappear_distance"]))
         L.append("#define BT_EDGE_DISAPPEAR_FRAMES %d" % e["disappear_duration_f"])
+        L.append("#define BT_EDGE_DISAPPEAR_DURATION %sf" % fmt_float(e["disappear_duration"]))
     L.append("/* [0] laser Normal, [1] charging spawner, [2] laser Meca, [3] laser Mutant */")
     L.append("BT_TABLE BtAttack BT_BRACHIO_ROWS[BT_NBRACHIO][4] = {")
     for scene in brachio:

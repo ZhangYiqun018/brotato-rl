@@ -23,7 +23,7 @@
  * chance / burning / explosion-damage rescales of ChanceStatDamageEffect,
  * ItemExplodingEffect, BurnChanceEffect and FireTrailEffect keep the source
  * row's own values, and the tumor's merge of two copies is their sum.
- * mutate_into_better_tier_chance and the remove-speed, enemy-speed,
+ * The remove-speed, enemy-speed,
  * projectile-damage, global-burning and consumable-stat-while-max saturation
  * gates are not modelled.
  */
@@ -72,7 +72,8 @@ BT_HD static int bt_mut_copyable(BT_DEVICE BtState* s, int row, float scale) {
     if (!(f & BT_MUT_COPY)) return 0;
     BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[row];
     if ((f & BT_MUT_ENTITY) && scale < BT_MUT_ENTITY_MIN_SCALE) return 0;
-    if ((f & BT_MUT_FOG) && s->difficulty <= BT_MUT_NIGHTMARE_MIN_DIFFICULTY) return 0;
+    if ((f & BT_MUT_FOG) && s->difficulty <= BT_MUT_NIGHTMARE_MIN_DIFFICULTY &&
+        s->scalar_effect[BT_ISTR_FOG_OF_WAR_PERMANENT] <= 0.0f) return 0;
     if ((f & BT_MUT_JELLYSHIELD) &&
         bt_mut_key_total(s, BT_ISTR_JELLYSHIELD_COUNT) >= (float)BT_MUT_MAX_JELLYSHIELD_COUNT) return 0;
     if (f & BT_MUT_CUMULATIVE_EXPL) {
@@ -113,6 +114,33 @@ BT_HD static void bt_mut_unapply_row(BT_DEVICE BtState* s, unsigned short it, un
     BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[row];
     int nv = E->value, nv2 = E->value2;
     switch (E->opcode) {
+    case BT_ITEMEFF_STAT_CAP: {
+        int id = bt_cap_key_to_stat(E->key);
+        if (id != 255 && !s->item_owned[it]) s->stat_cap[id] = id == 4 ? BT_DODGE_CAP_DEFAULT : BT_STAT_CAP_NONE;
+        break;
+    }
+    case BT_ITEMEFF_TEMP_STATS_PER_INTERVAL:
+        for (int k = 0; k < s->n_tsi; k++)
+            if (s->tsi_id[k] == bt_core_id_from_istr(E->key) && s->tsi_interval[k] == E->interval &&
+                s->tsi_reset[k] == E->reset_on_hit) s->tsi_val[k] -= (float)nv;
+        break;
+    case BT_ITEMEFF_BURN_CHANCE:
+    case BT_ITEMEFF_BURNING:
+        if (E->burning < BT_NITEM_BURNING) {
+            BT_CONST_PTR(BtItemBurning) burn = &BT_ITEM_BURNING[E->burning];
+            s->burn_chance = bt_maxf(0.0f, s->burn_chance - burn->chance);
+            s->scalar_effect[BT_ISTR_BURN_CHANCE] -= (float)burn->damage;
+            if (s->burn_chance <= 0.0f) s->burn_dmg = s->burn_dur = 0.0f;
+        }
+        break;
+    case BT_ITEMEFF_EXTRA_ENEMY:
+        if (s->exg_count[row]) s->exg_count[row]--;
+        bt_row_instance_remove(s, row, nv, nv2);
+        break;
+    case BT_ITEMEFF_GAIN_STAT_FOR_KILLED_ENEMIES_WHILE_BURNING:
+        for (int k = 0; k < s->n_gwb; k++)
+            if (s->gwb_row[k] == row && s->gwb_count[k]) s->gwb_count[k]--;
+        break;
     case BT_ITEMEFF_WEAPON_COOLDOWN:
         if (E->key == (unsigned short)BT_ISTR_MINIMUM_WEAPON_COOLDOWNS) bt_wstats_min_cd_remove(s, nv);
         else if (E->key == (unsigned short)BT_ISTR_MAXIMUM_WEAPON_COOLDOWNS) bt_wstats_max_cd_remove(s, nv);
@@ -128,6 +156,10 @@ BT_HD static void bt_mut_unapply_row(BT_DEVICE BtState* s, unsigned short it, un
         break;
     case BT_ITEMEFF_EFFECT:
     case BT_ITEMEFF_NULL: {
+        if (E->storage == 2 && E->key != BT_ISTR_NONE) {
+            if (!s->item_owned[it]) s->scalar_effect[E->key] = 0.0f;
+            break;
+        }
         if (E->storage == 1) {
             int iwb = bt_iwb_bucket_of_custom_key(E->custom_key);
             if (iwb >= 0) { bt_iwb_remove(s, iwb, E->key, nv); break; }
@@ -145,6 +177,19 @@ BT_HD static void bt_mut_unapply_row(BT_DEVICE BtState* s, unsigned short it, un
         break;
     }
     default:
+        if (s->bk_count[row]) bt_row_instance_remove(s, row, nv, 0);
+        if (E->flags & (BT_ITFLAG_STRUCTURE | BT_ITFLAG_PET)) {
+            for (int k = 0; k < s->n_summon_fx; k++) {
+                if (s->summon_fx[k].row != row || s->summon_fx[k].cursed) continue;
+                for (int j = k + 1; j < s->n_summon_fx; j++) s->summon_fx[j - 1] = s->summon_fx[j];
+                s->n_summon_fx--;
+                for (int p = 0; p < s->pet_n; p++) {
+                    if (s->pet_fx[p] == k) s->pet_fx[p] = 0xFFFFu;
+                    else if (s->pet_fx[p] > k && s->pet_fx[p] != 0xFFFFu) s->pet_fx[p]--;
+                }
+                break;
+            }
+        }
         break;
     }
 }
@@ -174,9 +219,70 @@ BT_HD static void bt_mut_tumor_add(BT_DEVICE BtState* s, int copied_row, float s
     if (copied_row >= 0) bt_mut_copy_row(s, (unsigned short)copied_row, scale);
 }
 
-/* mutate_item without the better-tier roll: mutant_item, then the tumor. */
-BT_HD static void bt_mut_mutate_item(BT_DEVICE BtState* s, int it) {
+BT_HD static int bt_mut_copy_original(BT_DEVICE BtState* s, int it, float scale) {
+    BT_CONST_PTR(BtItem) item = &BT_ITEMS[it];
+    int count = 0;
+    for (int i = 0; i < item->eff_count; i++)
+        count += bt_mut_copyable(s, BT_ITEM_EFF_INDEX[item->eff_first + i], scale);
+    if (!count) return -1;
+    int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)count);
+    for (int i = 0; i < item->eff_count; i++) {
+        int row = BT_ITEM_EFF_INDEX[item->eff_first + i];
+        if (bt_mut_copyable(s, row, scale) && pick-- == 0) return row;
+    }
+    return -1;
+}
+
+BT_HD static int bt_mut_replacement(BT_DEVICE BtState* s, int it) {
+    int tier = (int)BT_ITEMS[it].tier + 1;
+    if (BT_ITEMS[it].tag_count) {
+        int dst = bt_loot_pick_item(s, s->wave, tier, it, 1);
+        if (dst < BT_NITEMS && BT_ITEM_CAN_MUTATE[dst] && bt_loot_shares_tag(it, dst)) return dst;
+    }
+    int dst = bt_loot_pick_item(s, s->wave, tier, -1, 1);
+    return dst < BT_NITEMS && BT_ITEM_CAN_MUTATE[dst] ? dst : -1;
+}
+
+BT_HD static void bt_mut_forget_shop_copy(BT_DEVICE BtState* s, int it) {
+    int type = bt_consumable_copy_type((unsigned short)it);
+    if (type < 0) return;
+    int count = s->shop_copy_count[type], head = s->shop_copy_head[type];
+    for (int i = 0; i < count; i++) {
+        int q = (head + i) % BT_MAX_PENDING;
+        int curse = type == 3 ? s->scanner_curse[q] : s->shop_copies[type][q].curse;
+        if (curse) continue;
+        for (int j = i + 1; j < count; j++) {
+            int next = (head + j) % BT_MAX_PENDING;
+            if (type == 3) {
+                s->scanner_curse[q] = s->scanner_curse[next];
+                s->scanner_knockback[q] = s->scanner_knockback[next];
+            } else s->shop_copies[type][q] = s->shop_copies[type][next];
+            q = next;
+        }
+        s->shop_copy_count[type]--;
+        return;
+    }
+}
+
+BT_HD static void bt_mut_mutate_copy(BT_DEVICE BtState* s, int it, int mutant) {
     float scale = bt_mut_scale(s);
+    float chance = s->scalar_effect[BT_ISTR_MUTATE_INTO_BETTER_TIER_CHANCE];
+    int upgraded = 0, original = -1;
+    if (!mutant && BT_ITEMS[it].tier < 3 && chance > 0.0f && bt_chance(s, chance * 0.01f)) {
+        original = bt_mut_copy_original(s, it, scale);
+        bt_mut_forget_shop_copy(s, it);
+        s->item_owned[it]--;
+        for (int i = 0; i < BT_ITEMS[it].eff_count; i++)
+            bt_mut_unapply_row(s, (unsigned short)it, BT_ITEM_EFF_INDEX[BT_ITEMS[it].eff_first + i]);
+        bt_recompute_links(s);
+        int dst = bt_mut_replacement(s, it);
+        upgraded = dst >= 0;
+        if (upgraded) it = dst;
+        unsigned char saved = s->curse_apply;
+        s->curse_apply = 0;
+        bt_apply_item(s, (unsigned short)it);
+        s->curse_apply = saved;
+    }
     BT_CONST_PTR(BtItem) item = &BT_ITEMS[it];
     int nrem = 0;
     for (int e = 0; e < (int)item->eff_count; e++) {
@@ -193,6 +299,7 @@ BT_HD static void bt_mut_mutate_item(BT_DEVICE BtState* s, int it) {
         }
     }
     int copied = -1;
+    int removed = 0;
     if (nrem > 0 && (ncopy == 0 || bt_math_randf(&s->rng) < 0.5f)) {
         int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)nrem);
         for (int e = 0; e < (int)item->eff_count; e++) {
@@ -200,6 +307,7 @@ BT_HD static void bt_mut_mutate_item(BT_DEVICE BtState* s, int it) {
             if (!(BT_ITEM_EFF_MUT[row] & BT_MUT_REMOVE) || s->row_mut_removed[row] >= s->item_owned[it]) continue;
             if (pick-- == 0) {
                 s->row_mut_removed[row]++;
+                removed = 1;
                 bt_mut_unapply_row(s, (unsigned short)it, (unsigned short)row);
                 break;
             }
@@ -217,7 +325,8 @@ BT_HD static void bt_mut_mutate_item(BT_DEVICE BtState* s, int it) {
             }
         }
     }
-    bt_mut_tumor_add(s, copied, scale);
+    if (!mutant && (removed || upgraded)) s->item_mutant_owned[it]++;
+    bt_mut_tumor_add(s, upgraded ? original : copied, scale);
     bt_item_wbonus_refresh(s);
     bt_recompute_links(s);
 }
@@ -239,8 +348,9 @@ BT_HD static void bt_mut_random_item(BT_DEVICE BtState* s) {
     }
     int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)total);
     for (int it = 0; it < BT_NITEMS; it++) {
-        pick -= bt_mut_item_copies(s, it);
-        if (pick < 0) { bt_mut_mutate_item(s, it); return; }
+        int n = bt_mut_item_copies(s, it);
+        if (pick < n) { bt_mut_mutate_copy(s, it, pick < s->item_mutant_owned[it]); return; }
+        pick -= n;
     }
 }
 
@@ -261,5 +371,5 @@ BT_HD static void bt_mut_on_equip(BT_DEVICE BtState* s, int it, int cursed) {
     if (chance <= 0.0f || cursed || !bt_mut_can_mutate(s)) return;
     if (it < 0 || it >= BT_NITEMS || !BT_ITEM_CAN_MUTATE[it]) return;
     if (!bt_chance(s, chance / 100.0f)) return;
-    bt_mut_mutate_item(s, it);
+    bt_mut_mutate_copy(s, it, 0);
 }

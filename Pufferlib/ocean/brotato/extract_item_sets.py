@@ -85,6 +85,16 @@ def read_item_sets(resolver, game_root):
     return sets
 
 
+def dlc_masks(sets, kind):
+    bits = {"abyssal_terrors": 1, "primal_dread": 2}
+    masks = {}
+    for group in sets:
+        mask = bits[group.update_id] if group.update_type == UPDATE_TYPE_DLC else 0
+        for path in (pool_items([group]) if kind == "items" else group.weapons):
+            masks[path] = mask
+    return masks
+
+
 def pool_items(sets):
     # Primal Dread's evolution arrays are appended right after its regular
     # items (item_service.gd:_rebuild_items), which fixes the pool order.

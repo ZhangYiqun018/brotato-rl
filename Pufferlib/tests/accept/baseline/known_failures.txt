@@ -1,2 +1,1 @@
 # test name, then the reason it is allowed to fail; remove the line once it passes
-test_brotato_weapon_godot_oracles FAIL: needs the Godot oracle fixture, absent in the CPU-only run

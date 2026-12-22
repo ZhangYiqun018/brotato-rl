@@ -151,6 +151,7 @@ FLAG_DOCS = (
 PET_AI_CLASSES = {
     "PetEffect": {},
     "MosquitorEffect": {},
+    "HungryHungryDinosaurEffect": {"target": "TargetBehavior/Range", "pickup": "FruitEatArea"},
     "LootwormEffect": {"attract": "ItemAttractArea", "pickup": "ItemPickUpArea",
                        "tree": "TreeArea2D"},
     "DocMothEffect": {"boost": "BoostZone"},
@@ -167,6 +168,7 @@ PET_AI_ZONES = ("boost", "attract", "pickup", "tree", "heal", "target", "player"
 # leaves current_target null, so a follow-target pet has no target to chase).
 PET_TARGET_KINDS = {
     "target_behavior": "BT_PET_TARGET_NONE",
+    "hungry_hungry_dinosaur_target_behavior": "BT_PET_TARGET_ENEMY",
     "closest_enemy_target_behavior": "BT_PET_TARGET_ENEMY",
     "closest_non_burning_enemy_target_behavior": "BT_PET_TARGET_ENEMY",
     "closest_non_debuffed_enemy_target_behavior": "BT_PET_TARGET_ENEMY",
@@ -575,7 +577,9 @@ class Builder(object):
             row["ranged_speed_factor"] = get_float(root, "ranged_speed_factor", 0.5)
             default_ref = root.get("default_weapon_data")
             if isinstance(default_ref, tuple) and default_ref[0] == "ext":
-                row["default_wstats"] = self.weapon_stats(default_ref[1])
+                weapon = self.R.parse(default_ref[1])
+                stats_id, = _ANY_REF_RE.findall(weapon.root_props["stats"])
+                row["default_wstats"] = self.weapon_stats(weapon.ext_path(stats_id))
         elif cls == "Mosquitor":
             row["subclass"] = 3
         stats_ref = root.get("stats")
@@ -641,7 +645,10 @@ class Builder(object):
             row["fallback_any"] = 1
             row["exclude_elite_boss"] = 1 if get_bool(tb, "exclude_elite_and_boss_target", False) else 0
         row["target_player_if_none"] = 1 if get_bool(tb, "target_player_if_no_target", False) else 0
-        for field, node in PET_AI_CLASSES[opcode_name].items():
+        zones = PET_AI_CLASSES[opcode_name]
+        if row["target"] == "BT_PET_TARGET_ENEMY" and "target" not in zones:
+            zones = dict(zones, target="TargetBehavior/Range")
+        for field, node in zones.items():
             radius, x, y = self.zone_circle(table, node)
             row["zones"][field] = (radius, x, y)
         # The pet's own `effects` array (DocMoth: applied to every player inside
@@ -681,6 +688,12 @@ class Builder(object):
             if row is not None:
                 if opcode == "MosquitorEffect":
                     row["default_wstats"] = eff["stats"]
+                    scene_file = self.R.parse(scene)
+                    refs = _ANY_REF_RE.findall(physics.flatten_scene(self.R, scene, {})["."]["projectile_effects"])
+                    effect = self.R.parse(scene_file.ext_path(refs[0])).root_props
+                    eff["value2"] = get_int(effect, "value", 0)
+                    for field in ("duration_secs", "max_stacks", "max_procs"):
+                        eff[field] = get_int(effect, field, 0)
                 self.pets.append(row)
 
     # -- custom args -------------------------------------------------------
@@ -770,6 +783,25 @@ class Builder(object):
             "health_boost": get_float(props, "health_boost", 0.0),
             "revive_duration": get_float(props, "revive_duration", 0.0),
         }
+        if cls == "DartTrapEffect":
+            row["value2"] = get_int(props, "nb_darts", 6)
+        if cls == "HungryHungryDinosaurEffect":
+            row["value2"] = get_int(props, "bonus_damage_per_fruit", 1)
+        if cls == "DelayedExplodingEffect":
+            row["interval"] = get_float(props, "fuse_duration", 0.75)
+        if cls == "FirePuddleOnHitEffect":
+            sx, sy = physics.parse_vec2(props.get("puddle_scale"), "puddle_scale", default=(1.4, 1.4))
+            if sx != sy:
+                raise ValueError("FirePuddleOnHitEffect scale must be uniform")
+            row["boost_zone_scale"] = sx
+            row["interval"] = get_float(props, "puddle_lifetime", 3.0)
+        if cls in {"WeaponTimedSlowOnHitEffect", "SlowAreaOnHitEffect"}:
+            row["interval"] = get_float(props, "duration", 2.0 if cls == "SlowAreaOnHitEffect" else 1.0)
+        if cls == "SlowAreaOnHitEffect":
+            radius = get_float(props, "radius", 100.0)
+            if radius != int(radius):
+                raise ValueError("SlowAreaOnHitEffect radius must be integral")
+            row["value2"] = int(radius)
         if cls == "WeaponTypeBonusEffect":
             row["value2"] = get_int(props, "weapon_type", 0)
         flags = 0
@@ -826,9 +858,12 @@ class Builder(object):
                          ("set_id", "aux_key")):
             if src in props:
                 row[dst] = self.strings.intern(get_str(props, src, ""))
-        for src, dst in (("stat_name", "aux2_key"), ("stat_displayed_name", "aux2_key")):
+        # class_bonus_effect.gd:19 uses stat_name. Keep both strings in pool order.
+        for src in ("stat_name", "stat_displayed_name"):
             if src in props:
-                row[dst] = self.strings.intern(get_str(props, src, ""))
+                stat = self.strings.intern(get_str(props, src, ""))
+                if cls not in ("ClassBonusEffect", "WeaponTypeBonusEffect") or src == "stat_name" or "stat_name" not in props:
+                    row["aux2_key"] = stat
         # Weapon-only effect classes name their stat links with different
         # properties; capture them into the same generic slots.  Gated by class
         # so the item rows are byte-identical to the item-only generator.
@@ -1148,7 +1183,7 @@ ITEEM_FIELDS = [
     ("ca_first", "unsigned short", "first index into BT_ITEM_CUSTOMARGS"),
     ("ca_count", "unsigned short", "number of custom args"),
     ("value", "int", "Effect.value"),
-    ("value2", "int", "DoubleValueEffect/DoubleKeyValueEffect.value2"),
+    ("value2", "int", "DoubleValueEffect/DoubleKeyValueEffect.value2 or slow radius, dart count, pet damage bonus or debuff"),
     ("value3", "int", "GainStatForKilledEnemiesWhileBurning.value3"),
     ("nb_stat_scaled", "int", "GainStatForEveryStatEffect.nb_stat_scaled"),
     ("spawn_cooldown", "int", "StructureEffect.spawn_cooldown (ticks; -1 = stats.cooldown)"),
@@ -1161,8 +1196,8 @@ ITEEM_FIELDS = [
     ("pct_chance", "int", "PercentDamageEffect.chance (percent, 100 = no roll)"),
     ("hp_threshold", "int", "ItemExplodingWhenBelowHPEffect.hp_threshold"),
     ("sound_db_mod", "int", "ExplodingEffect.sound_db_mod"),
-    ("interval", "float", "TempStatsPerIntervalEffect.interval (seconds)"),
-    ("boost_zone_scale", "float", "DocMothEffect.boost_zone_scale"),
+    ("interval", "float", "effect interval, slow duration, grenade fuse or puddle lifetime (seconds)"),
+    ("boost_zone_scale", "float", "DocMothEffect.boost_zone_scale or FirePuddleOnHitEffect.puddle_scale"),
     ("double_chance", "float", "LootwormEffect.double_chance"),
     ("explode_chance", "float", "ExplodingEffect.chance (0..1)"),
     ("explode_scale", "float", "ExplodingEffect.scale"),
@@ -1575,7 +1610,7 @@ def _append_mutation(lines, data):
                 f |= bit["BURN"]
             if "FireTrailEffect" in chain:
                 f |= bit["FIRE_TRAIL"]
-            if key == "stat_fog_visibility":
+            if key == "fog_visibility":
                 f |= bit["FOG"]
             if key == "stat_jellyshield_count":
                 f |= bit["JELLYSHIELD"]
@@ -1630,16 +1665,24 @@ def _append_evo_camps(lines, data):
             for path in getattr(item_set, attr):
                 camp[path] = code
     req = {}
+    dlc = item_sets.dlc_masks(data["item_sets"], "items")
+    difficulty = {}
     for row in data["items"]:
         path = row["source"]
         if path not in camp:
             raise ExtractError("%s: in no item set list" % path)
         props = physics.parse_file(os.path.join(data["game_root"], path[len("res://"):])).root_props
         stat = get_str(props, "required_dlc_stat", "")
-        # "curse" (Abyssal Terrors) is always active in the run this core models
+        difficulty[path] = get_int(props, "minimum_difficulty", 0)
+        if stat == "curse":
+            dlc[path] |= 1
         if stat not in ("", "curse", "evolution"):
             raise ExtractError("%s: required_dlc_stat %r" % (path, stat))
         req[path] = 1 if stat == "evolution" else 0
+    for name, values in (("BT_ITEM_DLC", dlc), ("BT_ITEM_MIN_DIFFICULTY", difficulty)):
+        lines.append("BT_TABLE unsigned char %s[BT_NITEMS] = {" % name)
+        lines.append("    " + ", ".join(str(values[row["source"]]) for row in data["items"]))
+        lines.append("};")
     lines.append("/* Item pool camp: 0 = a set's regular items, 1 meca_items, 2 mutant_items,")
     lines.append(" * 3 evolution_items (item_service.gd:427-447 update_pools). */")
     lines.append("BT_TABLE unsigned char BT_ITEM_EVO_CAMP[BT_NITEMS] = {")

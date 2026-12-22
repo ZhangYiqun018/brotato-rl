@@ -88,7 +88,7 @@
  *     float          wpn_melee_atkdist[BT_SLOTS];    sweep atk_distance
  *     float          wpn_melee_rot[BT_SLOTS];        weapon facing angle phi
  *     float          wpn_melee_tdist[BT_SLOTS];      _current_target[1]
- *     unsigned short wpn_melee_target[BT_SLOTS];     live enemy slot, 0xFFFF none
+ *     unsigned short wpn_target[BT_SLOTS];     live enemy slot, 0xFFFF none
  *     unsigned int   wpn_melee_attack_id[BT_SLOTS];  _get_next_attack_id()
  *     unsigned int   wpn_melee_hit[BT_SLOTS][BT_WPROJ_OBJECT_WORDS];
  *     unsigned short wpn_melee_shots[BT_SLOTS];      _nb_shots_taken
@@ -157,6 +157,7 @@
 #define BT_MELEE_ANIM_IDLE   0
 #define BT_MELEE_ANIM_THRUST 1
 #define BT_MELEE_ANIM_SWEEP  2
+#define BT_MELEE_ANIM_WHIP   3
 #define BT_MELEE_NO_TARGET 0xFFFFu
 
 #ifndef BT_PI
@@ -368,8 +369,8 @@ BT_HD static float bt_melee_back_duration(float atk_spd) {
  * slot.  `*out_dist` is the engine's `sqrt(distance_squared_to(from))` --
  * utils.gd:279 square-roots the FLOAT32 squared distance in GDScript binary64;
  * the sim keeps it float32 (see the transcendental ledger in this header). */
-BT_HD static int bt_melee_pick_target(BT_DEVICE BtState* s, float ox, float oy,
-                                      float min_range, float detect_range,
+BT_HD static int bt_melee_select_target(BT_DEVICE BtState* s, float ox, float oy,
+                                      float min_range, float detect_range, float farthest_range,
                                       BT_THREAD unsigned short* out_slot,
                                       BT_THREAD float* out_dist) {
     int best = -1;
@@ -387,12 +388,32 @@ BT_HD static int bt_melee_pick_target(BT_DEVICE BtState* s, float ox, float oy,
         float reach = detect_range + G->body_radius;
         if (bx * bx + by * by > reach * reach) continue;
         if (d2 <= min2) continue;
-        if (best < 0 || d2 < best_d2) { best = j; best_d2 = d2; }
+        /* whip.gd:63-94 无射程内目标时回退到最近目标。 */
+        float limit = farthest_range * farthest_range;
+        int prefer = best_d2 <= limit && best >= 0 ? d2 <= limit && d2 > best_d2 : d2 < best_d2;
+        if (best < 0 || prefer) { best = j; best_d2 = d2; }
     }
     if (best < 0) { *out_slot = (unsigned short)BT_MELEE_NO_TARGET; *out_dist = 0.0f; return 0; }
     *out_slot = (unsigned short)best;
     *out_dist = bt_sqrtf(best_d2);
     return 1;
+}
+
+BT_HD static int bt_melee_pick_target(BT_DEVICE BtState* s, float ox, float oy,
+                                      float min_range, float detect_range,
+                                      BT_THREAD unsigned short* out_slot,
+                                      BT_THREAD float* out_dist) {
+    return bt_melee_select_target(s, ox, oy, min_range, detect_range, 0, out_slot, out_dist);
+}
+
+BT_HD static int bt_weapon_is_whip(unsigned short wid) {
+    unsigned short group = BT_WEAPONS[wid].weapon_id;
+    return group == BT_ISTR_WEAPON_WHIP || group == BT_ISTR_WEAPON_FLAIL;
+}
+
+/* whip.gd:15-29 将矩形起点移到武器原点，终点随射程变化。 */
+BT_HD static float bt_whip_half_width(BT_CONST_PTR(BtWeaponGeom) g, float range) {
+    return (range + g->hit_x - g->hit_rect_hx) * 0.5f;
 }
 
 /* can_attack_while_moving: RunData.get_player_effect_bool.  player_run_data.gd:485
@@ -441,6 +462,23 @@ BT_HD static int bt_melee_frames(float dur) {
     return k;
 }
 
+BT_HD static float bt_whip_cubic(float a, float b, float c, float d, float t) {
+    return 0.5f * (2*b + (c-a)*t + (2*a-5*b+4*c-d)*t*t + (3*b-a-3*c+d)*t*t*t);
+}
+
+/* whip.tscn:153-185,229 使用物理帧更新，出手帧播放第零个关键帧。 */
+BT_HD static void bt_whip_pose(float time, BT_THREAD float* x, BT_THREAD float* rot) {
+    const float times[] = {0, 0.0533f, 0.1333f, 0.16f, 0.2133f, 0.2667f, 0.32f};
+    const float pos[] = {46, 14.6397f, 13.885f, 46, 46, 3.985f, 46};
+    const float angle[] = {0, -16.0146f, -16.4f, 0, 0, 15, 0};
+    int i = 0;
+    while (i < 5 && time > times[i+1]) ++i;
+    int l = i > 0 ? i-1 : i, r = i < 5 ? i+2 : 6;
+    float t = (time - times[i]) / (times[i+1] - times[i]);
+    *x = bt_whip_cubic(pos[l], pos[i], pos[i+1], pos[r], t);
+    *rot = bt_whip_cubic(angle[l], angle[i], angle[i+1], angle[r], t) * (BT_PI / 180.0f);
+}
+
 /* Animated sprite transform for the current swing frame.  `wpn_melee_t` counts
  * whole frames since the swing began; phase 0 is returned once the swing ends. */
 BT_HD static void bt_melee_anim(BT_DEVICE const BtState* s, int slot, int anim,
@@ -460,6 +498,14 @@ BT_HD static void bt_melee_anim(BT_DEVICE const BtState* s, int slot, int anim,
     int back_f = bt_melee_frames(back);
     *px = sx; *py = sy; *rot = 0.0f; *hit_on = 0; *phase = 0;
 
+    if (anim == BT_MELEE_ANIM_WHIP) {
+        float elapsed = (t - 1.0f) * BT_DT;
+        if (elapsed >= 0.32f) return;
+        bt_whip_pose(elapsed, px, rot);
+        *phase = elapsed < 0.16f ? 1 : elapsed < 0.2133f ? 2 : 3;
+        *hit_on = *phase == 2;
+        return;
+    }
     if (anim == BT_MELEE_ANIM_THRUST) {
         int out_f = bt_melee_frames(atk * 0.5f);
         int hit_start = rec_f + 1;
@@ -539,20 +585,6 @@ BT_HD static void bt_melee_anim(BT_DEVICE const BtState* s, int slot, int anim,
         *rot = bt_melee_ease_expo_out(angle_b, -angle_b, lt, back);
         *hit_on = ddr; *phase = 4;
     }
-}
-
-/* Oriented-rect / circle overlap (the clamp kernel bt_proj_hits_enemy uses). */
-BT_HD static int bt_melee_rect_hits_circle(float cx, float cy, float ang,
-                                           float hx, float hy,
-                                           float px, float py, float pr) {
-    float sc = bt_cosf(ang), ss = bt_sinf(ang);
-    float dx = px - cx, dy = py - cy;
-    float lx = sc * dx + ss * dy;
-    float ly = -ss * dx + sc * dy;
-    float qx = lx < -hx ? -hx : (lx > hx ? hx : lx);
-    float qy = ly < -hy ? -hy : (ly > hy ? hy : ly);
-    float ex = lx - qx, ey = ly - qy;
-    return (ex * ex + ey * ey) <= pr * pr ? 1 : 0;
 }
 
 /* Knockback (unit.gd take_damage): 0.2*hitbox_dir + 0.8*attacker->victim times
@@ -648,6 +680,33 @@ BT_HD static float bt_melee_primitive_hit(BT_DEVICE BtState* s, int enemy, float
                                   0, 1, killed, ctx);
 }
 
+BT_HD static void bt_melee_spawn_onhit(BT_DEVICE BtState* s, int slot, int enemy,
+                                        unsigned short wid, BT_THREAD const BtPlayerWeaponStats* st) {
+    BtWeaponOnHit onhit;
+    if (!bt_weapon_stats_onhit(s, slot, &onhit) || onhit.count <= 0) return;
+    BtWProjChild ch;
+    ch.dmg = onhit.dmg;
+    ch.crit_chance = onhit.crit_chance; ch.crit_dmg = onhit.crit_dmg;
+    ch.burn_chance = onhit.burn_chance; ch.burn_dmg = onhit.burn_dmg;
+    ch.burn_dur = onhit.burn_dur;
+    ch.max_range = onhit.max_range; ch.speed = onhit.speed;
+    ch.rad = 0.0f; ch.offx = 0.0f; ch.offy = 0.0f;
+    ch.piercing = onhit.piercing; ch.pierce_reduce = onhit.pierce_reduce;
+    ch.bounce = onhit.bounce; ch.bounce_reduce = onhit.bounce_reduce;
+    ch.shape = BT_SHAPE_CIRCLE;
+    /* the immutable nested stats row (the child's scene/audio/etc.) from
+     * the melee weapon's own canonical fx span. */
+    unsigned short wrow = bt_wproj_onhit_wrow(BT_WEAPONS[wid].fx_first,
+                                              BT_WEAPONS[wid].fx_count);
+    /* 0: the melee phase runs after the projectile phase, so the child
+     * is in the tree before this frame's step and moves with the next
+     * projectile phase. */
+    bt_wproj_spawn_onhit_n(s, s->ex[enemy], s->ey[enemy], enemy, 0, (int)onhit.count, (int)onhit.auto_target,
+                           0, wrow, &ch, s->wpn_uid[slot], wid,
+                           s->wpn_cursed[slot] ? s->wpn_curse[slot] : 0.0f,
+                           (float)st->lifesteal);
+}
+
 /* Apply one melee hit to one enemy, in the source order of unit.gd
  * hurt_area_entered_deferred + take_damage, then weapon.gd
  * _on_Hitbox_hit_something.  Returns the break gold (>0 => the caller removes
@@ -737,7 +796,7 @@ BT_HD static int bt_melee_hit_enemy(BT_DEVICE BtState* s, int slot, unsigned sho
      *     `not hitbox.is_healing` and `can_burn_enemies > 0` gates -- so an
      *     is_healing hitbox still consumes its burn roll and applies nothing. */
     if (!exploding)
-        (void)bt_wfx_weapon_burn_apply(s, enemy,
+        (void)bt_wfx_weapon_burn_from(s, enemy, uid,
                                        st->is_healing ? 0.0f
                                                       : bt_wfx_scalar_keyed(s, BT_ISTR_CAN_BURN_ENEMIES),
                                        st->burn_chance, st->burn_dmg, st->burn_dur);
@@ -766,11 +825,13 @@ BT_HD static int bt_melee_hit_enemy(BT_DEVICE BtState* s, int slot, unsigned sho
         ctx.current_health_damage = cur_hp_dmg;
         ctx.owner_uid = uid;
         ctx.attack_id = attack_id;
+        ctx.weapon_id = wid;
         ctx.was_crit = 0;
         ctx.crit_chance = st->crit_chance;
 
         killing_blow = bt_melee_primitive_hit(s, enemy, base + hp_bonus, crit_roll, crit_dmg,
                                               &ctx, &killed);
+        bt_weapon_slow_on_hit(s, enemy, rows, n_rows, row_curse);
         was_crit = ctx.was_crit;
     }
 
@@ -794,6 +855,21 @@ BT_HD static int bt_melee_hit_enemy(BT_DEVICE BtState* s, int slot, unsigned sho
         int gold_added = 0;
         bt_wfx_on_player_kill(s, enemy, was_crit, killing_blow, rows, n_rows, &gold_added);
         bt_wfx_on_weapon_kill(s, &s->wfx, slot, uid, attack_id, rows, n_rows, row_curse);
+        for (int k = 0; k < n_rows; k++) {
+            BT_CONST_PTR(BtItemEff) e = &BT_ITEM_EFF_ROWS[rows[k]];
+            if (e->opcode == BT_ITEMEFF_CRATE_DIG_CHANCE && !s->eneutral[enemy]) {
+                float mod = row_curse && k < BT_WEAPON_FX_CURSE_MAX ? row_curse[k] : 0.0f;
+                int dig = bt_curse_stat((float)e->value, mod);
+                if (dig > s->crate_dig[enemy]) s->crate_dig[enemy] = (unsigned short)dig;
+            }
+            if (e->opcode != BT_ITEMEFF_SPAWN_STRUCTURE_EVERY_KILLED_ENEMIES || e->value <= 0 ||
+                s->wfx.wave_kills[slot] % e->value) continue;
+            for (int q = 0; q < s->n_summon_fx; q++) {
+                if (s->summon_fx[q].wuid != uid || s->summon_fx[q].opcode != BT_ITEMEFF_TURRET) continue;
+                bt_queue_struct(s, q, s->summon_fx[q].row, ex, ey);
+                break;
+            }
+        }
         /* unit.gd:367-382: gold_on_crit_kill is paid with RunData.add_gold
          * (run_data.gd:810-818) -- a DIRECT purse credit: no coin entity, no XP,
          * and none of the player.gd/main.gd gold-pickup path, so NOT
@@ -812,32 +888,7 @@ BT_HD static int bt_melee_hit_enemy(BT_DEVICE BtState* s, int slot, unsigned sho
      *      (Projectiles' bt_wproj_spawn_onhit_n).  Each child draws its own
      *      rand_range(-PI, PI) (unit.gd:592), so this block MUST precede the
      *      weapon-side lifesteal draw below (weapon.gd:412). */
-    {
-        BtWeaponOnHit onhit;
-        if (bt_weapon_stats_onhit(s, slot, &onhit) && onhit.count > 0) {
-            BtWProjChild ch;
-            ch.dmg = onhit.dmg;
-            ch.crit_chance = onhit.crit_chance; ch.crit_dmg = onhit.crit_dmg;
-            ch.burn_chance = onhit.burn_chance; ch.burn_dmg = onhit.burn_dmg;
-            ch.burn_dur = onhit.burn_dur;
-            ch.max_range = onhit.max_range; ch.speed = onhit.speed;
-            ch.rad = 0.0f; ch.offx = 0.0f; ch.offy = 0.0f;
-            ch.piercing = onhit.piercing; ch.pierce_reduce = onhit.pierce_reduce;
-            ch.bounce = onhit.bounce; ch.bounce_reduce = onhit.bounce_reduce;
-            ch.shape = BT_SHAPE_CIRCLE;
-            /* the immutable nested stats row (the child's scene/audio/etc.) from
-             * the melee weapon's own canonical fx span. */
-            unsigned short wrow = bt_wproj_onhit_wrow(BT_WEAPONS[wid].fx_first,
-                                                      BT_WEAPONS[wid].fx_count);
-            /* 0: the melee phase runs after the projectile phase, so the child
-             * is in the tree before this frame's step and moves with the next
-             * projectile phase. */
-            bt_wproj_spawn_onhit_n(s, ex, ey, enemy, 0, (int)onhit.count, (int)onhit.auto_target,
-                                   wrow, &ch, uid, wid,
-                                   s->wpn_cursed[slot] ? s->wpn_curse[slot] : 0.0f,
-                                   (float)st->lifesteal);
-        }
-    }
+    bt_melee_spawn_onhit(s, slot, enemy, wid, st);
 
     /* (7) weapon.gd:412 (FIRST statement of _on_Hitbox_hit_something):
      *     RunData.manage_life_steal -> `randf() < lifesteal` BEFORE the shared
@@ -895,10 +946,10 @@ BT_HD static void bt_melee_begin_swing(BT_DEVICE BtState* s, int slot, int count
 
     float ox, oy;
     bt_melee_origin(s, count, slot, G, &ox, &oy);
-    unsigned short tgt = s->wpn_melee_target[slot];
+    unsigned short tgt = s->wpn_target[slot];
     /* the swing remembers the NODE it started on (weapon.gd:247 sets
      * _current_target at the same _physics_process pass that fires the swing). */
-    s->wpn_melee_target_uid[slot] = (tgt != BT_MELEE_NO_TARGET && tgt < BT_MAX)
+    s->wpn_target_uid[slot] = (tgt != BT_MELEE_NO_TARGET && tgt < BT_MAX)
                                   ? bt_object_uid(s, tgt) : 0u;
     float phi, dist;
     if (tgt != BT_MELEE_NO_TARGET && tgt < BT_MAX && s->ealive[tgt]) {
@@ -906,6 +957,10 @@ BT_HD static void bt_melee_begin_swing(BT_DEVICE BtState* s, int slot, int count
          * target): the target angle WITHOUT the spread, which the flush adds. */
         phi = bt_atan2f(s->ey[tgt] - oy, s->ex[tgt] - ox);
         dist = bt_v2dist(bt_v2(ox, oy), bt_v2(s->ex[tgt], s->ey[tgt]));
+    } else if (tgt >= BT_MAX && tgt < BT_MAX + s->pr_used && bt_saber_deflectable(s, tgt - BT_MAX)) {
+        int i = tgt - BT_MAX;
+        phi = bt_atan2f(s->pry[i] - oy, s->prx[i] - ox);
+        dist = s->wpn_melee_tdist[slot];
     } else {
         phi = s->wpn_melee_facing[slot] ? 0.0f : BT_PI;
         dist = (float)st->max_range;
@@ -921,7 +976,9 @@ BT_HD static void bt_melee_begin_swing(BT_DEVICE BtState* s, int slot, int count
     s->wpn_melee_ddr[slot] = st->deal_dmg_on_return ? 1 : 0;
     s->wpn_melee_back_dur[slot] = bt_melee_back_duration(atk_spd);
 
-    if (s->wpn_melee_atk[slot] == BT_MELEE_SWEEP) {
+    if (bt_weapon_is_whip(wid)) {
+        s->wpn_melee_anim[slot] = BT_MELEE_ANIM_WHIP;
+    } else if (s->wpn_melee_atk[slot] == BT_MELEE_SWEEP) {
         float atk_distance = (float)st->max_range;
         float d = dist;
         if (d < (float)BT_WEAPON_MELEE_MIN_SWEEP_DISTANCE) d = (float)BT_WEAPON_MELEE_MIN_SWEEP_DISTANCE;
@@ -978,8 +1035,9 @@ BT_HD static void bt_melee_flush_slot(BT_DEVICE BtState* s, int slot) {
     if (st.kind != BT_WEAPON_KIND_MELEE) return;
     s->wpn_melee_shots[slot]++;
     {
-        unsigned short tgt = s->wpn_melee_target[slot];
-        if (tgt != BT_MELEE_NO_TARGET && tgt < BT_MAX && s->ealive[tgt])
+        unsigned short tgt = s->wpn_target[slot];
+        if ((tgt < BT_MAX && s->ealive[tgt]) ||
+            (tgt >= BT_MAX && tgt < BT_MAX + s->pr_used && bt_saber_deflectable(s, tgt - BT_MAX)))
             s->wpn_melee_spread[slot] = bt_wfx_accuracy_spread(s, st.accuracy);
         else
             s->wpn_melee_spread[slot] = 0.0f;
@@ -1027,7 +1085,7 @@ BT_HD static void bt_melee_reset(BT_DEVICE BtState* s) {
         s->wpn_melee_scan_oy[i] = 0.0f;
         s->wpn_melee_scan_phi[i] = 0.0f;
         s->wpn_melee_scan_pend[i] = 0;
-        s->wpn_melee_target[i] = (unsigned short)BT_MELEE_NO_TARGET;
+        s->wpn_target[i] = (unsigned short)BT_MELEE_NO_TARGET;
         s->wpn_melee_attack_id[i] = 0u;
         s->wpn_melee_shots[i] = 0;
         s->wpn_melee_atk[i] = BT_MELEE_THRUST;
@@ -1070,7 +1128,7 @@ BT_HD static void bt_melee_create_runtime(BT_DEVICE BtState* s, int slot,
     s->wpn_melee_pending[slot] = 0;
     s->wpn_melee_facing[slot] = 1;
     s->wpn_melee_t[slot] = 0.0f;
-    s->wpn_melee_target[slot] = (unsigned short)BT_MELEE_NO_TARGET;
+    s->wpn_target[slot] = (unsigned short)BT_MELEE_NO_TARGET;
     s->wpn_melee_attack_id[slot] = 0u;
     s->wpn_melee_shots[slot] = 0;
     for (int w = 0; w < BT_WPROJ_OBJECT_WORDS; w++) s->wpn_melee_hit[slot][w] = 0u;
@@ -1116,7 +1174,9 @@ BT_HD static void bt_weapon_melee_slot_move(BT_DEVICE BtState* s, int from, int 
     s->wpn_melee_scan_oy[to] = s->wpn_melee_scan_oy[from];
     s->wpn_melee_scan_phi[to] = s->wpn_melee_scan_phi[from];
     s->wpn_melee_scan_pend[to] = s->wpn_melee_scan_pend[from];
-    s->wpn_melee_target[to] = s->wpn_melee_target[from];
+    s->wpn_target[to] = s->wpn_target[from];
+    s->wpn_target_uid[to] = s->wpn_target_uid[from];
+    s->wpn_melee_spread[to] = s->wpn_melee_spread[from];
     s->wpn_melee_attack_id[to] = s->wpn_melee_attack_id[from];
     s->wpn_melee_shots[to] = s->wpn_melee_shots[from];
     s->wpn_melee_atk[to] = s->wpn_melee_atk[from];
@@ -1142,7 +1202,7 @@ BT_HD static void bt_weapon_melee_slot_erase(BT_DEVICE BtState* s, int slot) {
     s->wpn_melee_rot[slot] = 0.0f;
     s->wpn_melee_spread[slot] = 0.0f;
     s->wpn_melee_shoot_dir[slot] = 0.0f;
-    s->wpn_melee_target_uid[slot] = 0u;
+    s->wpn_target_uid[slot] = 0u;
     s->wpn_melee_tdist[slot] = 0.0f;
     s->wpn_melee_scan_cx[slot] = 0.0f;
     s->wpn_melee_scan_cy[slot] = 0.0f;
@@ -1151,7 +1211,7 @@ BT_HD static void bt_weapon_melee_slot_erase(BT_DEVICE BtState* s, int slot) {
     s->wpn_melee_scan_oy[slot] = 0.0f;
     s->wpn_melee_scan_phi[slot] = 0.0f;
     s->wpn_melee_scan_pend[slot] = 0;
-    s->wpn_melee_target[slot] = (unsigned short)BT_MELEE_NO_TARGET;
+    s->wpn_target[slot] = (unsigned short)BT_MELEE_NO_TARGET;
     s->wpn_melee_attack_id[slot] = 0u;
     s->wpn_melee_shots[slot] = 0;
     s->wpn_melee_atk[slot] = BT_MELEE_THRUST;
@@ -1278,6 +1338,14 @@ BT_HD static void bt_melee_mhit_drain(BT_DEVICE BtState* s) {
     s->mhit_n = kept;
 }
 
+BT_HD static void bt_melee_track(BT_DEVICE BtState* s, int slot, BT_CONST_PTR(BtWeaponGeom) g) {
+    unsigned short tgt = s->wpn_target[slot];
+    if (tgt >= BT_MAX || !s->wpn_target_uid[slot] || bt_object_uid(s, tgt) != s->wpn_target_uid[slot]) return;
+    float ox, oy;
+    bt_melee_origin(s, s->wpn_count, slot, g, &ox, &oy);
+    s->wpn_melee_rot[slot] = bt_atan2f(s->ey[tgt] - oy, s->ex[tgt] - ox) + s->wpn_melee_spread[slot];
+}
+
 /* weapon.gd:181-185 -- `_physics_process` re-aims EVERY frame, and because the
  * Player's process runs before this frame's enemy motion in the engine's tree
  * walk, the angle it stores uses the positions the frame BEGINS with.  During a
@@ -1314,14 +1382,7 @@ BT_HD static void bt_melee_reaim_frame(BT_DEVICE BtState* s) {
          * rotation keeps updating 0.14172 -> 0.12764 -> ... -> -0.60064 toward
          * the corpse; the core held 0.14172 and its swing then missed the
          * enemy the game killed at row 267. */
-        unsigned short tgt = s->wpn_melee_target[slot];
-        if (tgt == BT_MELEE_NO_TARGET || tgt >= BT_MAX) continue;
-        unsigned int uid = bt_object_uid(s, tgt);
-        if (uid == 0u || uid != s->wpn_melee_target_uid[slot]) continue;
-        float ox, oy;
-        bt_melee_origin(s, (int)s->wpn_count, slot, G, &ox, &oy);
-        s->wpn_melee_rot[slot] = bt_atan2f(s->ey[tgt] - oy, s->ex[tgt] - ox)
-                               + s->wpn_melee_spread[slot];
+        bt_melee_track(s, slot, G);
     }
 }
 
@@ -1347,6 +1408,18 @@ BT_HD static int bt_melee_scan_slot(BT_DEVICE BtState* s, int slot,
         fx_rows = &BT_WEAPON_EFF_INDEX[(int)BT_WEAPONS[wid].fx_first];
     BT_DEVICE const float* fx_curse = s->wpn_fxcurse[slot];
 
+    for (int k = 0; k < n_effs; k++) {
+        BT_CONST_PTR(BtItemEff) e = &BT_ITEM_EFF_ROWS[fx_rows[k]];
+        if (e->opcode != BT_ITEMEFF_DEFLECT_PROJECTILES) continue;
+        for (int i = 0; i < s->pr_used; i++) {
+            if (!bt_saber_deflectable(s, i)) continue;
+            int hit = G->shape == BT_WEAPON_SHAPE_CIRCLE
+                ? bt_circle_overlap(bt_v2(cx, cy), G->hit_circle_r, bt_v2(s->prx[i], s->pry[i]), s->prrad[i])
+                : bt_weapon_rect_hits_circle(cx, cy, ang, G->hit_rect_hx, G->hit_rect_hy,
+                                            s->prx[i], s->pry[i], s->prrad[i]);
+            if (hit) bt_saber_deflect(s, slot, i, e->stats);
+        }
+    }
     int break_slot = 0;
     for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
         /* Neutral trees are hitbox targets too: the swing's Hitbox is an
@@ -1374,10 +1447,11 @@ BT_HD static int bt_melee_scan_slot(BT_DEVICE BtState* s, int slot,
         if (G->shape == BT_WEAPON_SHAPE_CIRCLE)
             hit = bt_circle_overlap(bt_v2(cx, cy), G->hit_circle_r,
                                     bt_v2(hx, hy), B->hurt_radius);
-        else
-            hit = bt_melee_rect_hits_circle(cx, cy, ang,
-                                            G->hit_rect_hx, G->hit_rect_hy,
-                                            hx, hy, B->hurt_radius);
+        else {
+            int whip = bt_weapon_is_whip(wid);
+            float half_x = whip ? bt_whip_half_width(G, st.max_range) : G->hit_rect_hx;
+            hit = bt_weapon_rect_hits_circle(cx, cy, ang, half_x, G->hit_rect_hy, hx, hy, B->hurt_radius);
+        }
         if (!hit) continue;
         if (eid != 0u) s->wpn_melee_hit[slot][eid >> 5] |= (1u << (eid & 31u));
         /* unit.gd:610-611 defers the Hurtbox handler, so the damage is
@@ -1441,6 +1515,11 @@ BT_HD static void bt_melee_step(BT_DEVICE BtState* s, int player_moving, float m
          * this module's t = 1 pose; the t = 0 idle pose (sprite x 24) is never
          * rendered inside a swing.  The render therefore runs on the ADVANCED
          * clock (see the frame-phase note at the render below). */
+        if (s->wpn_melee_shooting[slot]) bt_melee_track(s, slot, G);
+        if (s->wpn_melee_anim[slot] == BT_MELEE_ANIM_WHIP && s->wpn_melee_t[slot] * BT_DT >= 0.32f) {
+            s->wpn_melee_shooting[slot] = 0;
+            s->wpn_melee_t[slot] = 0;
+        }
         if (!s->wpn_melee_shooting[slot]) {
             if (s->wpn_cd[slot] > 0.0f) {
                 s->wpn_cd[slot] -= 1.0f;
@@ -1450,9 +1529,20 @@ BT_HD static void bt_melee_step(BT_DEVICE BtState* s, int player_moving, float m
             bt_melee_origin(s, count, slot, G, &ox, &oy);
             float detect = (float)st.max_range + (float)BT_WEAPON_DETECTION_RANGE;
             unsigned short tgt; float tdist;
-            int has = bt_melee_pick_target(s, ox, oy, (float)st.min_range, detect, &tgt, &tdist);
-            s->wpn_melee_target[slot] = tgt;
+            int has = bt_melee_select_target(s, ox, oy, (float)st.min_range, detect,
+                                             bt_weapon_is_whip(wid) ? st.max_range : 0, &tgt, &tdist);
+            int incoming = bt_saber_target(s, wid, ox, oy, (float)st.min_range, has ? tdist : detect);
+            if (incoming >= 0) {
+                tgt = (unsigned short)(BT_MAX + incoming);
+                tdist = bt_v2dist(bt_v2(ox, oy), bt_v2(s->prx[incoming], s->pry[incoming]));
+                has = 1;
+            }
+            s->wpn_target[slot] = tgt;
             s->wpn_melee_tdist[slot] = tdist;
+            if (has && tgt < BT_MAX)
+                s->wpn_melee_rot[slot] = bt_atan2f(s->ey[tgt] - oy, s->ex[tgt] - ox);
+            else if (!has)
+                s->wpn_melee_rot[slot] = s->wpn_melee_facing[slot] ? 0.0f : BT_PI;
             /* weapon.gd:268-291 should_shoot, shared by melee and ranged: the
              * band test is `Utils.is_between(_current_target[1], min_range,
              * max_range + 50)`, and `is_between(number: int, min_value: int,
@@ -1520,7 +1610,7 @@ BT_HD static void bt_melee_step(BT_DEVICE BtState* s, int player_moving, float m
              * frame; with the sprite animated to (px,py,rot) the collision
              * centre is  root + R(phi) * ( sprite_pos + R(rot) * hit_sprite ),
              * where hit_sprite = (hit_x - sprite_x, hit_y - sprite_y). */
-            float hox = G->hit_x - G->sprite_x;
+            float hox = (bt_weapon_is_whip(wid) ? bt_whip_half_width(G, st.max_range) : G->hit_x) - G->sprite_x;
             float hoy = G->hit_y - G->sprite_y;
             float lx = px + (bt_cosf(rot) * hox - bt_sinf(rot) * hoy);
             float ly = py + (bt_sinf(rot) * hox + bt_cosf(rot) * hoy);
