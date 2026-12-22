@@ -9,6 +9,12 @@
 static void capture(const BtState& state);
 static void spawn(const BtState& state, int slot);
 static void shot(const BtState& state);
+static void direct_hit(const BtState& state, int value);
+static void player_hit(const BtState& state, int value);
+static void acid_pool(const BtState& state);
+#define BT_DIRECT_HIT_OBSERVER(s, value) direct_hit(*(s), (int)(value))
+#define BT_PLAYER_HIT_OBSERVER(s, value) player_hit(*(s), (int)(value))
+#define BT_ACID_OBSERVER(s) acid_pool(*(s))
 #define BT_SPAWN_OBSERVER(s, slot) spawn(*(s), (slot))
 #define BT_SHOT_OBSERVER(s) shot(*(s))
 
@@ -28,6 +34,7 @@ struct Wave {
     int structures, pets, burning, burn_frames, steals, shifts, mapped;
     int evolution, mutants, mechs, samples, weapon_damage, weapon_range;
     int gold, parts, attack_speed;
+    int direct_damage, hits, damage_taken, acid_frames, acid_pools;
     float duration;
     std::map<std::string, std::array<int, 5>> stats;
 };
@@ -35,6 +42,21 @@ static std::map<int, Wave> measurements;
 static int until_wave;
 static bool measure_characters;
 static bool shift_active;
+
+static void direct_hit(const BtState& s, int value) {
+    if (measure_characters) measurements[s.wave].direct_damage += value;
+}
+
+static void player_hit(const BtState& s, int value) {
+    if (!measure_characters) return;
+    auto& wave = measurements[s.wave];
+    ++wave.hits;
+    wave.damage_taken += value;
+}
+
+static void acid_pool(const BtState& s) {
+    if (measure_characters) ++measurements[s.wave].acid_pools;
+}
 
 static void shot(const BtState& s) {
     if (until_wave && !s.done) ++measurements[s.wave].projectiles;
@@ -102,6 +124,7 @@ static void capture(const BtState& s) {
 }
 
 static void measure_character(BtState& s, Wave& w) {
+    if (s.acid_in_puddle) ++w.acid_frames;
     if (w.ticks == 1) {
         w.mapped = bt_wave_resource_index(&s) + 1;
         w.attack_speed = (int)bt_core_stat_read(&s, 15);
@@ -198,7 +221,10 @@ static void emit_waves() {
             first = false;
         }
         std::printf("}");
-        if (measure_characters)
+        if (measure_characters) {
+            std::printf(",\"direct_damage\":%d,\"hits\":%d,\"damage_taken\":%d,"
+                        "\"acid_frames\":%d,\"acid_pools\":%d",
+                        w.direct_damage, w.hits, w.damage_taken, w.acid_frames, w.acid_pools);
             std::printf(",\"structures\":%d,\"pets\":%d,\"burning\":%d,\"burn_frames\":%d,"
                         "\"mutants\":%d,\"mechs\":%d,\"steals\":%d,\"shifts\":%d,"
                         "\"mapped\":%d,\"gold\":%d,\"parts\":%d,\"attack_speed\":%d,"
@@ -206,6 +232,7 @@ static void emit_waves() {
                         w.structures, w.pets, w.burning, w.burn_frames, w.mutants, w.mechs,
                         w.steals, w.shifts, w.mapped, w.gold, w.parts, w.attack_speed,
                         w.samples, w.evolution, w.weapon_damage, w.weapon_range);
+        }
         std::printf("}");
     }
     std::printf("}");

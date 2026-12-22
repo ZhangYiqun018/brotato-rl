@@ -499,6 +499,7 @@ BT_HD static int bt_scalar_gold_spawn_attract(BT_DEVICE BtState* s);
 /* brotato_scalar_events.h is included AFTER brotato_pet_motion.h, which reads
  * the player's pickup_range scaled attract radius for its pet-owned gold. */
 BT_HD static float bt_scalar_attract_radius(BT_DEVICE BtState* s);
+BT_HD static void bt_loot_attract_on_damage(BT_DEVICE BtState* s);
 BT_HD static void bt_scalar_on_dodge(BT_DEVICE BtState* s, int enemy_slot);
 BT_HD static int bt_apply_atk_spd_mod_cd(int base_cd, float mod);
 BT_HD static int bt_apply_structure_attack_speed(BT_DEVICE BtState* s, int base_cooldown);
@@ -1177,6 +1178,10 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
                           neutral ? 1u : bt_enemy_body_layer(s, slot),
                           neutral ? 2177u : bt_enemy_body_mask(s, slot), /* neutral.tscn root filters */
                           BT_PHYS_MODE_CHARACTER);
+#ifdef BT_SPAWN_OBSERVER
+    // entity_spawner.gd:440,450，桥接层在诅咒和进化回调前记录生成属性。
+    BT_SPAWN_OBSERVER(s, slot);
+#endif
     /* DLC cursed enemy (curse_scene_effect_behavior.gd:50-65): the source runs
      * this on the spawner's `enemy_respawned` signal -- emitted AFTER every
      * spawn draw of the node and after set_source/charm (neither draws), i.e.
@@ -1186,9 +1191,6 @@ BT_HD static void bt_spawn_kind_at(BT_DEVICE BtState* s, int slot, int kind, flo
     /* evolution_scene_effect_behavior.gd:106-146 runs right after it. */
     if (!neutral) bt_enemy_evo_roll(s, slot, kind, (int)s->spawn_evo);
     else s->eevo[slot] = 0;
-#ifdef BT_SPAWN_OBSERVER
-    BT_SPAWN_OBSERVER(s, slot);
-#endif
 }
 
 /* Find a free enemy slot, culling a random live enemy (no loot, no credit) to
@@ -7953,6 +7955,7 @@ BT_HD static float bt_player_take_damage(BT_DEVICE BtState* s, float raw_dmg, in
         taken = bt_minf(taken, s->hp);
         s->hp -= taken;
     }
+    if (taken > 0.0f) bt_loot_attract_on_damage(s);
     if (taken > 0.0f && s->scalar_effect[BT_ISTR_DIE_IN_ONE_HIT] > 0.0f) s->hp = 0.0f;
     bt_combat_audio_player_hurt(s, 0);
     /* TempStatsPerIntervalEffect.reset_on_hit: clear accumulated temp stacks */
@@ -8001,6 +8004,9 @@ BT_HD static float bt_player_take_damage(BT_DEVICE BtState* s, float raw_dmg, in
     if (s->hp <= 0.0f && s->scalar_effect[BT_ISTR_DAMAGE_TAKEN_ON_MATERIALS] > 0.0f &&
         s->scalar_effect[BT_ISTR_MATERIALS_AS_HEALTH] <= 0.0f)
         s->materials = bt_maxf(0.0f, s->materials - overflow);
+#ifdef BT_PLAYER_HIT_OBSERVER
+    if (taken > 0.0f) BT_PLAYER_HIT_OBSERVER(s, taken);
+#endif
     s->dmg_taken += taken;
     if (bt_player_dead(s)) {
         s->iframe = 0.0f;

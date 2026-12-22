@@ -36,6 +36,9 @@ def wave_data(episode, until):
     for field in ("ticks", "materials", "consumables", "crates"):
         if sum(w[field] for w in result) != episode[field]:
             raise ValueError(f"逐波 {field} 与整局不一致")
+    if any("damage_taken" in w for w in result):
+        if sum(w["damage_taken"] for w in result) != episode["damage"]:
+            raise ValueError("逐波受伤量与整局不一致")
     return result[:-1] if episode["dead"] else result
 
 

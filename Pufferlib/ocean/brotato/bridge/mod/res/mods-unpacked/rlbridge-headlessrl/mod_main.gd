@@ -195,6 +195,8 @@ func _count_enemy(enemy) -> void:
 	kinds[key] = int(kinds.get(key, 0)) + 1
 	if _until_wave == 0:
 		return
+	if _measure_characters and not enemy.is_connected("took_damage", self, "_count_direct_hit"):
+		enemy.connect("took_damage", self, "_count_direct_hit")
 	if enemy is Boss:
 		if enemy.is_elite:
 			_wave_stats.elites += 1
@@ -210,7 +212,15 @@ func _count_enemy(enemy) -> void:
 	totals[2] += dmg
 
 
+func _count_direct_hit(_unit, value, _direction, _crit, _dodge, _protected, _armor, args, _type, _one_shot) -> void:
+	if args.from_player_index == 0 and not args.is_burning:
+		_wave_stats.direct_damage += int(value)
+
+
 func _count_health(_unit, hp, _max_hp) -> void:
+	if _measure_characters and hp < _last_health:
+		_wave_stats.hits += 1
+		_wave_stats.damage_taken += _last_health - int(hp)
 	_counts.damage += int(max(0, _last_health - hp))
 	_last_health = int(hp)
 
@@ -262,7 +272,8 @@ func _measure_arena(scene, player) -> void:
 			if _measure_characters:
 				_shift_active = false
 				_wave_stats.merge({"structures": 0, "pets": 0, "burning": 0, "burn_frames": 0,
-						"steals": 0, "shifts": 0,
+						"steals": 0, "shifts": 0, "hits": 0, "damage_taken": 0, "direct_damage": 0,
+						"acid_frames": 0, "acid_pools": 0,
 						"mapped": RunData.time_shifter_wave_mapping.get(RunData.current_wave, RunData.current_wave),
 						"attack_speed": Utils.get_stat(Keys.stat_attack_speed_hash, 0)})
 		var spawner = scene.get("_entity_spawner")
@@ -283,6 +294,7 @@ func _measure_arena(scene, player) -> void:
 		if _until_wave:
 			_wave_stats.ticks += 1
 		if _measure_characters:
+			_wave_stats.acid_frames += int(player.acid_in_puddle)
 			var arena = scene._entity_spawner
 			_wave_stats.structures = max(_wave_stats.structures, arena.structures.size())
 			_wave_stats.pets = max(_wave_stats.pets, arena.pets.size())
@@ -430,6 +442,8 @@ func _viewport_snapshot(scene) -> Dictionary:
 
 
 func _on_node_added(node: Node) -> void:
+	if _measure_characters and not _wave_stats.empty() and node is AcidPuddle:
+		_wave_stats.acid_pools += 1
 	if _until_wave and not _wave_stats.empty() and node is Projectile and node.get_parent().name == "EnemyProjectiles":
 		_wave_stats.projectiles += 1
 		var key := str(node.get_script().resource_path).get_file()

@@ -632,6 +632,9 @@ BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, float base, in
         taken += ctx->current_health_damage;
         if (ctx->one_shot && taken < pre_hp) taken = pre_hp;
     }
+#ifdef BT_DIRECT_HIT_OBSERVER
+    if (!s->eneutral[j] && from_player_index == 0) BT_DIRECT_HIT_OBSERVER(s, taken);
+#endif
     s->ehp[j] -= taken;
     /* unit.gd:305-306 `current_stats.health = max(0.0, health - full_dmg_value)`:
      * the game's health never goes below zero, and a dying node's health is read
