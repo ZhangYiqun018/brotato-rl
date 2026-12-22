@@ -33,17 +33,13 @@
  *   dest = Vector2(rand_range(px-dist, px+dist),
  *                  rand_range(py-dist, py+dist))              6 draws
  *   _get_next_cooldown(): rand_range(max(1, mc*0.7), mc*1.3)  3 draws
- * 14 draws in that order.  The sound + fruit land inside shoot(); the cooldown
- * draw lands on the animation-finished signal 0.1 s later -- this core does not
- * model the shoot animation for any turret (see the pet block in brotato_core.h),
- * so the draw is taken immediately after, matching that existing convention.
  */
 #pragma once
 
 /* garden_stats.tres `shooting_sounds` has exactly 3 entries. */
 #define BT_GARDEN_SOUNDS 3
 
-/* BT_GARDEN_SHOOT_DELAY / BT_GARDEN_ANIM_TAIL live in brotato_state.h. */
+
 
 /* main.gd:1446-1464: spawn one tier-0 (fruit) consumable at (x, y) with the
  * garden's own drop draws.  Only the pool slot is created here; the shared
@@ -104,7 +100,7 @@ BT_HD static void bt_structure_spawning_tick_cand(BT_DEVICE BtState* s,
             (void)bt_rng_bounded(&s->rng, BT_GARDEN_SOUNDS);
             bt_garden_emit_fruit(s, s->pet_x[p], s->pet_y[p]);
             s->pet_lm_timer[p] = 1.0f;
-            s->pet_timer[p] = BT_GARDEN_ANIM_TAIL;
+            s->pet_timer[p] = 6.0f / (60.0f * E->shooting_animation_speed) - 1e-6f;
             continue;
         }
         /* turret.gd:155-157 animation_finished -> turret.gd:121-128
@@ -115,7 +111,8 @@ BT_HD static void bt_structure_spawning_tick_cand(BT_DEVICE BtState* s,
         if (lo < 1.0f) lo = 1.0f;
         float hi = mc * 1.3f;
         s->pet_lm_timer[p] = 0.0f;
-        s->pet_timer[p] = bt_rand_range(s, lo, hi) / 60.0f;
+        // turret.gd:34–41,154–159，冷却归零当帧开始播放，0.2 秒时出果。
+        s->pet_timer[p] = (bt_rand_range(s, lo, hi) + 12.0f / E->shooting_animation_speed - 1.0f) / 60.0f;
     }
 }
 

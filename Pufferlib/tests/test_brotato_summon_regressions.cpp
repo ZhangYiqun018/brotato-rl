@@ -50,6 +50,74 @@ static void test_burn_entry_order() {
     assert(s.eburndmg[1] == 7 && s.eburn_spread[1] == 0);
 }
 
+static void test_burn_death_animation() {
+    // entity.tscn:134–141，entity.gd:71–80，unit.gd:908–923。
+    reset();
+    bt_spawn_kind_at(&s, 0, baby(), 800, 800, 0);
+    bt_apply_enemy_burn(&s, 0, 7, 3);
+    // unit.tscn:51–52、unit.gd:790–814。再次点燃不重启 0.5 秒的周期。
+    float reward = 0;
+    for (int i = 0; i < 29; ++i) bt_burn_tick(&s, &reward);
+    bt_apply_enemy_burn(&s, 0, 7, 3);
+    assert(s.eburn[0] == 61);
+    bt_queue_kill(&s, 0);
+    bt_drain_kill_q(&s);
+    assert(!s.ealive[0] && s.edying[0]);
+    for (int i = 1; i < 15; ++i) {
+        assert(bt_wfx_burning_enemies(&s) == 1);
+        bt_enemy_dying_step(&s);
+    }
+    assert(s.edying[0] && bt_wfx_burning_enemies(&s) == 0);
+}
+
+static void test_melee_target_death() {
+    // Godot 3.7-dev1，Knight 种子 806，第 206 帧失去目标，206–216 帧角度保持不变。
+    bt_core_init(&s, 806, 0, 1, BT_CHARACTER_KNIGHT, BT_WEAPON_IDX_WEAPON_HAMMER_2);
+    bt_spawn_kind_at(&s, 0, baby(), 800, 800, 0);
+    s.wpn_melee_shooting[0] = 1;
+    s.wpn_target[0] = 0;
+    s.wpn_target_uid[0] = bt_object_uid(&s, 0);
+    bt_melee_reaim_frame(&s);
+    assert(s.wpn_target_uid[0]);
+    float angle = s.wpn_melee_rot[0];
+    bt_queue_kill(&s, 0);
+    bt_drain_kill_q(&s);
+    s.ey[0] += 150;
+    bt_melee_reaim_frame(&s);
+    assert(s.edying[0] && !s.wpn_target_uid[0] && s.wpn_melee_rot[0] == angle);
+}
+
+static void test_romantic_contact() {
+    // romantic_effect_0.tres:7–15，charm_enemy_effect_behavior.gd:36–69，unit.gd:754–755。
+    bt_core_init(&s, 803, 0, 1, BT_CHARACTER_ROMANTIC, BT_WEAPON_IDX_WEAPON_SMG_1);
+    bt_core_stat_add(&s, 0, 200.0f);
+    bt_spawn_kind_at(&s, 0, baby(), 800, 800, 0);
+    bt_spawn_kind_at(&s, 1, baby(), 800, 800, 0);
+    s.emax[0] = s.emax[1] = s.ehp[1] = 100;
+    s.ehp[0] = 25;
+    bt_wfx_charm_on_hit(&s, 0, nullptr, 0);
+    assert(!s.e_charmed[0]);
+    s.ehp[0] = 24;
+    bt_wfx_charm_on_hit(&s, 0, nullptr, 0);
+    assert(s.e_charmed[0] && s.charm_count[0] == 1);
+    // weapon.tscn:39–42，魅惑后的碰撞层是 PETS_BIT，不在武器的范围掩码中。
+    unsigned short target;
+    float distance;
+    s.e_hold_tick[0] = s.e_hold_tick[1] = -1;
+    assert(bt_ranged_pick_target(&s, 750, 800, 0, 400, &target, &distance) && target == 1);
+    assert(bt_melee_pick_target(&s, 750, 800, 0, 400, &target, &distance) && target == 1);
+    float reward = 0;
+    bt_charm_contact_step(&s, &reward);
+    float hp = s.ehp[1];
+    assert(hp < 100);
+    s.e_charm_timer[0] -= 2 * BT_DT;
+    bt_charm_contact_step(&s, &reward);
+    assert(s.ehp[1] == hp);
+    s.ehx[1] = 1100;
+    bt_charm_contact_step(&s, &reward);
+    assert(s.ehp[1] < hp);
+}
+
 static void test_builder_volley() {
     // builder_turret.gd:92-101,139-148, weapon_service.gd:94-99, summons.gd profiles 5,6,8.
     const int ranges[] = {29, 30, 149, 150, 299, 300};
@@ -63,6 +131,11 @@ static void test_builder_volley() {
         assert(s.pet_range[p] == 300 + ranges[i]);
         assert(bt_spawn_kind(&s, baby(), 930, 800));
         float obs[BT_OBS_SIZE], reward, terminal;
+        // builder_turret.tscn:19，turret_shoot_animation.tres:37–41，0.2 秒出弹。
+        for (int frame = 1; frame < 12; ++frame) {
+            bt_core_step(&s, 0, obs, &reward, &terminal);
+            assert(s.pr_cre_next == 0);
+        }
         bt_core_step(&s, 0, obs, &reward, &terminal);
         int shots = 0;
         for (int j = 0; j < s.pr_used; ++j)
@@ -160,6 +233,9 @@ int main() {
     test_pet_secondary_attacks();
     test_turret_animation();
     test_burn_entry_order();
+    test_burn_death_animation();
+    test_melee_target_death();
+    test_romantic_contact();
     test_builder_volley();
     test_pet_targets_and_speed();
     test_ratzilla_target();

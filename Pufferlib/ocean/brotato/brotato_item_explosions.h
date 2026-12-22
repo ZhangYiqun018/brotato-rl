@@ -251,7 +251,7 @@ BT_HD static void bt_item_expl_reset(BT_DEVICE BtState* s) {
         e->hit.n = 0;
         e->hit_overflow = 0;
         e->alive = 0;
-        e->has_src = 0; e->src_uid = 0u; e->src_from = BT_HIT_FROM_OTHER;
+        e->pending_overkill = 0; e->has_src = 0; e->src_uid = 0u; e->src_from = BT_HIT_FROM_OTHER;
         e->src_fx_first = 0; e->src_fx_count = 0; e->src_slot = 0;
         /* a fresh main.tscn starts with an EMPTY scene-keyed node cache: every
          * node is instantiated on demand again, so each one sounds again. */
@@ -361,7 +361,7 @@ BT_HD static int bt_item_expl_spawn_geom(BT_DEVICE BtState* s, int scene_row, fl
      * of this 3-frame window is therefore hit.  Only the words this explosion
      * actually touched are cleared before reuse (bt_wproj_clear_targets). */
     e->hit.n = 0;
-    e->has_src = 0; e->src_uid = 0u; e->src_from = BT_HIT_FROM_OTHER;
+    e->pending_overkill = 0; e->has_src = 0; e->src_uid = 0u; e->src_from = BT_HIT_FROM_OTHER;
     e->src_fx_first = 0; e->src_fx_count = 0; e->src_slot = 0;
     e->alive = 1;
     s->expl.n_spawned++;
@@ -573,6 +573,35 @@ BT_HD static double bt_enemy_hit_value(BT_DEVICE BtState* s, int j, double base,
     return bt_enemy_damage_value(s, j, value, is_crit, armor, ctx, 0, &armor_changed);
 }
 
+// enemy.gd:320–331，爆炸造成的击杀也会触发过量伤害效果。
+BT_HD static void bt_explode_on_overkill(BT_DEVICE BtState* s, int enemy_slot, float killing_blow) {
+    if (s->eneutral[enemy_slot]) return;
+    for (int a = 0; a < s->n_bk_active; a++) {
+        int r = (int)s->bk_active[a];
+        BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[r];
+        if (!bt_eff_is(E, BT_ISTR_EXPLODE_ON_OVERKILL)) continue;
+        for (int c = 0, n = bt_row_owned(s, r); c < n; c++) {
+            int bv = 0, bv2 = 0;
+            if (!bt_row_get(s, r, E, c, &bv, &bv2)) break;
+            if (killing_blow >= s->emax[enemy_slot] * ((float)bv * 0.01f)) {
+                int slot = bt_item_expl_on_key(s, BT_ISTR_EXPLODE_ON_OVERKILL,
+                                               s->ex[enemy_slot], s->ey[enemy_slot]);
+                if (slot < 0) return;
+                // run_data.gd:2459–2471，延迟调用共用同一个参数对象，结算时读取最后写入的位置。
+                BT_DEVICE BtExplosion* latest = &s->expl.e[slot];
+                latest->pending_overkill = 1;
+                for (int i = 0; i < s->expl.used; ++i) {
+                    BT_DEVICE BtExplosion* pending = &s->expl.e[i];
+                    if (!pending->pending_overkill) continue;
+                    pending->x = latest->x;
+                    pending->y = latest->y;
+                }
+                return;
+            }
+        }
+    }
+}
+
 BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, double base, int is_crit,
                                      float crit_dmg,
                                      float burn_chance, float burn_dmg, float burn_dur,
@@ -630,9 +659,6 @@ BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, double base, i
         taken += ctx->current_health_damage;
         if (ctx->one_shot && taken < pre_hp) taken = pre_hp;
     }
-#ifdef BT_DIRECT_HIT_OBSERVER
-    if (!s->eneutral[j] && from_player_index == 0) BT_DIRECT_HIT_OBSERVER(s, taken);
-#endif
     s->ehp[j] -= taken;
     /* unit.gd:305-306 `current_stats.health = max(0.0, health - full_dmg_value)`:
      * the game's health never goes below zero, and a dying node's health is read
@@ -642,8 +668,13 @@ BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, double base, i
      * EXACT `randf() <= chance` (bt_chance, no draw at chance 0), not a
      * quantized integer surrogate.  (can_burn_enemies is seeded true by
      * player_run_data.gd:501, so that gate never blocks this core.) */
-    if (bt_chance(s, burn_chance))
-        bt_apply_enemy_burn(s, j, burn_dmg, burn_dur);
+    int ignited = bt_chance(s, burn_chance);
+    if (ignited) bt_apply_enemy_burn(s, j, burn_dmg, burn_dur);
+#ifdef BT_DIRECT_HIT_OBSERVER
+    // unit.gd:720–728，点燃本次命中的标记与目标此前的燃烧状态独立。
+    if (!s->eneutral[j] && from_player_index == 0 && !ignited && !(ctx && ctx->ignited))
+        BT_DIRECT_HIT_OBSERVER(s, taken);
+#endif
     /* ChanceStatDamageEffect procs are event-driven in the source
      * (handle_stat_damages), so no shipped caller passes a nonzero
      * proc_chance/proc_dmg here; kept exact for a future one:
@@ -666,7 +697,8 @@ BT_HD static float bt_enemy_take_hit(BT_DEVICE BtState* s, int j, double base, i
         /* Curse behavior credits the purse directly, before death callbacks. */
         if (from_player_index >= 0 && !s->eneutral[j]) {
             (void)bt_enemy_curse_player_kill_gold(s, j);
-            bt_enemy_evo_player_kill(s, j);   /* the next effect behaviour */
+            bt_enemy_evo_player_kill(s, j);
+            if (!ctx) bt_explode_on_overkill(s, j, taken);
         }
         /* unit.gd:344-356: die() is DEFERRED, so the death callbacks (loot /
          * XP / spawn_loot RNG) run after every hit of this flush, in hit order.
@@ -875,6 +907,7 @@ BT_HD static int bt_item_expl_tick_cand(BT_DEVICE BtState* s, BT_THREAD float* r
      * hit.  A direct caller of this tick (tests, tools) gets the same kills the
      * frame would. */
     bt_drain_kill_q(s);
+    for (int i = 0; i < s->expl.used; ++i) s->expl.e[i].pending_overkill = 0;
     return killed;
 }
 

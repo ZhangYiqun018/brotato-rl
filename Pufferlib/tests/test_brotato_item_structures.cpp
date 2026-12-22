@@ -344,7 +344,7 @@ int main(void) {
                    "bloody_hand lose_hp_per_second = 1");
         /* one second into a wave the LoseHealthTimer tick takes 1 hp */
         A.phase = 0; A.done = 0;
-        A.tick_in_wave = 60;
+        A.tick_in_wave = 58;
         A.hp = A.max_hp;
         float lost = bt_scalar_lose_hp_tick(&A);
         check_near(lost, 1.0f, 1e-3f, "the LoseHealthTimer tick costs 1 hp");

@@ -15,7 +15,9 @@ BT_HD static int bt_turret_animation_shoot(BT_DEVICE BtState* s, int p, int has_
     if (elapsed == 0.0f && !has_target) return 0;
     float speed = BT_ITEM_EFF_ROWS[s->pet_row[p]].shooting_animation_speed;
     float cooldown = bt_maxf(1.0f, (float)bt_turret_cooldown(s, p));
-    speed = bt_maxf(speed, bt_minf(3.0f, 18.0f / cooldown));
+    // builder_turret.gd:166–168 覆盖普通炮塔的动画速度上限。
+    float limit = s->pet_opcode[p] == BT_ITEMEFF_BUILDER_TURRET ? 5.0f : 3.0f;
+    speed = bt_maxf(speed, bt_minf(limit, 18.0f / cooldown));
     float next = elapsed + speed;
     s->pet_lm_timer[p] = next;
     if (next >= 18.0f) {

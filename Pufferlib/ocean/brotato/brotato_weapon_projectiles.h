@@ -876,8 +876,7 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
      * like the source's charm() setting _absorb_next_damage before
      * take_damage.  Same consumer and the same point as the melee Hitbox
      * hit; the enemy-side timer/damage is EnemyMotionIntegration's. */
-    if (bt_wfx_charm_roll(s, j, (int)s->charm_count[0], 999, rows, n_rows, 1.0f))
-        bt_enemy_lifecycle_charm(s, j, 0);
+    bt_wfx_charm_on_hit(s, j, rows, n_rows);
     /* (0b) the same on_hurt phase feeds enemy_percent_damage_taken from
      * this hitbox's own rows gated by its own immutable scaling view (a
      * shot with no view passes 0/0, so only a stat_all row applies --
@@ -932,7 +931,7 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
          * can_burn_enemies is seeded > 0 for every player
          * (player_run_data.gd:501), so the source gate never blocks it; the
          * primitive is then called with burn = 0 so it cannot roll twice. */
-        (void)bt_wfx_weapon_burn_from(s, j, p->owner_uid,
+        int ignited = bt_wfx_weapon_burn_from(s, j, p->owner_uid,
                 bt_wfx_scalar_keyed(s, BT_ISTR_CAN_BURN_ENEMIES),
                 p->burn_chance, p->burn_dmg, p->burn_dur);
         /* unit.gd:280 `Utils.get_chance_success(crit_chance)` ==
@@ -957,6 +956,7 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
         ctx.owner_uid = p->owner_uid;
         ctx.attack_id = p->attack_id;
         ctx.weapon_id = p->src_weapon_id;
+        ctx.ignited = ignited;
         ctx.was_crit = 0;
         ctx.crit_chance = p->crit_chance;
         int k = 0;

@@ -552,29 +552,10 @@ BT_HD static float bt_scalar_on_kill(BT_DEVICE BtState* s) {
     return bt_scalar_chance_damages(s, BT_ISTR_DMG_WHEN_DEATH);
 }
 
-/* ---------------------------------------------------------------------------
- * LoseHealthTimer tick -> self damage (player.gd:125-126, 833-839, 411-535).
- * The Timer has Timer defaults (player.tscn:1377): wait_time 1.0 s, repeating,
- * started in _ready, so the first tick lands 1.0 s into the wave and every
- * second after. The core derives the phase from tick_in_wave (same convention
- * as entity_spawner's StructureTimer).
- * take_damage is called with dodgeable=false, armor_applied=false,
- * bypass_invincibility=true:
- *   - NO dodge roll, NO armor coefficient, and NO iframe is consumed or
- *     respected (the player takes the raw value even mid-invincibility);
- *   - hp -= clamp(value, 0, hp)  -> the blow can kill;
- *   - dmg_taken > 0 fires explode_on_hit, i.e. the Bull's REAL explosion
- *     (player.gd:475-480 -> explode() -> explosion.tscn), not a DPS grant.
- * Returns the HP lost (0 when the effect is not owned or the frame is off).
- *
- * DELIBERATE NON-REPRODUCTION: the source keeps ONE shared `_take_damage_args`
- * and only ever sets bypass_invincibility=true, so once this timer has fired,
- * every later `damage_effect` (consumable damage etc.) also bypasses iframes.
- * That leak is not reproduced: enemy/projectile damage keeps its iframe rules.
- * ------------------------------------------------------------------------- */
+// player.gd:147–148,974–985,1000–1006。建场时已过一帧，本次结算使用帧末时间。
 BT_HD static float bt_scalar_lose_hp_tick(BT_DEVICE BtState* s) {
-    if (s->phase != 0 || s->done) return 0.0f;
-    if (s->tick_in_wave <= 0 || (s->tick_in_wave % 60) != 0) return 0.0f;
+    if (s->phase != 0 || s->done || s->end_wave_active) return 0.0f;
+    if ((s->tick_in_wave + 2) % 60 != 0) return 0.0f;
     float value = bt_floorf(s->scalar_effect[BT_ISTR_LOSE_HP_PER_SECOND]);
     if (value <= 0.0f) return 0.0f;
     float reward = 0.0f;

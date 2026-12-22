@@ -356,7 +356,7 @@ BT_HD static int bt_melee_select_target(BT_DEVICE BtState* s, float ox, float oy
     float best_d2 = 0.0f;
     float min2 = min_range * min_range;
     for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
-        if (!s->ealive[j]) continue;
+        if (!s->ealive[j] || s->e_charmed[j]) continue;
         if (s->e_jump_flags[j] & 1u) continue;   /* body collision off mid jump */
         if (s->e_box[j] & BT_EBOX_NO_BODY) continue;   /* _collision.disabled */
         float dx = s->ex[j] - ox, dy = s->ey[j] - oy;
@@ -712,8 +712,7 @@ BT_HD static int bt_melee_hit_enemy(BT_DEVICE BtState* s, int slot, unsigned sho
      *     source is owned; with none the accumulated chance is 0 and bt_chance
      *     draws nothing (the charm_enemy_effect_behavior.tscn max_charm_count is
      *     999).  Same consumer the projectile hit uses. */
-    if (bt_wfx_charm_roll(s, enemy, (int)s->charm_count[0], 999, rows, n_rows, 1.0f))
-        bt_enemy_lifecycle_charm(s, enemy, 0);
+    bt_wfx_charm_on_hit(s, enemy, rows, n_rows);
 
     /* (0b) the SAME on_hurt phase also feeds the enemy_percent_damage_taken
      *      behavior (the melee lute rows 857/863/864/865, key stat_all; the
@@ -774,11 +773,9 @@ BT_HD static int bt_melee_hit_enemy(BT_DEVICE BtState* s, int slot, unsigned sho
      *     comes FIRST (GDScript short-circuits left to right), then the
      *     `not hitbox.is_healing` and `can_burn_enemies > 0` gates -- so an
      *     is_healing hitbox still consumes its burn roll and applies nothing. */
-    if (!exploding)
-        (void)bt_wfx_weapon_burn_from(s, enemy, uid,
-                                       st->is_healing ? 0.0f
-                                                      : bt_wfx_scalar_keyed(s, BT_ISTR_CAN_BURN_ENEMIES),
-                                       st->burn_chance, st->burn_dmg, st->burn_dur);
+    int ignited = !exploding && bt_wfx_weapon_burn_from(s, enemy, uid,
+        st->is_healing ? 0.0f : bt_wfx_scalar_keyed(s, BT_ISTR_CAN_BURN_ENEMIES),
+        st->burn_chance, st->burn_dmg, st->burn_dur);
 
     int was_crit = 0, one_shot = 0, killed = 0;
     float killing_blow = 0.0f;
@@ -804,6 +801,7 @@ BT_HD static int bt_melee_hit_enemy(BT_DEVICE BtState* s, int slot, unsigned sho
         ctx.owner_uid = uid;
         ctx.attack_id = attack_id;
         ctx.weapon_id = wid;
+        ctx.ignited = ignited;
         ctx.was_crit = 0;
         ctx.crit_chance = st->crit_chance;
 
@@ -1318,7 +1316,12 @@ BT_HD static void bt_melee_mhit_drain(BT_DEVICE BtState* s) {
 
 BT_HD static void bt_melee_track(BT_DEVICE BtState* s, int slot, BT_CONST_PTR(BtWeaponGeom) g) {
     unsigned short tgt = s->wpn_target[slot];
-    if (tgt >= BT_MAX || !s->wpn_target_uid[slot] || bt_object_uid(s, tgt) != s->wpn_target_uid[slot]) return;
+    // weapon.gd:426–437，目标死亡或退出范围时清空引用，即使死亡动画还在播放。
+    if (tgt >= BT_MAX || !s->wpn_target_uid[slot]) return;
+    if (!s->ealive[tgt] || s->e_charmed[tgt] || bt_object_uid(s, tgt) != s->wpn_target_uid[slot]) {
+        s->wpn_target_uid[slot] = 0;
+        return;
+    }
     float ox, oy;
     bt_melee_origin(s, s->wpn_count, slot, g, &ox, &oy);
     s->wpn_melee_rot[slot] = bt_atan2f(s->ey[tgt] - oy, s->ex[tgt] - ox) + s->wpn_melee_spread[slot];
@@ -1351,16 +1354,6 @@ BT_HD static void bt_melee_reaim_frame(BT_DEVICE BtState* s) {
         if (!bt_weapon_stats(s, slot, &st)) continue;
         if (st.kind != BT_WEAPON_KIND_MELEE) continue;
         BT_CONST_PTR(BtWeaponGeom) G = &BT_WEAPON_GEOM[BT_WEAPONS[wid].geom];
-        /* weapon.gd:256-258 gates on `is_instance_valid(_current_target[0])`,
-         * NOT on the target being alive: a unit that dies keeps its node (and
-         * its global_position) until the pool frees it, so the swing KEEPS
-         * turning toward the corpse.  The core's identity for that is the
-         * source-object uid taken at the swing start -- a recycled slot is a
-         * DIFFERENT node and must not be tracked.  Measured (retail Knight,
-         * rows 263-269): the stored target dies at 263 and the game's weapon
-         * rotation keeps updating 0.14172 -> 0.12764 -> ... -> -0.60064 toward
-         * the corpse; the core held 0.14172 and its swing then missed the
-         * enemy the game killed at row 267. */
         bt_melee_track(s, slot, G);
     }
 }

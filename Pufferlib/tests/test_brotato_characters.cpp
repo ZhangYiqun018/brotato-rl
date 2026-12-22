@@ -80,6 +80,17 @@ static void material_pickup_effects(void) {
     float obs[BT_OBS_SIZE], reward, hp;
     float terminal;
 
+    // farmer_effect_1.tres:7–9、farmer_effect_2b.tres:7–11、player.gd:1074–1092。
+    init(BT_CHARACTER_FARMER);
+    A.con_used = 1;
+    A.conkind[0] = BT_CONS_FRUIT;
+    A.hp = A.p_max_hp - 1;
+    for (int i = 0; i < 3; ++i) {
+        A.conalive[0] = 1;
+        bt_loot_consumable_take(&A, 0);
+        check_near(A.harvest, 20.0f + i, 0.0f, "Farmer gains harvesting only when already full");
+    }
+
     init(BT_CHARACTER_DRUID);
     A.scalar_effect[BT_ISTR_POISONED_FRUIT] = 100.0f;
     check(bt_loot_consumable_for_tier(&A, BT_LOOT_TIER_COMMON) == BT_CONS_POISONED_FRUIT,
@@ -425,13 +436,30 @@ static void explosive_character_effects(void) {
     init(BT_CHARACTER_OGRE);
     enemy = spawn_test_enemy(500.0f, 500.0f, 100.0f);
     int gold_added = 0;
-    /* enemy.gd:328 compares killing_blow with max_health * value / 100. */
-    bt_wfx_on_player_kill(&A, enemy, 0, 250.0f, 0, 0, &gold_added);
+    // enemy.gd:320–331，ogre_effect_0.tres:11，过量伤害阈值包含最大生命的两倍。
+    bt_wfx_on_player_kill(&A, enemy, 0, 199.0f, 0, 0, &gold_added);
+    check(A.expl.n_spawned == 0, "Ogre stays below the overkill threshold");
+    bt_wfx_on_player_kill(&A, enemy, 0, 200.0f, 0, 0, &gold_added);
     check(A.expl.n_spawned == 1,
           "Ogre lethal overkill kill callback spawns one explosion");
     check(A.expl.e[0].x >= 490.0f && A.expl.e[0].x <= 510.0f &&
           A.expl.e[0].y >= 490.0f && A.expl.e[0].y <= 510.0f,
           "explode_on_overkill uses the dying enemy position with the source offset");
+    spawn_test_enemy(510.0f, 500.0f, 5.0f);
+    bt_item_expl_tick(&A, &explosion_reward);
+    bt_item_expl_tick(&A, &explosion_reward);
+    check(A.expl.n_spawned == 2, "Ogre overkill from an explosion triggers another explosion");
+    // Godot 3.7-dev1，种子 806，同一帧在 (700,500)、(1200,500) 调用两次，均在 (1194,492) 爆炸。
+    init(BT_CHARACTER_OGRE);
+    int first = spawn_test_enemy(700, 500, 100);
+    int second = spawn_test_enemy(1200, 500, 100);
+    bt_explode_on_overkill(&A, first, 200);
+    bt_explode_on_overkill(&A, second, 200);
+    check(A.expl.n_spawned == 2 && A.expl.e[0].x == A.expl.e[1].x && A.expl.e[0].y == A.expl.e[1].y &&
+          A.expl.e[0].x >= 1190 && A.expl.e[0].x <= 1210, "deferred overkills share the last position");
+    bt_item_expl_tick(&A, &explosion_reward);
+    bt_explode_on_overkill(&A, first, 200);
+    check(A.expl.e[0].x >= 1190, "a later flush preserves the earlier explosions");
 
     init(BT_CHARACTER_CHEF);
     enemy = spawn_test_enemy(500.0f, 500.0f, 500.0f);
@@ -541,12 +569,11 @@ int main(void) {
 
     printf("[2b] Saver: materials-scaled damage link\n");
     {
-        /* saver_effect_2.tres:7, 9, 14-16: stat_percent_damage gains
-         * int(materials / 25) from the starting 30 gold. */
+        // main.gd:1767–1780，Godot 种子 809 首帧余额 36，saver_effect_2.tres:14–16。
         init(BT_CHARACTER_SAVER);
-        check_near(A.materials, 30.0f, 0.0f, "Saver starts with 30 gold");
+        check_near(A.materials, 36.0f, 0.0f, "Saver earns interest on entering the first wave");
         check_near(bt_core_stat_read(&A, 5), 1.0f, 0.0f,
-                   "Saver damage link is int(30 / 25)");
+                   "Saver damage link is int(36 / 25)");
         A.materials = 24.0f;
         bt_recompute_links(&A);
         check_near(bt_core_stat_read(&A, 5), 0.0f, 0.0f,
@@ -1054,7 +1081,7 @@ int main(void) {
                    "Time Shifter halves a base 3 consumable with -50 percent");
         init(BT_CHARACTER_SICK);
         A.hp = A.max_hp;
-        A.tick_in_wave = 60;
+        A.tick_in_wave = 58;
         check_near(bt_scalar_lose_hp_tick(&A), 1.0f, 0.0f,
                    "Sick loses one HP at the one-second timer tick");
         init(BT_CHARACTER_GOLEM);

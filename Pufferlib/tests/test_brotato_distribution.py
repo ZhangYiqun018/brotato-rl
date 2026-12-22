@@ -12,6 +12,7 @@ BRIDGE = TESTS.parent / "ocean/brotato/bridge"
 sys.path.insert(0, str(BRIDGE))
 from compare_distribution import compile_sim, method_lines, simulate
 from character_distribution import ROSTER
+from character_stats import holm, paired_p
 from distribution_stats import Comparison
 from eval_game import MIN_GAME_MEMORY_KIB, available_kib, game_parallel
 from wave_distribution import reach_comparison, reach_interval, wave_data
@@ -103,10 +104,25 @@ def test_real_core_against_recording(tmp_path):
     assert completed >= 1
 
 
+def test_paired_materials():
+    # Godot 3.7-dev1 与 ba8d397，Time Shifter 第 11 波，种子 702–747，步长 3。
+    game = [9, 0, 102, 0, 12, 0, 0, 16, 12, 11, 191, 0, 8, 8, 16, 0]
+    sim = [33, 20, 219, 0, 42, 2, 8, 32, 15, 7, 225, 24, 26, 61, 2, 2]
+    diff = [s - g for s, g in zip(sim, game, strict=True)]
+    assert paired_p(diff) == 164 / 65536
+    assert paired_p([0]) == 1
+    rows = [{"p": paired_p(x)} for x in (diff[:8], diff, diff[8:])]
+    holm(rows, "adjusted")
+    assert rows[1]["adjusted"] == 3 * 164 / 65536
+    assert rows[0]["adjusted"] == 2 * (2 / 128)
+    assert rows[2]["adjusted"] >= rows[0]["adjusted"]
+
+
 def test_character_distribution(tmp_path):
     exe = compile_sim(tmp_path)
     results = {}
-    for seed, (character, weapon) in enumerate(ROSTER.items(), 601):
+    for index, (character, weapon) in enumerate(ROSTER.items()):
+        seed = 601 + index if index < 8 else 801 + index - 8
         data = subprocess.check_output([str(exe), str(seed), "12000", "1", "3", "0", character, weapon])
         results[character] = wave_data(json.loads(data), 3)
     # v1.2.0.7、Godot 3.7-dev1，危险 6 无尽无敌脚本，种子 601–608 的战斗观测与逐波摘要。
@@ -124,6 +140,17 @@ def test_character_distribution(tmp_path):
     assert results["droid"][0]["parts"] == 0 and results["droid"][1]["parts"] == 1
     assert results["brawler"][0]["weapon_range"] == 125
     assert results["brawler"][0]["weapon_damage"] == 8
+    # Godot 3.7-dev1，种子 801–816 首波观测。810 的 LoseHealthTimer 每秒扣血一次。
+    assert results["builder"][0]["structures"] == results["farmer"][0]["structures"] == 1
+    assert results["technomage"][0]["structures"] == 2
+    assert all(w["direct_damage"] == 0 and w["burn_frames"] > 0 for w in results["mage"])
+    assert results["knight"][0]["weapon_damage"] == 49
+    assert results["ogre"][0]["attack_speed"] == -50
+    assert results["doctor"][0]["attack_speed"] == -100
+    assert results["ghost"][0]["weapon_range"] == 170
+    assert results["one_arm"][0]["attack_speed"] == 200
+    assert [w["hits"] for w in results["sick"]] == [20, 25, 30]
+    assert [w["damage_taken"] for w in results["sick"]] == [20, 25, 30]
     # Godot 3.7-dev1，种子 701，Engineer 第 1 波，unit.gd:476–490 的 took_damage 含过量伤害。
     first = json.loads(subprocess.check_output(
         [str(exe), "701", "12000", "1", "1", "0", "engineer", "weapon_wrench_1"]))
