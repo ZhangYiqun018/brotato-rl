@@ -302,8 +302,7 @@ __global__ void bt_gpu_snap_init_kernel(int num_envs, BtRng* __restrict__ pool_r
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i == 0) bt_rng_seed(pool_rng, BT_SNAP_POOL_SEED);
     if (i >= num_envs) return;
-    bt_u64 seed = (i == 0) ? (bt_u64)1 : (bt_u64)i;
-    bt_snap_env_rng_init(&env_rng[i], seed);
+    bt_snap_env_rng_init(&env_rng[i], (bt_u64)i);
 }
 
 // Single-thread deterministic planner on device: avoids host round-trips,
@@ -421,6 +420,7 @@ static int bt_gpu_step_block(int n) {
     // Each block uses one warp. Smaller groups shorten divergent enemy loops
     // while the whole batch fits in one wave of resident blocks.
     int capacity = sms * blocks;
+    if (n <= 3 * capacity) return 3;
     if (n <= 4 * capacity) return 4;
     if (n <= 8 * capacity) return 8;
     if (n <= 16 * capacity) return 16;

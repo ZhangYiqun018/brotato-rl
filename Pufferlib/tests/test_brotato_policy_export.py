@@ -829,6 +829,8 @@ def _native_cuda_probe():
     still run them: the probe is a parity check, not a capacity test, and this
     box is shared with other agents.
     """
+    if os.environ.get("BROTATO_TEST_NO_CUDA"):
+        return None
     probe_src = _POLICY_DIR / "native_forward_probe.cu"
     binary = Path("/tmp/omp_brotato_policy_native_forward_probe")
     if (not binary.exists()

@@ -8,6 +8,34 @@
 static BtState state;
 static BtPhysWorld reference, candidate;
 
+static bool compare_contact_limit(int isolated_pairs) {
+    // C(23, 2) = 253 overlapping circles' pairs, plus disjoint two-body groups.
+    bt_phys_world_init(&reference, BT_DT, 8);
+    reference.body_count = 23 + 2 * isolated_pairs;
+    for (int i = 0; i < reference.body_count; ++i) {
+        float x = i < 23 ? 100.f + i : 200.f + 100.f * ((i - 23) / 2) + (i & 1);
+        BtPhysicsBody &body = reference.bodies[i];
+        body = bt_phys_body_circle(bt_v2(x, 100.f), bt_v2zero(), 20.f, 1.f, 1, 1, BT_PHYS_MODE_CHARACTER);
+        body.vel = bt_v2(-i, i);
+        body.friction = 0.1f;
+    }
+    bt_phys_begin_step(&reference);
+    bt_phys_update_pairs(&reference);
+    bt_phys_setup_pairs(&reference);
+    bt_phys_sort_pairs(&reference);
+    int active = 0;
+    for (int k = 0; k < reference.active_pair_count; ++k) {
+        const BtPhysPair &p = reference.pairs[reference.active_pairs[k]];
+        if (!p.collided) continue;
+        for (int j = 0; j < p.contact_count; ++j) active += p.contacts[j].active;
+    }
+    if (active != 253 + isolated_pairs) return false;
+    candidate = reference;
+    bt_phys_solve_sorted(&reference);
+    bt_phys_grid_solve(&candidate);
+    return std::memcmp(&reference, &candidate, sizeof(reference)) == 0;
+}
+
 static bool compare_steps(const char *name, int steps) {
     candidate = reference;
     for (int t = 0; t < steps; ++t) {
@@ -23,6 +51,11 @@ static bool compare_steps(const char *name, int steps) {
 }
 
 int main() {
+    for (int pairs : {2, 3, 4}) {
+        if (compare_contact_limit(pairs)) continue;
+        std::fprintf(stderr, "solver mismatch at %d contacts\n", 253 + pairs);
+        return 1;
+    }
     bt_core_init_rng(&state, 1, 0, 1, BT_CHARACTER_DEMON,
                      bt_weapon_id_from_name("weapon_ghost_scepter_1"), 1);
     state.invulnerable = 1;

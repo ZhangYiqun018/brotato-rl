@@ -734,8 +734,21 @@ static float u2f(unsigned int b) {
 }
 
 // ---------------------------------------------------------------------------
-static double dense_batch(int n, int offset, int warmup, int steps) {
-    Batch b(n, 0, 1, "demon", "weapon_ghost_scepter_1", 1, 1, 20, 1, 0, 0.0f, 1, 1);
+static size_t batch_capacity(size_t free_mem) {
+    const size_t bytes = sizeof(Env) + BT_OBS_SIZE * sizeof(obs_t) + 3 * sizeof(float) + BT_ACTIONS;
+    // Leave room for device stacks and lazy CUDA allocations, then balance the final batch.
+    return (free_mem - free_mem / 8) / bytes;
+}
+
+static int dense_batch_limit(int total, size_t free_mem) {
+    const size_t capacity = batch_capacity(free_mem);
+    require(capacity > 0, "insufficient device memory for dense benchmark");
+    const size_t batches = 1 + (total - 1) / capacity;
+    return (int)(1 + (total - 1) / batches);
+}
+
+static double dense_batch(int n, int offset, int warmup, int steps, int wave) {
+    Batch b(n, 0, 1, "demon", "weapon_ghost_scepter_1", 1, 1, wave, 1, 0, 0.0f, 1, 1);
     b.reset();
     std::vector<int> actions(n);
     for (int i = 0; i < n; i++) actions[i] = action_for(0, offset + i);
@@ -750,11 +763,11 @@ static double dense_batch(int n, int offset, int warmup, int steps) {
     int enemies = 0;
     for (int i = 0; i < n; ++i) {
         const BtState &s = b.env(i)->state;
-        require(s.wave == 20 && s.phase == 0, "dense benchmark wave", i);
+        require(s.wave == wave && s.phase == 0, "dense benchmark wave", i);
         enemies += s.ecount;
     }
     Ref r(n < 32 ? n : 32, 0, 1, BT_CHARACTER_DEMON, bt_weapon_id_from_name("weapon_ghost_scepter_1"),
-          1, 1, 20, 1, "demon", "weapon_ghost_scepter_1", 0.0f, 1, 1);
+          1, 1, wave, 1, "demon", "weapon_ghost_scepter_1", 0.0f, 1, 1);
     r.reset(true);
     for (int i = 0; i < r.n; ++i) {
         for (int t = 0; t < warmup + steps; ++t) r.step(i, actions[i]);
@@ -787,18 +800,22 @@ int main(int argc, char **argv) {
 
     if (getenv("BT_DENSE_BENCH")) {
         const int total = getenv("BT_DENSE_ENVS") ? atoi(getenv("BT_DENSE_ENVS")) : 1536;
-        const int batch = getenv("BT_DENSE_BATCH") ? atoi(getenv("BT_DENSE_BATCH")) : total;
+        require(total > 0, "positive dense benchmark size");
+        const int batch = getenv("BT_DENSE_BATCH") ? atoi(getenv("BT_DENSE_BATCH"))
+                                                   : dense_batch_limit(total, free_mem);
+        const int wave = getenv("BT_DENSE_WAVE") ? atoi(getenv("BT_DENSE_WAVE")) : 20;
+        require(wave == 20 || wave == 30, "dense benchmark requires wave 20 or 30");
         const int warmup = 1200, steps = 200;
-        require(total > 0 && batch > 0, "positive dense benchmark dimensions");
+        require(batch > 0, "positive dense batch size");
         init_coverage();
         double seconds = 0;
         for (int offset = 0; offset < total; ) {
             int n = total - offset < batch ? total - offset : batch;
-            seconds += dense_batch(n, offset, warmup, steps);
+            seconds += dense_batch(n, offset, warmup, steps, wave);
             offset += n;
         }
-        std::printf("dense wave=20 total=%d batch_limit=%d warmup=%d steps=%d %.0f env-steps/s wall\n",
-                    total, batch, warmup, steps, (double)total * steps / seconds);
+        std::printf("dense wave=%d total=%d batch_limit=%d warmup=%d steps=%d %.0f env-steps/s wall\n",
+                    wave, total, batch, warmup, steps, (double)total * steps / seconds);
         return 0;
     }
 
@@ -1600,15 +1617,12 @@ int main(int argc, char **argv) {
         cudaFuncAttributes attr_r;
         ck(cudaFuncGetAttributes(&attr_r, (const void *)bt_gpu_reset_kernel), "reset kernel attributes");
 
-        const int sizes[] = {128, 256, 512, 1024, 1536};
-        for (int si = 0; si < 5; si++) {
-            int n = sizes[si];
-            size_t need = (size_t)n * sizeof(Env) + (size_t)n * BT_OBS_SIZE * sizeof(float) + 3 * n * 4;
+        for (int n : {128, 256, 512, 1024, 1536, 6144, 8192, 12288}) {
             size_t fr = 0, tt = 0;
             ck(cudaMemGetInfo(&fr, &tt), "mem info");
-            if (need > fr) {
-                std::printf("F. n=%d needs %.2f GB, only %.2f GB free: skipped\n", n, need / 1073741824.0,
-                            fr / 1073741824.0);
+            if ((size_t)n > batch_capacity(fr)) {
+                std::printf("F. n=%d exceeds estimated capacity %zu (%.2f GiB free): skipped\n",
+                            n, batch_capacity(fr), fr / 1073741824.0);
                 continue;
             }
             Batch b(n, ZONE, SHOP_STEPS, "demon", "weapon_ghost_scepter_1");
@@ -1862,7 +1876,7 @@ int main(int argc, char **argv) {
             for (int i = 0; i < NS; i++) {
                 dev_envs[i].state.wave_ovr = 0.2f;
                 host_envs[i] = dev_envs[i];
-                bt_snap_env_rng_init(&host_env_rng[i], seed_for(i));
+                bt_snap_env_rng_init(&host_env_rng[i], (unsigned long long)i);
             }
             ck(cudaMemcpy(envs_d, dev_envs.data(), (size_t)NS * sizeof(Env), cudaMemcpyHostToDevice), "i2 h2d ovr");
 

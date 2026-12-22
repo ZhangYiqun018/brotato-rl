@@ -1379,6 +1379,40 @@ BT_HD static inline int bt_phys_pair_setup(BT_AS_WORLD BtPhysWorld *w, BT_AS_PAI
     return do_process;
 }
 
+BT_HD static inline void bt_phys_solve_contact(BT_AS_WORLD BtPhysicsBody *A, BT_AS_WORLD BtPhysicsBody *B,
+                                               BT_AS_PAIRS BtPhysContact *c, float friction) {
+    BtVec2 dv, dbv, tangent, jb, j;
+    float vn, vbn, vt, jbn, jbn_old, jn, jn_old, jt_max, jt, jt_old;
+
+    dv = bt_v2sub(B->vel, A->vel);
+    dbv = bt_v2sub(B->bias_vel, A->bias_vel);
+    vn = bt_v2dot(dv, c->normal);
+    vbn = bt_v2dot(dbv, c->normal);
+    tangent = bt_phys_tangent(c->normal);
+    vt = bt_v2dot(dv, tangent);
+
+    jbn = (c->bias - vbn) * c->mass_normal;
+    jbn_old = c->acc_bias_impulse;
+    c->acc_bias_impulse = bt_maxf(jbn_old + jbn, 0.0f);
+    jb = bt_v2mul(c->normal, c->acc_bias_impulse - jbn_old);
+    bt_phys_apply_bias_impulse(A, bt_v2mul(jb, -1.0f));
+    bt_phys_apply_bias_impulse(B, jb);
+
+    jn = -(c->bounce + vn) * c->mass_normal;
+    jn_old = c->acc_normal_impulse;
+    c->acc_normal_impulse = bt_maxf(jn_old + jn, 0.0f);
+
+    jt_max = friction * c->acc_normal_impulse;
+    jt = -vt * c->mass_tangent;
+    jt_old = c->acc_tangent_impulse;
+    c->acc_tangent_impulse = bt_clampf(jt_old + jt, -jt_max, jt_max);
+
+    j = bt_v2add(bt_v2mul(c->normal, c->acc_normal_impulse - jn_old),
+                 bt_v2mul(tangent, c->acc_tangent_impulse - jt_old));
+    bt_phys_apply_impulse(A, bt_v2mul(j, -1.0f));
+    bt_phys_apply_impulse(B, j);
+}
+
 /* BodyPair2DSW::solve, body_pair_2d_sw.cpp:411-475, one Gauss-Seidel pass. */
 BT_HD static inline void bt_phys_pair_solve(BT_AS_WORLD BtPhysWorld *w, BT_AS_PAIRS BtPhysPair *p) {
     BT_AS_WORLD BtPhysicsBody *A;
@@ -1393,38 +1427,7 @@ BT_HD static inline void bt_phys_pair_solve(BT_AS_WORLD BtPhysWorld *w, BT_AS_PA
 
     for (i = 0; i < p->contact_count; i++) {
         BT_AS_PAIRS BtPhysContact *c = &p->contacts[i];
-        BtVec2 dv, dbv, tangent, jb, j;
-        float vn, vbn, vt, jbn, jbn_old, jn, jn_old, jt_max, jt, jt_old;
-
-        if (!c->active) continue;
-
-        dv = bt_v2sub(B->vel, A->vel);
-        dbv = bt_v2sub(B->bias_vel, A->bias_vel);
-        vn = bt_v2dot(dv, c->normal);
-        vbn = bt_v2dot(dbv, c->normal);
-        tangent = bt_phys_tangent(c->normal);
-        vt = bt_v2dot(dv, tangent);
-
-        jbn = (c->bias - vbn) * c->mass_normal;
-        jbn_old = c->acc_bias_impulse;
-        c->acc_bias_impulse = bt_maxf(jbn_old + jbn, 0.0f);
-        jb = bt_v2mul(c->normal, c->acc_bias_impulse - jbn_old);
-        bt_phys_apply_bias_impulse(A, bt_v2mul(jb, -1.0f));
-        bt_phys_apply_bias_impulse(B, jb);
-
-        jn = -(c->bounce + vn) * c->mass_normal;
-        jn_old = c->acc_normal_impulse;
-        c->acc_normal_impulse = bt_maxf(jn_old + jn, 0.0f);
-
-        jt_max = friction * c->acc_normal_impulse;
-        jt = -vt * c->mass_tangent;
-        jt_old = c->acc_tangent_impulse;
-        c->acc_tangent_impulse = bt_clampf(jt_old + jt, -jt_max, jt_max);
-
-        j = bt_v2add(bt_v2mul(c->normal, c->acc_normal_impulse - jn_old),
-                     bt_v2mul(tangent, c->acc_tangent_impulse - jt_old));
-        bt_phys_apply_impulse(A, bt_v2mul(j, -1.0f));
-        bt_phys_apply_impulse(B, j);
+        if (c->active) bt_phys_solve_contact(A, B, c, friction);
     }
 }
 

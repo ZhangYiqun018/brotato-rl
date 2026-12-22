@@ -832,7 +832,7 @@ void puf_init(Env* env, Dict* kwargs) {
     {
         BtSnapConfig snap_cfg;
         bt_snap_cfg_resolve(kwargs, &snap_cfg);
-        bt_snap_env_rng_init(&env->snap_rng, (bt_u64)env->rng);
+        bt_snap_env_rng_init(&env->snap_rng, (bt_u64)env_idx);
         env->snap_pool = bt_cpu_snap_pool_acquire(&snap_cfg);
     }
     bt_core_init_rng(&env->state, (bt_u64)env->rng, zone, shop_steps, character, starting_weapon,

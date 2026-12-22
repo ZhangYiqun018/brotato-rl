@@ -402,6 +402,8 @@ int main(void) {
         Dict* ek_mc = puf_ini_section(&ini_mc, "env", 0);
         bind_and_init(0, ek_mc, 0u);   /* demon */
         bind_and_init(1, ek_mc, 1u);   /* bull */
+        check(g_envs[0].snap_rng.state != g_envs[1].snap_rng.state,
+              "environment indices 0 and 1 use independent snapshot streams");
         g_envs[0].state.wave_ovr = 0.2f;
         puf_reset(&g_envs[0]);
         check(advance_to_shop_wave(0, 2, 1000), "demon env 0 reached wave 2 shop");

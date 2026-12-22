@@ -134,6 +134,42 @@ BT_HD static inline void bt_phys_restore_order(BtPhysWorld *w, const unsigned sh
     }
 }
 
+BT_HD static inline void bt_phys_grid_solve(BtPhysWorld *w) {
+    /* Setup fixes contact activity and body roles for every solve pass
+     * (body_pair_2d_sw.cpp:411-475). Preserve the sorted pair and contact order. */
+    unsigned int entries[BT_PHYS_ORDER_CACHE];
+    int count = 0;
+    for (int k = 0; k < w->active_pair_count; ++k) {
+        int slot = w->active_pairs[k];
+        BtPhysPair *p = &w->pairs[slot];
+        if (!p->collided) continue;
+        BtPhysicsBody *a, *b;
+        bt_phys_pair_roles(w, p, &a, &b);
+        for (int j = 0; j < p->contact_count; ++j) {
+            if (!p->contacts[j].active) continue;
+            if (count == BT_PHYS_ORDER_CACHE || slot > 65535 / BT_PHYS_MAX_CONTACTS) {
+                bt_phys_solve_sorted(w);
+                return;
+            }
+            entries[count++] = ((unsigned int)(slot * BT_PHYS_MAX_CONTACTS + j) << 16)
+                             | ((unsigned int)(a - w->bodies) << 8) | (unsigned int)(b - w->bodies);
+        }
+    }
+    for (int it = 0; it < w->iterations; ++it) {
+#if defined(__CUDA_ARCH__)
+#pragma unroll 2
+#endif
+        for (int k = 0; k < count; ++k) {
+            unsigned int e = entries[k];
+            unsigned int contact = e >> 16;
+            BtPhysicsBody *a = &w->bodies[(e >> 8) & 255], *b = &w->bodies[e & 255];
+            BtPhysPair *p = &w->pairs[contact / BT_PHYS_MAX_CONTACTS];
+            BtPhysContact *c = &p->contacts[contact % BT_PHYS_MAX_CONTACTS];
+            bt_phys_solve_contact(a, b, c, bt_phys_combine_friction(a, b));
+        }
+    }
+}
+
 BT_HD static inline void bt_phys_grid_contacts(BtPhysWorld *w) {
     unsigned short old[BT_PHYS_ORDER_CACHE];
     unsigned int born = w->born_counter;
@@ -141,6 +177,6 @@ BT_HD static inline void bt_phys_grid_contacts(BtPhysWorld *w) {
     bt_phys_grid_update(w, bt_phys_scan_body_count(w));
     bt_phys_setup_pairs(w);
     bt_phys_restore_order(w, old, count, born);
-    bt_phys_solve_sorted(w);
+    bt_phys_grid_solve(w);
 }
 #endif
