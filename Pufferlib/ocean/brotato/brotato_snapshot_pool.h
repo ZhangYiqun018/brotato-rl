@@ -126,8 +126,7 @@ BT_HD static inline void bt_snap_capture_preserve(BT_DEVICE const BtState* s,
     p->ban_mode = s->ban_mode;
 }
 
-BT_HD static inline void bt_snap_post_restore(BT_DEVICE BtState* s,
-        const BtSnapPreserve* p, BT_DEVICE BtRng* env_snap_rng) {
+BT_HD static inline void bt_restore_run_config(BT_DEVICE BtState* s, const BtSnapPreserve* p) {
     s->log = p->log;
     s->rew = p->rew;
     s->seed = p->seed;
@@ -147,7 +146,11 @@ BT_HD static inline void bt_snap_post_restore(BT_DEVICE BtState* s,
     s->lock_default_items = p->lock_default_items;
     s->constant_projectile = p->constant_projectile;
     s->ban_mode = p->ban_mode;
+}
 
+BT_HD static inline void bt_snap_post_restore(BT_DEVICE BtState* s,
+        const BtSnapPreserve* p, BT_DEVICE BtRng* env_snap_rng) {
+    bt_restore_run_config(s, p);
     /* Derive independent seeds for both streams from this env's own RNG so
      * repeated reuse of the same snapshot produces distinct trajectories. */
     bt_u64 rng_lo = (bt_u64)bt_rng_next(env_snap_rng);
@@ -180,6 +183,12 @@ BT_HD static inline void bt_snap_post_restore(BT_DEVICE BtState* s,
     s->ep_shop_actions = 0;
     s->ep_shop_visits = (s->phase == 1) ? 1 : 0;
     s->ep_shop_budget_hits = 0;
+    s->ep_rew_kill = 0.0f;
+    s->ep_rew_wave = 0.0f;
+    s->ep_rew_death = 0.0f;
+    s->ep_rew_buy = 0.0f;
+    s->ep_rew_upgrade = 0.0f;
+    s->ep_rew_shaping = 0.0f;
 }
 
 #if !defined(__CUDA_ARCH__)

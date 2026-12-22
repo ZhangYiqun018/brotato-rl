@@ -1422,6 +1422,9 @@ void vec_log(VecEnv* vec, Dict* out, int clear) {
     Dict extra_out = {0};
     puf_vec_log_extra(vec->envs, PUF_BACKEND == PUF_GPU ? vec->total_agents : vec->size, &extra_out);
 #endif
+#ifdef PUF_HAS_CHAR_LOG
+    if (clear) puf_clear_chars(vec->envs, PUF_BACKEND == PUF_GPU ? vec->total_agents : vec->size);
+#endif
     env_log_sum(vec, &aggregate, clear);
 
     float n = aggregate.n;
@@ -2566,7 +2569,7 @@ static void puf_log_history_add(PufLogHistory* h, Dict* log) {
     h->size++;
 }
 
-// Bin-mean of history[key] over agent_steps into out[0..points-1]. Dense keys.
+// Bin-mean of history[key] over agent_steps into out[0..points-1].
 // points==1 → last value only. Last bin forced to final sample.
 static void log_history_bin_mean(PufLogHistory* h, const char* key,
         int points, double* out) {
@@ -2579,12 +2582,22 @@ static void log_history_bin_mean(PufLogHistory* h, const char* key,
     int out_idx = 0;
     int bin_n = 0;
     double bin_sum = 0;
-    double fallback = dict_get(&h->items[0], key);
+    // A character may have no completed episode in some log intervals.
+    double fallback = dict_get(&h->items[h->size - 1], key);
+    for (int i = 0; i < h->size; i++) {
+        DictItem* sample = dict_find(&h->items[i], key);
+        if (!sample) continue;
+        fallback = sample->value;
+        break;
+    }
     double next_bin = final_steps / (points - 1);
     for (int i = 0; i < h->size; i++) {
         Dict* log = &h->items[i];
-        bin_sum += dict_get(log, key);
-        bin_n++;
+        DictItem* sample = dict_find(log, key);
+        if (sample) {
+            bin_sum += sample->value;
+            bin_n++;
+        }
         double steps = dict_get(log, "agent_steps");
         if (steps < next_bin || out_idx >= points - 1) {
             continue;
@@ -3562,7 +3575,8 @@ static const char* PUF_METRICS_CSV_HEADER =
     "loss_entropy,kl,clipfrac,vram_used_gb,vram_total_gb,gpu_percent,"
     "perf_wave1,perf_snapshot,episode_return_wave1,episode_return_snapshot,"
     "snapshot_starts,start_wave_mean,lr,ent_coef,"
-    "shop_actions,shop_budget_hit_rate\n";
+    "shop_actions,shop_budget_hit_rate,"
+    "rew_kill,rew_wave,rew_death,rew_buy,rew_upgrade,rew_shaping\n";
 
 static void puf_write_effective_ini(const char* path, Ini* ini) {
     char tmp_path[4128];
@@ -3645,6 +3659,12 @@ static void puf_append_metrics_csv(const char* csv_path, Dict* log) {
     fputc(',', fp); puf_csv_write_opt(fp, log, "train/ent_coef", "%.8g");
     fputc(',', fp); puf_csv_write_opt(fp, log, "env/shop_actions", "%.6f");
     fputc(',', fp); puf_csv_write_opt(fp, log, "env/shop_budget_hit_rate", "%.6f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/rew_kill", "%.6f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/rew_wave", "%.6f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/rew_death", "%.6f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/rew_buy", "%.6f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/rew_upgrade", "%.6f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/rew_shaping", "%.6f");
     fputc('\n', fp);
     fclose(fp);
 }
@@ -3928,6 +3948,12 @@ TrainResult run_train(Ini* ini, TrainContext* ctx) {
         if (ctx->artifact_owner) {
             puf_dashboard_print(ini, pufferl, &new_log, (int)pufferl->epoch);
             puf_append_metrics_csv(metrics_csv_path, &new_log);
+#ifdef PUF_HAS_CHAR_LOG
+            char chars_path[4096];
+            snprintf(chars_path, sizeof(chars_path), "%s/%s_chars.csv", log_dir, run_id);
+            puf_write_chars(pufferl->vec->envs, chars_path, pufferl->epoch,
+                global_step * pufferl->hypers.world_size);
+#endif
         }
         result.cost = dict_get(&new_log, "uptime");
         result.steps = dict_get(&new_log, "agent_steps");

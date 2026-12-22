@@ -3567,7 +3567,7 @@ BT_HD void bt_core_init(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_st
     bt_core_init_rng(s, seed, zone, shop_steps, character, starting_weapon, (unsigned char)1);
 }
 #endif
-BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_steps,
+BT_HD void bt_core_configure(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_steps,
         unsigned short character, unsigned short starting_weapon,
         unsigned char audio_rng) {
     /* Init accepts uninitialized storage; subsequent resets only clear slots
@@ -3653,6 +3653,7 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
      * clears it, like `endless`. */
     s->difficulty = BT_RUN_DIFFICULTY;
     s->pending_difficulty = 0;
+    s->defer_reset = 0;
     s->log.perf = 0.0f; s->log.score = 0.0f; s->log.episode_return = 0.0f;
     s->log.episode_length = 0.0f; s->log.n = 0.0f;
     s->log.endless_wave = 0.0f;
@@ -3667,17 +3668,32 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
     s->log.shop_actions = 0.0f;
     s->log.shop_visits = 0.0f;
     s->log.shop_budget_hits = 0.0f;
+    s->log.rew_kill = 0.0f;
+    s->log.rew_wave = 0.0f;
+    s->log.rew_death = 0.0f;
+    s->log.rew_buy = 0.0f;
+    s->log.rew_upgrade = 0.0f;
+    s->log.rew_shaping = 0.0f;
     /* Keep rew fields deterministic across CPU/CUDA/Metal before any host
      * bt_reward_cfg_init runs; default scale 1.0 preserves bare-core tests. */
     s->rew.gamma = 0.99f;
     s->rew.hp = s->rew.harvest = s->rew.luck = 0.0f;
     s->rew.materials = s->rew.items = s->rew.pivot = 0.0f;
     s->rew.wave_scale = 0.0f;
-    s->rew.wave = 0.0f;
+    s->rew.wave = R_WAVE;
     s->rew.damage = 0.0f;
     s->rew.auto_role = 0.0f;
     s->rew.scale = 1.0f;
     s->rew.decay_mult = 1.0f;
+    s->rew.kill = R_KILL;
+    s->rew.herd = R_HERD;
+    s->rew.dmg = R_DMG;
+    s->rew.regen = R_REGEN;
+    s->rew.win = R_WIN;
+    s->rew.death = R_DEATH;
+    s->rew.buy = R_BUY;
+    s->rew.upgrade = R_UPGRADE;
+    s->rew.dodge = R_DODGE;
     s->rew.decay_steps = (bt_u64)0;
     for (int k = 0; k < BT_RW_NITEMS; k++) s->rew.item_w[k] = 0.0f;
     for (int k = 0; k < BT_RW_NPIVOT; k++) s->rew.pivot_family[k] = 0xFFFFu;
@@ -3685,6 +3701,12 @@ BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sho
     s->rew.harvest_max_wave = 0;
     s->rew.late_wave = BT_WAVES;
     s->rew.on = 0;
+}
+
+BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_steps,
+        unsigned short character, unsigned short starting_weapon,
+        unsigned char audio_rng) {
+    bt_core_configure(s, seed, zone, shop_steps, character, starting_weapon, audio_rng);
     bt_core_reset(s);
 }
 
@@ -3907,6 +3929,9 @@ BT_HD static void bt_schedule_run(BT_DEVICE BtState* s) {
     bt_schedule_bosses(s);
 }
 
+#if defined(__CUDACC__)
+__attribute__((noinline))
+#endif
 BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->entity_truncations = s->elite_slot_warnings = 0;
     s->projectile_truncations = s->enemy_queue_wraps = s->summon_queue_wraps = 0;
@@ -4192,6 +4217,12 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->ep_shop_actions = 0;
     s->ep_shop_visits = 0;
     s->ep_shop_budget_hits = 0;
+    s->ep_rew_kill = 0.0f;
+    s->ep_rew_wave = 0.0f;
+    s->ep_rew_death = 0.0f;
+    s->ep_rew_buy = 0.0f;
+    s->ep_rew_upgrade = 0.0f;
+    s->ep_rew_shaping = 0.0f;
     s->shop_go_pending = 0; s->shop_go_wave_reset = 0;
     s->paid_rerolls = 0; s->free_rerolls_remaining = 0;
     s->initial_free_rerolls = 0; s->has_bonus_free_reroll = 0;
@@ -4281,6 +4312,12 @@ BT_HD void bt_core_add_log(BT_DEVICE BtState* s) {
     s->log.shop_actions += (float)s->ep_shop_actions;
     s->log.shop_visits += (float)s->ep_shop_visits;
     s->log.shop_budget_hits += (float)s->ep_shop_budget_hits;
+    s->log.rew_kill += s->ep_rew_kill;
+    s->log.rew_wave += s->ep_rew_wave;
+    s->log.rew_death += s->ep_rew_death;
+    s->log.rew_buy += s->ep_rew_buy;
+    s->log.rew_upgrade += s->ep_rew_upgrade;
+    s->log.rew_shaping += s->ep_rew_shaping;
 }
 /* spawner.gd:9-18: a spawner's death emits its child spawns (forward decl). */
 BT_HD static void bt_spawn_death_children(BT_DEVICE BtState* s, float x, float y, int kind, int src,
@@ -7971,7 +8008,7 @@ BT_HD static float bt_player_take_damage(BT_DEVICE BtState* s, double raw_dmg, i
     if (bt_player_dead(s) || (!bypass_invincibility && s->iframe > 0.0f)) return 0.0f;
     BtPlayerHit hit = bt_player_damage_value(s, raw_dmg, dodgeable, armor_applied);
     if (hit.dodged) {
-        *reward += 0.05f;
+        *reward += s->rew.dodge;
         /* player.gd:438: the dodge branch still starts the timer through
          * get_iframes(dmg_taken), and a dodge makes dmg_taken == 0 -- so the
          * LOWER clamp bound (0.2 / endless factor), not a flat 0.2. */
@@ -8474,7 +8511,8 @@ BT_HD static void bt_burn_tick_one(BT_DEVICE BtState* s, int i, BT_THREAD float*
          * drained in the flush's Timer rank -- after every area hit, before the
          * area hits' own dies (see bt_queue_burn_kill). */
         bt_queue_burn_kill(s, i);
-        *r += R_KILL;
+        *r += s->rew.kill;
+        s->ep_rew_kill += s->rew.kill;
     }
     /* brachiosaurus_foot.gd:79-80: the same tick value into dino_mom's
      * take_damage (Boss G1, its own percent-taken bonus, no armor) */
@@ -8488,7 +8526,8 @@ BT_HD static void bt_burn_tick_one(BT_DEVICE BtState* s, int i, BT_THREAD float*
             (void)bt_enemy_curse_player_kill_gold(s, mom);
             bt_enemy_evo_player_kill(s, mom);
             bt_queue_burn_kill(s, mom);
-            *r += R_KILL;
+            *r += s->rew.kill;
+            s->ep_rew_kill += s->rew.kill;
         }
     }
 }
@@ -8847,7 +8886,7 @@ BT_HD static void bt_eproj_phase(BT_DEVICE BtState* s, BT_THREAD float* r,
                 (void)bt_item_expl_hit_enemy(s, j, s->prdmg[i], is_crit, effects.crit_dmg,
                                              burn_chance, effects.burn_dmg,
                                              effects.burn_dur, 0.0f, 0.0f, 0, 1, &k, 0);
-                if (k) *r += R_KILL;
+                if (k) { *r += s->rew.kill; s->ep_rew_kill += s->rew.kill; }
                 s->pralive[i] = 0;
                 break;
             }
@@ -8911,13 +8950,13 @@ BT_HD static void bt_player_hitq_apply(BT_DEVICE BtState* s, BT_THREAD float* r)
             int src = (int)s->prsrc[i];
             dmg = bt_enemy_final_damage(s, s->prdmg[i], src < BT_MAX ? s->e_dmg_pct[src] : 0.0f);
             float taken_o = bt_player_damage(s, dmg, 1, src, r);
-            if (taken_o > 0.0f) *r += R_DMG * taken_o;
+            if (taken_o > 0.0f) *r += s->rew.dmg * taken_o;
             continue;
         }
         float taken = bt_player_damage(s, dmg, 1, (int)s->prsrc[i], r);
         s->pralive[i] = 0;             /* enemy_projectile.gd:12-13: stop on hit */
         bt_puddle_projectile(s, i);    /* enemy_projectile.gd:41-45 */
-        if (taken > 0.0f) *r += R_DMG * taken;
+        if (taken > 0.0f) *r += s->rew.dmg * taken;
     }
 }
 
@@ -8926,7 +8965,7 @@ BT_HD static void bt_player_contact_apply(BT_DEVICE BtState* s, BT_THREAD float*
     s->epend = -1;
     if (i >= 0 && i < BT_MAX && s->ealive[i]) {
         float taken = bt_player_damage(s, s->edmg[i], 1, i, r);
-        if (taken > 0.0f) *r += R_DMG * taken;
+        if (taken > 0.0f) *r += s->rew.dmg * taken;
     }
     /* The enemy-side aftermath runs for EVERY pair the flush reported, not only
      * the slot that dealt damage.  Retail's handler is deferred per reported
@@ -9065,7 +9104,10 @@ BT_HD static void bt_charm_contact_step(BT_DEVICE BtState* s, BT_THREAD float* r
             (void)bt_item_expl_hit_enemy(s, j, s->edmg[i], 0, 1.0f,
                                          0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1, 0, &k, 0);
             s->e_contact[i] = 1;
-            if (k) *reward += R_KILL;
+            if (k) {
+                *reward += s->rew.kill;
+                s->ep_rew_kill += s->rew.kill;
+            }
         }
     }
 }
@@ -9469,8 +9511,12 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * s->log), so lane 0 owns them; the capacity latch and the observation
          * then run at the phase boundary before the uniform return. */
         BT_SERIAL({
-            *reward = (s->phase == 2 ? bt_progress_choose_upgrade(s, action) :
-                bt_progress_shop_action(s, action)) + bt_reward_shaping(s, rw_p0, 0);
+            int was_upgrade = (s->phase == 2);
+            float base_r = was_upgrade ? bt_progress_choose_upgrade(s, action)
+                                       : bt_progress_shop_action(s, action);
+            if (was_upgrade) s->ep_rew_upgrade += base_r;
+            else s->ep_rew_buy += base_r;
+            *reward = base_r + bt_reward_shaping(s, rw_p0, 0);
             s->episode_return += *reward;
             /* Same fail-closed latch as the combat path below: a shop/level-up frame
              * must not be the one that hides a capacity loss. */
@@ -9694,7 +9740,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         s->link_refresh_timer = 0.5f;
         bt_recompute_links(s);
     }
-    if (s->hp < s->p_max_hp * 0.85f) r += R_REGEN;
+    if (s->hp < s->p_max_hp * 0.85f) r += s->rew.regen;
     });
 
     /* player.gd:805-807 the puddle pairs, the acid DOT and the petrol malus */
@@ -10423,7 +10469,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             (void)bt_item_expl_hit_enemy(s, tgt, s->pet_dmg[p], 0, 1.0f,
                                          s->pet_burn_chance[p], s->pet_burn_dmg[p], s->pet_burn_dur[p], 0.0f, 0.0f, -1,
                                          0, &melee_kill, 0);
-            if (melee_kill) r += R_KILL;
+            if (melee_kill) { r += s->rew.kill; s->ep_rew_kill += s->rew.kill; }
             continue;
         }
         /* real projectile, not direct damage: pet fires at the target on its
@@ -10629,8 +10675,9 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             bt_combat_audio_run_lost(s);
             bt_combat_audio_end_wave(s);
             s->done = 1;
+            s->ep_rew_death += s->rew.death;
         });
-        r += R_DEATH;
+        r += s->rew.death;
     }
     BT_SERIAL( if (!s->done) bt_progress_award_levels(s); );
 
@@ -10666,7 +10713,9 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         s->waves_cleared++;
         s->birth_audio_head = s->birth_audio_count = 0; /* main.gd:1078-1079 */
         s->main_audio_head = s->main_audio_count = 0;
-        r += bt_reward_wave_bonus(s);
+        float wb = bt_reward_wave_bonus(s);
+        r += wb;
+        s->ep_rew_wave += wb;
         if (s->wave == BT_WAVES && !s->endless) {
             s->cleared_game = 1;
             s->won = 1;
@@ -10678,7 +10727,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             bt_combat_audio_end_wave(s);
             bt_combat_audio_run_won(s);
             s->done = 1;
-            r += R_WIN;
+            r += s->rew.win;
         } else {
             /* Campaign waves 1..19, and (in endless) wave 20 and every wave past
              * it: main.gd:_set_run_states leaves _is_run_won false for an endless
@@ -10753,8 +10802,10 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
     if (s->done) {
         BT_SERIAL({
             bt_core_add_log(s);
-            bt_core_reset(s);
-            bt_core_observe(s, obs);
+            if (!s->defer_reset) {
+                bt_core_reset(s);
+                bt_core_observe(s, obs);
+            }
         });
         *terminal = 1.0f;
     }

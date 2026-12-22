@@ -117,6 +117,83 @@ int main(void) {
           "d6 overlay + --env.zone=2 initializes Danger 6 Jungle");
     check_near(g_env.state.danger_hp, 1.6f, 1e-6f, "d6 jungle keeps danger_hp 1.6");
 
+    // Verify config/brotato_d6_endless_v2.ini: inherits D6 Endless + F17 reward/entropy knobs.
+    {
+        Ini v2 = {0};
+        puf_ini_load_env_with_config(&v2, "brotato", "config/brotato_d6_endless_v2.ini", 0, NULL);
+        check_near((float)puf_ini_get(&v2, "train", "ent_coef"), 0.005f, 1e-6f,
+                   "v2 train.ent_coef == 0.005");
+        check((int)puf_ini_get(&v2, "train", "anneal_ent_coef") == 1,
+              "v2 train.anneal_ent_coef == 1");
+        check_near((float)puf_ini_get(&v2, "train", "min_ent_coef_ratio"), 0.1f, 1e-6f,
+                   "v2 train.min_ent_coef_ratio == 0.1");
+        puf_ini_free(&v2);
+
+        init_and_reset_from_ini("config/brotato_d6_endless_v2.ini", 0, NULL);
+        BtState* s = &g_env.state;
+        check(s->difficulty == 6 && s->endless == 1 && s->shop_action_budget == 64,
+              "v2 preserves D6 endless and shop_action_budget=64");
+        check_near(s->rew.buy, 0.0f, 1e-6f, "v2 rw_buy == 0.0");
+        check_near(s->rew.upgrade, 0.0f, 1e-6f, "v2 rw_upgrade == 0.0");
+        check_near(s->rew.wave, 8.0f, 1e-6f, "v2 rw_wave == 8.0");
+        check_near(s->rew.wave_scale, 1.0f, 1e-6f, "v2 rw_wave_scale == 1.0");
+        check_near(s->rew.kill, 0.2f, 1e-6f, "v2 rw_kill == 0.2");
+        check_near(s->rew.death, -15.0f, 1e-6f, "v2 rw_death == -15.0");
+        check_near(s->rew.herd, R_HERD, 1e-6f, "v2 inherits rw_herd == 0.15");
+        check_near(s->rew.dmg, R_DMG, 1e-6f, "v2 inherits rw_dmg == -0.08");
+        check_near(s->rew.regen, R_REGEN, 1e-6f, "v2 inherits rw_regen == 0.002");
+        check_near(s->rew.win, R_WIN, 1e-6f, "v2 inherits rw_win == 50.0");
+        check_near(s->rew.dodge, R_DODGE, 1e-6f, "v2 inherits rw_dodge == 0.05");
+
+        // Runtime verification under v2 config: upgrade/buy pay 0, wave pays 8, death pays -15,
+        // and puf_log exports all 6 reward breakdown keys.
+        s->rew.on = 0; // isolate base rewards for exact step checks
+        s->phase = 2;
+        s->pending_upgrades = 1;
+        bt_progress_roll_upgrade(s);
+        g_act[0] = 0.0f;
+        puf_step(&g_env);
+        check_near(g_rew[0], 0.0f, 1e-6f, "v2 runtime upgrade pays 0.0");
+        check(s->phase == 1, "v2 runtime entered shop after upgrade");
+        s->materials = 1000.0f;
+        g_act[0] = (float)BT_ACT_BUY0;
+        puf_step(&g_env);
+        check_near(g_rew[0], 0.0f, 1e-6f, "v2 runtime shop buy pays 0.0");
+        check_near(s->ep_rew_buy, 0.0f, 1e-6f, "v2 ep_rew_buy == 0.0");
+        check_near(s->ep_rew_upgrade, 0.0f, 1e-6f, "v2 ep_rew_upgrade == 0.0");
+
+        // Force wave 1 clear then death on wave 2 -> flush Log -> verify puf_log export.
+        puf_reset(&g_env);
+        s->rew.on = 0;
+        s->time_left = 0.0f;
+        s->hp = s->p_max_hp;
+        g_act[0] = 0.0f;
+        puf_step(&g_env);
+        check_near(s->ep_rew_wave, 8.0f, 1e-5f, "v2 runtime wave 1 clear records ep_rew_wave == 8.0");
+        s->hp = 0.0f;
+        puf_step(&g_env);
+        check(g_term[0] == 1.0f, "v2 runtime death terminates episode");
+        Dict log_out = {0};
+        Log avg = g_env.log;
+        float* acc = (float*)&avg;
+        for (size_t i = 0; i < sizeof(Log) / sizeof(float); i++) acc[i] /= g_env.log.n;
+        puf_log(&avg, &log_out);
+        check_near((float)dict_get(&log_out, "rew_wave"), 8.0f, 1e-5f, "v2 puf_log rew_wave == 8.0");
+        check_near((float)dict_get(&log_out, "rew_death"), -15.0f, 1e-5f, "v2 puf_log rew_death == -15.0");
+        check_near((float)dict_get(&log_out, "rew_buy"), 0.0f, 1e-6f, "v2 puf_log rew_buy == 0.0");
+        check_near((float)dict_get(&log_out, "rew_upgrade"), 0.0f, 1e-6f, "v2 puf_log rew_upgrade == 0.0");
+        check_near((float)dict_get(&log_out, "rew_shaping"), 0.0f, 1e-6f, "v2 puf_log rew_shaping == 0.0");
+        dict_clear(&log_out);
+
+        // CLI override of new reward keys works cleanly on top of v2.
+        char arg_rk[] = "--env.rw_kill=0.1";
+        char arg_rd[] = "--env.rw_death=-25";
+        char* argv_rw[] = { arg_rk, arg_rd };
+        init_and_reset_from_ini("config/brotato_d6_endless_v2.ini", 2, argv_rw);
+        check_near(g_env.state.rew.kill, 0.1f, 1e-6f, "CLI --env.rw_kill=0.1 overrides v2");
+        check_near(g_env.state.rew.death, -25.0f, 1e-6f, "CLI --env.rw_death=-25 overrides v2");
+    }
+
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

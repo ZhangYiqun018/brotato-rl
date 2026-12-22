@@ -112,10 +112,12 @@ static void test_romantic_contact() {
     assert(hp < 100);
     s.e_charm_timer[0] -= 2 * BT_DT;
     bt_charm_contact_step(&s, &reward);
-    assert(s.ehp[1] == hp);
+    assert(s.ehp[1] == hp && reward == 0 && s.ep_rew_kill == 0);
+    s.rew.kill = 0.375f;
+    s.ehp[1] = 1;
     s.ehx[1] = 1100;
     bt_charm_contact_step(&s, &reward);
-    assert(s.ehp[1] < hp);
+    assert(s.ehp[1] == 0 && reward == 0.375f && s.ep_rew_kill == 0.375f);
 }
 
 static void test_builder_volley() {

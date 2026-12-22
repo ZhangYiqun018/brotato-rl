@@ -545,7 +545,7 @@ BT_HD static float bt_progress_choose_upgrade(BT_DEVICE BtState* s, int action) 
         s->pending_upgrades--;
         if (s->pending_upgrades > 0) bt_progress_roll_upgrade(s);
         else bt_progress_open_shop(s);
-        return 0.5f;
+        return s->rew.upgrade;
     }
     if (action == BT_ACT_REROLL) {
         /* The button is visible only with more than one offer
@@ -572,7 +572,7 @@ BT_HD static float bt_progress_choose_upgrade(BT_DEVICE BtState* s, int action) 
     s->pending_upgrades--;
     if (s->pending_upgrades > 0) bt_progress_roll_upgrade(s);
     else bt_progress_open_shop(s);
-    return 0.5f;
+    return s->rew.upgrade;
 }
 
 /* base_shop.gd:560-585 buy_item. KEY_VALUE storage merges duplicate_item
@@ -992,7 +992,7 @@ BT_HD static float bt_progress_steal_shop_offer(BT_DEVICE BtState* s, int slot) 
     s->has_bonus_free_reroll = (s->shop_available == 0) ? 1 : 0;
     bt_wshop_refresh_reroll_price(s);
     s->shop_timer = s->shop_steps - 1;
-    return 0.5f;
+    return s->rew.buy;
 }
 
 BT_HD static float bt_progress_shop_action_core(BT_DEVICE BtState* s, int action) {
@@ -1155,7 +1155,7 @@ BT_HD static float bt_progress_shop_action_core(BT_DEVICE BtState* s, int action
     s->has_bonus_free_reroll = (s->shop_available == 0) ? 1 : 0;
     bt_wshop_refresh_reroll_price(s);   /* base_shop.gd:539 on_shop_item_bought */
     s->shop_timer = s->shop_steps - 1;
-    return 0.5f;
+    return s->rew.buy;
 }
 
 /* Every shop action, then the previews of the copies the action created. */

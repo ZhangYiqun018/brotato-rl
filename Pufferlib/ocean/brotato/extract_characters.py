@@ -345,8 +345,8 @@ def read_starting_weapons(resolver, pf, props):
     The raw ``.tres`` array order is NOT the order the player (and therefore the
     sim's pool, brotato_character_runtime.h bt_character_start_*) sees.  The
     selection scene lists a character's starting weapons through
-    ItemService.get_ordered_starting_weapons (singletons/item_service.gd:1013-
-    1024, called from ui/menus/run/weapon_selection.gd:92-117): every MELEE
+    ItemService.get_ordered_starting_weapons (singletons/item_service.gd:1575-
+    1586, called from ui/menus/run/weapon_selection.gd:144-167): every MELEE
     weapon first, in array order, then every RANGED weapon (WeaponData.Type
     MELEE=0, RANGED=1 -- items/global/weapon_data.gd:4).  Apply that same
     partition so the emitted table matches the source's displayed order.  It is
@@ -584,6 +584,7 @@ def build(args):
     item_args = argparse.Namespace(game_root=args.game_root)
     item_data = items.build(item_args)
     weapon_data = weapons.build_weapons(item_data, args)
+    weapon_ids = {row["my_id"]: row["index"] for row in (weapon_data or {}).get("weapons", [])}
     if not all(k in item_data for k in ("id_to_index", "group_names", "builder")):
         raise ExtractError("extract_items.build() no longer exposes the canonical "
                            "item index / group / interner tables this module needs")
@@ -631,7 +632,6 @@ def build(args):
                 char["start_items"].extend([id_to_index[key]] * count)
                 char["start_items_cursed"].extend([custom_key == "cursed_starting_item"] * count)
             elif custom_key == "starting_weapon":
-                weapon_ids = {row["my_id"]: row["index"] for row in weapon_data["weapons"]}
                 if key not in weapon_ids:
                     raise ExtractError("%s: starting weapon %s is not in the weapon pool" % (rel, key))
                 char["start_effect_weapons"].append(weapon_ids[key])
@@ -734,6 +734,8 @@ def build(args):
     # curated per character; a mismatch means we misread the resource).
     for char in characters:
         for my_id, wtype, tier in char["starting_weapons"]:
+            if weapon_ids and my_id not in weapon_ids:
+                raise ExtractError("%s: unknown starting weapon %s" % (char["id"], my_id))
             if wtype not in (WEAPON_TYPE_MELEE, WEAPON_TYPE_RANGED):
                 raise ExtractError("%s: weapon %s has type %d" % (char["id"], my_id, wtype))
             if tier < 0:
@@ -741,6 +743,7 @@ def build(args):
 
     return {
         "characters": characters,
+        "weapon_ids": weapon_ids,
         "group_names": group_names,
         "item_count": len(id_to_index),
     }
@@ -916,12 +919,12 @@ def emit_characters(data, out_path, game_root):
     lines.append("BT_TABLE unsigned short BT_CHARACTER_WANT_TAGS[%d] = { %s };"
                  % (max(1, len(wants)), ", ".join(str(i) for i in wants) if wants else "0"))
     lines.append("")
-    lines.append("/* Host-only starting-weapon my_id strings, in the character-selection")
-    lines.append(" * UI order: melee block first, then ranged (ItemService.")
-    lines.append(" * get_ordered_starting_weapons, item_service.gd:1013-1024; the scene")
-    lines.append(" * consumes it at ui/menus/run/weapon_selection.gd:92-117).  The")
-    lines.append(" * selected weapon is resolved to a BT_WEAPONS id by the host config and")
-    lines.append(" * passed to bt_core_init; the device never reads these names. */")
+    lines.append("/* *_data.tres starting_weapons, selection order from singletons/item_service.gd:1575,")
+    lines.append(" * ui/menus/run/weapon_selection.gd:144-167 (fully unlocked). */")
+    if data["weapon_ids"]:
+        ids = [data["weapon_ids"][w[0]] for w in starts]
+        lines.append("BT_TABLE unsigned short BT_CHARACTER_START_IDS[%d] = { %s };"
+                     % (max(1, len(ids)), ", ".join(map(str, ids)) or "0"))
     lines.append("BT_HOST_ONLY(static const char* const BT_CHARACTER_START_WEAPONS[%d] = { %s };)"
                  % (max(1, len(starts)),
                     ", ".join('"%s"' % w[0] for w in starts) if starts else '""'))

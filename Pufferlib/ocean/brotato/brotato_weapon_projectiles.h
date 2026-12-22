@@ -977,7 +977,7 @@ BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
 #endif
         bt_weapon_slow_on_hit(s, j, rows, n_rows, p->src_fxcurse);
         is_crit = ctx.was_crit;
-        if (k) { (*killed_total)++; *reward += R_KILL; }
+        if (k) { (*killed_total)++; *reward += s->rew.kill; }
         if (is_crit) {
             if (p->crit_pierce > 0) { p->piercing++; p->crit_pierce--; }
             if (p->crit_bounce > 0) { p->bounce++; p->crit_bounce--; }
@@ -1290,6 +1290,7 @@ BT_HD static int bt_wproj_flush_hits(BT_DEVICE BtState* s, BT_THREAD float* rewa
         s->hitq.b_uid[d] = s->hitq.b_uid[q];
     }
     s->hitq.n = (unsigned short)((int)s->hitq.n - qn);
+    if (killed_total > 0) s->ep_rew_kill += (float)killed_total * s->rew.kill;
     return killed_total;
 }
 

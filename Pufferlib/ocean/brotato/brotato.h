@@ -56,8 +56,7 @@ typedef float obs_t;
 #include "pufferenv.h"
 #include "brotato_core.h"
 #include "brotato_sprites.h"
-#include "brotato_env_roster.h"
-#include "brotato_snapshot_pool.h"
+#include "brotato_roster_training.h"
 #include "brotato_curriculum.h"
 
 #if !defined(__CUDA_ARCH__) && !defined(_WIN32) && !defined(PLATFORM_WEB)
@@ -92,6 +91,10 @@ typedef struct Env {
     int tag;
     int boundary_reached;
     int num_agents;
+    BtRosterBatch roster;
+    BtRosterWindow roster_window;
+    BtRosterDraw draw;
+    BtCharStats report[BT_NCHARACTERS];
     BtRng snap_rng;
     BtCpuSnapshotPool* snap_pool;
     BtCurriculumConfig curr_cfg;
@@ -111,6 +114,8 @@ typedef Env Brotato;
 #define OBS_SIZE BT_OBS_SIZE
 
 void puf_vec_log_extra(Env* envs, int count, Dict* out);
+void puf_clear_chars(Env* envs, int count);
+void puf_write_chars(Env* envs, const char* path, long epoch, long steps);
 void puf_on_step(Env* envs, int count, long global_step);
 size_t puf_env_state_save(Env* envs, int count, void** out_buf);
 void puf_env_state_load(Env* envs, int count, const void* buf, size_t nbytes);
@@ -385,7 +390,7 @@ void add_log(Brotato* env) {
 }
 
 void puf_reset(Brotato* env) {
-    bt_core_reset(&env->state);
+    bt_roster_reset(&env->state, &env->roster.config, &env->draw);
     if (env->snap_pool != NULL) {
         (void)bt_cpu_snap_try_load(env->snap_pool, &env->state, &env->snap_rng);
     }
@@ -406,8 +411,8 @@ void puf_step(Brotato* env) {
     }
     float* actions = env->agents[0].actions;
     int action = actions ? (int)actions[0] : 0;
-    bt_core_step(&env->state, action, env->agents[0].observations,
-                 env->agents[0].rewards, env->agents[0].terminals);
+    bt_roster_step(&env->state, action, env->agents[0].observations,
+                 env->agents[0].rewards, env->agents[0].terminals, &env->roster, &env->draw);
     if (env->curr_active) {
         float cur_fn = env->state.log.n - env->state.log.snapshot_starts;
         float cur_fp = env->state.log.perf - env->state.log.perf_snapshot;
@@ -747,6 +752,8 @@ void puf_render(Brotato* env) {
 }
 
 void puf_close(Brotato* env) {
+    free(env->roster_window.history);
+    env->roster_window.history = NULL;
     if (env->curr_active) {
         env->curr_active = 0;
         if (g_cpu_curr.ref_count > 0) g_cpu_curr.ref_count--;
@@ -797,19 +804,22 @@ void puf_log(Log* log, Dict* out) {
     dict_set(out, "shop_actions", log->shop_actions);
     dict_set(out, "shop_budget_hit_rate",
              log->shop_visits > 0.0f ? (log->shop_budget_hits / log->shop_visits) : 0.0f);
+    dict_set(out, "rew_kill", log->rew_kill);
+    dict_set(out, "rew_wave", log->rew_wave);
+    dict_set(out, "rew_death", log->rew_death);
+    dict_set(out, "rew_buy", log->rew_buy);
+    dict_set(out, "rew_upgrade", log->rew_upgrade);
+    dict_set(out, "rew_shaping", log->rew_shaping);
     dict_set(out, "rw_total", log->rw_total);
     for (int i = 0; i < BT_RW_NTERMS; i++) dict_set(out, BT_RW_TERM_NAME[i], log->rw[i]);
 }
 
 void puf_vec_log_extra(Env* envs, int count, Dict* out) {
-    double perf_sum[BT_NCHARACTERS];
-    double n_sum[BT_NCHARACTERS];
+    if (!envs || count <= 0) return;
+    BtCharStats* stats = envs->report;
+    memset(stats, 0, sizeof(envs->report));
     double diff_perf_sum[BT_NDIFFICULTIES];
     double diff_n_sum[BT_NDIFFICULTIES];
-    for (int c = 0; c < BT_NCHARACTERS; c++) {
-        perf_sum[c] = 0.0;
-        n_sum[c] = 0.0;
-    }
     for (int d = 0; d < BT_NDIFFICULTIES; d++) {
         diff_perf_sum[d] = 0.0;
         diff_n_sum[d] = 0.0;
@@ -837,12 +847,18 @@ void puf_vec_log_extra(Env* envs, int count, Dict* out) {
         fresh_ret += (double)fr;
         snap_ret += (double)envs[i].log.episode_return_snapshot;
         start_wave_sum += (double)envs[i].log.start_wave;
-        if (fn > 0.0f) {
-            unsigned short cid = envs[i].state.character;
-            if (cid < (unsigned short)BT_NCHARACTERS) {
-                perf_sum[cid] += (double)fp;
-                n_sum[cid] += (double)fn;
+        if (envs[i].roster.config.adaptive) {
+            for (int c = 0; c < BT_NCHARACTERS; c++) {
+                const BtCharStats* a = &envs[i].roster.stats[c];
+                stats[c].episodes += a->episodes;
+                stats[c].returns += a->returns;
+                stats[c].wave1_n += a->wave1_n;
+                stats[c].waves += a->waves;
             }
+        } else {
+            bt_roster_reduce_static(&envs[i].state, stats);
+        }
+        if (fn > 0.0f) {
             unsigned char d = envs[i].state.difficulty;
             if (d < BT_NDIFFICULTIES) {
                 diff_perf_sum[d] += (double)fp;
@@ -867,12 +883,7 @@ void puf_vec_log_extra(Env* envs, int count, Dict* out) {
             dict_set(out, "episode_return_snapshot", (float)(snap_ret / snap_n));
         }
     }
-    for (int c = 0; c < BT_NCHARACTERS; c++) {
-        if (n_sum[c] <= 0.0) continue;
-        char key[96];
-        snprintf(key, sizeof(key), "perf_%s", BT_CHARACTERS[c].name);
-        dict_set(out, key, (float)(perf_sum[c] / n_sum[c]));
-    }
+    bt_char_perf(out, stats);
     for (int d = 0; d < BT_NDIFFICULTIES; d++) {
         if (diff_n_sum[d] <= 0.0) continue;
         char key[32];
@@ -882,6 +893,16 @@ void puf_vec_log_extra(Env* envs, int count, Dict* out) {
     if (count > 0 && envs[0].curr_active) {
         dict_set(out, "curriculum_difficulty", (float)(diff_level_sum / (double)count));
     }
+}
+
+void puf_clear_chars(Env* envs, int count) {
+    if (!envs || count <= 0 || !envs->roster.config.adaptive) return;
+    for (int i = 0; i < count; i++)
+        memset(envs[i].roster.stats, 0, sizeof(envs[i].roster.stats));
+}
+
+void puf_write_chars(Env* envs, const char* path, long epoch, long steps) {
+    bt_append_chars_csv(path, &envs->roster.config, envs->report, epoch, steps);
 }
 
 static inline void bt_cpu_curr_apply_targets(Env* envs, int count, int immediate_if_fresh) {
@@ -926,6 +947,19 @@ static inline int bt_cpu_curr_ensure_init(Env* envs, int count, int apply_initia
 
 void puf_on_step(Env* envs, int count, long global_step) {
     if (count <= 0 || envs == NULL) return;
+    BtEnvRoster* cfg = &envs->roster.config;
+    if (bt_roster_due(cfg, &envs->roster_window, global_step)) {
+        BtCharStats inbox[BT_NCHARACTERS] = {0};
+        for (int i = 0; i < count; i++) {
+            for (int c = 0; c < BT_NCHARACTERS; c++) {
+                inbox[c].waves += envs[i].roster.inbox[c].waves;
+                inbox[c].wave1_n += envs[i].roster.inbox[c].wave1_n;
+            }
+            memset(envs[i].roster.inbox, 0, sizeof(inbox));
+        }
+        bt_roster_update(cfg, &envs->roster_window, inbox);
+        for (int i = 1; i < count; i++) envs[i].roster.config = *cfg;
+    }
     if (envs[0].state.rew.decay_steps != (bt_u64)0) {
         bt_u64 step = global_step > 0 ? (bt_u64)global_step : (bt_u64)0;
         for (int i = 0; i < count; i++) {
@@ -1005,11 +1039,13 @@ void puf_init(Env* env, Dict* kwargs) {
     /* Capture the env index before applying the rng==0 seed fallback so env i
      * deterministically maps to roster entry i % K (matching bt_gpu_init_kernel). */
     unsigned int env_idx = env->rng;
-    BtEnvRoster roster;
-    bt_env_roster_resolve(kwargs, &roster);
-    int rslot = (int)(env_idx % (unsigned int)roster.count);
-    unsigned short character = roster.chars[rslot];
-    unsigned short starting_weapon = roster.weapons[rslot];
+    memset(&env->roster, 0, sizeof(env->roster));
+    memset(&env->roster_window, 0, sizeof(env->roster_window));
+    bt_env_roster_resolve(kwargs, &env->roster.config);
+    bt_roster_seed(&env->draw, env_idx);
+    DictItem* it_unlock = dict_find(kwargs, "unlock_all");
+    env->state.lock_default_items = it_unlock && it_unlock->value == 0;
+    bt_roster_select(&env->state, &env->roster.config, &env->draw);
     /* Audio-RNG model, an OPTIONAL [env] key (dict_find, like `endless`):
      * default 1 keeps the legacy behaviour (the sim consumes the source's sound
      * draws); 0 selects the bridge's audiovisual neutralization, where the sound
@@ -1048,7 +1084,7 @@ void puf_init(Env* env, Dict* kwargs) {
         bt_snap_env_rng_init(&env->snap_rng, (bt_u64)snap_seed);
         env->snap_pool = bt_cpu_snap_pool_acquire(&snap_cfg);
     }
-    bt_core_init_rng(&env->state, (bt_u64)env->rng, zone, shop_steps, character, starting_weapon,
+    bt_core_init_rng(&env->state, (bt_u64)env->rng, zone, shop_steps, env->state.character, env->state.starting_weapon,
                  (unsigned char)audio_rng);
     env->state.shop_action_budget = shop_action_budget;
     /* Set after bt_core_init (whose arity stays unchanged); bt_core_reset
@@ -1110,7 +1146,6 @@ void puf_init(Env* env, Dict* kwargs) {
      * `unlock_all` defaults to 1 = fully unlocked (the guide's setup); a missing
      * key keeps the bt_core_init default, so an ini that sets nothing is
      * unchanged.  unlock_all = 0 models a fresh save. */
-    DictItem* it_unlock = dict_find(kwargs, "unlock_all");
     if (it_unlock != NULL)
         env->state.lock_default_items = (unsigned char)((int)it_unlock->value ? 0 : 1);
     /* Optional potential-based shaping weights from the [env] ini section

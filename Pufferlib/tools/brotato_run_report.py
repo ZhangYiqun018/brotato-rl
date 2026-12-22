@@ -336,6 +336,7 @@ class RunStorage:
 class RunLocation:
     run_id: str
     csv_rel: str | None = None
+    chars_rel: str | None = None
     ini_rel: str | None = None
     ckpt_dir_rel: str | None = None
     eval_dir_rel: str | None = None
@@ -547,6 +548,9 @@ def resolve_run_location(storage: RunStorage, run_id: str) -> RunLocation:
     loc = RunLocation(run_id=run_id)
     for log_prefix in (f"logs/{storage.env_name}", "logs"):
         entries = set(storage.list_dir(log_prefix, dirs_only=False))
+        chars_name = f"{run_id}_chars.csv"
+        if loc.chars_rel is None and chars_name in entries:
+            loc.chars_rel = f"{log_prefix}/{chars_name}"
         csv_name = f"{run_id}_metrics.csv"
         ini_name = f"{run_id}.ini"
         if loc.csv_rel is None and csv_name in entries:
@@ -915,8 +919,19 @@ class ParsedMetrics:
     start_wave_mean: Series
     shop_actions: Series
     shop_budget_hit_rate: Series
+    reward_breakdown: dict[str, Series]
     perf_difficulties: dict[str, Series]
     perf_characters: dict[str, Series]
+
+
+_REWARD_BREAKDOWN_KEYS = (
+    "rew_kill",
+    "rew_wave",
+    "rew_death",
+    "rew_buy",
+    "rew_upgrade",
+    "rew_shaping",
+)
 
 
 def _pick_col(fieldnames: list[str], candidates: tuple[str, ...]) -> str | None:
@@ -1026,6 +1041,10 @@ def parse_metrics_csv(
     col_start_wave = _pick_col(fieldnames, ("env/start_wave_mean", "start_wave_mean"))
     col_shop_actions = _pick_col(fieldnames, ("env/shop_actions", "shop_actions"))
     col_shop_budget_hit_rate = _pick_col(fieldnames, ("env/shop_budget_hit_rate", "shop_budget_hit_rate"))
+    rew_cols = {
+        k: _pick_col(fieldnames, (f"env/{k}", k))
+        for k in _REWARD_BREAKDOWN_KEYS
+    }
 
     diff_cols: dict[str, str] = {}
     char_cols: dict[str, str] = {}
@@ -1063,6 +1082,10 @@ def parse_metrics_csv(
     start_wave = Series(source="csv" if col_start_wave else "missing")
     shop_actions = Series(source="csv" if col_shop_actions else "missing")
     shop_budget_hit_rate = Series(source="csv" if col_shop_budget_hit_rate else "missing")
+    reward_breakdown = {
+        k: Series(source="csv" if rew_cols[k] else "missing")
+        for k in _REWARD_BREAKDOWN_KEYS
+    }
     perf_diffs = {k: Series(source="csv") for k in sorted(diff_cols, key=lambda x: int(x[1:]))}
     perf_chars = {k: Series(source="csv") for k in sorted(char_cols)}
 
@@ -1190,6 +1213,12 @@ def parse_metrics_csv(
                 if v is not None:
                     shop_budget_hit_rate.steps.append(step_val)
                     shop_budget_hit_rate.values.append(v)
+            for rk, col in rew_cols.items():
+                if col:
+                    v, _ = _try_float(row.get(col))
+                    if v is not None:
+                        reward_breakdown[rk].steps.append(step_val)
+                        reward_breakdown[rk].values.append(v)
             for dk, col in diff_cols.items():
                 v, _ = _try_float(row.get(col))
                 if v is not None:
@@ -1284,6 +1313,9 @@ def parse_metrics_csv(
             shop_actions = _parse_ini_metric_series(ini, "env/shop_actions")
         if not shop_budget_hit_rate.values:
             shop_budget_hit_rate = _parse_ini_metric_series(ini, "env/shop_budget_hit_rate")
+        for rk in _REWARD_BREAKDOWN_KEYS:
+            if not reward_breakdown[rk].values:
+                reward_breakdown[rk] = _parse_ini_metric_series(ini, f"env/{rk}")
         for key in sorted(ini["metrics"].keys()):
             m_d = _PERF_DIFF_RE.match(key)
             if m_d:
@@ -1333,6 +1365,7 @@ def parse_metrics_csv(
         start_wave_mean=start_wave,
         shop_actions=shop_actions,
         shop_budget_hit_rate=shop_budget_hit_rate,
+        reward_breakdown=reward_breakdown,
         perf_difficulties=perf_diffs,
         perf_characters=perf_chars,
     )
@@ -1587,6 +1620,49 @@ def _draw_resume_lines(ax: Any, resume_points: list[dict[str, Any]], label_first
             alpha=0.75,
             label="resume" if (label_first and idx == 0) else None,
         )
+
+
+def plot_character_curves(path: Path, selected: str, out_dir: Path, resume_points: list[dict[str, Any]]) -> list[Path]:
+    plt = _import_matplotlib()
+    keys = ("perf_wave1", "episode_return", "episodes", "weight")
+    names = set() if selected == "all" else {name.strip() for name in selected.split(",")}
+    curves: dict[str, dict[str, list[tuple[float, float]]]] = {}
+    with path.open(encoding="utf-8", newline="") as stream:
+        for row in csv.DictReader(stream):
+            name = row.get("character")
+            step, _ = _try_float(row.get("agent_steps"))
+            if not name or step is None or (names and name not in names):
+                continue
+            series = curves.setdefault(name, {key: [] for key in keys})
+            for key in keys:
+                value, _ = _try_float(row.get(key))
+                if value is not None:
+                    series[key].append((step / 1e9, value))
+    missing = names.difference(curves)
+    if missing:
+        raise RuntimeError(f"{path.name} 缺少角色 {', '.join(sorted(missing))}")
+    files = []
+    for start in range(0, len(curves), 8):
+        group = sorted(curves)[start:start + 8]
+        fig, axes = plt.subplots(2, 2, figsize=(14, 8), sharex=True)
+        for ax, key in zip(axes.flat, keys):
+            for index, name in enumerate(group):
+                points = curves[name][key]
+                x, y = zip(*points) if points else ([], [])
+                ax.plot(x, y, color=f"C{index}", label=name, linewidth=1.25,
+                        marker="." if len(points) < 60 else None)
+            ax.set_title(key)
+            ax.grid(alpha=0.2)
+            _draw_resume_lines(ax, resume_points, label_first=False)
+        for ax in axes[1]:
+            ax.set_xlabel("Agent steps (billions)")
+        fig.legend(*axes[0, 0].get_legend_handles_labels(), loc="upper center", ncol=4)
+        fig.tight_layout(rect=(0, 0, 1, 0.91))
+        target = out_dir / f"characters_{start // 8 + 1:02d}.png"
+        fig.savefig(target, dpi=140)
+        plt.close(fig)
+        files.append(target)
+    return files
 
 
 def plot_single_run(
@@ -2033,6 +2109,10 @@ def render_single_markdown(
         breakdown_rows.append(("env/shop_actions", metrics.shop_actions))
     if metrics.shop_budget_hit_rate.values:
         breakdown_rows.append(("env/shop_budget_hit_rate", metrics.shop_budget_hit_rate))
+    for rk in _REWARD_BREAKDOWN_KEYS:
+        ser = metrics.reward_breakdown.get(rk)
+        if ser and ser.values:
+            breakdown_rows.append((f"env/{rk}", ser))
     for k, ser in metrics.perf_difficulties.items():
         breakdown_rows.append((f"env/perf_{k}", ser))
     for k, ser in metrics.perf_characters.items():
@@ -2190,6 +2270,7 @@ def run_show(
     plateau_rel_tol: float,
     rolling_window: int | None,
     refresh: bool,
+    chars: str | None = None,
 ) -> dict[str, Any]:
     out_dir = reports_root / run_id
     cache_dir = out_dir / "raw"
@@ -2232,6 +2313,13 @@ def run_show(
         out_dir=out_dir,
         rolling_window=rolling_window,
     )
+    chars_rel = bundle["location"].chars_rel
+    if chars and chars_rel:
+        chars_path = storage.fetch_file(chars_rel, cache_dir / f"{run_id}_chars.csv", refresh=refresh)
+        if chars_path and chars_path.is_file():
+            plot_files.extend(plot_character_curves(
+                chars_path, chars, out_dir, metrics.resume_points if metrics else []
+            ))
     md = render_single_markdown(
         run_id=run_id,
         storage=storage,
@@ -2325,6 +2413,14 @@ def run_show(
                 if (metrics and metrics.shop_budget_hit_rate.values)
                 else None
             ),
+            "reward_breakdown_last": {
+                rk: (
+                    metrics.reward_breakdown[rk].values[-1]
+                    if (metrics and rk in metrics.reward_breakdown and metrics.reward_breakdown[rk].values)
+                    else None
+                )
+                for rk in _REWARD_BREAKDOWN_KEYS
+            },
             "sps_mean": _mean(metrics.sps.values) if (metrics and metrics.sps.values) else None,
             "lr_source": metrics.lr.source if metrics else "missing",
             "ent_coef_source": metrics.ent_coef.source if metrics else "missing",
@@ -2337,6 +2433,11 @@ def run_show(
                 + (["env/snapshot_starts"] if metrics and metrics.snapshot_starts.values else [])
                 + (["env/shop_actions"] if metrics and metrics.shop_actions.values else [])
                 + (["env/shop_budget_hit_rate"] if metrics and metrics.shop_budget_hit_rate.values else [])
+                + [
+                    f"env/{rk}"
+                    for rk in _REWARD_BREAKDOWN_KEYS
+                    if metrics and rk in metrics.reward_breakdown and metrics.reward_breakdown[rk].values
+                ]
                 + [f"env/perf_{k}" for k in (metrics.perf_difficulties if metrics else {})]
                 + [f"env/perf_{k}" for k in (metrics.perf_characters if metrics else {})]
             ),
@@ -2789,6 +2890,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_show.add_argument("--plateau-window-steps", type=int, default=DEFAULT_PLATEAU_WINDOW_STEPS)
     p_show.add_argument("--plateau-min-windows", type=int, default=DEFAULT_PLATEAU_MIN_WINDOWS)
     p_show.add_argument("--plateau-rel-tol", type=float, default=DEFAULT_PLATEAU_REL_TOL)
+    p_show.add_argument("--chars", nargs="?", const="all", metavar="NAME,...",
+                        help="绘制角色曲线，省略角色列表时绘制全部角色")
     p_show.add_argument("--rolling-window", type=int, default=None)
     p_show.add_argument("--refresh", action=argparse.BooleanOptionalAction, default=True)
     p_show.add_argument("--json", action="store_true", dest="print_json")
@@ -2849,6 +2952,7 @@ def main(argv: list[str] | None = None) -> int:
             plateau_rel_tol=args.plateau_rel_tol,
             rolling_window=args.rolling_window,
             refresh=bool(args.refresh),
+            chars=args.chars,
         )
         if args.print_json:
             print(json.dumps(res, indent=2, ensure_ascii=False))

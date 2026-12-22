@@ -69,7 +69,9 @@ BT_HD static void bt_ratzilla_attack(BT_DEVICE BtState* s, int p, BT_THREAD floa
         int crit = !(s->e_box[j] & BT_EBOX_NO_DAMAGE) && bt_chance(s, s->pet_crit_chance[p]);
         bt_item_expl_hit_enemy(s, j, s->pet_dmg[p], crit, s->pet_crit_dmg[p],
                                0, 0, 0, 0, 0, 0, 1, &killed, 0);
-        *reward += R_KILL * killed;
+        float kr = s->rew.kill * killed;
+        *reward += kr;
+        s->ep_rew_kill += kr;
         bt_wfx_lifesteal(s, &s->player_lifesteal_cd, bt_core_stat_read(s, 17) * 0.01f);
     }
 }
