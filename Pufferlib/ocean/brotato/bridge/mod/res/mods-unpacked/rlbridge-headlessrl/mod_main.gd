@@ -185,6 +185,8 @@ var _measured_tick := 0
 var _measure_shop := true
 var _wave_stats := {}
 var _until_wave := 0
+var _measure_characters := false
+var _shift_active := false
 
 
 func _count_enemy(enemy) -> void:
@@ -257,6 +259,12 @@ func _measure_arena(scene, player) -> void:
 					"factor": RunData.get_endless_factor(),
 					"duration": scene.get_node("WaveTimer").wait_time}
 			_counts.by_wave[str(RunData.current_wave)] = _wave_stats
+			if _measure_characters:
+				_shift_active = false
+				_wave_stats.merge({"structures": 0, "pets": 0, "burning": 0, "burn_frames": 0,
+						"steals": 0, "shifts": 0,
+						"mapped": RunData.time_shifter_wave_mapping.get(RunData.current_wave, RunData.current_wave),
+						"attack_speed": Utils.get_stat(Keys.stat_attack_speed_hash, 0)})
 		var spawner = scene.get("_entity_spawner")
 		# entity_spawner.gd:414,450 新建实例也会发出 enemy_respawned。
 		spawner.connect("enemy_respawned", self, "_count_enemy")
@@ -274,6 +282,17 @@ func _measure_arena(scene, player) -> void:
 		_counts.ticks += 1
 		if _until_wave:
 			_wave_stats.ticks += 1
+		if _measure_characters:
+			var arena = scene._entity_spawner
+			_wave_stats.structures = max(_wave_stats.structures, arena.structures.size())
+			_wave_stats.pets = max(_wave_stats.pets, arena.pets.size())
+			_wave_stats.burning = max(_wave_stats.burning, RunData.current_burning_enemies)
+			_wave_stats.burn_frames += RunData.current_burning_enemies
+			_wave_stats.parts = RunData.get_player_meca_parts(0)
+			_wave_stats.gold = RunData.get_player_gold(0)
+			var shifting: bool = not player._shift_timer.is_stopped()
+			_wave_stats.shifts += int(shifting and not _shift_active)
+			_shift_active = shifting
 
 
 func _count_offers(scene) -> void:
@@ -309,6 +328,7 @@ func _ready() -> void:
 		_until_wave = int(OS.get_environment("BROTATO_RL_UNTIL_WAVE"))
 		if _until_wave > 0:
 			_counts["by_wave"] = {}
+			_measure_characters = OS.get_environment("BROTATO_RL_CHARACTER_DISTRIBUTION") == "1"
 	_force_pre_boot_state()
 	var tree := get_tree()
 	if tree != null and not tree.is_connected("node_added", self, "_on_node_added"):
@@ -1315,6 +1335,8 @@ func _drive_shop(scene, step_index: int) -> void:
 	if _measure and _measure_shop:
 		_count_offers(scene)
 	var result: Dictionary = _progress.shop_action(scene, int(choice["action"]))
+	if _measure_characters and int(choice["action"]) in [52, 53, 54, 55] and result.get("ok", false):
+		_wave_stats.steals += 1
 	if _measure:
 		_measure_shop = int(choice["action"]) == 4 and bool(result.get("ok", false))
 	_obs.on_shop_step()
@@ -1406,6 +1428,19 @@ func _drive_level_up(scene, player, step_index: int) -> void:
 		_finish("tick_budget")
 
 
+func _distribution_shop_action(scene) -> int:
+	var container = scene._get_shop_items_container(0)
+	if _wave_stats.steals or container.item_steals <= 0 or container._is_delay_active:
+		return 8
+	for i in range(min(4, container._shop_items.size())):
+		var offer = container._shop_items[i]
+		if offer == null or not offer.active:
+			continue
+		if offer.item_data is ItemData or (offer.item_data is WeaponData and container._can_weapon_be_bought(offer)):
+			return 52 + i
+	return 8
+
+
 # Policy's choice when it is valid for the phase, otherwise the deterministic
 # scripted one; the source and any rejection reason are recorded per row.
 func _progression_action(step_index: int, phase_kind: String, obs: PoolRealArray, scene = null) -> Dictionary:
@@ -1419,6 +1454,8 @@ func _progression_action(step_index: int, phase_kind: String, obs: PoolRealArray
 		scripted = _inject.next_file_action()
 		source_label = "file"
 	elif phase_kind == "shop":
+		if _measure_characters and _inject.source == "script":
+			return {"action": _distribution_shop_action(scene), "source": "script", "reason": ""}
 		var configured: Array = config.get("script_shop_actions_list", [])
 		if configured.empty():
 			scripted = _progress.scripted_shop_action(step_index, _reroll_budget, _progress.shop_rerolls)

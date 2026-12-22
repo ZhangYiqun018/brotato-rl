@@ -362,7 +362,8 @@ int main(void) {
             check(s->pet_alive[p] == 1 && s->pet_pool_pending[p] == 1,
                   "deferred_die keeps the node alive");
             for (int i = 0; i < BT_MAX_PROJ; i++) s->pralive[i] = 0;
-            bt_core_step(s, 0, obs, &rew, &term);
+            // turret_shoot_animation.tres:37–41，等待 0.2 秒后才有射击事件。
+            for (int frame = 0; frame < 12; ++frame) bt_core_step(s, 0, obs, &rew, &term);
             int pending_shots = 0;
             for (int i = 0; i < BT_MAX_PROJ; i++) if (s->pralive[i]) pending_shots++;
             check(pending_shots == 0, "`not _pending_die` keeps a pending turret from firing");
@@ -372,6 +373,8 @@ int main(void) {
             s->pet_timer[p] = 0.0f;
             s->pet_range[p] = 400.0f;   /* a step may refresh it from the stats */
             for (int i = 0; i < BT_MAX_PROJ; i++) s->pralive[i] = 0;
+            for (int frame = 0; frame < 11; ++frame) bt_core_step(s, 0, obs, &rew, &term);
+            check(s->pr_cre_next == 0, "no shot before the animation event");
             bt_core_step(s, 0, obs, &rew, &term);
             int live_shots = 0;
             for (int i = 0; i < BT_MAX_PROJ; i++) if (s->pralive[i]) live_shots++;

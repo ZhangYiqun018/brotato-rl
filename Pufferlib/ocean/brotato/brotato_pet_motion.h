@@ -267,8 +267,12 @@ BT_HD static int bt_pet_player_in_zone(BT_DEVICE BtState* s, int p, BT_CONST_PTR
  * player when target_player_if_no_target. Returns the enemy slot or -1.
  * `claim[j]` holds the opcode of the pet that already took enemy j this frame
  * (the source keys PetService by pet_id, i.e. by pet class). */
-BT_HD static int bt_pet_pick_enemy(BT_DEVICE BtState* s, BT_CONST_PTR(BtPetAI) A, int op,
+BT_HD static int bt_pet_pick_enemy(BT_DEVICE BtState* s, BT_CONST_PTR(BtPetAI) A, int p,
                                    float px, float py, BT_THREAD unsigned char* claim) {
+    int op = s->pet_opcode[p];
+    int track = op == BT_ITEMEFF_RATZILLA;
+    int current = track ? s->pet_melee_tgt[p] : -1;
+    int in_range = 0;
     float r = A->zone_r[BT_PET_Z_TARGET];
     int best = -1;
     float bd = 0.0f;
@@ -293,6 +297,7 @@ BT_HD static int bt_pet_pick_enemy(BT_DEVICE BtState* s, BT_CONST_PTR(BtPetAI) A
                                    0)) continue;
         float dx = s->ex[j] - px, dy = s->ey[j] - py;
         float d2 = dx * dx + dy * dy;
+        in_range = 1;
         if (r > 0.0f) {
             // closest_non_burning_enemy_target_behavior.gd:41-63.
             int burning = op == BT_ITEMEFF_BLAZEMANDER && s->eburn[j] > 0;
@@ -303,6 +308,11 @@ BT_HD static int bt_pet_pick_enemy(BT_DEVICE BtState* s, BT_CONST_PTR(BtPetAI) A
             break;
         }
     }
+    // pet.gd:70–78、closest_enemy_target_behavior.gd:70–84,105–123，目标死亡、魅惑或范围首次非空时重选。
+    if (current >= 0 && s->ealive[current] && !s->epend_die[current] &&
+        !bt_enemy_charmed(s, current) && s->e_hold_tick[current] != s->ticks &&
+        claim[current] != op && (s->pet_zone_in[p] || !in_range))
+        best = current;
     if (best < 0 && A->fallback_any) {
         /* closest_enemy_target_behavior.gd:39-43: with no target in range the pet
          * takes the FIRST entry of get_all_enemies(false), which is
@@ -322,6 +332,10 @@ BT_HD static int bt_pet_pick_enemy(BT_DEVICE BtState* s, BT_CONST_PTR(BtPetAI) A
             if (kj < kb || (kj == kb && s->e_act[j] < s->e_act[bj])) bj = j;
         }
         best = bj;
+    }
+    if (track) {
+        s->pet_zone_in[p] = (unsigned char)in_range;
+        s->pet_melee_tgt[p] = (short)best;
     }
     if (best >= 0) claim[best] = (unsigned char)op;
     return best;
@@ -934,7 +948,7 @@ BT_HD static void bt_step_pet_motion(BT_DEVICE BtState* s) {
                 target_is_player = 1;
                 have = 1;
             } else if (A->target == BT_PET_TARGET_ENEMY) {
-                int tgt = bt_pet_pick_enemy(s, A, op, px, py, claim);
+                int tgt = bt_pet_pick_enemy(s, A, p, px, py, claim);
                 if (op == BT_ITEMEFF_HUNGRY_HUNGRY_DINOSAUR && bt_dinosaur_feed(s, p, A, tgt, &tx, &ty)) have = 1;
                 else if (tgt >= 0) { tx = s->ex[tgt]; ty = s->ey[tgt]; have = 1; }
                 else if (A->target_player_if_none) {

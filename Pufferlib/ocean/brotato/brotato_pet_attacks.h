@@ -4,6 +4,29 @@
 #define BT_BONK_JUMP_MIN_D2 2000.0f
 #define BT_BONK_CHARGE_FRAMES 30
 
+BT_HD static float bt_roll_turret_cooldown(BT_DEVICE BtState* s, int p) {
+    float mc = (float)bt_turret_cooldown(s, p);
+    return bt_rand_range(s, bt_maxf(1.0f, mc * 0.7f), mc * 1.3f) / 60.0f;
+}
+
+// turret.gd:68–75,88–97,154–158，turret_shoot_animation.tres:5,37–41。
+BT_HD static int bt_turret_animation_shoot(BT_DEVICE BtState* s, int p, int has_target) {
+    float elapsed = s->pet_lm_timer[p];
+    if (elapsed == 0.0f && !has_target) return 0;
+    float speed = BT_ITEM_EFF_ROWS[s->pet_row[p]].shooting_animation_speed;
+    float cooldown = bt_maxf(1.0f, (float)bt_turret_cooldown(s, p));
+    speed = bt_maxf(speed, bt_minf(3.0f, 18.0f / cooldown));
+    float next = elapsed + speed;
+    s->pet_lm_timer[p] = next;
+    if (next >= 18.0f) {
+        s->pet_lm_timer[p] = 0.0f;
+        s->pet_timer[p] = bt_roll_turret_cooldown(s, p);
+    }
+    if (elapsed >= 12.0f || next < 12.0f) return 0;
+    if (!has_target) s->pet_timer[p] = bt_roll_turret_cooldown(s, p);
+    return 1;
+}
+
 BT_HD static float bt_catling_interval(float cooldown, int boosted) {
     return (float)((int)bt_roundf(cooldown * 60.0f) / 2) * (boosted ? 0.5f : 1.0f);
 }
@@ -14,6 +37,39 @@ BT_HD static void bt_pet_secondary_stats(BT_DEVICE BtState* s, int p, BT_THREAD 
     BT_CONST_PTR(BtItemWeaponStats) base = &BT_ITEM_WSTATS[explosion ? BT_ITEM_EFF_ROWS[e->child].stats : e->stats2];
     bt_summon_weapon(s, base, e->opcode, 0, 1, explosion, base->damage, base->cooldown,
                      (float)base->max_range, 0, out);
+}
+
+BT_HD static void bt_ratzilla_attack(BT_DEVICE BtState* s, int p, BT_THREAD float* reward) {
+    // ratzilla.gd:58–73，冷却结束启用 Hitbox，下一帧处理碰撞并重置冷却。
+    if (!s->pet_melee[p]) {
+        s->pet_timer[p] -= BT_DT;
+        if (s->pet_timer[p] <= 1e-6f) s->pet_melee[p] = 1;
+        return;
+    }
+    s->pet_melee[p] = 0;
+    s->pet_timer[p] = s->pet_cd[p];
+    int geom = bt_pet_scene_geom(s->pet_row[p]);
+    if (geom < 0) return;
+    BT_CONST_PTR(BtItemSceneGeom) hit = &BT_ITEM_SCENES[geom];
+    BtVec2 center = bt_v2(s->pet_hx[p] + hit->hit_x, s->pet_hy[p] + hit->hit_y);
+    for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < s->e_used;
+         j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
+        if (s->epend_die[j] || bt_enemy_charmed(s, j)) continue;
+        BT_CONST_PTR(BtBodyPhysics) g = bt_kgeom(s, j);
+        if (!bt_phys_shape_overlap(center, hit->hit_radius, 0.0f, 0.0f, BT_PHYS_SHAPE_CIRCLE,
+                                  bt_v2(s->ehx[j] + g->hurt_x, s->ehy[j] + g->hurt_y),
+                                  g->hurt_radius, g->hurt_height, g->hurt_rotation,
+                                  g->hurt_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE, 0)) continue;
+        bt_enemy_hurtbox_entered(s, j, BT_HIT_FROM_OTHER);
+        if (bt_chance(s, s->pet_burn_chance[p]))
+            bt_apply_burn_from(s, j, 0x80000000u + (unsigned int)p, s->pet_burn_dmg[p], s->pet_burn_dur[p]);
+        int killed = 0;
+        int crit = !(s->e_box[j] & BT_EBOX_NO_DAMAGE) && bt_chance(s, s->pet_crit_chance[p]);
+        bt_item_expl_hit_enemy(s, j, s->pet_dmg[p], crit, s->pet_crit_dmg[p],
+                               0, 0, 0, 0, 0, 0, 1, &killed, 0);
+        *reward += R_KILL * killed;
+        bt_wfx_lifesteal(s, &s->player_lifesteal_cd, bt_core_stat_read(s, 17) * 0.01f);
+    }
 }
 
 BT_HD static int bt_bonk_attack(BT_DEVICE BtState* s, int p) {
