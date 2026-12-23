@@ -1049,14 +1049,14 @@ BT_HD static float bt_progress_shop_action_core(BT_DEVICE BtState* s, int action
         return 0.0f;
     }
     if (action == 4) {
-        /* set_reroll_button_price (:479-481): the price is 0 while free rerolls
+        if (bt_wshop_all_locked(s)) return 0.0f;
+        /* set_reroll_button_price (:592-594): the price is 0 while free rerolls
          * remain OR the bonus-emptied-shop reroll is pending. */
         int free = s->free_rerolls_remaining > 0 || s->has_bonus_free_reroll;
         long long cost = free ? 0 : s->shop_reroll_price;   /* the stored button price */
         if (s->materials < cost) return 0.0f;
         s->materials -= cost;
-        /* _on_RerollButton_pressed :443-449: free rerolls are consumed first;
-         * the bonus reroll only when no free reroll remains. */
+        /* base_shop.gd:543-548 consumes the empty-shop bonus first. */
         if (s->free_rerolls_remaining > 0 && !s->has_bonus_free_reroll) s->free_rerolls_remaining--;
         else if (s->has_bonus_free_reroll) s->has_bonus_free_reroll = 0;
         else s->paid_rerolls++;

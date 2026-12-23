@@ -724,6 +724,12 @@ static void update_masks(const float* obs) {
     for (int a = 0; a < BT_ACTIONS && a < 64; a++)
         if (g_core_bytes[a]) g_core_mask |= 1ull << a;
     artifact_mask_for(obs, g_applied_bytes, BT_ACTIONS);
+    /* rl_progress.gd:312-324 also checks live shop state after the artifact mask. */
+    if (g_state.phase == 1) {
+        g_applied_bytes[BT_ACT_REROLL] &= g_core_bytes[BT_ACT_REROLL];
+        for (int a = BT_ACT_RECYCLE0; a < BT_ACT_BAN0; ++a)
+            g_applied_bytes[a] &= g_core_bytes[a];
+    }
     if (g_state.phase == 1 && g_state.shop_action_budget > 0 &&
             g_state.shop_actions_used >= g_state.shop_action_budget)
         std::memcpy(g_applied_bytes, g_core_bytes, sizeof(g_core_bytes));
@@ -983,11 +989,10 @@ int main(int argc, char** argv) {
                 a = dgb_action(&g_state, &bot, amask);
                 if (a < 0 || a >= BT_ACTIONS) a = 0;
             } else if (policy_ok) {
-                unsigned char bmask[BT_ACTIONS];
-                artifact_mask_for(obs, bmask, BT_ACTIONS);
+                update_masks(obs);
                 a = g_action_mode
-                    ? bt_policy_sample(policy, obs, bmask, g_masked_logit, &g_rng_state, &value)
-                    : bt_policy_act(policy, obs, bmask, g_masked_logit, &value);
+                    ? bt_policy_sample(policy, obs, g_applied_bytes, g_masked_logit, &g_rng_state, &value)
+                    : bt_policy_act(policy, obs, g_applied_bytes, g_masked_logit, &value);
             }
             bt_core_step(&g_state, a, obs, &reward, &terminal);
             if (terminal != 0.0f) {

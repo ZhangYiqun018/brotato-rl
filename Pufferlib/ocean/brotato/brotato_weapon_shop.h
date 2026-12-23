@@ -331,9 +331,12 @@ BT_HD static void bt_wshop_generate(BT_DEVICE BtState* s, int slot, int increase
     s->shop_kind[slot] = BT_SHOP_NONE; s->shop_id[slot] = 0;
 }
 
-/* shop_items_container.gd:97-135 _can_weapon_be_bought. lock_current_weapons is
- * not modelled (no lock scope; no Bull/Knight/Demon effect produces it).
- * Currency affordability is checked by the caller first (container:58-62). */
+/* base_shop.gd:805-810,883-885; run_data.gd:839-841 */
+BT_HD static int bt_wshop_lock_current_weapons(BT_DEVICE BtState* s) {
+    return s->scalar_effect[BT_ISTR_LOCK_CURRENT_WEAPONS] > 0.0f;
+}
+
+/* shop_items_container.gd:124-160 _can_weapon_be_bought */
 BT_HD static int bt_wshop_can_buy_flavor(BT_DEVICE BtState* s, unsigned short id, int flavor) {
     if (!bt_weapon_valid(id)) return 0;
     int mn = (int)bt_character_min_weapon_tier(s->character);
@@ -344,6 +347,7 @@ BT_HD static int bt_wshop_can_buy_flavor(BT_DEVICE BtState* s, unsigned short id
     if (bt_character_no_melee(s->character) && kind == BT_WEAPON_KIND_MELEE) return 0;
     if (bt_character_no_ranged(s->character) && kind == BT_WEAPON_KIND_RANGED) return 0;
     int avail = bt_weapon_slot_available(s, id);
+    if (!avail && bt_wshop_lock_current_weapons(s)) return 0;
     /* v1.2 player_has_weapon = get_combine_candidates(offer).size() > 0 */
     int has_same = bt_weapon_combine_partner(s, id, flavor, -1, -1) >= 0;
     if (has_same && !avail) {
@@ -382,7 +386,7 @@ BT_HD static int bt_wshop_buy(BT_DEVICE BtState* s, unsigned short id, int curse
  * by WeaponInventory) and base_shop.gd:706-746 recycle. Both act on an OWNED
  * weapon slot (0..bt_weapon_count-1) during the shop. */
 BT_HD static float bt_wshop_combine(BT_DEVICE BtState* s, int slot) {
-    if (s->phase != 1) return 0.0f;
+    if (s->phase != 1 || bt_wshop_lock_current_weapons(s)) return 0.0f;
     if (slot < 0 || slot >= bt_weapon_count(s)) return 0.0f;
     if (!bt_weapon_can_combine(s, slot)) return 0.0f;
     (void)bt_weapon_combine(s, slot);
@@ -390,7 +394,7 @@ BT_HD static float bt_wshop_combine(BT_DEVICE BtState* s, int slot) {
     return 0.0f;
 }
 BT_HD static float bt_wshop_recycle(BT_DEVICE BtState* s, int slot) {
-    if (s->phase != 1) return 0.0f;
+    if (s->phase != 1 || bt_wshop_lock_current_weapons(s)) return 0.0f;
     if (slot < 0 || slot >= bt_weapon_count(s)) return 0.0f;
     /* item_service.gd:732 get_recycling_value(wave, weapon.value * specific
      * factor, is_weapon=true); WeaponInventory owns the formula. */
@@ -442,11 +446,24 @@ BT_HD static void bt_wshop_clear_offer(BT_DEVICE BtState* s, int slot) {
 /* --- offers: lock / ban (shop_item.gd:204-252) -----------------------------
  * change_lock_status TOGGLES one offer; lock_player_shop_item push_backs the
  * [item, wave] entry, so the lock ORDER decides the slot layout after a reroll
- * (base_shop.gd:360-380). `shop_locked[i]` stores rank+1 (0 = unlocked).
- * disable_item_locking (shop_item.gd:239) has no producer on any reached
- * profile and is not interned, so locking is always available. */
+ * (base_shop.gd:360-380). `shop_locked[i]` stores rank+1 (0 = unlocked). */
 BT_HD static int bt_wshop_is_locked(BT_DEVICE BtState* s, int slot) {
     return slot >= 0 && slot < 4 && s->shop_locked[slot] != 0;
+}
+/* base_shop.gd:497-507 compares the lock count to NB_SHOP_ITEMS (item_service.gd:22). */
+BT_HD static int bt_wshop_all_locked(BT_DEVICE BtState* s) {
+    return s->shop_locked[0] && s->shop_locked[1] && s->shop_locked[2] && s->shop_locked[3];
+}
+
+/* base_shop.gd:267, shop_item.gd:130-137,332-336; item_parent_data.gd:17 */
+BT_HD static int bt_shop_offer_is_lockable(BT_DEVICE BtState* s, int slot) {
+    if (slot < 0 || slot >= 4 || s->scalar_effect[BT_ISTR_DISABLE_ITEM_LOCKING] > 0.0f) return 0;
+    unsigned short id = s->shop_id[slot];
+    if (s->shop_kind[slot] == BT_SHOP_WEAPON) return bt_weapon_valid(id);
+    if (s->shop_kind[slot] != BT_SHOP_ITEM || id >= BT_NITEMS) return 0;
+    return id != BT_ITEM_IDX_AXOLOTL && id != BT_ITEM_IDX_HOURGLASS &&
+           id != BT_ITEM_IDX_BROKEN_HOURGLASS && id != BT_ITEM_IDX_DINO_EGG_1 &&
+           id != BT_ITEM_IDX_DINO_EGG_2;
 }
 /* Drop a lock and keep the push_back order dense: the bought/banned offer's
  * ShopItem is deactivated (shop_item.gd deactivate(): `locked = false`) and its
@@ -460,9 +477,7 @@ BT_HD static void bt_wshop_unlock_offer(BT_DEVICE BtState* s, int slot) {
         if ((int)s->shop_locked[i] > gone) s->shop_locked[i]--;
 }
 BT_HD static void bt_wshop_toggle_lock(BT_DEVICE BtState* s, int slot) {
-    if (slot < 0 || slot >= 4) return;
-    if (s->scalar_effect[BT_ISTR_DISABLE_ITEM_LOCKING] > 0.0f) return;
-    if (!(s->shop_available & (1u << slot)) || s->shop_kind[slot] == BT_SHOP_NONE) return;
+    if (!bt_shop_offer_is_lockable(s, slot) || !(s->shop_available & (1u << slot))) return;
     if (s->shop_locked[slot] == 0) {
         int rank = 0;
         for (int i = 0; i < 4; i++) if ((int)s->shop_locked[i] > rank) rank = (int)s->shop_locked[i];
@@ -530,9 +545,6 @@ BT_HD static void bt_wshop_sound_draw(BT_DEVICE BtState* s) {
  * KEY_VALUE, key stat_armor, value 2, custom_key upgrade_random_weapon), and
  * the source runs this whole block only while RunData.shop_effects_checked is
  * false, i.e. at the run's FIRST shop entry (:53,82 + run_data.gd:190,536). */
-BT_HD static int bt_wshop_lock_current_weapons(BT_DEVICE BtState* s) {
-    return s->scalar_effect[BT_ISTR_LOCK_CURRENT_WEAPONS] > 0.0f;
-}
 BT_HD static int bt_wshop_anvil_upgrade(BT_DEVICE BtState* s) {
     int n = bt_weapon_count(s), count = 0;
     for (int i = 0; i < n; i++) {

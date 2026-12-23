@@ -11191,25 +11191,25 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
         return bt_wshop_currency(s) >= price;
     }
     if (id == BT_ACT_REROLL) {
-        /* the buy delay gates BUYS only (the container's handlers), never the
-         * reroll button (base_shop.gd:400-410). */
+        if (bt_wshop_all_locked(s)) return 0;
         int free_reroll = s->free_rerolls_remaining > 0 || s->has_bonus_free_reroll;
         if (free_reroll) return 1;
         long long rr = s->shop_reroll_price > 0 ? s->shop_reroll_price : bt_discounted_reroll(s, s->paid_rerolls);
         return s->materials >= rr;
     }
     if (id >= BT_ACT_RECYCLE0 && id < BT_ACT_RECYCLE0 + 6) {
+        if (bt_wshop_lock_current_weapons(s)) return 0;
         int slot = id - BT_ACT_RECYCLE0;
         return slot < (int)s->wpn_count && s->wpn_id[slot] != BT_WEAPON_NONE;
     }
     if (id >= BT_ACT_COMBINE0 && id < BT_ACT_COMBINE0 + 6) {
+        if (bt_wshop_lock_current_weapons(s)) return 0;
         int slot = id - BT_ACT_COMBINE0;
         if (slot >= (int)s->wpn_count || s->wpn_id[slot] == BT_WEAPON_NONE) return 0;
         return bt_weapon_can_combine(s, slot);     /* the game's own can_combine */
     }
     if (id >= BT_ACT_LOCK0 && id < BT_ACT_LOCK0 + 4) {
-        return s->shop_kind[id - BT_ACT_LOCK0] != BT_SHOP_NONE &&
-               s->scalar_effect[BT_ISTR_DISABLE_ITEM_LOCKING] <= 0.0f;
+        return bt_shop_offer_is_lockable(s, id - BT_ACT_LOCK0);
     }
     if (id >= BT_ACT_BAN0 && id < BT_ACT_BAN0 + 4) {
         int slot = id - BT_ACT_BAN0;

@@ -152,10 +152,10 @@ _LEGAL_CLAUSES = (("id < BT_ACT_MOVE_COUNT", 1),
                   ("id >= BT_ACT_COMBINE0 && id < BT_ACT_COMBINE0 + 6", 1),
                   ("id >= BT_ACT_LOCK0 && id < BT_ACT_LOCK0 + 4", 1),
                   ("id >= BT_ACT_BAN0 && id < BT_ACT_BAN0 + 4", 1),
-                  # the state-dependent rules this exporter hands to consumers:
-                  # lock needs a live offer in the slot, ban needs an ITEM offer
-                  # there (shop_item.gd:106-109: weapons are never bannable)
-                  ("s->shop_kind[id - BT_ACT_LOCK0] != BT_SHOP_NONE", 1),
+                  # rl_progress.gd:312-324 applies these gates to the live shop.
+                  ("bt_wshop_all_locked(s)", 1),
+                  ("bt_wshop_lock_current_weapons(s)", 2),
+                  ("bt_shop_offer_is_lockable(s,", 1),
                   ("s->shop_kind[slot] != BT_SHOP_ITEM", 1),
                   ("s->ban_mode && s->ban_tokens > 0", 1),
                   ("id >= BT_ACT_STEAL0 && id < BT_ACT_STEAL0 + 4", 1))
