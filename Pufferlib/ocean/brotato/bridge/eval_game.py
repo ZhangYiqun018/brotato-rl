@@ -59,7 +59,17 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]                      # .../Pufferlib
 RUN_GAME = HERE / "run_game.sh"
 POLICY_DIR = REPO / "ocean" / "brotato" / "policy"
-MAX_GAME_JOBS = 6
+def _resolve_max_game_jobs() -> int:
+    raw = os.environ.get("BROTATO_MAX_GAME_JOBS", "").strip()
+    if not raw:
+        return 6
+    val = int(raw)
+    if val < 1:
+        raise ValueError("BROTATO_MAX_GAME_JOBS 必须为正整数")
+    return val
+
+
+MAX_GAME_JOBS = _resolve_max_game_jobs()
 MIN_GAME_MEMORY_KIB = 12 * 1024 * 1024
 
 

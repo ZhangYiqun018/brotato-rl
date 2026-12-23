@@ -486,3 +486,137 @@ def test_gpu_vs_cpu_exact_parity_when_gpu_bin_provided() -> None:
             assert data["timing"]["total_frames"] > data["timing"]["total_steps"]
             assert data["cpu_parity"]["exact_match"] is True, data["cpu_parity"]
             assert data["cpu_parity"]["episodes_compared"] == 4
+
+
+def _parse_tres_starting_weapons(game_root: Path) -> dict[str, list[str]]:
+    import re
+
+    ext_re = re.compile(r'\[ext_resource\s+path="([^"]+)"\s+type="([^"]+)"\s+id=(\d+)\]')
+    id_re = re.compile(r'^my_id\s*=\s*"([^"]+)"', re.MULTILINE)
+    sw_re = re.compile(r'^starting_weapons\s*=\s*\[([^\]]*)\]', re.MULTILINE)
+    ref_re = re.compile(r'ExtResource\(\s*(\d+)\s*\)')
+
+    out: dict[str, list[str]] = {}
+    char_files = list(game_root.glob("items/characters/*/*_data.tres")) + list(
+        game_root.glob("dlcs/*/characters/*/*_data.tres")
+    )
+    for path in char_files:
+        txt = path.read_text(encoding="utf-8", errors="replace")
+        m_id = id_re.search(txt)
+        if not m_id:
+            continue
+        cid = m_id.group(1)
+        exts = {int(m.group(3)): m.group(1) for m in ext_re.finditer(txt)}
+        sw_m = sw_re.search(txt)
+        weapons: list[str] = []
+        if sw_m:
+            for eid in ref_re.findall(sw_m.group(1)):
+                rel = exts[int(eid)].replace("res://", "")
+                wtxt = (game_root / rel).read_text(encoding="utf-8", errors="replace")
+                wm = id_re.search(wtxt)
+                if wm:
+                    weapons.append(wm.group(1))
+        out[cid] = weapons
+    return out
+
+
+def test_all74_starting_weapon_resolution_and_validation() -> None:
+    import eval_game
+    import eval_policy_table
+
+    # 独立来源：v1.2.0.7 反编译源码 *_data.tres 的 starting_weapons 与 weapon_slot 定义：
+    # bull_data.tres:42 (empty), beast_master_data.tres:50 (empty),
+    # knight_data.tres:64 (T2 melee), dwarf_data.tres:53 (T2), king_data.tres:85 (T2),
+    # sailor_data.tres:47 (T2), demon_data.tres:61 (contains weapon_ghost_scepter_1).
+    for weapons_arg in ("", "auto"):
+        roster = eval_policy_table.resolve_roster(PUFFER_DIR, "all", weapons_arg)
+        assert len(roster) == 74
+        by_name = {entry["character_name"]: entry for entry in roster}
+
+        for weaponless in ("bull", "beast_master"):
+            assert by_name[weaponless]["weapon_id"] == ""
+            assert by_name[weaponless]["sim_weapon"] == eval_game.BT_WEAPON_NONE
+
+        assert by_name["knight"]["weapon_id"] == "weapon_sword_2"
+        assert by_name["dwarf"]["weapon_id"] == "weapon_hammer_2"
+        assert by_name["king"]["weapon_id"] == "weapon_fist_2"
+        assert by_name["sailor"]["weapon_id"] == "weapon_anchor_2"
+        assert by_name["demon"]["weapon_id"] == "weapon_ghost_scepter_1"
+
+        for entry in roster:
+            if entry["character_name"] in ("bull", "beast_master"):
+                continue
+            assert entry["weapon_id"], f"{entry['character_name']} resolved to empty weapon"
+            assert 0 <= entry["sim_weapon"] < eval_game.BT_WEAPON_NONE
+
+        game_root_env = os.environ.get("BROTATO_GAME_ROOT", "").strip()
+        game_root = Path(game_root_env) if game_root_env else (Path.home() / "game" / "v1.2.0.7" / "recovered")
+        if game_root.is_dir():
+            tres_starts = _parse_tres_starting_weapons(game_root)
+            assert len(tres_starts) == 74
+            for entry in roster:
+                cid = entry["character_id"]
+                legal = tres_starts[cid]
+                if not legal:
+                    assert entry["weapon_id"] == ""
+                    assert entry["sim_weapon"] == eval_game.BT_WEAPON_NONE
+                else:
+                    assert entry["weapon_id"] in legal, (
+                        f"{cid}: resolved '{entry['weapon_id']}' not in .tres starting_weapons {legal}"
+                    )
+
+    # T2+ 角色传入无品阶后缀的武器族名时，应解析为合法 T2 版本而非 _1。
+    stem_cases = (
+        ("knight", "weapon_sword", "weapon_sword_2"),
+        ("dwarf", "weapon_hammer", "weapon_hammer_2"),
+        ("king", "weapon_fist", "weapon_fist_2"),
+        ("sailor", "weapon_anchor", "weapon_anchor_2"),
+        ("demon", "weapon_ghost_scepter", "weapon_ghost_scepter_1"),
+    )
+    for char_name, weapon_arg, expected in stem_cases:
+        entry, = eval_policy_table.resolve_roster(PUFFER_DIR, char_name, weapon_arg)
+        assert entry["weapon_id"] == expected
+
+    # 非法起始武器（无槽角色配武器、限定类型/品阶越界、未知武器）必须拒绝。
+    illegal_cases = (
+        ("bull", "weapon_ghost_scepter"),
+        ("beast_master", "weapon_fist"),
+        ("knight", "weapon_ghost_scepter"),
+        ("king", "weapon_fist_1"),
+        ("ranger", "weapon_fist"),
+        ("demon", "weapon_does_not_exist"),
+    )
+    for char_name, weapon_arg in illegal_cases:
+        with pytest.raises(eval_game.EvalError):
+            eval_policy_table.resolve_roster(PUFFER_DIR, char_name, weapon_arg)
+
+    # 验证系统 python3（可无 numpy）可直接启动 brotato_gpu_eval.py 与 brotato_real_eval.py。
+    sys_py = shutil.which("python3") or sys.executable
+    for tool in (GPU_EVAL_TOOL, TOOLS_DIR / "brotato_real_eval.py"):
+        res = subprocess.run(
+            [sys_py, str(tool), "--help"],
+            cwd=str(PUFFER_DIR),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res.returncode == 0, res.stderr
+
+    # 验证 BROTATO_MAX_GAME_JOBS 环境变量解析（默认 6，正整数生效，<=0 拒绝）。
+    orig_env = os.environ.get("BROTATO_MAX_GAME_JOBS")
+    try:
+        os.environ.pop("BROTATO_MAX_GAME_JOBS", None)
+        assert eval_game._resolve_max_game_jobs() == 6
+        os.environ["BROTATO_MAX_GAME_JOBS"] = "7"
+        assert eval_game._resolve_max_game_jobs() == 7
+        for bad in ("0", "-1", "abc"):
+            os.environ["BROTATO_MAX_GAME_JOBS"] = bad
+            with pytest.raises(ValueError):
+                eval_game._resolve_max_game_jobs()
+    finally:
+        if orig_env is None:
+            os.environ.pop("BROTATO_MAX_GAME_JOBS", None)
+        else:
+            os.environ["BROTATO_MAX_GAME_JOBS"] = orig_env
+
+

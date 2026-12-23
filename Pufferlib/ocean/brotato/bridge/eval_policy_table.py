@@ -23,7 +23,6 @@ for _p in (str(BRIDGE_DIR), str(TOOLS_DIR)):
 
 import brotato_policy_io  # noqa: E402
 import brotato_train_meta  # noqa: E402
-from distribution_stats import Comparison  # noqa: E402
 import eval_game  # noqa: E402
 
 WAVE_GAP_LIMIT = 0.15
@@ -55,22 +54,38 @@ def _resolve_weapon_for_character(
     if tok in ("none", "-"):
         return "", eval_game.BT_WEAPON_NONE
 
+    legal_starts: list[str] = list(profile["starting_weapons"])
     if not tok or tok == "auto":
-        if profile["weapon_slots"] == 0 or not profile["starting_weapons"]:
+        if profile["weapon_slots"] == 0 or not legal_starts:
             return "", eval_game.BT_WEAPON_NONE
-        if profile["name"] == "demon" and "weapon_ghost_scepter_1" in profile["starting_weapons"]:
+        if profile["name"] == "demon" and "weapon_ghost_scepter_1" in legal_starts:
             chosen = "weapon_ghost_scepter_1"
         else:
-            chosen = profile["starting_weapons"][0]
+            chosen = legal_starts[0]
     else:
-        chosen = tok
+        if profile["weapon_slots"] == 0 or not legal_starts:
+            raise eval_game.EvalError(
+                f"character '{profile['id']}' cannot equip starting weapon '{weapon_token}' "
+                f"(weapon_slots={profile['weapon_slots']})"
+            )
+        if tok in legal_starts:
+            chosen = tok
+        else:
+            # 优先在角色合法起始武器池内按武器族匹配，确保 T2+ 角色（如 knight/dwarf/king/sailor）
+            # 传入 weapon_sword / weapon_fist 时解析为对应的合法高阶版本而非回退到 _1。
+            stem_matches = [w for w in legal_starts if w.rsplit("_", 1)[0] == tok]
+            if stem_matches:
+                chosen = stem_matches[0]
+            elif tok in weapon_map or f"{tok}_1" in weapon_map:
+                raise eval_game.EvalError(
+                    f"starting weapon '{weapon_token}' is not legal for {profile['id']}"
+                )
+            else:
+                raise eval_game.EvalError(f"unknown starting weapon '{weapon_token}' for {profile['id']}")
 
     if chosen in weapon_map:
         return chosen, weapon_map[chosen]
-    tier1 = f"{chosen}_1"
-    if tier1 in weapon_map:
-        return tier1, weapon_map[tier1]
-    raise eval_game.EvalError(f"unknown starting weapon '{weapon_token}' for {profile['id']}")
+    raise eval_game.EvalError(f"unknown starting weapon '{chosen}' for {profile['id']}")
 
 
 def resolve_roster(
@@ -397,6 +412,9 @@ def compare_real_vs_sim_with_r_stats(
             "power": [],
             "wave_gap_within_limit": None,
         }
+
+    # 延迟导入以允许 brotato_gpu_eval / brotato_real_eval 在无 numpy 环境下独立运行。
+    from distribution_stats import Comparison
 
     comp = Comparison(pairs, permutations, 609)
     comp.metric("到达波次", lambda r: float(r["waves_reached"]), False)
