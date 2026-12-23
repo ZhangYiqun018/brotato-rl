@@ -84,6 +84,8 @@ func _run() -> void:
 			if current_scene.filename == run_data.get_shop_scene_path():
 				break
 			if frame == 0:
+				# main.gd:1767–1780，首波材料在玩家进入场景后才结算。
+				row.gold = run_data.get_player_gold(0)
 				var player = current_scene._players[0]
 				var live = player.current_stats
 				row.live = [live.health, player.max_stats.health, live.armor, live.dodge, live.speed, player._hit_protection, player._health_regen_timer.wait_time]
@@ -326,7 +328,7 @@ func _dump(character, run_data, utils, keys, stat_names: Array) -> Dictionary:
 		data.pending_mutations, run_data.mutation_fruit_misses, run_data.meca_parts_drop_misses, data.curse_locked_shop_items_pity]
 	return {"curse_factor": curse_factor, "applied": applied, "counts": counts, "temporary": temporary, "counters": counters, "mods": mods, "rows": rows, "sets": sets, "links": links,
 		"hp": run_data.get_player_max_health(0), "xp_need": run_data.get_next_level_xp_needed(0),
-		"level": run_data.get_player_level(0), "gold": run_data.get_player_gold(0),
+		"level": run_data.get_player_level(0),
 		"free_slots": run_data.get_free_weapon_slots(0), "puddle": puddle,
 		"cursed_items": cursed, "mutant_items": mutant, "conversions": conversions, "explode": explode,
 		"burn": [burn.chance, burn.damage, burn.duration, burn_damage], "weapon_slots": player_effects[keys.weapon_slot_hash], "weapon_slot_limit": limit,

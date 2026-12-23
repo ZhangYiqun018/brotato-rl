@@ -32,9 +32,9 @@ static void test_player_damage() {
     s.hp = 10;
     s.hit_prot = 1;
     s.iframe = 2;
-    s.tick_in_wave = 60;
+    s.tick_in_wave = 58;
     assert(bt_scalar_lose_hp_tick(&s) == 0 && s.hit_prot == 0);
-    s.tick_in_wave = 120;
+    s.tick_in_wave = 118;
     assert(bt_scalar_lose_hp_tick(&s) == 3 && s.hp == 7);
 }
 

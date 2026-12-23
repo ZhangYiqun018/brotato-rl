@@ -839,6 +839,11 @@ BT_HD static void bt_loot_consumable_take(BT_DEVICE BtState* s, int i) {
             if (!bt_eff_is(E, BT_ISTR_CONSUMABLE_STATS_WHILE_MAX)) continue;
             int id = bt_core_id_from_istr(E->key);
             if (id == 255) continue;
+            // player.gd:1078–1092，普通 Effect 的键值对没有每波上限。
+            if (E->opcode == BT_ITEMEFF_EFFECT) {
+                bt_core_stat_add(s, id, bt_row_sum_v(s, row, E));
+                continue;
+            }
             if (s->nvar[row] == 0) {
                 if ((float)s->cs_count[row] < (float)E->value2) {
                     bt_core_stat_add(s, id, (float)E->value);

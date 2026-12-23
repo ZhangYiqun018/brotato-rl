@@ -19,6 +19,22 @@ ROSTER = {
     "time_shifter": "weapon_stick_1",
     "droid": "weapon_laser_gun_1",
     "brawler": "weapon_fist_1",
+    "survivor": "weapon_hatchet_1",
+    "variant": "weapon_pistol_1",
+    "romantic": "weapon_smg_1",
+    "builder": "weapon_smg_1",
+    "technomage": "weapon_torch_1",
+    "knight": "weapon_hammer_2",
+    "ogre": "weapon_rock_1",
+    "mage": "weapon_wand_1",
+    "saver": "weapon_pistol_1",
+    "sick": "weapon_smg_1",
+    "doctor": "weapon_scissors_1",
+    "ghost": "weapon_ghost_flint_1",
+    "creature": "weapon_smg_1",
+    "farmer": "weapon_stick_1",
+    "one_arm": "weapon_slingshot_1",
+    "veteran": "weapon_smg_1",
 }
 
 
@@ -96,7 +112,7 @@ def main():
     parser.add_argument("--run-root", required=True, type=Path)
     parser.add_argument("--game-json", type=Path)
     parser.add_argument("--first-seed", type=int, default=601)
-    parser.add_argument("--episodes", type=int, default=8, help="每个角色每侧局数")
+    parser.add_argument("--episodes", type=int, default=16, help="每个角色每侧局数")
     parser.add_argument("--parallel", type=int, default=6)
     parser.add_argument("--characters", nargs="+", choices=ROSTER, default=list(ROSTER))
     args = parser.parse_args()

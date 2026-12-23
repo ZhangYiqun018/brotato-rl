@@ -27,20 +27,6 @@
  */
 #pragma once
 
-/* The garden's shoot animation waits (see brotato_structures.h's garden tick).
- * turret.gd:110-121 sets _is_shooting and starts "shoot" on the first
- * _physics_process after the structure is instantiated; the animation's method
- * frame calls shoot() (the sound + the wanted_to_spawn_fruit signal), and only
- * turret.gd:155-157 _on_AnimationPlayer_animation_finished rolls
- * _cooldown = _get_next_cooldown().  Garden waits were measured on
- * v5_demon_s1 the game's garden becomes a live pet at tick 1974 and its fruit
- * draws (sound + tier pick + dist + destination = 11 draws) land at tick 1987 --
- * 13 frames later.  The roll then draws 3 more after the 0.1 s (6 frame)
- * animation tail, i.e. outside the 1990-row window. */
-#define BT_GARDEN_SHOOT_DELAY (13.0f / 60.0f)
-#define BT_GARDEN_ANIM_TAIL   (6.0f / 60.0f)
-
-
 #include "brotato_rng.h"
 #include "brotato_cuda_layout.h"
 
@@ -478,6 +464,7 @@ typedef struct {
     float burn_chance, burn_dmg, burn_dur, scale;
     int age;
     BtUidSet hit;               /* sparse identity set (see BtUidSet) */
+    unsigned char pending_overkill;
     unsigned char hit_overflow; /* a target exceeded the set capacity (loud) */
     unsigned char alive;
     /* Firing-weapon attribution (unit.gd:569: the weapon connects the spawned

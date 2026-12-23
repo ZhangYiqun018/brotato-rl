@@ -149,31 +149,31 @@ int main(void) {
         A.iframe = 0.3f;                  /* must NOT block it, and NOT be consumed */
         float hp0 = A.hp;
 
-        A.tick_in_wave = 59;
-        check_near(bt_scalar_lose_hp_tick(&A), 0.0f, 0.0f, "no tick at 59 frames");
+        A.tick_in_wave = 57;
+        check_near(bt_scalar_lose_hp_tick(&A), 0.0f, 0.0f, "no tick before first timeout");
         check_near(A.hp, hp0, 0.0f, "hp untouched off-cadence");
 
-        A.tick_in_wave = 60;
+        A.tick_in_wave = 58;
         float taken = bt_scalar_lose_hp_tick(&A);
         check_near(taken, 10.0f, 1e-6f, "1 s tick deals the raw lose_hp_per_second value");
         check_near(A.hp, hp0 - 10.0f, 1e-6f, "armor/dodge/dmg_pct do not apply to self damage");
         check_near(A.iframe, 0.3f, 1e-6f, "self damage neither respects nor resets iframes");
         check_near(A.dmg_taken, 10.0f, 1e-6f, "dmg_taken is credited");
 
-        A.tick_in_wave = 61;
+        A.tick_in_wave = 59;
         check_near(bt_scalar_lose_hp_tick(&A), 0.0f, 0.0f, "only one tick per 60 frames");
 
-        A.tick_in_wave = 120;
+        A.tick_in_wave = 118;
         check_near(bt_scalar_lose_hp_tick(&A), 10.0f, 1e-6f, "second tick one second later");
 
         A.scalar_effect[BT_ISTR_LOSE_HP_PER_SECOND] = 0.0f;
-        A.tick_in_wave = 180;
+        A.tick_in_wave = 178;
         check_near(bt_scalar_lose_hp_tick(&A), 0.0f, 0.0f, "no effect -> no tick");
 
         /* the blow can kill: clamp(value, 0, health) then hp = 0 */
         A.scalar_effect[BT_ISTR_LOSE_HP_PER_SECOND] = 1000.0f;
         A.hp = 7.0f;
-        A.tick_in_wave = 240;
+        A.tick_in_wave = 238;
         check_near(bt_scalar_lose_hp_tick(&A), 7.0f, 1e-6f, "self damage clamps to current hp");
         check_near(A.hp, 0.0f, 1e-6f, "self damage can kill");
     }
@@ -190,7 +190,7 @@ int main(void) {
             check_near(bt_scalar_lose_hp_tick(&A), 0.0f, 0.0f, "off-cadence: no explosion");
             check_near(A.ehp[0], eh0, 0.0f, "enemy untouched off-cadence");
 
-            A.tick_in_wave = 60;
+            A.tick_in_wave = 58;
             float taken = bt_scalar_lose_hp_tick(&A);
             check_near(taken, 1.0f, 1e-6f, "self damage is 1");
             check(A.expl.n_spawned >= 1, "the self-damage spawned a pooled explosion node");
@@ -204,7 +204,7 @@ int main(void) {
             A.ehp[0] = 1000.0f;
             bt_core_stat_add(&A, 6, 10.0f);      /* melee +10 -> dmg_stat 10 */
             float eh1 = A.ehp[0];
-            A.tick_in_wave = 120;
+            A.tick_in_wave = 118;
             (void)bt_scalar_lose_hp_tick(&A);
             for (int t = 0; t < BT_EXPL_FRAMES + 1; t++) (void)bt_item_expl_tick(&A, &rew);
             check_near(eh1 - A.ehp[0], BT_EXPLODE_DMG + BT_EXPLODE_SCALE_STAT * 10.0f, 1e-6f,
@@ -217,12 +217,17 @@ int main(void) {
         fresh(&A, 103u);
         A.scalar_effect[BT_ISTR_LOSE_HP_PER_SECOND] = 1.0f;
         float hp0 = A.hp;
-        /* the core hook runs at the top of bt_core_step, before tick_in_wave++ */
-        for (int t = 0; t < 61; t++) bt_core_step(&A, 0, obs, &rew, &term);
+        // Godot 3.7-dev1，Sick 种子 810，第 1、60、120 帧生命值为 22、21、20。
+        for (int t = 0; t < 58; t++) bt_core_step(&A, 0, obs, &rew, &term);
+        check_near(A.hp, hp0, 1e-4f, "no damage before the first second");
+        bt_core_step(&A, 0, obs, &rew, &term);
         check_near(A.hp, hp0 - 1.0f, 1e-4f, "first tick lands 1.0 s into the wave");
         for (int t = 0; t < 60; t++) bt_core_step(&A, 0, obs, &rew, &term);
         check_near(A.hp, hp0 - 2.0f, 1e-4f, "second tick one second later");
-        check(A.tick_in_wave == 121, "tick_in_wave advanced");
+        check(A.tick_in_wave == 119, "tick_in_wave advanced");
+        A.end_wave_active = 1;
+        A.tick_in_wave = 178;
+        check_near(bt_scalar_lose_hp_tick(&A), 0.0f, 0.0f, "cleanup stops LoseHealthTimer");
     }
 
     printf("[4] consume heal: consumable_heal modifier, max(0,..), heal() clamp\n");
@@ -546,7 +551,7 @@ int main(void) {
             bt_core_stat_add(&A, 6, 0.5f);   /* melee +0.5 -> dmg_stat 0.5 */
             check_near(A.dmg_stat, 0.5f, 1e-6f, "fractional melee lands in dmg_stat");
             float eh0 = A.ehp[0];
-            A.tick_in_wave = 60;
+            A.tick_in_wave = 58;
             (void)bt_scalar_lose_hp_tick(&A);
             for (int t = 0; t < BT_EXPL_FRAMES + 1; t++) (void)bt_item_expl_tick(&A, &rew);
             check_near(eh0 - A.ehp[0], 31.0f, 1e-6f,

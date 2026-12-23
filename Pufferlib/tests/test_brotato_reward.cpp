@@ -232,8 +232,8 @@ int main(void) {
             (unsigned short)bt_weapon_id_from_name("weapon_pistol"), 0, 1, 6.0f, 3000);
         uint64_t h_bull = run_digest(19ull, BT_CHARACTER_BULL, BT_WEAPON_NONE, 3, 1, 6.0f, 3000);
         check(h_demon == 0xd5c4fec9a235e696ull, "demon_d6_short reward stream bit-exact with 68df911");
-        // e1feefb 按 item_service.tscn:288 的 upgrades 顺序分档后重放 3000 步。
-        check(h_wr == 0x3fbe6b621712c4c5ull, "well_rounded_d0 奖励序列与按游戏候选顺序重放的 e1feefb 逐位一致");
+        // 41061c9 仅改用 item_service.tscn:288 的 upgrades 顺序分档，按 item_service.gd:265,948 重放 3000 步。
+        check(h_wr == 0x4037b4abed605075ull, "well_rounded_d0 奖励序列与按游戏候选顺序重放的 41061c9 逐位一致");
         check(h_bull == 0xec59c734cf7a931bull, "bull_d3 reward stream bit-exact with 68df911");
     }
 

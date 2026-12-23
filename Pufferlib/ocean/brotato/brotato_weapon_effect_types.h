@@ -101,6 +101,7 @@ typedef struct {
     unsigned int owner_uid;
     int          attack_id;
     unsigned short weapon_id; /* hitbox.from WeaponData id, NONE for non-weapons */
+    int          ignited;
     int          was_crit;
     float        crit_chance;   /* the hitbox's, for a forwarded take_damage */
 } BtEnemyHitContext;

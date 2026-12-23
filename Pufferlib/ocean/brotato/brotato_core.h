@@ -3878,6 +3878,7 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
  * header, where every predicate it needs is visible. */
 BT_HD void bt_action_mask(BT_DEVICE BtState* s, BT_DEVICE unsigned char* mask);
 BT_HD void bt_core_reset(BT_DEVICE BtState* s);
+BT_HD static void bt_progress_piggy_bank(BT_DEVICE BtState* s);
 
 /* Configure a fresh run; profile and selected starting weapon persist on reset. */
 /* audio_rng is explicit so this header compiles as C (the emscripten/web build
@@ -4583,6 +4584,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     /* RunData.reset() enters the configured starting wave (run_data.gd:549);
      * campaign boots have start_wave == 1, so this is the historical call. */
     bt_enter_wave(s, s->start_wave > 0 ? (int)s->start_wave : 1);
+    bt_progress_piggy_bank(s);
     /* The recorded row 0 is written at the top of the game's first bridge frame,
      * i.e. before that frame's arena `_physics_process` walk but AFTER the
      * previously created Main scene's own IDLE phase: Godot's Timer defaults to
@@ -4760,8 +4762,12 @@ BT_HD static float bt_burn_period_frames(BT_DEVICE BtState* s) {
  * period) and each timeout deals the damage once and decrements the duration by
  * one (unit.gd:661-707). `dur_ticks` is BurningData.duration. */
 BT_HD static void bt_apply_shared_burn(BT_DEVICE BtState* s, int j, float dmg, float dur_ticks) {
-    float frames = dur_ticks * bt_burn_period_frames(s);
+    int period = (int)bt_burn_period_frames(s);
+    float frames = dur_ticks * period;
     if (s->eburn[j] > 0.0f) {
+        // unit.gd:790–814，刷新持续次数时保留下一次伤害的触发时点。
+        int remaining = (int)s->eburn[j] % period;
+        if (remaining) frames -= period - remaining;
         if (dmg > s->eburndmg[j]) s->eburndmg[j] = dmg;
         if (frames > s->eburn[j]) s->eburn[j] = frames;
     } else {
@@ -5879,9 +5885,11 @@ BT_HD static int bt_spawn_summon_row(BT_DEVICE BtState* s, unsigned short row, f
      * entity keeps a full first cooldown from the stats it just re-initialised
      * (Blazemander.gd:30 `_current_cooldown = _current_weapon_stats.cooldown`,
      * bot_o_mine.gd:37, catling_gun.gd:42-43, ratzilla.gd:23) on BOTH branches. */
-    if (fresh || (op != BT_ITEMEFF_TURRET && op != BT_ITEMEFF_BUILDER_TURRET))
-        s->pet_timer[p] = (op == BT_ITEMEFF_TURRET || op == BT_ITEMEFF_BUILDER_TURRET)
-                          ? (E->is_spawning ? BT_GARDEN_SHOOT_DELAY : 0.0f) : s->pet_cd[p];
+    if (fresh || (op != BT_ITEMEFF_TURRET && op != BT_ITEMEFF_BUILDER_TURRET)) {
+        s->pet_timer[p] = (op == BT_ITEMEFF_TURRET || op == BT_ITEMEFF_BUILDER_TURRET) ? 0.0f : s->pet_cd[p];
+        if (op == BT_ITEMEFF_TURRET && E->is_spawning)
+            s->pet_timer[p] = (1.0f + 12.0f / E->shooting_animation_speed) / 60.0f;
+    }
     /* An is_spawning turret's fruit/cooldown phase mark (brotato_structures.h);
      * 0 = the shot is pending.  A garden's row carries no landmine stats, so this
      * is its spawn value anyway -- set explicitly so the phase never depends on an
@@ -9368,6 +9376,54 @@ BT_HD static int bt_death_frames_left(float pos, float speed) {
     return m;
 }
 
+// unit.gd:676–690,754–755，持续重叠期间不会再次触发 area_entered。
+BT_HD static int bt_charm_overlap(BT_CONST_PTR(BtBodyPhysics) G, BT_CONST_PTR(BtBodyPhysics) H,
+                                   float ix, float iy, float jx, float jy) {
+    return bt_phys_shape_overlap(bt_v2(ix + G->hit_x, iy + G->hit_y),
+                                 G->hit_radius, G->hit_height, G->hit_rotation,
+                                 G->hit_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE,
+                                 bt_v2(jx + H->hurt_x, jy + H->hurt_y),
+                                 H->hurt_radius, H->hurt_height, H->hurt_rotation,
+                                 H->hurt_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE,
+                                 0);
+}
+
+BT_HD static void bt_charm_contact_step(BT_DEVICE BtState* s, BT_THREAD float* reward) {
+    for (int i = bt_enemy_next(s, 0, 1); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, 1)) {
+        if (!s->ealive[i] || s->eneutral[i] || s->esup[i]) continue;
+        if (!bt_enemy_charmed(s, i)) continue;
+        BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, i);
+        if (!G->has_hitbox) continue;
+        for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
+            if (j == i || !s->ealive[j] || s->eneutral[j] || s->e_charmed[j] || s->epend_die[j]) continue;
+            BT_CONST_PTR(BtBodyPhysics) H = bt_kgeom(s, j);
+            if (!H->has_hurtbox) continue;
+            if (!bt_charm_overlap(G, H, s->ex[i], s->ey[i], s->ex[j], s->ey[j])) continue;
+            if (s->e_charm_timer[i] < BT_CHARM_DURATION - BT_DT &&
+                bt_charm_overlap(G, H, s->ehx[i], s->ehy[i], s->ehx[j], s->ehy[j])) continue;
+            int k = 0;
+            /* unit.gd:348: the enemy contact Hitbox leaves knockback_direction
+             * (0,0) and amount 0, so a killed target still drifts on the
+             * weighted direction floored at MIN_DEATH_KNOCKBACK_AMOUNT.  The
+             * victim sample is the lagged Node transform (s->ehx/s->ehy). */
+            {
+                BtVec2 dir = bt_knockback_direction_weighted(bt_v2zero(),
+                                                             bt_v2(s->px, s->py),
+                                                             bt_v2(s->ehx[j], s->ehy[j]));
+                BtVec2 dkb = bt_death_knockback(dir, 0.0f);
+                s->edkbx[j] = dkb.x; s->edkby[j] = dkb.y;
+            }
+            (void)bt_item_expl_hit_enemy(s, j, s->edmg[i], 0, 1.0f,
+                                         0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1, 0, &k, 0);
+            s->e_contact[i] = 1;
+            if (k) {
+                *reward += s->rew.kill;
+                s->ep_rew_kill += s->rew.kill;
+            }
+        }
+    }
+}
+
 /* One frame of a killed unit's death animation, run exactly where the live
  * enemy loop runs (its velocity for the NEXT step is what the loop caches) and
  * exactly ONCE per frame -- the wave-end window does not tick it again.
@@ -9402,9 +9458,11 @@ BT_HD static int bt_death_frames_left(float pos, float speed) {
  * playback_speed = _idle_playback_speed.  Its clock is `echarge` (the same
  * unlock Timer, in frames), which the live loop stops ticking at the kill, so
  * it is ticked here for as long as the dash's timer is still running. */
+
 BT_HD static void bt_enemy_dying_step(BT_DEVICE BtState* s) {
     for (int j = bt_enemy_next(s, 0, 2); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 2)) {
         if (s->edying[j] == 0) continue;
+        if (s->eburn[j] > 0.0f) s->eburn[j] -= 1.0f;
         if (s->e_death_shot_delay[j] > 0) {
             s->e_death_shot_delay[j]--;
             if (s->e_death_shot_delay[j] == 0) {
@@ -9833,8 +9891,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
     }
     /* SceneTree's process-group snapshot excludes births attached this walk. */
     bt_birth_advance(s);
-    });
-    BT_SERIAL({
+    if (s->charm_count[0]) bt_charm_contact_step(s, &r);
     for (int i = bt_enemy_next(s, 0, 1); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, 1)) {
         if (!s->ealive[i]) continue;
         /* The enemy contact-Hitbox AREA (a child of a MODE_CHARACTER body) is
@@ -10540,48 +10597,6 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
      * in Physics2DServer::step and only delivers it (deferred) one frame later;
      * see the block just before the death check. */
 
-    /* --- a charmed unit's contact hits OTHER ENEMIES: its Hitbox sits on
-     * PET_PROJECTILES (charm:88), which enemy.tscn's Hurtbox mask (1032) sees, so
-     * the contact resolves through the shared enemy-hit primitive with the
-     * charm-boosted current_stats.damage.  An Enemy's player_index is -1, so the
-     * hit carries no player attribution and no effect-behavior modifiers
-     * (from_player_index -1, has_from 0). --- */
-    BT_SERIAL({
-    for (int i = bt_enemy_next(s, 0, 1); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, 1)) {
-        if (!s->ealive[i] || s->eneutral[i] || s->esup[i]) continue;
-        if (!bt_enemy_charmed(s, i)) continue;
-        BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, i);
-        if (!G->has_hitbox) continue;
-        for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
-            if (j == i || !s->ealive[j] || s->eneutral[j]) continue;
-            BT_CONST_PTR(BtBodyPhysics) H = bt_kgeom(s, j);
-            if (!H->has_hurtbox) continue;
-            if (!bt_phys_shape_overlap(bt_v2(s->ex[i] + G->hit_x, s->ey[i] + G->hit_y),
-                                       G->hit_radius, G->hit_height, G->hit_rotation,
-                                       G->hit_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE,
-                                       bt_v2(s->ex[j] + H->hurt_x, s->ey[j] + H->hurt_y),
-                                       H->hurt_radius, H->hurt_height, H->hurt_rotation,
-                                       H->hurt_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE,
-                                       0)) continue;
-            int k = 0;
-            /* unit.gd:348: the enemy contact Hitbox leaves knockback_direction
-             * (0,0) and amount 0, so a killed target still drifts on the
-             * weighted direction floored at MIN_DEATH_KNOCKBACK_AMOUNT.  The
-             * victim sample is the lagged Node transform (s->ehx/s->ehy). */
-            {
-                BtVec2 dir = bt_knockback_direction_weighted(bt_v2zero(),
-                                                             bt_v2(s->px, s->py),
-                                                             bt_v2(s->ehx[j], s->ehy[j]));
-                BtVec2 dkb = bt_death_knockback(dir, 0.0f);
-                s->edkbx[j] = dkb.x; s->edkby[j] = dkb.y;
-            }
-            (void)bt_item_expl_hit_enemy(s, j, s->edmg[i], 0, 1.0f,
-                                         0.0f, 0.0f, 0.0f, 0.0f, 0.0f, -1, 0, &k, 0);
-            if (k) { r += s->rew.kill; s->ep_rew_kill += s->rew.kill; }
-        }
-    }
-    });
-
     /* --- projectiles (projectile.gd:28-64; shapes from the attack table) --- */
     BT_SERIAL( bt_orbit_step(s); );
     BT_COOP( BT_EPROJ_PHASE(s, &r); );
@@ -10711,8 +10726,9 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         if (s->pet_pool_pending[p]) continue;
         if (s->pet_opcode[p] == BT_ITEMEFF_BONK_DOG && bt_bonk_attack(s, p)) continue;
         if (s->pet_opcode[p] == BT_ITEMEFF_BLAZEMANDER && bt_blazemander_attack(s, p)) continue;
-        int turret = s->pet_opcode[p] == BT_ITEMEFF_TURRET &&
-                     BT_ITEM_EFF_ROWS[s->pet_row[p]].scene == BT_ISTR_RES___ENTITIES_STRUCTURES_TURRET_TURRET_TSCN;
+        int builder = s->pet_opcode[p] == BT_ITEMEFF_BUILDER_TURRET;
+        int turret = builder || (s->pet_opcode[p] == BT_ITEMEFF_TURRET &&
+                     BT_ITEM_EFF_ROWS[s->pet_row[p]].scene == BT_ISTR_RES___ENTITIES_STRUCTURES_TURRET_TURRET_TSCN);
         if (s->pet_timer[p] > 0.0f && !(turret && s->pet_lm_timer[p] > 0.0f)) continue;
         int tgt = -1; float bd = s->pet_range[p] * s->pet_range[p];
         /* the pet TargetBehavior scans the ENEMY list only; neutral trees are
@@ -10752,8 +10768,9 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             if (tgt >= 0) next_rot += bt_rand_range(s, -1.0f + W->accuracy, 1.0f - W->accuracy);
             if (turret) {
                 s->pet_tx[p] = next_rot;
-                // turret.tscn:19–20，turret_shoot_animation.tres:13–16,25–28。
-                oy -= 18.0f + 12.0f * 0.8f;
+                // builder_turret.tscn:29–30，builder_turret.gd:219–228，turret_shoot_animation.tres:13–28。
+                float muzzle = builder ? 2.0f - 58.5f * bt_minf(1.0f, bt_structure_range(s) / 300.0f) : -12.0f;
+                oy += -18.0f + muzzle * 0.8f;
             }
             if (!is_turret_shoot) s->pet_timer[p] = s->pet_cd[p];
             if (is_turret_shoot) (void)bt_rng_bounded(&s->rng, 1u);   /* shooting_sounds pick (1 draw) */

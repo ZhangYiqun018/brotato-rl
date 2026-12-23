@@ -120,6 +120,8 @@ def test_demon_emits_current_schema_and_starting_weapon(live_root):
     )
     assert result.returncode == 0, result.stdout + result.stderr
     rows = [json.loads(line) for line in trace.read_text().splitlines()]
+    # run_data.gd:961，首波尚未累计额外材料。
+    assert rows[0]["obs_complete"] == 1 and rows[0]["obs"][759] == 0
     for row in rows:
         assert row["contract"] == "full_v8"
         assert row["obs_version"] == 8

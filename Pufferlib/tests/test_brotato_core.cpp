@@ -968,11 +968,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
         }
     }
 
-    /* Garden fruit cadence.  turret.gd:110-121 gates the ANIMATION behind
-     * should_shoot() and only the animation's method frame calls shoot(), so the
-     * garden's first fruit must land BT_GARDEN_SHOOT_DELAY (13 frames; measured on
-     * v5_demon_s1) after the structure becomes a live pet -- not on that frame,
-     * which is what the old immediate-emission code did. */
+    // Godot 3.7-dev1，Bull 配修枝剪，种子 204，第 120 帧生成花园，第 144 帧出果。
     {
         bt_core_init(&A, 204u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_IDX_WEAPON_PRUNER_1);
         A.n_live_groups = 0;
@@ -986,7 +982,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
             if (fruit < 0 && A.con_used > 0) fruit = t;
         }
         check(born > 0, "the garden becomes a live pet");
-        check(fruit == born + 13, "the first fruit lands 13 frames after the garden (shoot-animation frame)");
+        check(fruit == born + 24, "the first fruit lands 24 frames after the garden");
         check(A.conkind[0] == BT_CONS_FRUIT, "the drop is the tier-common fruit consumable");
     }
 

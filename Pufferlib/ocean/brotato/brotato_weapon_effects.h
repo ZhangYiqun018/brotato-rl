@@ -476,39 +476,15 @@ BT_HD static void bt_wfx_on_player_kill(BT_DEVICE BtState* s, int enemy_slot, in
 
     if (was_crit) *gold_added += bt_wfx_crit_kill_gold(s, rows, n_rows);
 
-    /* enemy.gd:238-242: the FIRST explode_on_overkill row whose value% of the
-     * dying enemy's max hp the killing blow met fires one explosion. */
-    for (int a = 0; a < s->n_bk_active; a++) {
-        int r = (int)s->bk_active[a];
-        BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[r];
-        if (!bt_eff_is(E, BT_ISTR_EXPLODE_ON_OVERKILL)) continue;
-        for (int c = 0, n = bt_row_owned(s, r); c < n; c++) {
-            int bv = 0, bv2 = 0;
-            if (!bt_row_get(s, r, E, c, &bv, &bv2)) break;
-            if (killing_blow >= s->emax[enemy_slot] * ((float)bv * 0.01f)) {
-                (void)bt_item_expl_on_key(s, BT_ISTR_EXPLODE_ON_OVERKILL,
-                                          s->ex[enemy_slot], s->ey[enemy_slot]);
-                return;
-            }
-        }
-    }
+    bt_explode_on_overkill(s, enemy_slot, killing_blow);
 }
 
-/* ---------------------------------------------------------------------------
- * Burning-enemy consumers (linked_stats.gd:41, unit.gd:717-727).
- *
- * `RunData.current_burning_enemies` is the number of units whose `_is_burning`
- * is true, which in this core is exactly `ealive[j] && eburn[j] > 0` (eburn is
- * set by bt_apply_enemy_burn and cleared by stop_burning). It is the source term
- * of the ONE reachable burning-enemy link, item_fried_rice
- * (gain_stat_for_every_stat_effect: key = stat_hp_regeneration, stat_scaled =
- * "burning_enemy", value 1, nb_stat_scaled 1 -> +1 regen per burning enemy,
- * BT_ITEM_STAT_LINKS source_key == BT_ISTR_BURNING_ENEMY with a BT_STAT_NONE
- * source). Computed on demand: a scan of BT_MAX slots, no state field.
- * ------------------------------------------------------------------------- */
+// entity.tscn:134–141，死亡动画到 0.25 秒才解除燃烧，期间仍参与 linked_stats.gd:41。
 BT_HD static int bt_wfx_burning_enemies(BT_DEVICE BtState* s) {
     int n = 0;
-    for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) if (s->ealive[j] && s->eburn[j] > 0.0f) n++;
+    for (int j = bt_enemy_next(s, 0, 3); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 3)) {
+        if (s->eburn[j] > 0.0f && (s->ealive[j] || (s->edying[j] && s->edpos[j] < 0.25f))) ++n;
+    }
     return n;
 }
 
@@ -546,14 +522,6 @@ BT_HD static float bt_wfx_burning_enemy_link_bonus(BT_DEVICE BtState* s, unsigne
  * +1 current_charmed_enemies count).  The shipped
  * charm_enemy_effect_behavior.tscn sets max_charm_count = 999.
  *
- * REACHABILITY (shipped + selectable): the only charm producer is the RANGED
- * flute's weapon rows (NullCharmEffect rows 885-888, custom_key charm_on_hit),
- * read through the `rows` view.  No ITEM carries charm_on_hit (lucky_charm is
- * stat_luck), so the item-bucket loop is a verified no-op for the Bull/Knight/
- * Demon selector; the sole CharmEffect (romantic character, key stat_max_hp) is
- * a DLC character outside that selector.  The roll is a strict no-op with zero
- * RNG when nothing carries the row (bt_chance(0) draws nothing), so any hitbox
- * may call it unconditionally.
  * ------------------------------------------------------------------------- */
 BT_HD static int bt_wfx_charm_roll(BT_DEVICE BtState* s, int enemy_slot, int charms_active,
                                    int max_charm, BT_CONST_PTR(unsigned short) rows, int n_rows,
@@ -591,6 +559,14 @@ BT_HD static int bt_wfx_charm_roll(BT_DEVICE BtState* s, int enemy_slot, int cha
     if (divisor < 1.0f) divisor = 1.0f;
     chance /= divisor;
     return bt_chance(s, chance) ? 1 : 0;
+}
+
+// charm_enemy_effect_behavior.gd:36–69，角色和武器共用一次命中判定。
+BT_HD static void bt_wfx_charm_on_hit(BT_DEVICE BtState* s, int slot,
+                                       BT_CONST_PTR(unsigned short) rows, int n_rows) {
+    if (s->eneutral[slot] || s->e_charmed[slot] || !bt_enemy_can_charm(s, slot)) return;
+    if (bt_wfx_charm_roll(s, slot, s->charm_count[0], 999, rows, n_rows, (float)bt_weapon_endless_factor(s->wave)))
+        bt_enemy_lifecycle_charm(s, slot, 0);
 }
 
 /* ---------------------------------------------------------------------------
