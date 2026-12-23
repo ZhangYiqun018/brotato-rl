@@ -385,7 +385,7 @@ struct Batch {
 
     Batch(int count, int zone, int shop_steps, const char *ch, const char *wp, int endless = 0,
           int audio_rng = 1, int start_wave = 0, int particles_rng = 1, int warp_step = 0,
-          float wave_ovr = 0.0f, int unlock_all = 1, int invulnerable = 0)
+          float wave_ovr = 0.0f, int unlock_all = 1, int invulnerable = 0, int repeat = 1)
         : n(count), character(ch), weapon(wp) {
         const size_t obytes = (size_t)n * BT_OBS_SIZE * sizeof(obs_t);
         const size_t sbytes = (size_t)n * sizeof(float);
@@ -398,6 +398,7 @@ struct Batch {
         ck(cudaMemset(mask_d, 1, mbytes ? mbytes : 1), "init action mask to 1");
         kwargs = make_kwargs(zone, shop_steps, ch, wp, endless, audio_rng, start_wave, particles_rng,
                              warp_step, unlock_all, invulnerable);
+        dict_set(kwargs, "action_repeat", repeat);
         envs_d = puf_vec_create(n, kwargs, obs_d, act_d, rew_d, term_d);
         require(envs_d != nullptr, "puf_vec_create must return the device Env base");
         puf_bind_action_mask(mask_d, BT_ACTIONS);
@@ -804,6 +805,45 @@ int main(int argc, char **argv) {
                 free_mem / 1073741824.0, total_mem / 1073741824.0);
     std::printf("BT_OBS_SIZE=%d BT_ACTIONS=%d sizeof(BtState)=%zu sizeof(Env)=%zu (%.2f MiB/env)\n",
                 BT_OBS_SIZE, BT_ACTIONS, sizeof(BtState), sizeof(Env), sizeof(Env) / 1048576.0);
+
+    if (getenv("BT_REPEAT_BENCH")) {
+        constexpr int n = 6144;
+        std::vector<int> acts(n);
+        for (int i = 0; i < n; i++) acts[i] = action_for(0, i);
+        for (int wave : {1, 20}) for (int repeat : {1, 2}) {
+            Batch b(n, 0, 1, "demon", "weapon_ghost_scepter_1", 1, 0, wave, 0, 0, 0, 1, 1, repeat);
+            b.reset();
+            b.set_actions(acts.data());
+            int warmup = wave == 1 ? 10 : 1200;
+            for (int t = 0; t < warmup / repeat; t++) puf_step(b.envs_d);
+            cudaEvent_t start, end;
+            ck(cudaEventCreate(&start), "repeat start");
+            ck(cudaEventCreate(&end), "repeat end");
+            ck(cudaEventRecord(start), "repeat record");
+            int decisions = 200 / repeat;
+            for (int t = 0; t < decisions; t++) puf_step(b.envs_d);
+            ck(cudaEventRecord(end), "repeat record");
+            ck(cudaEventSynchronize(end), "repeat sync");
+            float ms;
+            ck(cudaEventElapsedTime(&ms, start, end), "repeat time");
+            b.pull_all_envs();
+            for (int i = 0; i < n; i++) {
+                const BtState& state = b.env(i)->state;
+                require(state.wave == wave && state.phase == 0 && state.ticks == warmup + 200,
+                        "repeat benchmark wave and ticks", i);
+            }
+            Dict out = {};
+            puf_vec_log_extra(b.envs_d, n, &out);
+            require(dict_get(&out, "frames_per_decision") == repeat, "repeat benchmark combat frames");
+            dict_clear(&out);
+            double sps = n * 1000.0 * decisions / ms;
+            std::printf("wave=%d repeat=%d kernel_ms=%.6f decisions/s=%.0f frames/s=%.0f\n",
+                        wave, repeat, ms / decisions, sps, repeat * sps);
+            cudaEventDestroy(start);
+            cudaEventDestroy(end);
+        }
+        return 0;
+    }
 
     if (getenv("BT_DENSE_BENCH")) {
         const int total = getenv("BT_DENSE_ENVS") ? atoi(getenv("BT_DENSE_ENVS")) : 1536;
@@ -1593,7 +1633,7 @@ int main(int argc, char **argv) {
                 unsigned short old = s->character;
                 if (step) {
                     float r = 0, done = 0;
-                    bt_roster_step(s, 0, o, &r, &done, &batch, &draws[i]);
+                    bt_roster_step(s, 0, o, &r, &done, &batch, &draws[i], 1);
                     require(!std::memcmp(&r, rewards + i, sizeof(float)) && done == terminals[i], "D3 reward/terminal", i);
                     if (t == 3 && done && old != s->character) {
                         switches++;
@@ -2544,10 +2584,11 @@ int main(int argc, char **argv) {
     // L. Configurable reward weights (v2 profile) + per-episode reward breakdown:
     //    CPU-vs-CUDA bit-exact parity across combat kills, wave clear, upgrade, shop buy,
     //    shaping, death, and CUDA puf_log breakdown export.
-    {
+    for (int repeat : {1, 2, 3}) {
         constexpr int NL = 4;
         constexpr int LSTEPS = 420;
         Dict *dl = make_kwargs(0, 1, "demon", "weapon_ghost_scepter", 1, 0, 0, 0, 0, 1, 0);
+        dict_set(dl, "action_repeat", repeat);
         dict_set(dl, "difficulty", 6.0);
         dict_set(dl, "shop_action_budget", 64.0);
         dict_set(dl, "rw_buy", 0.0);
@@ -2569,6 +2610,11 @@ int main(int argc, char **argv) {
         ck(cudaMalloc(&term_d, (size_t)NL * sizeof(float)), "l term");
 
         Env *lenvs_d = puf_vec_create(NL, dl, obs_d, act_d, rew_d, term_d);
+        unsigned char* lmask_d;
+        ck(cudaMalloc(&lmask_d, NL * BT_ACTIONS), "l mask");
+        puf_bind_action_mask(lmask_d, BT_ACTIONS);
+        std::vector<unsigned char> lhmask(NL * BT_ACTIONS), ldmask(NL * BT_ACTIONS);
+        std::vector<float> ldobs(NL * BT_OBS_SIZE), lhterm(NL), ldterm(NL);
         std::vector<Env> ldev(NL);
         std::vector<BtState> lhost(NL);
         std::vector<float> lhobs((size_t)NL * BT_OBS_SIZE, 0.0f);
@@ -2601,6 +2647,10 @@ int main(int argc, char **argv) {
         ck(cudaMemcpy(lenvs_d, ldev.data(), (size_t)NL * sizeof(Env), cudaMemcpyHostToDevice), "l h2d ovr");
         puf_reset(lenvs_d);
         ck(cudaDeviceSynchronize(), "l reset");
+        if (repeat > 1) {
+            lhost[0].hp = 0;
+            ck(cudaMemset(&lenvs_d[0].state.hp, 0, sizeof(float)), "l first frame death");
+        }
 
         int saw_wave = 0, saw_shop_buy = 0;
         for (int t = 0; t < LSTEPS; t++) {
@@ -2614,12 +2664,27 @@ int main(int argc, char **argv) {
                 }
                 lact[i] = (float)a;
                 float tm = 0.0f;
-                bt_core_step(&lhost[i], a, &lhobs[(size_t)i * BT_OBS_SIZE], &lhrew[i], &tm);
+                int count = lhost[i].phase == 0 && !lhost[i].shop_go_pending ? repeat : 1;
+                lhrew[i] = 0;
+                for (int j = 0; j < count; j++) {
+                    float r;
+                    bt_core_step(&lhost[i], a, &lhobs[(size_t)i * BT_OBS_SIZE], &r, &tm);
+                    lhrew[i] += r;
+                    if (tm || lhost[i].phase != 0 || lhost[i].shop_go_pending) break;
+                }
+                lhterm[i] = tm;
+                bt_action_mask(&lhost[i], lhmask.data() + i * BT_ACTIONS);
                 if (lhost[i].ep_rew_wave > 0.0f || lhost[i].log.rew_wave > 0.0f) saw_wave = 1;
             }
             ck(cudaMemcpy(act_d, lact.data(), (size_t)NL * sizeof(float), cudaMemcpyHostToDevice), "l h2d act");
             puf_step(lenvs_d);
             ck(cudaDeviceSynchronize(), "l step");
+            ck(cudaMemcpy(ldmask.data(), lmask_d, ldmask.size(), cudaMemcpyDeviceToHost), "l d2h mask");
+            ck(cudaMemcpy(ldobs.data(), obs_d, ldobs.size() * sizeof(float), cudaMemcpyDeviceToHost), "l d2h obs");
+            ck(cudaMemcpy(ldterm.data(), term_d, NL * sizeof(float), cudaMemcpyDeviceToHost), "l d2h terminal");
+            require(ldmask == lhmask && ldterm == lhterm, "L mask and terminal parity", t);
+            require(!memcmp(ldobs.data(), lhobs.data(), ldobs.size() * sizeof(float)), "L observation parity", t);
+            if (repeat > 1 && t == 0) require(ldterm[0] == 1, "L first frame terminates repeat");
             ck(cudaMemcpy(ldrew.data(), rew_d, (size_t)NL * sizeof(float), cudaMemcpyDeviceToHost), "l d2h rew");
             for (int i = 0; i < NL; i++) {
                 if (!feq(ldrew[i], lhrew[i])) {
@@ -2661,9 +2726,10 @@ int main(int argc, char **argv) {
         dict_clear(&lout);
 
         puf_close(lenvs_d);
+        cudaFree(lmask_d);
         cudaFree(obs_d); cudaFree(act_d); cudaFree(rew_d); cudaFree(term_d);
         dict_clear(dl); std::free(dl);
-        std::printf("L. v2 configurable rewards & breakdown CPU/CUDA parity (%d steps) + Log export PASS\n", LSTEPS);
+        std::printf("L. v2 configurable rewards & breakdown CPU/CUDA parity (%d steps, K=%d) + Log export PASS\n", LSTEPS, repeat);
     }
 
     // M. v8 observation extension (138 new floats, BT_OBS_SIZE == 875):

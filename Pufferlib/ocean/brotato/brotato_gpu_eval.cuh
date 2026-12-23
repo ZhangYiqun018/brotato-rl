@@ -29,6 +29,7 @@ typedef struct BtEvalEpisodeOut {
     int kills;
     int ticks;
     int steps;
+    int core_steps;
     int snap_wave;
     int snap_level;
     float snap_hp;
@@ -54,6 +55,7 @@ typedef struct BtGpuEvalConfig {
     int zone;          /* 0..2 */
     int shop_steps;
     int shop_action_budget;
+    int action_repeat;
     int audio_rng;
     int particles_rng;
     int unlock_all;
@@ -341,7 +343,7 @@ __global__ void bt_eval_step_kernel(
         unsigned char* __restrict__ masks,
         int mask_size, int count,
         unsigned char* __restrict__ eval_done,
-        BtEvalEpisodeOut* __restrict__ eval_out) {
+        BtEvalEpisodeOut* __restrict__ eval_out, int repeat, int max_steps) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= count) return;
     if (eval_done[i] != 0) return;
@@ -357,8 +359,11 @@ __global__ void bt_eval_step_kernel(
         eval_out[i].waves_reached = snap_w;
     }
     // Pass global pointers rather than &local to avoid ptxas uniform-register clobbering.
-    bt_core_step(&envs[i].state, (int)action,
-        observations + (long)i * OBS_SIZE, rewards + i, terminals + i);
+    int remaining = max_steps - eval_out[i].core_steps;
+    int frames = bt_step_repeat(&envs[i].state, (int)action,
+        observations + (long)i * OBS_SIZE, rewards + i, terminals + i,
+        repeat < remaining ? repeat : remaining);
+    eval_out[i].core_steps += frames > 0 ? frames : 1;
     eval_out[i].steps += 1;
     if (terminals[i] != 0.0f) {
         int wave_end = (int)(envs[i].state.log.perf + 0.5f);
@@ -383,6 +388,7 @@ __global__ void bt_eval_step_kernel(
         eval_out[i].episode_return = envs[i].state.log.episode_return;
         eval_done[i] = 1;
     } else {
+        if (eval_out[i].core_steps == max_steps) eval_done[i] = 2;
         int cur_w = (int)envs[i].state.wave;
         if (cur_w > eval_out[i].waves_reached) {
             eval_out[i].waves_reached = cur_w;
@@ -410,10 +416,10 @@ __global__ void bt_eval_finalize_truncated_kernel(
         const Env* __restrict__ envs,
         const unsigned char* __restrict__ done,
         BtEvalEpisodeOut* __restrict__ out,
-        int B, int max_steps) {
+        int B) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= B) return;
-    if (done[i] != 0) return;
+    if (done[i] == 1) return;
     const BtState* s = &envs[i].state;
     int w = (int)s->wave;
     int ew = (int)s->endless_max_wave;
@@ -428,7 +434,6 @@ __global__ void bt_eval_finalize_truncated_kernel(
     out[i].won = 0;
     out[i].kills = (int)s->kills;
     out[i].ticks = (int)s->ticks;
-    out[i].steps = max_steps;
     out[i].snap_wave = w;
     out[i].snap_level = (int)s->level;
     out[i].snap_hp = s->hp;
@@ -742,7 +747,7 @@ static int bt_gpu_eval_run_tasks(
 
             bt_eval_step_kernel<<<(B + step_block - 1) / step_block, step_block, 0, stream>>>(
                 envs_d, actions_d, obs_d, rewards_d, terminals_d, masks_d, A,
-                B, done_d, out_d);
+                B, done_d, out_d, cfg->action_repeat, cfg->max_steps);
 
             if (((step + 1) % BT_EVAL_CHECK_STRIDE) == 0 || (step + 1) == cfg->max_steps) {
                 bt_gpu_check(cudaMemsetAsync(active_count_d, 0, sizeof(int), stream), "eval active zero");
@@ -757,7 +762,7 @@ static int bt_gpu_eval_run_tasks(
         }
 
         bt_eval_finalize_truncated_kernel<<<bt_gpu_grid(B), BT_GPU_BLOCK, 0, stream>>>(
-            envs_d, done_d, out_d, B, cfg->max_steps);
+            envs_d, done_d, out_d, B);
         bt_gpu_check(cudaGetLastError(), "eval finalize truncated");
         bt_gpu_check(cudaMemcpyAsync(out_results + offset, out_d,
                                      (size_t)B * sizeof(BtEvalEpisodeOut),
@@ -886,6 +891,7 @@ static int bt_gpu_eval_cli(int argc, char** argv) {
     int zone = 0;
     int shop_steps = 1;
     int shop_action_budget = -1;
+    const char* repeat_override = NULL;
     int audio_rng = 0;
     int particles_rng = 0;
     int unlock_all = 1;
@@ -935,6 +941,10 @@ static int bt_gpu_eval_cli(int argc, char** argv) {
             zone = atoi(a + 7);
         } else if (strcmp(a, "--zone") == 0 && i + 1 < argc) {
             zone = atoi(argv[++i]);
+        } else if (strncmp(a, "--action-repeat=", 16) == 0) {
+            repeat_override = a + 16;
+        } else if (strcmp(a, "--action-repeat") == 0 && i + 1 < argc) {
+            repeat_override = argv[++i];
         } else if (strncmp(a, "--shop-steps=", 13) == 0) {
             shop_steps = atoi(a + 13);
         } else if (strncmp(a, "--shop-action-budget=", 21) == 0) {
@@ -973,18 +983,22 @@ static int bt_gpu_eval_cli(int argc, char** argv) {
         fprintf(stderr,
                 "usage: %s eval-table MODEL.bin --tasks=TASKS.tsv [--out=OUT.jsonl] "
                 "[--config=PATH] [--action-mode=sample|argmax] [--danger=6] [--endless=1] "
-                "[--zone=0] [--max-steps=108000] [--batch-size=1024] [--hidden=H] [--layers=L]\n",
+                "[--zone=0] [--action-repeat=1] [--max-steps=108000] [--batch-size=1024] [--hidden=H] [--layers=L]\n",
                 argv[0]);
         return 2;
     }
 
     int hidden = hidden_override;
     int layers = layers_override;
-    if (hidden <= 0 || layers <= 0 || shop_action_budget < 0) {
+    int repeat = 1;
+    {
         Ini ini = {0};
         puf_ini_load_env_with_config(&ini, PUFFER_ENV_NAME, config_path, 0, NULL);
+        Dict* env = puf_ini_section(&ini, "env", 1);
+        if (repeat_override) puf_ini_set(env, "action_repeat", repeat_override);
+        repeat = bt_action_repeat(env);
         if (shop_action_budget < 0) {
-            DictItem* budget = dict_find(puf_ini_section(&ini, "env", 0), "shop_action_budget");
+            DictItem* budget = dict_find(env, "shop_action_budget");
             shop_action_budget = budget ? (int)budget->value : 64;
         }
         if (hidden <= 0) hidden = (int)puf_ini_get(&ini, "policy", "hidden_size");
@@ -1016,6 +1030,7 @@ static int bt_gpu_eval_cli(int argc, char** argv) {
     cfg.zone = zone;
     cfg.shop_steps = shop_steps;
     cfg.shop_action_budget = shop_action_budget;
+    cfg.action_repeat = repeat;
     cfg.audio_rng = audio_rng;
     cfg.particles_rng = particles_rng;
     cfg.unlock_all = unlock_all;

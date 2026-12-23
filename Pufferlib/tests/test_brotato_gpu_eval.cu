@@ -123,7 +123,7 @@ static BtState g_cpu_state;
 static BtEvalEpisodeOut run_cpu_reference_episode(
         const std::vector<float>& weights, int hidden, int layers, int actions,
         const BtGpuEvalTask& task, int action_mode, int danger, int endless,
-        int zone, int max_steps) {
+        int zone, int max_steps, int repeat) {
     BtEncSpec spec = host_build_enc_spec();
     std::vector<int> cont_map((size_t)spec.cont_dim);
     assert(bt_enc_build_cont_map(&spec, cont_map.data()));
@@ -170,7 +170,7 @@ static BtEvalEpisodeOut run_cpu_reference_episode(
     BtEvalEpisodeOut out;
     memset(&out, 0, sizeof(out));
 
-    for (int step = 0; step < max_steps; step++) {
+    for (int step = 0; step < max_steps;) {
         bt_action_mask(&g_cpu_state, mask);
         bt_enc_pack_obs(&spec, cont_map.data(), obs, char_emb, wpn_emb, item_emb, enemy_emb, packed.data());
         host_linear(packed.data(), proj_w, enc_out.data(), spec.packed_dim, hidden);
@@ -235,7 +235,12 @@ static BtEvalEpisodeOut run_cpu_reference_episode(
         if (snap_w > out.waves_reached) out.waves_reached = snap_w;
 
         float reward = 0.0f, terminal = 0.0f;
-        bt_core_step(&g_cpu_state, action, obs, &reward, &terminal);
+        int limit = g_cpu_state.phase == 0 && !g_cpu_state.shop_go_pending ? repeat : 1;
+        for (int i = 0; i < limit && step < max_steps; i++) {
+            bt_core_step(&g_cpu_state, action, obs, &reward, &terminal);
+            step++;
+            if (terminal || g_cpu_state.phase || g_cpu_state.shop_go_pending) break;
+        }
         out.steps += 1;
         if (terminal != 0.0f) {
             int wave_end = (int)(g_cpu_state.log.perf + 0.5f);
@@ -268,7 +273,6 @@ static BtEvalEpisodeOut run_cpu_reference_episode(
     out.won = 0;
     out.kills = (int)g_cpu_state.kills;
     out.ticks = (int)g_cpu_state.ticks;
-    out.steps = max_steps;
     out.snap_wave = (int)g_cpu_state.wave;
     out.snap_level = (int)g_cpu_state.level;
     out.snap_hp = g_cpu_state.hp;
@@ -321,7 +325,7 @@ int main(void) {
     const int n_tasks = (int)tasks.size();
     const int max_steps = 45 * 60;
 
-    for (int mode = 0; mode <= 1; mode++) {
+    for (int repeat : {1, 2, 3}) for (int mode = 0; mode <= 1; mode++) {
         BtGpuEvalConfig cfg = {};
         cfg.ckpt_path = ckpt_path;
         cfg.hidden_size = hidden;
@@ -332,6 +336,7 @@ int main(void) {
         cfg.endless = 1;
         cfg.zone = 0;
         cfg.shop_steps = 1;
+        cfg.action_repeat = repeat;
         cfg.audio_rng = 0;
         cfg.particles_rng = 0;
         cfg.unlock_all = 1;
@@ -351,7 +356,7 @@ int main(void) {
         /* Compare every task against CPU reference episode. */
         for (int i = 0; i < n_tasks; i++) {
             BtEvalEpisodeOut cpu_ep = run_cpu_reference_episode(
-                weights, hidden, layers, actions, tasks[(size_t)i], mode, 6, 1, 0, max_steps);
+                weights, hidden, layers, actions, tasks[(size_t)i], mode, 6, 1, 0, max_steps, repeat);
             const BtEvalEpisodeOut& g = gpu_out[(size_t)i];
             int match = (g.done == cpu_ep.done &&
                          g.truncated == cpu_ep.truncated &&

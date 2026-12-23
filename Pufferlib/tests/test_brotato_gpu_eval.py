@@ -224,11 +224,14 @@ def test_cpu_eval_pipeline_parity_and_report_integration() -> None:
             "--sim-workers", "2",
             "--cpu-run-root", str(cpu_run_root),
             "--evals-root", str(evals_root),
+            "--action-repeat", "3",
             "--quiet",
         )
         assert res_drive.returncode == 0, res_drive.stderr
         step_dir = evals_root / run_id / str(step)
-        assert (step_dir / "eval_table.json").is_file()
+        data = json.loads((step_dir / "eval_table.json").read_text(encoding="utf-8"))
+        assert data["config"]["action_repeat"] == 3
+        assert data["timing"]["total_frames"] > data["timing"]["total_steps"]
         assert (step_dir / "eval_table.md").is_file()
         assert (evals_root / run_id / "latest.json").is_file()
 
@@ -349,6 +352,10 @@ def test_gpu_vs_cpu_exact_parity_when_gpu_bin_provided() -> None:
         root = Path(td)
         ckpt_path = _create_synthetic_ckpt(root / "ckpts", run_id="f12_gpu_parity", step=4096, hidden=16, layers=2)
         cpu_run_root = root / "cpu_ref"
+        meta_path = Path(str(ckpt_path) + ".meta.json")
+        meta = json.loads(meta_path.read_text())
+        meta["action_repeat"] = 2
+        meta_path.write_text(json.dumps(meta))
         for mode in ("argmax", "sample"):
             out_dir = root / f"gpu_{mode}"
             res = _run_py(
@@ -373,5 +380,7 @@ def test_gpu_vs_cpu_exact_parity_when_gpu_bin_provided() -> None:
             )
             assert res.returncode == 0, res.stderr
             data = json.loads((out_dir / "eval_table.json").read_text(encoding="utf-8"))
+            assert data["config"]["action_repeat"] == 2
+            assert data["timing"]["total_frames"] > data["timing"]["total_steps"]
             assert data["cpu_parity"]["exact_match"] is True, data["cpu_parity"]
             assert data["cpu_parity"]["episodes_compared"] == 4

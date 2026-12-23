@@ -165,6 +165,8 @@ def _sim_worker(task: dict[str, Any]) -> dict[str, Any]:
         invulnerable=0,
         action_stream=None,
         action_mode=str(task["action_mode"]),
+        action_repeat=int(task["action_repeat"]),
+        order_hurts=task["order_hurts"],
     )
     row["character"] = str(task["character_id"])
     row["character_name"] = str(task["character_name"])
@@ -186,6 +188,8 @@ def run_sim_table(
     max_seconds: int,
     action_mode: str,
     workers: int,
+    action_repeat: int = 1,
+    order_hurts: bool | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     eval_game.init_action_gate()
     mask_spec, mask_selectors, mask_phase_field, masked_logit = eval_game.artifact_mask_spec(artifact)
@@ -225,6 +229,8 @@ def run_sim_table(
                     "mask_selectors": mask_selectors or "",
                     "mask_phase_field": int(mask_phase_field),
                     "action_mode": action_mode,
+                    "action_repeat": action_repeat,
+                    "order_hurts": order_hurts,
                 }
             )
 
@@ -288,6 +294,7 @@ def run_real_episodes(
     reuse_pack: bool,
     zone: int,
     policy_so: Path | None,
+    action_repeat: int | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     eff_parallel = eval_game.game_parallel(requested_parallel)
     eval_game.wait_for_game_memory()
@@ -298,6 +305,7 @@ def run_real_episodes(
         run_root=run_root,
         policy=policy_path,
         policy_so=policy_so,
+        action_repeat=action_repeat,
         zone=zone,
         action_source="policy",
         action_mode=action_mode,

@@ -36,7 +36,7 @@ def build_native(root: Path, headers: Path) -> Path:
 def simulate(args, checkpoint: Path, output: Path) -> dict:
     cmd = [sys.executable, str(ROOT / "tools/brotato_gpu_eval.py"),
            "--checkpoint", str(checkpoint), "--backend", args.backend,
-           "--config", str(args.config),
+           "--config", str(args.config.resolve()),
            "--bin-path", str(args.bin_path), "--characters", args.characters,
            "--weapons", args.weapons, "--seeds", str(args.seeds),
            "--seed-start", str(args.seed_start), "--seed-list", args.seed_list,
@@ -44,6 +44,8 @@ def simulate(args, checkpoint: Path, output: Path) -> dict:
            "--endless" if args.endless else "--no-endless", "--zone", str(args.zone),
            "--max-seconds", str(args.max_seconds), "--batch-size", str(args.batch_size),
            "--cpu-run-root", str(output / "cpu"), "--out-dir", str(output), "--quiet"]
+    if args.action_repeat is not None:
+        cmd.extend(["--action-repeat", str(args.action_repeat)])
     if args.backend == "gpu":
         cmd = ["bash", str(ROOT / "tests/accept/gpu_lock.sh"), *cmd]
     subprocess.run(cmd, check=True)
@@ -173,6 +175,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="使用同一 checkpoint、角色、武器和种子对比 Godot 与仿真")
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--config", type=Path, default=ROOT / gpu.DEFAULT_CONFIG_PATH)
+    parser.add_argument("--action-repeat", type=int, help="同时覆盖真机和仿真的战斗动作重复帧数")
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--characters", required=True)
     parser.add_argument("--weapons", default="")
@@ -192,6 +195,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--godot-headers", type=Path,
                         default=Path.home() / "tools/godot-src/modules/gdnative/include")
     args = parser.parse_args(argv)
+    if args.action_repeat is not None and not 1 <= args.action_repeat <= 2**31 - 1:
+        parser.error("action_repeat 必须是正的 32 位整数")
     seeds = table.resolve_seeds(args.seeds, args.seed_start, args.seed_list)
     if len(set(seeds)) != len(seeds) or not seeds:
         parser.error("种子列表需要非空且无重复")
@@ -206,10 +211,11 @@ def main(argv: list[str]) -> int:
         run_id="", step_label="", hidden=None, layers=None, actions=None, compress=False,
         update_latest=False, bin_path=None, config_path=args.config.resolve())
     policy_path = Path(bundle["policy_path"])
-    repeat = json.loads(Path(bundle["meta_path"]).read_text(encoding="utf-8")).get("action_repeat", 1)
+    meta = json.loads(Path(bundle["meta_path"]).read_text(encoding="utf-8"))
+    repeat = args.action_repeat or meta.get("action_repeat", gpu._parse_eval_config(args.config)[2])
     sim = simulate(args, checkpoint, root / "sim")
-    if repeat != sim["config"].get("action_repeat", 1):
-        raise ValueError("仿真后端的 action_repeat 与 checkpoint 不匹配，请使用支持该动作重复次数的版本")
+    if repeat != sim["config"]["action_repeat"] or meta["shop_action_budget"] != sim["config"]["shop_action_budget"]:
+        raise ValueError("仿真后端的动作重复帧数或商店动作预算与真机配置不匹配")
     library = build_native(root, args.godot_headers)
     retail = Path.home() / "game/v1.2.0.7/retail"
     if retail.is_dir():
@@ -222,7 +228,7 @@ def main(argv: list[str]) -> int:
         danger=args.danger, endless=args.endless, start_wave=1, max_seconds=args.max_seconds,
         watchdog=args.watchdog, sample_every=60, action_mode=args.action_mode,
         requested_parallel=args.parallel, native_policy=True, reuse_pack=False,
-        zone=args.zone, policy_so=library)
+        zone=args.zone, policy_so=library, action_repeat=repeat)
     report = compare(sim, real, roster, repeat)
     markdown = render(report)
     (root / "real_table.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

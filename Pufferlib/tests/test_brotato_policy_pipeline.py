@@ -311,6 +311,9 @@ def test_real_eval_repeat_metadata_and_seed_validation(tmp_path) -> None:
     result = _run_py(TOOLS_DIR / "brotato_real_eval.py", "--checkpoint", str(ckpt),
                      "--characters", "demon", "--seed-list", "2,1,2", "--out-dir", str(tmp_path), check=False)
     assert result.returncode == 2 and "无重复" in result.stderr
+    result = _run_py(TOOLS_DIR / "brotato_real_eval.py", "--checkpoint", str(ckpt),
+                     "--characters", "demon", "--action-repeat", "0", "--out-dir", str(tmp_path), check=False)
+    assert result.returncode == 2 and "action_repeat" in result.stderr
 
 
 def test_shop_action_budget_sources(tmp_path):

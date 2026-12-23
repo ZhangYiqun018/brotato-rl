@@ -63,11 +63,12 @@ def _quantile(sorted_vals: list[float], q: float) -> float | None:
     return float(sorted_vals[lo] + frac * (sorted_vals[hi] - sorted_vals[lo]))
 
 
-def _parse_ini_policy_dims(config_path: Path) -> tuple[int, int]:
+def _parse_eval_config(config_path: Path) -> tuple[int, int, int]:
+    repeat = 1
     hidden = 0
     layers = 0
     if not config_path.is_file():
-        return hidden, layers
+        return hidden, layers, repeat
     section = ""
     for raw in config_path.read_text(encoding="utf-8", errors="replace").splitlines():
         line = raw.strip()
@@ -76,18 +77,22 @@ def _parse_ini_policy_dims(config_path: Path) -> tuple[int, int]:
         if line.startswith("[") and line.endswith("]"):
             section = line[1:-1].strip().lower()
             continue
-        if section != "policy" or "=" not in line:
+        if section not in ("policy", "env") or "=" not in line:
             continue
         k, v = [x.strip() for x in line.split("=", 1)]
         for marker in (" ;", "\t;", " #", "\t#"):
             idx = v.find(marker)
             if idx >= 0:
                 v = v[:idx].strip()
+        if section == "env":
+            if k == "action_repeat":
+                repeat = int(v)
+            continue
         if k == "hidden_size":
             hidden = int(float(v))
         elif k == "num_layers":
             layers = int(float(v))
-    return hidden, layers
+    return hidden, layers, repeat
 
 
 def resolve_checkpoint_path(ckpt_or_dir: Path) -> Path:
@@ -155,7 +160,7 @@ def resolve_checkpoint_info(
             f"checkpoint metadata missing: {meta_path} (pass --no-verify-layout to evaluate a bare .bin)"
         )
 
-    ini_hidden, ini_layers = _parse_ini_policy_dims(config_path)
+    ini_hidden, ini_layers, ini_repeat = _parse_eval_config(config_path)
     hidden = (
         int(hidden_override)
         if hidden_override is not None
@@ -207,6 +212,7 @@ def resolve_checkpoint_info(
         "layout_hash": str(layout["layout_hash"]),
         "obs_size": obs_size,
         "actions": actions,
+        "action_repeat": int(ckpt_meta.get("action_repeat", ini_repeat)),
         "hidden_size": hidden,
         "num_layers": layers,
         "binary_verified": bin_path is not None,
@@ -286,6 +292,7 @@ def run_gpu_episodes(
             f"--tasks={tasks_tsv}",
             f"--out={out_jsonl}",
             f"--action-mode={action_mode}",
+            f"--action-repeat={ckpt_info['action_repeat']}",
             f"--danger={danger}",
             f"--endless={1 if endless else 0}",
             f"--zone={zone}",
@@ -400,6 +407,8 @@ def run_cpu_episodes(
             max_seconds=max_seconds,
             action_mode=action_mode,
             workers=sim_workers,
+            action_repeat=ckpt_info["action_repeat"],
+            order_hurts=True,
         )
         wall_s = time.monotonic() - t0
 
@@ -504,7 +513,7 @@ def compare_episode_tables(
     gpu_by_char: dict[str, list[dict[str, Any]]],
     cpu_by_char: dict[str, list[dict[str, Any]]],
 ) -> dict[str, Any]:
-    fields = ("status", "waves_reached", "ticks", "kills", "won", "truncated")
+    fields = ("status", "waves_reached", "steps", "ticks", "kills", "won", "truncated")
     mismatches: list[dict[str, Any]] = []
     total_compared = 0
 
@@ -561,8 +570,8 @@ def render_markdown_table(report: dict[str, Any]) -> str:
         "",
         f"- Run：`{ckpt['run_id']}`，Step：`{ckpt['step']}`，Checkpoint：`{ckpt['name']}`",
         f"- 网络：`obs={ckpt['obs_size']}`，`actions={ckpt['actions']}`，`hidden={ckpt['hidden_size']}`，`layers={ckpt['num_layers']}`，`layout_hash={ckpt['layout_hash'][:12]}`",
-        f"- 规则：危险 {cfg['danger']}，{'无尽' if cfg['endless'] else '战役'}，区域 {cfg['zone']}，起始波次 {cfg['start_wave']}（局面池关闭，课程关闭），动作模式 `{cfg['action_mode']}`，每角色 {len(cfg['seeds'])} 局，后端 `{report['backend']}`",
-        f"- 耗时：{timing['wall_s']:.2f} s（总步数 {timing['total_steps']}，吞吐 {timing['steps_per_second']:.1f} steps/s）",
+        f"- 规则：危险 {cfg['danger']}，{'无尽' if cfg['endless'] else '战役'}，区域 {cfg['zone']}，起始波次 {cfg['start_wave']}（局面池关闭，课程关闭），动作模式 `{cfg['action_mode']}`，战斗动作重复 {cfg['action_repeat']} 帧，每角色 {len(cfg['seeds'])} 局，后端 `{report['backend']}`",
+        f"- 耗时：{timing['wall_s']:.2f} s（决策 {timing['total_steps']} 步，游戏 {timing['total_frames']} 帧，{timing['steps_per_second']:.1f} 决策步/秒，{timing['frames_per_second']:.1f} 游戏帧/秒）",
         "",
         "## 按角色评估结果",
         "",
@@ -696,6 +705,7 @@ def evaluate_checkpoint(
     compare_cpu: bool,
     cpu_run_root: Path,
     quiet: bool,
+    action_repeat: int | None = None,
 ) -> tuple[dict[str, Any], str]:
     if backend not in ("gpu", "cpu"):
         raise ValueError(f"unsupported backend '{backend}'; expected gpu|cpu")
@@ -713,6 +723,9 @@ def evaluate_checkpoint(
         bin_path=bin_path if backend == "gpu" else None,
     )
 
+    repeat = ckpt_info["action_repeat"] if action_repeat is None else action_repeat
+    if not 1 <= repeat <= 2**31 - 1:
+        raise ValueError("action_repeat must be a positive integer")
     roster = eval_policy_table.resolve_roster(puffer_dir, characters, weapons)
     seeds = eval_policy_table.resolve_seeds(seeds_count, seed_start, seed_list)
 
@@ -720,7 +733,7 @@ def evaluate_checkpoint(
         episodes_by_char, timing = run_gpu_episodes(
             puffer_dir=puffer_dir,
             bin_path=bin_path,
-            ckpt_info=ckpt_info,
+            ckpt_info={**ckpt_info, "action_repeat": repeat},
             config_path=config_path,
             roster=roster,
             seeds=seeds,
@@ -736,7 +749,7 @@ def evaluate_checkpoint(
     else:
         episodes_by_char, timing = run_cpu_episodes(
             puffer_dir=puffer_dir,
-            ckpt_info=ckpt_info,
+            ckpt_info={**ckpt_info, "action_repeat": repeat},
             roster=roster,
             seeds=seeds,
             zone=zone,
@@ -753,7 +766,7 @@ def evaluate_checkpoint(
     if compare_cpu and backend == "gpu":
         cpu_episodes, cpu_timing = run_cpu_episodes(
             puffer_dir=puffer_dir,
-            ckpt_info=ckpt_info,
+            ckpt_info={**ckpt_info, "action_repeat": repeat},
             roster=roster,
             seeds=seeds,
             zone=zone,
@@ -774,6 +787,9 @@ def evaluate_checkpoint(
     ]
     overall = summarize_overall(summary_rows, episodes_by_char)
 
+    total_frames = sum(ep["ticks"] for rows in episodes_by_char.values() for ep in rows)
+    timing["total_frames"] = total_frames
+    timing["frames_per_second"] = round(total_frames / timing["wall_s"], 1) if timing["wall_s"] else 0.0
     report: dict[str, Any] = {
         "schema_version": EVAL_TABLE_SCHEMA_VERSION,
         "backend": backend,
@@ -788,6 +804,8 @@ def evaluate_checkpoint(
             "shop_action_budget": ckpt_info["shop_action_budget"],
             "curriculum_disabled": True,
             "action_mode": action_mode,
+            "action_repeat": repeat,
+            "order_hurts": True,
             "max_seconds": int(max_seconds),
             "seeds": seeds,
             "batch_size": int(batch_size),
@@ -836,6 +854,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--hidden", type=int, default=None)
     p.add_argument("--layers", type=int, default=None)
     p.add_argument("--run-id", default="")
+    p.add_argument("--action-repeat", type=int, help="Override checkpoint or config combat action repeat")
     p.add_argument("--step", default="")
     p.add_argument("--verify-layout", action=argparse.BooleanOptionalAction, default=True)
     p.add_argument("--compare-cpu", action="store_true", help="Also run CPU eval_policy_table path and assert episode-by-episode equality")
@@ -878,6 +897,7 @@ def main(argv: list[str] | None = None) -> int:
         layers=args.layers,
         run_id=args.run_id,
         step=args.step,
+        action_repeat=args.action_repeat,
         verify_layout=bool(args.verify_layout),
         compare_cpu=bool(args.compare_cpu),
         cpu_run_root=Path(args.cpu_run_root).resolve(),

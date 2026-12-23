@@ -167,7 +167,7 @@ int main(int argc, char** argv) {
                 for (int i = 0; i < pn; i++) act[i] = (float)test_action((unsigned)t + salt, i);
                 CUDA_OK(cudaMemcpy(dact, act.data(), pn * sizeof(float), cudaMemcpyHostToDevice));
                 btfw_step_kernel<<<pn, 32>>>(ds, sizeof(BtState), dact, dobs, drew, dterm,
-                                             pn, 1, 0, dscratch, NULL, dmask, BT_ACTIONS);
+                                             pn, 1, 0, dscratch, NULL, dmask, BT_ACTIONS, 1, NULL);
                 CUDA_OK(cudaGetLastError());
                 for (int i = 0; i < pn; i++) {
                     float r = 0.0f, tm = 0.0f;
@@ -270,7 +270,7 @@ int main(int argc, char** argv) {
         }
         for (int t = 0; t < 2; t++) {
             if (mode) btfw_step_kernel<<<nsub, 32>>>(dstate, sizeof(BtState), aact, aobs,
-                    arew, aterm, nsub, H, use_policy, dscratch, NULL, NULL, 0);
+                    arew, aterm, nsub, H, use_policy, dscratch, NULL, NULL, 0, 1, NULL);
             else plain_step_kernel<<<(nsub + 127) / 128, 128>>>(dstate, sizeof(BtState),
                     aact, aobs, arew, aterm, nsub, H);
         }
@@ -280,7 +280,7 @@ int main(int argc, char** argv) {
         cudaEventRecord(e0);
         for (int t = 0; t < ticks / H; t++) {
             if (mode) btfw_step_kernel<<<nsub, 32>>>(dstate, sizeof(BtState), aact, aobs,
-                    arew, aterm, nsub, H, use_policy, dscratch, NULL, NULL, 0);
+                    arew, aterm, nsub, H, use_policy, dscratch, NULL, NULL, 0, 1, NULL);
             else plain_step_kernel<<<(nsub + 127) / 128, 128>>>(dstate, sizeof(BtState),
                     aact, aobs, arew, aterm, nsub, H);
         }
@@ -338,7 +338,7 @@ int main(int argc, char** argv) {
         CUDA_OK(cudaMalloc(&dc, (size_t)ns * sizeof(unsigned long long)));
         for (int t = 0; t < 2; t++)
             btfw_step_kernel<<<ns, 32>>>(dstate, sizeof(BtState), dact, dobs, drew, dterm,
-                                         ns, 1, use_policy, dscratch, dc, NULL, 0);
+                                         ns, 1, use_policy, dscratch, dc, NULL, 0, 1, NULL);
         CUDA_OK(cudaDeviceSynchronize());
         std::vector<unsigned long long> hc(ns);
         CUDA_OK(cudaMemcpy(hc.data(), dc, (size_t)ns * sizeof(unsigned long long),

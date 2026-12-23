@@ -495,6 +495,7 @@ SIM_DRIVER_SRC = r"""
 // on the final row are the pre-step snapshot (exact for a wave-20 clear, which
 // does not end-of-wave process).
 #include "ocean/brotato/brotato_core.h"
+#include "ocean/brotato/brotato_action_repeat.h"
 #include "ocean/brotato/policy/demon_guide_bot.h"
 #include <cstdio>
 #include <cstdlib>
@@ -781,6 +782,7 @@ int main(int argc, char** argv) {
     unsigned long long seed = 1;
     int zone = 0, character = 0, weapon = 0xFFFF, shop_steps = 1, endless = 0;
     int shop_action_budget = 0;
+    int action_repeat = 1;
     long max_steps = 0, bench = 0;
     int audio_rng = 0;      /* 0 = the bridge's audiovisual neutralization */
     int particles_rng = 0;  /* 0 = the bridge suppresses particle RNG draws */
@@ -822,6 +824,7 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(k, "--bot")) { use_bot = std::atoi(v); i++; }
         else if (!std::strcmp(k, "--bot-pivot")) { bot_pivot = std::atoi(v); i++; }
         else if (!std::strcmp(k, "--bot-stay")) { bot_stay = std::atoi(v); i++; }
+        else if (!std::strcmp(k, "--action-repeat")) { action_repeat = std::atoi(v); i++; }
         else if (!std::strcmp(k, "--max-steps")) { max_steps = std::atol(v); i++; }
         else if (!std::strcmp(k, "--bonus-hp")) { bonus_hp = (float)std::atof(v); i++; }
         else if (!std::strcmp(k, "--audio-rng")) { audio_rng = std::atoi(v); i++; }
@@ -1008,11 +1011,12 @@ int main(int argc, char** argv) {
     update_masks(obs);
     emit_row(obs, 0, 0, 0.0f);
 
+    long core_steps = 0;
     long steps = 0, shops = 0, rerolls = 0, skips = 0, recycles = 0, combines = 0;
     long level_ups = 0, buys = 0, shop_run = 0, max_shop_run = 0, lvl_run = 0, max_lvl_run = 0;
     int action = 0, stream_end = 0;
     for (;;) {
-        if ((max_steps > 0 && steps >= max_steps) || stream_end) {
+        if ((max_steps > 0 && core_steps >= max_steps) || stream_end) {
             /* Budget exhausted (the game's BROTATO_RL_MAX_TICKS counts every
              * physics step, phase steps included) or an extern action stream
              * ended.  The episode log is empty because the episode never
@@ -1066,7 +1070,10 @@ int main(int argc, char** argv) {
         const int snap_w = g_state.wave, snap_lvl = g_state.level, snap_phase = g_state.phase;
         const float snap_hp = g_state.hp, snap_mat = g_state.materials;
         const int prev_kills = g_state.kills, prev_level = g_state.level;
-        bt_core_step(&g_state, action, obs, &reward, &terminal);
+        int count = action_repeat;
+        if (max_steps > 0 && max_steps - core_steps < count) count = (int)(max_steps - core_steps);
+        int frames = bt_step_repeat(&g_state, action, obs, &reward, &terminal, count);
+        core_steps += frames > 0 ? frames : 1;
         steps++;
         if (snap_phase == 1) {
             shops++;
@@ -1749,8 +1756,8 @@ def run_sim_episode(binary: Path, seed: int, character: int, weapon: int,
                     audio_rng: int = 0, start_wave: int = 0,
                     particles_rng: int = 0, invulnerable: int = 0,
                     action_stream: list | None = None,
-                    shop_action_budget: int = 0,
-                    action_mode: str = "sample") -> dict:
+                    action_mode: str = "sample", action_repeat: int = 1,
+                    order_hurts: bool | None = None, shop_action_budget: int = 0) -> dict:
     """One simulator episode.
 
     Two forward paths for a policy: ``weights`` set -> the driver computes each
@@ -1764,6 +1771,8 @@ def run_sim_episode(binary: Path, seed: int, character: int, weapon: int,
     that keeps proposing shop actions the core accepts as no-ops would otherwise
     spin until the wall timeout.  The game's own ``BROTATO_RL_MAX_TICKS`` counts
     every physics step including shop frames, so this is the same budget."""
+    if order_hurts is None:
+        order_hurts = os.getenv("BROTATO_RL_ORDER_HURTS", "").lower() in ("1", "true", "yes", "on")
     argv = [str(binary),
             "--seed", str(seed), "--zone", str(zone), "--char", str(character),
             "--weapon", str(weapon), "--shop-steps", str(shop_steps),
@@ -1772,8 +1781,8 @@ def run_sim_episode(binary: Path, seed: int, character: int, weapon: int,
             "--print-every", str(max(1, print_every)), "--obs-every", str(obs_every),
             "--max-steps", str(max_steps), "--audio-rng", str(int(audio_rng)),
             "--particles-rng", str(int(particles_rng)),
-            "--order-hurts", str(int(os.getenv("BROTATO_RL_ORDER_HURTS", "").lower() in ("1", "true", "yes", "on"))),
-            "--danger", str(danger), "--action-mode", action_mode]
+            "--order-hurts", str(int(order_hurts)),
+            "--danger", str(danger), "--action-mode", action_mode, "--action-repeat", str(action_repeat)]
     if invulnerable:
         argv += ["--invulnerable", str(int(invulnerable))]
     if start_wave:
@@ -2839,7 +2848,7 @@ def run_game_episode(args, tag: str, seed: int, stage: Path,
                 pass
         if getattr(args, "policy_so", None):
             env["BROTATO_RL_POLICY_SO"] = str(args.policy_so)
-            env["BROTATO_RL_COMBAT_FRAME_SKIP"] = "0"
+            env["BROTATO_RL_COMBAT_FRAME_SKIP"] = str(getattr(args, "action_repeat", None) or 0)
             env["BROTATO_RL_ENDLESS"] = str(int(args.endless))
         elif want_so and so_bin.is_file():
             env["BROTATO_RL_POLICY_SO"] = str(so_bin.resolve())
