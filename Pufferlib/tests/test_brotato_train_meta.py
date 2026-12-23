@@ -955,6 +955,273 @@ class TestBrotatoTrainInfra(unittest.TestCase):
             self.assertFalse(rep["has_nan_or_inf"])
             self.assertEqual(rep["rows"], 1)
 
+    def test_structural_hash_refactor_invariance_and_norm_sensitivity(self) -> None:
+        import re
+        import shutil
+        policy_dir = str(PUFFER_DIR / "ocean" / "brotato" / "policy")
+        if policy_dir not in sys.path:
+            sys.path.insert(0, policy_dir)
+        import brotato_train_meta  # type: ignore
+        import export_policy  # type: ignore
+
+        base_layout = brotato_train_meta.read_layout(PUFFER_DIR)
+        self.assertEqual(base_layout["hash_scheme"], "structural_v1")
+        self.assertEqual(base_layout["field_specs_count"], base_layout["obs_size"])
+        self.assertEqual(base_layout["layout_hash"], brotato_train_meta.V8_STRUCTURAL_LAYOUT_HASH)
+
+        with tempfile.TemporaryDirectory(prefix="bt_struct_hash_") as td:
+            fake_puffer = Path(td) / "Pufferlib"
+            fake_core = fake_puffer / "ocean" / "brotato"
+            fake_bridge = fake_core / "bridge"
+            fake_policy = fake_core / "policy"
+            fake_bridge.mkdir(parents=True, exist_ok=True)
+            fake_policy.mkdir(parents=True, exist_ok=True)
+
+            for hdr in export_policy.CORE_HEADERS:
+                shutil.copy2(PUFFER_DIR / "ocean" / "brotato" / hdr, fake_core / hdr)
+            shutil.copy2(
+                PUFFER_DIR / "ocean" / "brotato" / "bridge" / "state_contract.json",
+                fake_bridge / "state_contract.json",
+            )
+            shutil.copy2(
+                PUFFER_DIR / "ocean" / "brotato" / "policy" / "export_policy.py",
+                fake_policy / "export_policy.py",
+            )
+
+            # 1. Pure refactor of bt_core_observe (rename local variable, extract helper, resize BT_MAX): hash unchanged.
+            core_h = fake_core / "brotato_core.h"
+            orig_core = core_h.read_text(encoding="utf-8")
+            refactored_core = orig_core.replace(
+                "    int b = 0;\n",
+                "    int obs_cursor = 0;\n",
+                1,
+            ).replace("o[b++]", "o[obs_cursor++]").replace(
+                "o[obs_cursor++] = s->regen / 30.0f;",
+                "float regen_val = s->regen; o[obs_cursor++] = regen_val / 30.0f;",
+                1,
+            )
+            self.assertNotEqual(refactored_core, orig_core)
+            core_h.write_text(refactored_core, encoding="utf-8")
+
+            state_h = fake_core / "brotato_state.h"
+            orig_state = state_h.read_text(encoding="utf-8")
+            state_h.write_text(orig_state.replace("#define BT_MAX 352", "#define BT_MAX 512"), encoding="utf-8")
+
+            refactored_layout = brotato_train_meta.read_layout(fake_puffer)
+            self.assertEqual(refactored_layout["layout_hash"], base_layout["layout_hash"])
+            self.assertEqual(refactored_layout["obs_layout_sha256"], base_layout["obs_layout_sha256"])
+            self.assertEqual(refactored_layout["encoder_layout_sha256"], base_layout["encoder_layout_sha256"])
+            self.assertNotEqual(refactored_layout["core_revision"]["brotato_core.h"], base_layout["core_revision"]["brotato_core.h"])
+
+            # 2. Changing a single field's normalization constant must change the structural hash.
+            state_h.write_text(
+                orig_state.replace("#define BT_BAN_MAX_TOKEN 8", "#define BT_BAN_MAX_TOKEN 16"),
+                encoding="utf-8",
+            )
+            norm_changed = brotato_train_meta.read_layout(fake_puffer)
+            self.assertNotEqual(norm_changed["layout_hash"], base_layout["layout_hash"])
+            self.assertNotEqual(norm_changed["obs_layout_sha256"], base_layout["obs_layout_sha256"])
+
+            # 3. Changing BT_ARENA_W normalization must also change the structural hash.
+            state_h.write_text(
+                orig_state.replace("#define BT_ARENA_W 2048.0f", "#define BT_ARENA_W 1024.0f"),
+                encoding="utf-8",
+            )
+            arena_changed = brotato_train_meta.read_layout(fake_puffer)
+            self.assertNotEqual(arena_changed["layout_hash"], base_layout["layout_hash"])
+            state_h.write_text(orig_state, encoding="utf-8")
+
+            # 4. Changing an encoder dimension (BT_ENC_EMB_D) must change encoder_layout_sha256 and layout_hash.
+            net_cu = fake_core / "brotato_net.cu"
+            orig_net = net_cu.read_text(encoding="utf-8")
+            net_cu.write_text(
+                orig_net.replace("#define BT_ENC_EMB_D       16", "#define BT_ENC_EMB_D       8"),
+                encoding="utf-8",
+            )
+            enc_changed = brotato_train_meta.read_layout(fake_puffer)
+            self.assertEqual(enc_changed["obs_layout_sha256"], base_layout["obs_layout_sha256"])
+            self.assertNotEqual(enc_changed["encoder_layout_sha256"], base_layout["encoder_layout_sha256"])
+            self.assertNotEqual(enc_changed["layout_hash"], base_layout["layout_hash"])
+            net_cu.write_text(orig_net, encoding="utf-8")
+
+        # 5. Direct structural field mutations (norm, dim, order, source) must all alter layout_hash.
+        schema = export_policy.read_core_schema(core_dir=PUFFER_DIR / "ocean" / "brotato")
+        actions = int(schema.constants["actions"])
+        slots = int(schema.constants["slots"])
+        action_bounds = schema.constants["action_bounds"]
+        action_map = export_policy.build_action_map(actions, slots, action_bounds)
+        enc = schema.constants["brotato_encoder"]
+        h0 = export_policy.compute_structural_layout_hash(
+            schema.obs_size, actions, schema.field_specs, action_bounds, action_map, enc, 8
+        )["layout_hash"]
+        self.assertEqual(h0, base_layout["layout_hash"])
+
+        specs_norm = [dict(x) for x in schema.field_specs]
+        specs_norm[2]["norm"] = "div:60"
+        self.assertNotEqual(
+            export_policy.compute_structural_layout_hash(
+                schema.obs_size, actions, specs_norm, action_bounds, action_map, enc, 8
+            )["layout_hash"],
+            h0,
+        )
+
+        specs_order = [dict(x) for x in schema.field_specs]
+        specs_order[1], specs_order[2] = specs_order[2], specs_order[1]
+        self.assertNotEqual(
+            export_policy.compute_structural_layout_hash(
+                schema.obs_size, actions, specs_order, action_bounds, action_map, enc, 8
+            )["layout_hash"],
+            h0,
+        )
+
+        specs_dim = [dict(x) for x in schema.field_specs]
+        specs_dim[1]["dim"] = 2
+        self.assertNotEqual(
+            export_policy.compute_structural_layout_hash(
+                schema.obs_size, actions, specs_dim, action_bounds, action_map, enc, 8
+            )["layout_hash"],
+            h0,
+        )
+
+        # Verify v7 structural hash constant matches v7 field_specs + v7 encoder + contract v7.
+        enc_v7 = dict(enc, obs_size=737, cont_dim=708, packed_raw=996, packed_dim=1000)
+        h_v7 = export_policy.compute_structural_layout_hash(
+            737, actions, schema.field_specs[:737], action_bounds, action_map, enc_v7, 7
+        )["layout_hash"]
+        self.assertEqual(h_v7, brotato_train_meta.V7_STRUCTURAL_LAYOUT_HASH)
+
+        # Verify C/CUDA PUF_LEGACY_LAYOUT_HASH_MAP in src/pufferl.cu matches Python LEGACY_LAYOUT_HASH_MAP.
+        pufferl_src = (PUFFER_DIR / "src" / "pufferl.cu").read_text(encoding="utf-8")
+        m_tbl = re.search(
+            r"PUF_LEGACY_LAYOUT_HASH_MAP\[\]\s*=\s*\{(.*?)\n\};",
+            pufferl_src,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(m_tbl)
+        c_rows = re.findall(
+            r'\{\s*"([0-9a-f]{64})"\s*,\s*"([0-9a-f]{64})"\s*,\s*(\d+)\s*,\s*(\d+)\s*,?\s*\}',
+            m_tbl.group(1),
+        )
+        c_map = {leg: (st, int(obs), int(act)) for leg, st, obs, act in c_rows}
+        py_map = {
+            leg: (info["structural_hash"], int(info["obs_size"]), int(info["actions"]))
+            for leg, info in brotato_train_meta.LEGACY_LAYOUT_HASH_MAP.items()
+        }
+        self.assertEqual(c_map, py_map)
+
+    def test_legacy_hash_compat_and_resume_path(self) -> None:
+        import brotato_train_meta  # type: ignore
+
+        layout = brotato_train_meta.read_layout(PUFFER_DIR)
+        v7_legacy_a = "36e3ef764e26fb65e3daec660d6513ed9aba2d6e6bad2c76413e63a86f1616b7"
+        v7_legacy_b = "a818a64207e6ae585b920b6ef74fd07fed9f80b02503313d66b5e6d553a62e61"
+        v8_legacy = "88b4a430b9a2a6b23a5562134653e12476ad301f760036b2ea86ac5b264ef77f"
+        unknown_legacy = "deadbeef" * 8
+
+        # v7 legacy hashes match v7 structural hash and each other at (737, 56), rejected at (875, 56).
+        for lh in (v7_legacy_a, v7_legacy_b):
+            ok_v7, _ = brotato_train_meta.check_layout_hash_compatible(
+                lh, 737, 56, brotato_train_meta.V7_STRUCTURAL_LAYOUT_HASH, 737, 56
+            )
+            self.assertTrue(ok_v7)
+            ok_v8, _ = brotato_train_meta.check_layout_hash_compatible(
+                lh, 875, 56, layout["layout_hash"], 875, 56
+            )
+            self.assertFalse(ok_v8)
+        ok_cross_v7, _ = brotato_train_meta.check_layout_hash_compatible(
+            v7_legacy_a, 737, 56, v7_legacy_b, 737, 56
+        )
+        self.assertTrue(ok_cross_v7)
+
+        # v8 legacy hash matches v8 structural hash at (875, 56), rejected at (737, 56).
+        ok_v8_leg, mode_v8 = brotato_train_meta.check_layout_hash_compatible(
+            v8_legacy, 875, 56, layout["layout_hash"], 875, 56
+        )
+        self.assertTrue(ok_v8_leg)
+        self.assertIn("legacy_map", mode_v8)
+        self.assertFalse(
+            brotato_train_meta.check_layout_hash_compatible(
+                v8_legacy, 737, 56, brotato_train_meta.V7_STRUCTURAL_LAYOUT_HASH, 737, 56
+            )[0]
+        )
+        self.assertFalse(
+            brotato_train_meta.check_layout_hash_compatible(
+                unknown_legacy, 875, 56, layout["layout_hash"], 875, 56
+            )[0]
+        )
+
+        # Resume path (prepare_resume auto & explicit): accepts legacy v8, rejects v7 & unknown.
+        with tempfile.TemporaryDirectory(prefix="bt_legacy_resume_") as td:
+            root = Path(td)
+            drive_root = root / "drive"
+            drive_ckpt = drive_root / "checkpoints" / "brotato" / "run_v8_leg"
+            local_ckpt = root / "local_ckpt"
+            local_resume = root / "local_resume"
+            drive_ckpt.mkdir(parents=True, exist_ok=True)
+            local_ckpt.mkdir(parents=True, exist_ok=True)
+
+            def _write_ckpt(name: str, obs: int, lhash: str) -> Path:
+                p = drive_ckpt / name
+                p.write_bytes(b"\x00" * 32)
+                Path(str(p) + ".state").write_bytes(b"state")
+                Path(str(p) + ".meta.json").write_text(
+                    json.dumps(
+                        {
+                            "base_commit": "3b48b8b",
+                            "obs_size": obs,
+                            "actions": 56,
+                            "num_atns": 1,
+                            "layout_hash": lhash,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                return p
+
+            v8_leg_ckpt = _write_ckpt("0000000001048576.bin", 875, v8_legacy)
+            res_auto = brotato_train_sync.prepare_resume(
+                puffer_dir=PUFFER_DIR,
+                drive_root=drive_root,
+                local_ckpt_dir=local_ckpt,
+                local_resume_dir=local_resume,
+                resume_from="",
+                bin_obs_size=875,
+                bin_actions=56,
+                bin_num_atns=1,
+                expected_layout_hash=layout["layout_hash"],
+                resume_mode="auto",
+                drive_ckpt_dir=drive_ckpt,
+                run_id="run_v8_leg",
+            )
+            self.assertEqual(res_auto["mode"], "auto")
+            self.assertEqual(Path(res_auto["source_checkpoint"]), v8_leg_ckpt)
+            self.assertEqual(res_auto["verification"]["layout_hash_match_mode"], "legacy_map:v8_legacy_3b48b8b")
+
+            # Explicit resume with v7 legacy or unknown legacy hash must fail loudly.
+            for bad_name, bad_obs, bad_hash in (
+                ("0000000002000000.bin", 737, v7_legacy_a),
+                ("0000000002000001.bin", 737, v7_legacy_b),
+                ("0000000002000002.bin", 875, v7_legacy_a),
+                ("0000000002000003.bin", 875, unknown_legacy),
+            ):
+                bad_p = _write_ckpt(bad_name, bad_obs, bad_hash)
+                with self.assertRaises(RuntimeError) as ctx:
+                    brotato_train_sync.prepare_resume(
+                        puffer_dir=PUFFER_DIR,
+                        drive_root=drive_root,
+                        local_ckpt_dir=local_ckpt,
+                        local_resume_dir=local_resume,
+                        resume_from=str(bad_p),
+                        bin_obs_size=875,
+                        bin_actions=56,
+                        bin_num_atns=1,
+                        expected_layout_hash=layout["layout_hash"],
+                        resume_mode="auto",
+                        drive_ckpt_dir=drive_ckpt,
+                        run_id="run_v8_leg",
+                    )
+                self.assertIn("layout_hash", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

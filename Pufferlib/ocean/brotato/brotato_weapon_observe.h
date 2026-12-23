@@ -243,3 +243,57 @@ BT_HD int bt_weapon_observe_append(BT_DEVICE BtState* s, BT_DEVICE float* o, int
 
     return b;
 }
+
+BT_HD static void bt_obs_v8_weapon_summary(BT_DEVICE BtState* s, BT_DEVICE float* out) {
+    int wc = (int)s->wpn_count;
+    if (wc < 0) wc = 0;
+    if (wc > BT_WEAPON_CAPACITY) wc = BT_WEAPON_CAPACITY;
+    int unique_fam = 0, t1 = 0, t4 = 0;
+    int ex_cnt = 0, ex_tier_sum = 0, ex_melee = 0, ex_ranged = 0, ex_cursed = 0;
+    float ex_dps = 0.0f;
+    for (int i = 0; i < wc; i++) {
+        unsigned short id = s->wpn_id[i];
+        if (!bt_weapon_valid(id)) continue;
+        unsigned short fam = bt_weapon_family(id);
+        int seen = 0;
+        for (int j = 0; j < i; j++) {
+            if (bt_weapon_valid(s->wpn_id[j]) && bt_weapon_family(s->wpn_id[j]) == fam) {
+                seen = 1;
+                break;
+            }
+        }
+        if (!seen) unique_fam++;
+        if (s->wpn_tier[i] == 0u) t1++;
+        if (s->wpn_tier[i] >= 3u) t4++;
+        if (i >= BT_WEAPON_SLOTS) {
+            ex_cnt++;
+            ex_tier_sum += (int)s->wpn_tier[i];
+            if (BT_WEAPONS[id].kind == 0u) ex_melee++;
+            else ex_ranged++;
+            if (s->wpn_cursed[i]) ex_cursed++;
+            BtPlayerWeaponStats st;
+            (void)bt_weapon_stats(s, i, &st);
+            if (st.cooldown > 0)
+                ex_dps += ((float)st.damage * 60.0f) / (float)st.cooldown;
+        }
+    }
+    int cap = bt_weapon_slot_cap(s);
+    int free_slots = cap - wc;
+    if (free_slots < 0) free_slots = 0;
+    int set_sum = 0;
+    for (int k = 0; k < BT_NWEAPON_SETS; k++) {
+        if (s->wpn_set_tier[k] != BT_WEAPON_SET_TIER_NONE)
+            set_sum += (int)s->wpn_set_tier[k] + 1;
+    }
+    out[0] = (float)unique_fam / 6.0f;
+    out[1] = (float)t1 / 6.0f;
+    out[2] = (float)t4 / 6.0f;
+    out[3] = (float)free_slots / 6.0f;
+    out[4] = (float)set_sum / 12.0f;
+    out[5] = (float)ex_cnt / 18.0f;
+    out[6] = ex_cnt > 0 ? ((float)ex_tier_sum / (4.0f * (float)ex_cnt)) : 0.0f;
+    out[7] = (float)ex_melee / 18.0f;
+    out[8] = (float)ex_ranged / 18.0f;
+    out[9] = (float)ex_cursed / 18.0f;
+    out[10] = ex_dps / 100.0f;
+}

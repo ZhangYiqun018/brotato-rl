@@ -450,7 +450,7 @@ def format_eval_markdown(
     lines.append(
         f"- 规则：危险 {cfg.get('danger', '-')}, {'无尽' if cfg.get('endless', True) else '战役'}, "
         f"起始波次 {cfg.get('start_wave', 1)}（局面池关闭，课程关闭），"
-        f"动作模式 `{cfg.get('action_mode', '-')}`，每角色 {len(seeds)} 局"
+        f"动作模式 `{cfg.get('action_mode', '-')}`，战斗动作重复 {cfg.get('action_repeat', 1)} 帧，每角色 {len(seeds)} 局"
     )
     if ckpt:
         lh = str(ckpt.get("layout_hash") or "-")
@@ -462,7 +462,7 @@ def format_eval_markdown(
         lines.append(
             f"- 耗时：{format_num(timing.get('wall_s'), 2)} s，"
             f"总步数：{format_steps(timing.get('total_steps'))}，"
-            f"吞吐：{format_steps(timing.get('steps_per_second'))} steps/s"
+            f"{format_steps(timing.get('steps_per_second'))} 决策步/秒，{format_steps(timing.get('frames_per_second'))} 游戏帧/秒"
         )
     lines.append(
         f"- 汇总：角色数={overall.get('characters', len(summary))}，"
@@ -699,6 +699,7 @@ def extract_config_summary(
         "endless": endless,
         "total_agents": total_agents,
         "horizon": horizon,
+        "action_repeat": _ini_int(ini, "env", "action_repeat") or int(meta.get("action_repeat", 1)),
         "minibatch_size": minibatch_size,
         "total_timesteps": total_timesteps,
         "gpus": gpus,
@@ -810,6 +811,7 @@ def inspect_run_for_list(storage: RunStorage, loc: RunLocation) -> dict[str, Any
         "character": cfg["character"],
         "difficulty": cfg["difficulty"],
         "total_agents": cfg["total_agents"],
+        "action_repeat": cfg["action_repeat"],
         "rw_scale": cfg["rw_desc"],
         "snapshot_pool": cfg["snapshot_pool"],
         "curriculum": cfg["curriculum"],
@@ -838,6 +840,7 @@ def format_list_markdown(rows: list[dict[str, Any]]) -> str:
         "角色",
         "危险等级",
         "total_agents",
+        "action_repeat",
         "rw_scale",
         "局面池",
         "课程",
@@ -874,6 +877,7 @@ def format_list_markdown(rows: list[dict[str, Any]]) -> str:
             str(r["character"]),
             str(r["difficulty"]),
             str(r["total_agents"]) if r["total_agents"] is not None else "-",
+            str(r["action_repeat"]),
             str(r["rw_scale"]),
             str(r["snapshot_pool"]),
             str(r["curriculum"]),
@@ -909,6 +913,9 @@ class ParsedMetrics:
     perf_p90_explicit: Series
     perf_max_explicit: Series
     sps: Series
+    sps_frames: Series
+    length_decisions: Series
+    length_frames: Series
     lr: Series
     ent_coef: Series
     perf_wave1: Series
@@ -1022,7 +1029,10 @@ def parse_metrics_csv(
     col_step = _pick_col(fieldnames, ("agent_steps", "steps", "global_step"))
     col_epoch = _pick_col(fieldnames, ("epoch",))
     col_uptime = _pick_col(fieldnames, ("uptime", "elapsed_sec"))
-    col_sps = _pick_col(fieldnames, ("sps", "SPS"))
+    col_sps = _pick_col(fieldnames, ("sps_decisions", "SPS_decisions", "sps", "SPS"))
+    col_fps = _pick_col(fieldnames, ("sps_frames", "SPS_frames"))
+    col_decisions = _pick_col(fieldnames, ("episode_length_decisions", "env/episode_length_decisions"))
+    col_frames = _pick_col(fieldnames, ("episode_length_frames", "env/episode_length_frames", "episode_length", "env/episode_length"))
     col_env_n = _pick_col(fieldnames, ("env_n", "env/n"))
     col_perf = _pick_col(fieldnames, ("perf", "env/perf"))
     col_perf_p50 = _pick_col(fieldnames, ("perf_p50", "env/perf_p50"))
@@ -1071,6 +1081,9 @@ def parse_metrics_csv(
     perf_p50_exp = Series(source="csv" if col_perf_p50 else "missing")
     perf_p90_exp = Series(source="csv" if col_perf_p90 else "missing")
     perf_max_exp = Series(source="csv" if col_perf_max else "missing")
+    sps_frames = Series(source="csv" if col_fps else "missing")
+    length_decisions = Series(source="csv" if col_decisions else "missing")
+    length_frames = Series(source="csv" if col_frames else "missing")
     sps = Series(source="csv" if col_sps else "missing")
     lr = Series(source="csv" if col_lr else "missing")
     ent = Series(source="csv" if col_ent else "missing")
@@ -1129,6 +1142,12 @@ def parse_metrics_csv(
             if en_v is not None and en_v <= 0.0:
                 env_active = False
 
+        for col, series in ((col_fps, sps_frames), (col_decisions, length_decisions), (col_frames, length_frames)):
+            if col and (env_active or series is sps_frames):
+                v, _ = _try_float(row.get(col))
+                if v is not None:
+                    series.steps.append(step_val)
+                    series.values.append(v)
         if col_sps:
             v, _ = _try_float(row.get(col_sps))
             if v is not None and v > 0.0:
@@ -1355,6 +1374,9 @@ def parse_metrics_csv(
         perf_p90_explicit=perf_p90_exp,
         perf_max_explicit=perf_max_exp,
         sps=sps,
+        sps_frames=sps_frames,
+        length_decisions=length_decisions,
+        length_frames=length_frames,
         lr=lr,
         ent_coef=ent,
         perf_wave1=wave1,
@@ -1808,6 +1830,10 @@ def plot_single_run(
         smooth_k = _rolling_mean(ys_k, eff_win)
         ax.plot(xs, ys_k, color="#2ca02c", alpha=0.22, linewidth=0.8, label="raw")
         ax.plot(xs, smooth_k, color="#2ca02c", linewidth=1.8, label=f"mean(w={eff_win})")
+        if metrics.sps_frames.values:
+            ax.plot(_to_billions(metrics.sps_frames.steps),
+                    _rolling_mean([v / 1e3 for v in metrics.sps_frames.values], eff_win),
+                    color="#ff7f0e", linewidth=1.8, label="game frames/s")
         mean_k = sum(ys_k) / len(ys_k)
         ax.axhline(mean_k, color="#17becf", linestyle="-.", linewidth=1.1, label=f"avg={mean_k:.1f}K")
         _draw_resume_lines(ax, metrics.resume_points)
@@ -1999,6 +2025,7 @@ def render_single_markdown(
                 else "-"
             ),
         ),
+        ("战斗动作重复 (action_repeat)", str(cfg["action_repeat"])),
         ("引导量级 (rw_scale)", cfg["rw_desc"]),
         ("局面池", cfg["snapshot_pool"]),
         ("课程调度", cfg["curriculum"]),
@@ -2066,10 +2093,16 @@ def render_single_markdown(
         )
     else:
         lines.append("| episode_return | 缺失 | missing |")
+    for label, series in (("游戏帧/秒均值", metrics.sps_frames),
+                          ("最近一批完整对局平均决策步数", metrics.length_decisions),
+                          ("最近一批完整对局平均游戏帧数", metrics.length_frames)):
+        if series.values:
+            value = _mean(series.values) if series is metrics.sps_frames else series.values[-1]
+            lines.append(f"| {label} | {format_steps(value)} | {series.source} |")
     if sps_vals:
         sps_sorted = sorted(sps_vals)
         lines.append(
-            f"| SPS 均值/p50/max | {format_steps(sum(sps_vals) / len(sps_vals))} / "
+            f"| 决策步/秒 (SPS) 均值/p50/max | {format_steps(sum(sps_vals) / len(sps_vals))} / "
             f"{format_steps(_quantile(sps_sorted, 0.50))} / {format_steps(sps_sorted[-1])} | {metrics.sps.source} |"
         )
     else:
@@ -2421,6 +2454,9 @@ def run_show(
                 )
                 for rk in _REWARD_BREAKDOWN_KEYS
             },
+            "sps_frames_mean": _mean(metrics.sps_frames.values) if metrics and metrics.sps_frames.values else None,
+            "episode_length_decisions_last": metrics.length_decisions.values[-1] if metrics and metrics.length_decisions.values else None,
+            "episode_length_frames_last": metrics.length_frames.values[-1] if metrics and metrics.length_frames.values else None,
             "sps_mean": _mean(metrics.sps.values) if (metrics and metrics.sps.values) else None,
             "lr_source": metrics.lr.source if metrics else "missing",
             "ent_coef_source": metrics.ent_coef.source if metrics else "missing",
@@ -2725,8 +2761,8 @@ def run_compare(
         "",
         "## 1. 配置与总览对比",
         "",
-        "| run_id | commit | obs/act | 总步数 | 最新 ckpt | 角色 | 危险等级 | agents | rw_scale | 局面池 | 课程 | perf p50/p90/max | 末值 return | 平均 SPS | 续训次数 | 备注 |",
-        "| --- | --- | --- | ---: | --- | --- | --- | ---: | --- | --- | --- | --- | ---: | ---: | ---: | --- |",
+        "| run_id | commit | obs/act | 总步数 | 最新 ckpt | 角色 | 危险等级 | agents | action_repeat | rw_scale | 局面池 | 课程 | perf p50/p90/max | 末值 return | 平均决策步/秒 | 平均游戏帧/秒 | 续训次数 | 备注 |",
+        "| --- | --- | --- | ---: | --- | --- | --- | ---: | ---: | --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- |",
     ]
     overview_items: list[dict[str, Any]] = []
     for b in bundles:
@@ -2745,6 +2781,7 @@ def run_compare(
             else "-"
         )
         ret_last = m.episode_return.values[-1] if (m and m.episode_return.values) else None
+        fps_avg = _mean(m.sps_frames.values) if m and m.sps_frames.values else None
         sps_avg = _mean(m.sps.values) if (m and m.sps.values) else None
         note = "正常"
         if m is None or m.row_count == 0:
@@ -2757,9 +2794,9 @@ def run_compare(
         lines.append(
             f"| {b['run_id']} | {commit_short} | {obs_act} | {format_steps(steps)} | "
             f"{b['latest_ckpt'] or '-'} | {cfg['character']} | {cfg['difficulty']} | "
-            f"{cfg['total_agents'] if cfg['total_agents'] is not None else '-'} | {cfg['rw_desc']} | "
+            f"{cfg['total_agents'] if cfg['total_agents'] is not None else '-'} | {cfg['action_repeat']} | {cfg['rw_desc']} | "
             f"{cfg['snapshot_pool']} | {cfg['curriculum']} | {perf_cell} | {format_num(ret_last, 2)} | "
-            f"{format_steps(sps_avg)} | {resumes} | {note} |"
+            f"{format_steps(sps_avg)} | {format_steps(fps_avg)} | {resumes} | {note} |"
         )
         overview_items.append(
             {
@@ -2773,6 +2810,7 @@ def run_compare(
                 "perf_max": perf_sorted[-1] if perf_sorted else None,
                 "episode_return_last": ret_last,
                 "sps_mean": sps_avg,
+                "sps_frames_mean": fps_avg,
                 "resume_count": resumes,
                 "note": note,
             }

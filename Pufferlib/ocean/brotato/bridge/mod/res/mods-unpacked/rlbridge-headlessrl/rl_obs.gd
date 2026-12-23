@@ -52,12 +52,13 @@ extends Reference
 #     SoA index order, so exact ties between equidistant enemies may pick a
 #     different one.
 
-const OBS_SIZE := 737
+const OBS_SIZE := 875
 const OBS_ID_LO_MASK := 127
 const OBS_ID_HI_SHIFT := 7
 const OBS_TARGET_ID_HI := 11
 const OBS_TARGET_STEAL := 5
 const OBS_TARGET_V7 := 248
+const OBS_TARGET_V8 := 138
 const ACTION_COUNT := 56
 const FAST_OBS_SIZE := 192
 const FAST_V44_OBS_SIZE := 448
@@ -609,10 +610,13 @@ func enemy_features_with_ext(enemies: Array, px: float, py: float) -> Dictionary
 	var feats := []
 	var exts := []
 	var kinds := []
+	var v8s := []
 	for i in range(min(enemies.size(), max_enemies)):
 		var enemy = enemies[i]
 		if not is_instance_valid(enemy):
 			sample_errors.push_back("enemy[%d]: invalid instance; skipped" % i)
+			continue
+		if _bool_field(enemy, "charmed"):
 			continue
 		var position: Vector2 = enemy.global_position
 		var hp := _stat(enemy.current_stats, "health", "enemy.health")
@@ -631,17 +635,24 @@ func enemy_features_with_ext(enemies: Array, px: float, py: float) -> Dictionary
 			elite = 1.0 if flag else 0.0
 		var dx := position.x - px
 		var dy := position.y - py
+		var vuln := 0.0
+		if enemy.has_method("get_bonus_damage"):
+			vuln = _numeric(enemy.call("get_bonus_damage"), 0.0, "enemy.vuln") / 300.0
+		var hp_pos := hp if hp > 0.0 else 0.0
+		var hp_sq := 1.0 if hp_pos >= 1e30 else (hp_pos / (hp_pos + 100.0))
 		distances.push_back(dx * dx + dy * dy)
 		feats.push_back([(position.x - px) / arena_w, (position.y - py) / arena_h,
 			ratio, damage * 0.1, elite])
 		exts.push_back(_enemy_ext_row(enemy))
 		kinds.push_back(_enemy_kind_code(enemy))
+		v8s.push_back([vuln, hp_sq])
 
 	var count := distances.size()
 	var used := min(count, SLOTS)
 	var features := []
 	var ext_features := []
 	var kind_features := []
+	var v8_features := []
 	for slot in range(used):
 		var best := slot
 		for j in range(slot + 1, count):
@@ -660,16 +671,23 @@ func enemy_features_with_ext(enemies: Array, px: float, py: float) -> Dictionary
 			var tk = kinds[slot]
 			kinds[slot] = kinds[best]
 			kinds[best] = tk
+			var tv8 = v8s[slot]
+			v8s[slot] = v8s[best]
+			v8s[best] = tv8
 		for value in feats[slot]:
 			features.push_back(value)
 		for value in exts[slot]:
 			ext_features.push_back(value)
 		kind_features.push_back(float(kinds[slot]))
+		for value in v8s[slot]:
+			v8_features.push_back(float(value))
 	for _pad in range((SLOTS - used) * 7):
 		ext_features.push_back(0.0)
 	for _padk in range(SLOTS - used):
 		kind_features.push_back(0.0)
-	return {"base": features, "ext": ext_features, "kinds": kind_features, "used": used}
+	for _pad8 in range((SLOTS - used) * 2):
+		v8_features.push_back(0.0)
+	return {"base": features, "ext": ext_features, "kinds": kind_features, "v8": v8_features, "used": used}
 
 
 func enemy_features(enemies: Array, px: float, py: float) -> Array:
@@ -729,25 +747,41 @@ func _finite(value: float) -> bool:
 
 
 func projectile_features_with_vel(projectiles: Array, px: float, py: float) -> Dictionary:
-	var features := []
-	var vels := []
+	var cands := []
+	var bh_cnt := 0
+	for i in range(projectiles.size()):
+		var node = projectiles[i]
+		var position: Vector2 = node.global_position
+		var dx := position.x - px
+		var dy := position.y - py
+		var d := dx * dx + dy * dy
+		if node is BulletHellProjectile:
+			bh_cnt += 1
+		cands.push_back([d, i, node])
+	var top_c := []
 	var consumed := []
-	for slot in range(PROJ_SLOTS):
+	var take_n := int(min(12, cands.size()))
+	for _slot in range(take_n):
 		var best := -1
 		var best_d := 1e18
-		for i in range(projectiles.size()):
-			if consumed.has(i):
+		for j in range(cands.size()):
+			if consumed.has(j):
 				continue
-			var node = projectiles[i]
-			var position: Vector2 = node.global_position
-			var dx := position.x - px
-			var dy := position.y - py
-			var d := dx * dx + dy * dy
-			if d < best_d:
+			var d: float = float(cands[j][0])
+			if best < 0 or d < best_d:
 				best_d = d
-				best = i
-		if best >= 0 and best_d < PROJ_MAX_D2:
-			var node = projectiles[best]
+				best = j
+		if best < 0:
+			break
+		consumed.push_back(best)
+		top_c.push_back(cands[best])
+
+	var features := []
+	var vels := []
+	var k_near := 0
+	for slot in range(PROJ_SLOTS):
+		if slot < top_c.size() and float(top_c[slot][0]) < PROJ_MAX_D2 and k_near == slot:
+			var node = top_c[slot][2]
 			var position: Vector2 = node.global_position
 			var damage := _numeric(node.get_damage() if node.has_method("get_damage") else 0.0, 0.0, "projectile damage")
 			features.push_back((position.x - px) / arena_w)
@@ -760,14 +794,42 @@ func projectile_features_with_vel(projectiles: Array, px: float, py: float) -> D
 			else:
 				vels.push_back(0.0)
 				vels.push_back(0.0)
-			consumed.push_back(best)
+			k_near += 1
 		else:
 			features.push_back(0.0)
 			features.push_back(0.0)
 			features.push_back(0.0)
 			vels.push_back(0.0)
 			vels.push_back(0.0)
-	return {"base": features, "vel": vels}
+
+	var v8_extra := []
+	for slot in range(9):
+		var ci := k_near + slot
+		if ci < top_c.size():
+			var node = top_c[ci][2]
+			var position: Vector2 = node.global_position
+			var damage := _numeric(node.get_damage() if node.has_method("get_damage") else 0.0, 0.0, "projectile damage")
+			var vx := 0.0
+			var vy := 0.0
+			var pv = node.get("velocity")
+			if typeof(pv) == TYPE_VECTOR2 and _finite(pv.x) and _finite(pv.y):
+				vx = pv.x / 500.0
+				vy = pv.y / 500.0
+			v8_extra.push_back((position.x - px) / arena_w)
+			v8_extra.push_back((position.y - py) / arena_h)
+			v8_extra.push_back(vx)
+			v8_extra.push_back(vy)
+			v8_extra.push_back(damage * 0.1)
+		else:
+			for _z in range(5):
+				v8_extra.push_back(0.0)
+	return {
+		"base": features,
+		"vel": vels,
+		"v8_extra": v8_extra,
+		"enemy_proj_cnt": projectiles.size(),
+		"bh_proj_cnt": bh_cnt,
+	}
 
 
 func projectile_features(projectiles: Array, px: float, py: float) -> Array:
@@ -1859,6 +1921,7 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 	var enemy_features: Array = enemy_res["base"]
 	var enemy_ext_v7: Array = enemy_res["ext"]
 	var enemy_kinds_v7: Array = enemy_res["kinds"]
+	var enemy_v8: Array = enemy_res["v8"]
 	for value in enemy_features:
 		obs[b] = value
 		b += 1
@@ -2070,9 +2133,10 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 	var hp_cap := _numeric(RunData.get_player_effect(Keys.hp_cap_hash, 0), 1e9, "hp_cap")
 	var speed_cap := _numeric(RunData.get_player_effect(Keys.speed_cap_hash, 0), 1e9, "speed_cap")
 	obs[b] = dodge_cap / 100.0; b += 1
-	obs[b] = (hp_cap / 64.0) if hp_cap < 1e8 else 0.0; b += 1
-	obs[b] = 1.0 if speed_cap < 1e8 else 0.0; b += 1
-	obs[b] = (speed_cap / 100.0) if speed_cap < 1e8 else 0.0; b += 1
+	# player_run_data.gd:475-476 的无上限值 99999999 在仿真 float32 中会舍入到 1e8。
+	obs[b] = (hp_cap / 64.0) if hp_cap < Utils.LARGE_NUMBER else 0.0; b += 1
+	obs[b] = 1.0 if speed_cap < Utils.LARGE_NUMBER else 0.0; b += 1
+	obs[b] = (speed_cap / 100.0) if speed_cap < Utils.LARGE_NUMBER else 0.0; b += 1
 	# H3: hit protection charges / 10
 	var hit_prot := 0
 	if phase == 1:
@@ -2148,6 +2212,8 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 	obs[b] = float(crate["can_take_opt1"]); b += 1
 	for v in crate["meca_opts"]:
 		obs[b] = float(v); b += 1
+	for v in v8_features(phase, scene, player, px, py, time_left, wave_duration, enemies, enemy_v8, proj_res):
+		obs[b] = float(v); b += 1
 
 	if fast_ext:
 		var fast_res: Dictionary = _append_fast_ext(obs, b, scene, player, phase, px, py, max_hp, materials,
@@ -2181,6 +2247,269 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 		"unmapped": unmapped.duplicate(),
 		"unmapped_live": unmapped_live.duplicate()
 	}
+
+
+func _v8_eff(key_name: String) -> float:
+	var kh = Keys.get(key_name)
+	if kh == null:
+		return 0.0
+	return _numeric(RunData.get_player_effect(kh, 0), 0.0, key_name)
+
+
+func _bullet_hell_state(scene: Node, elapsed: float) -> Array:
+	# main.gd:310-312 把弹幕场景挂在 EnemyProjectiles 下。
+	var container := _container(scene, "EnemyProjectiles")
+	if container == null:
+		return [0.0, 0.0]
+	for child in container.get_children():
+		if not child is BulletHell:
+			continue
+		# bullets_generator.gd:42 和 bt_bullet_hell_step 在首个决策后才计入发射器。
+		if elapsed <= 1.0 / 60.0 + 0.00001 or child.spawn_rate <= 0.0:
+			return [1.0, 0.0]
+		var emitters := 0
+		for generator in child.get_children():
+			if generator is BulletsGenerator:
+				emitters += generator.get_child_count()
+		return [1.0, float(emitters) / (child.spawn_rate * 20.0)]
+	return [0.0, 0.0]
+
+
+func v8_features(phase: int, scene: Node, player: Node, px: float, py: float,
+		time_left: float, wave_duration: float, enemies: Array, enemy_v8: Array, proj_res: Dictionary) -> Array:
+	var out: Array = []
+	# M1 structures (22) + M6 pets (4)
+	var st_total := 0
+	var st_turrets := 0
+	var st_gardens := 0
+	var st_traps := 0
+	var st_cands: Array = []
+	var pet_cnt := 0
+	var pet_best_d := 1e18
+	var pet_best = null
+	if phase != 1 and scene != null and is_instance_valid(scene):
+		var sp = scene.get_node_or_null("EntitySpawner")
+		var structs = sp.get("structures") if sp != null and is_instance_valid(sp) else null
+		if typeof(structs) == TYPE_ARRAY:
+			for st in structs:
+				if st == null or not is_instance_valid(st) or _bool_field(st, "_pending_die") or _bool_field(st, "dead"):
+					continue
+				st_total += 1
+				var fn := str(st.filename)
+				var ty := 4
+				if fn.find("garden") >= 0:
+					ty = 3
+					st_gardens += 1
+				elif fn.find("healing") >= 0:
+					ty = 2
+					st_turrets += 1
+				elif fn.find("turret") >= 0:
+					ty = 1
+					st_turrets += 1
+				else:
+					st_traps += 1
+				var pos: Vector2 = st.global_position
+				var dx := pos.x - px
+				var dy := pos.y - py
+				var cd_frac := 0.0
+				var rem_cd = st.get("_cooldown")
+				var wstats = st.get("_current_weapon_stats")
+				if rem_cd != null and wstats != null:
+					var max_cd := _numeric(wstats.get("cooldown"), 0.0, "struct.cd") / 60.0
+					if max_cd > 0.0:
+						cd_frac = clamp(float(rem_cd) / max_cd, 0.0, 1.0)
+				st_cands.push_back([dx * dx + dy * dy, float(ty), dx / arena_w, dy / arena_h, cd_frac])
+		var pets = sp.get("pets") if sp != null and is_instance_valid(sp) else null
+		if typeof(pets) == TYPE_ARRAY:
+			for pt in pets:
+				if pt == null or not is_instance_valid(pt):
+					continue
+				pet_cnt += 1
+				var pos: Vector2 = pt.global_position
+				var dx := pos.x - px
+				var dy := pos.y - py
+				var d := dx * dx + dy * dy
+				if d < pet_best_d:
+					pet_best_d = d
+					pet_best = pt
+	out.push_back(float(st_total) / 20.0)
+	out.push_back(float(st_turrets) / 12.0)
+	out.push_back(float(st_gardens) / 8.0)
+	out.push_back(float(st_traps) / 12.0)
+	var st_used := []
+	for _s in range(4):
+		var best := -1
+		var best_d := 1e18
+		for j in range(st_cands.size()):
+			if st_used.has(j):
+				continue
+			var d: float = float(st_cands[j][0])
+			if best < 0 or d < best_d:
+				best_d = d
+				best = j
+		if best >= 0:
+			st_used.push_back(best)
+			out.push_back(float(st_cands[best][1]))
+			out.push_back(float(st_cands[best][2]))
+			out.push_back(float(st_cands[best][3]))
+			out.push_back(float(st_cands[best][4]))
+		else:
+			out.push_back(0.0); out.push_back(0.0); out.push_back(0.0); out.push_back(0.0)
+	out.push_back(_v8_eff("structure_attack_speed_hash") / 100.0)
+	out.push_back(_v8_eff("structure_range_hash") / 200.0)
+
+	# M2 economy & difficulty (12)
+	out.push_back(float(RunData.bonus_gold) / 100.0)
+	out.push_back(max(0.0, time_left) / 60.0)
+	out.push_back(_v8_eff("xp_gain_hash") / 100.0)
+	out.push_back(_v8_eff("gain_pct_gold_start_wave_hash") / 100.0)
+	out.push_back(_v8_eff("gold_drops_hash") / 100.0)
+	out.push_back(_v8_eff("recycling_gains_hash") / 100.0)
+	out.push_back(_v8_eff("items_price_hash") / 100.0)
+	out.push_back(_v8_eff("weapons_price_hash") / 100.0)
+	out.push_back(_v8_eff("enemy_health_hash") / 100.0)
+	out.push_back(_v8_eff("enemy_damage_hash") / 100.0)
+	out.push_back(_v8_eff("enemy_speed_hash") / 100.0)
+	out.push_back(_v8_eff("number_of_enemies_hash") / 100.0)
+
+	# M3 enemy ext (12) + charmed summary (4) + time shift (2)
+	for v in enemy_v8:
+		out.push_back(float(v))
+	var ccnt := 0
+	var cbest_d := 1e18
+	var cbest_dx := 0.0
+	var cbest_dy := 0.0
+	for enemy in enemies:
+		if enemy == null or not is_instance_valid(enemy) or _bool_field(enemy, "dead"):
+			continue
+		if _bool_field(enemy, "charmed"):
+			ccnt += 1
+			var pos: Vector2 = enemy.global_position
+			var dx := pos.x - px
+			var dy := pos.y - py
+			var d := dx * dx + dy * dy
+			if d < cbest_d:
+				cbest_d = d
+				cbest_dx = dx / arena_w
+				cbest_dy = dy / arena_h
+	out.push_back(1.0 if ccnt > 0 else 0.0)
+	out.push_back(float(ccnt) / 10.0)
+	out.push_back(cbest_dx)
+	out.push_back(cbest_dy)
+	out.push_back(1.0)
+	out.push_back(0.0)
+
+	# M4 stance & real survival (6)
+	# player.gd:243,272 仅在角色有对应临时属性时才应用移动或静止加成。
+	out.push_back(float(_bool_field(player, "moving_bonuses_applied")))
+	out.push_back(float(_bool_field(player, "not_moving_bonuses_applied")))
+	var mah_flag := 0.0
+	if _v8_eff("materials_as_health_hash") > 0.0:
+		mah_flag = 1.0
+	elif _v8_eff("damage_taken_on_materials_hash") > 0.0:
+		mah_flag = 0.5
+	out.push_back(mah_flag)
+	var real_hp := _numeric(RunData.get_player_current_health(0), 0.0, "real_hp")
+	var real_max := _numeric(RunData.get_player_max_health(0), 1.0, "real_max_hp")
+	out.push_back(real_hp / real_max if real_max > 0.0 else 0.0)
+	out.push_back(0.0)
+	out.push_back(0.0)
+
+	# M5 weapon summary + extra slots 7..24 (11)
+	var pweapons: Array = RunData.get_player_weapons(0)
+	var uniq := {}
+	var t1 := 0
+	var t4 := 0
+	var ex_cnt := 0
+	var ex_tier := 0
+	var ex_melee := 0
+	var ex_ranged := 0
+	var ex_cursed := 0
+	var ex_dps := 0.0
+	for wi in range(pweapons.size()):
+		var wd = pweapons[wi]
+		if wd == null:
+			continue
+		var wid := str(wd.get("weapon_id"))
+		uniq[wid] = true
+		var wt := int(_numeric(wd.get("tier"), 0.0, "wpn.tier"))
+		if wt == 0:
+			t1 += 1
+		if wt >= 3:
+			t4 += 1
+		if wi >= SLOTS:
+			ex_cnt += 1
+			ex_tier += wt
+			var wtype := int(_numeric(wd.get("type"), 0.0, "wpn.type"))
+			if wtype == 0:
+				ex_melee += 1
+			else:
+				ex_ranged += 1
+			if _bool_field(wd, "is_cursed"):
+				ex_cursed += 1
+			var widx := weapon_index_by_my_id(str(wd.get("my_id")))
+			if widx >= 0 and widx < weapons.size():
+				var wrow: Dictionary = weapons[widx]
+				var wcd := float(wrow.get("cooldown", 0))
+				if wcd > 0.0:
+					ex_dps += (float(wrow.get("damage", 0)) * 60.0) / wcd
+	var slot_cap := int(_numeric(RunData.get_player_effect(Keys.weapon_slot_hash, 0), 6.0, "weapon_slot"))
+	var free_slots := int(max(0, slot_cap - pweapons.size()))
+	out.push_back(float(uniq.size()) / 6.0)
+	out.push_back(float(t1) / 6.0)
+	out.push_back(float(t4) / 6.0)
+	out.push_back(float(free_slots) / 6.0)
+	out.push_back(0.0)
+	out.push_back(float(ex_cnt) / 18.0)
+	out.push_back((float(ex_tier) / (4.0 * float(ex_cnt))) if ex_cnt > 0 else 0.0)
+	out.push_back(float(ex_melee) / 18.0)
+	out.push_back(float(ex_ranged) / 18.0)
+	out.push_back(float(ex_cursed) / 18.0)
+	out.push_back(ex_dps / 100.0)
+
+	# P8 extended projectiles (45) + bullet hell (4)
+	var v8_proj: Array = proj_res.get("v8_extra", [])
+	for v in v8_proj:
+		out.push_back(float(v))
+	var bh := _bullet_hell_state(scene, wave_duration - time_left) if phase != 1 else [0.0, 0.0]
+	out.push_back(bh[0])
+	out.push_back(float(int(proj_res.get("enemy_proj_cnt", 0))) / 50.0)
+	out.push_back(float(int(proj_res.get("bh_proj_cnt", 0))) / 50.0)
+	out.push_back(bh[1])
+
+	# M6 compact pets (4)
+	if pet_cnt > 0 and pet_best != null:
+		var ppos: Vector2 = pet_best.global_position
+		out.push_back(float(pet_cnt) / 10.0)
+		out.push_back((ppos.x - px) / arena_w)
+		out.push_back((ppos.y - py) / arena_h)
+		out.push_back(0.0)
+	else:
+		out.push_back(0.0); out.push_back(0.0); out.push_back(0.0); out.push_back(0.0)
+
+	# M7a dig sites (4) + M7b poacher zones (4)
+	for _z in range(8):
+		out.push_back(0.0)
+
+	# M8 DLC2 mutation summary (4)
+	var camp_lock := 0.0
+	if _v8_eff("meca_only_hash") > 0.0:
+		camp_lock = 1.0
+	elif _v8_eff("mutant_only_hash") > 0.0:
+		camp_lock = -1.0
+	elif _v8_eff("dual_evolution_hash") > 0.0:
+		camp_lock = 0.5
+	out.push_back(0.0)
+	out.push_back(0.0)
+	out.push_back(0.0)
+	out.push_back(camp_lock)
+
+	# M9 special counters (4)
+	out.push_back(0.0)
+	out.push_back(float(RunData.current_wave) / float(waves))
+	out.push_back(1.0 + _v8_eff("map_size_hash") / 100.0)
+	out.push_back(0.0)
+	return out
 
 
 func live_shop_container(scene: Node) -> Node:

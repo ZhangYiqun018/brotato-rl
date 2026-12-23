@@ -36,7 +36,7 @@ def test_gen_obs_tables_and_rl_obs_constants_match_sim(tmp_path):
     payload = json.loads(out_json.read_text(encoding="utf-8"))
 
     consts = payload["core_revision"]["obs_constants"]
-    assert int(consts["BT_OBS_SIZE_PINNED"]) == 737
+    assert int(consts["BT_OBS_SIZE_PINNED"]) == 875
     assert int(consts["BT_ACTIONS"]) == 56
     assert int(consts["BT_NITEMS"]) == payload["counts"]["items"] == 294
     assert int(consts["BT_NWEAPONS"]) == payload["counts"]["weapons"] == 320
@@ -48,15 +48,17 @@ def test_gen_obs_tables_and_rl_obs_constants_match_sim(tmp_path):
     assert int(consts["BT_OBS_T_ID_HI"]) == 11
     assert int(consts["BT_OBS_T_STEAL"]) == 5
     assert int(consts["BT_OBS_T_V7"]) == 248
+    assert int(consts["BT_OBS_T_V8"]) == 138
 
     rl_obs_src = RL_OBS_PATH.read_text(encoding="utf-8")
     m_size = re.search(r"const\s+OBS_SIZE\s*:=\s*(\d+)", rl_obs_src)
-    assert m_size and int(m_size.group(1)) == int(consts["BT_OBS_SIZE_PINNED"]) == 737
+    assert m_size and int(m_size.group(1)) == int(consts["BT_OBS_SIZE_PINNED"]) == 875
     assert "const OBS_ID_LO_MASK := 127" in rl_obs_src
     assert "const OBS_ID_HI_SHIFT := 7" in rl_obs_src
     assert "const OBS_TARGET_ID_HI := 11" in rl_obs_src
     assert "const OBS_TARGET_STEAL := 5" in rl_obs_src
     assert "const OBS_TARGET_V7 := 248" in rl_obs_src
+    assert "const OBS_TARGET_V8 := 138" in rl_obs_src
     assert "const ACTION_COUNT := 56" in rl_obs_src
 
     rl_cfg_src = RL_CFG_PATH.read_text(encoding="utf-8")
@@ -209,7 +211,7 @@ int main(void) {
     probe_out = json.loads(res.stdout)
     sim_obs = probe_out["shop"]
     crate_obs = probe_out["crate"]
-    assert len(sim_obs) == 737 and len(crate_obs) == 737
+    assert len(sim_obs) == 875 and len(crate_obs) == 875
 
     # Reconstruct the bridge's rl_obs.gd v6 categorical/item fields directly from
     # brotato_obs_tables.json (the exact table rl_obs.gd loads at runtime).

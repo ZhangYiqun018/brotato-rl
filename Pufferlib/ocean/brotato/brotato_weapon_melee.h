@@ -355,22 +355,22 @@ BT_HD static int bt_melee_select_target(BT_DEVICE BtState* s, float ox, float oy
     int best = -1;
     float best_d2 = 0.0f;
     float min2 = min_range * min_range;
+    float limit = farthest_range * farthest_range;
     for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
-        if (!s->ealive[j]) continue;
         if (s->e_jump_flags[j] & 1u) continue;   /* body collision off mid jump */
         if (s->e_box[j] & BT_EBOX_NO_BODY) continue;   /* _collision.disabled */
         float dx = s->ex[j] - ox, dy = s->ey[j] - oy;
         float d2 = dx * dx + dy * dy;
+        if (d2 <= min2) continue;
+        /* whip.gd:63-94 无射程内目标时回退到最近目标。 */
+        if (best >= 0 && (best_d2 <= limit ? d2 > limit || d2 <= best_d2 : d2 >= best_d2)) continue;
         /* Range-circle vs body-circle overlap (exact for two circles). */
         BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, j);
         float bx = dx + G->body_x, by = dy + G->body_y;
         float reach = detect_range + G->body_radius;
-        if (bx * bx + by * by > reach * reach) continue;
-        if (d2 <= min2) continue;
-        /* whip.gd:63-94 无射程内目标时回退到最近目标。 */
-        float limit = farthest_range * farthest_range;
-        int prefer = best_d2 <= limit && best >= 0 ? d2 <= limit && d2 > best_d2 : d2 < best_d2;
-        if ((best < 0 || prefer) && !s->e_charmed[j]) { best = j; best_d2 = d2; }
+        if (bx * bx + by * by > reach * reach || s->e_charmed[j]) continue;
+        best = j;
+        best_d2 = d2;
     }
     if (best < 0) { *out_slot = (unsigned short)BT_MELEE_NO_TARGET; *out_dist = 0.0f; return 0; }
     *out_slot = (unsigned short)best;

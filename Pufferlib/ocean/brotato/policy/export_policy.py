@@ -901,13 +901,429 @@ def _fmt_num(value) -> str:
     return repr(value) if isinstance(value, float) else str(value)
 
 
+def _canonical_sha256(obj) -> str:
+    raw = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _simple_field_specs(fields: list[str]) -> list[dict]:
+    return [
+        {"index": i, "name": name, "dim": 1, "norm": name, "source": name}
+        for i, name in enumerate(fields)
+    ]
+
+
+def _encoder_structural_desc(enc: dict | None) -> dict | None:
+    if enc is None:
+        return None
+    keys = (
+        "type", "obs_size", "emb_dim",
+        "char_rows", "wpn_rows", "item_rows", "enemy_rows",
+        "wpn_base", "wpn_stride", "weapon_slots",
+        "shop_base", "shop_stride", "shop_slots",
+        "char_idx", "crate_kind", "crate_id",
+        "hi_base", "hi_count", "hi_wpn_base", "hi_shop_base", "hi_crate_idx",
+        "enkind_base", "enkind_count",
+        "id_hi_shift", "shop_item_kind", "shop_weapon_kind",
+        "ncat_slots", "nraw_id_cols", "cont_dim",
+        "emb_total", "packed_raw", "packed_dim",
+    )
+    return {k: enc[k] for k in keys}
+
+
+def compute_structural_layout_hash(
+    obs_size: int,
+    actions: int,
+    field_specs: list[dict],
+    action_bounds: dict,
+    action_map: dict,
+    encoder_cfg: dict | None,
+    state_contract_version,
+) -> dict:
+    obs_desc = {
+        "obs_size": int(obs_size),
+        "field_specs": field_specs,
+    }
+    action_desc = {
+        "actions": int(actions),
+        "action_bounds": action_bounds,
+        "action_map": action_map,
+    }
+    encoder_desc = _encoder_structural_desc(encoder_cfg)
+    obs_layout_sha256 = _canonical_sha256(obs_desc)
+    action_layout_sha256 = _canonical_sha256(action_desc)
+    encoder_layout_sha256 = _canonical_sha256(encoder_desc) if encoder_desc is not None else None
+    layout_hash = _canonical_sha256(
+        {
+            "hash_scheme": "structural_v1",
+            "obs_size": int(obs_size),
+            "actions": int(actions),
+            "obs_layout_sha256": obs_layout_sha256,
+            "action_layout_sha256": action_layout_sha256,
+            "encoder_layout_sha256": encoder_layout_sha256,
+            "state_contract_version": state_contract_version,
+        }
+    )
+    return {
+        "hash_scheme": "structural_v1",
+        "layout_hash": layout_hash,
+        "obs_layout_sha256": obs_layout_sha256,
+        "action_layout_sha256": action_layout_sha256,
+        "encoder_layout_sha256": encoder_layout_sha256,
+    }
+
+
+def build_obs_field_specs(defined: dict, guide_items: list[str], include_v8: bool) -> tuple[list[str], list[dict]]:
+    """Build both legacy field names and structured field descriptors (index, name, dim, norm, source)."""
+    aw_s = _fmt_num(defined["BT_ARENA_W"])
+    ah_s = _fmt_num(defined["BT_ARENA_H"])
+    slots = int(defined["BT_SLOTS"])
+    waves_s = _fmt_num(int(defined["BT_WAVES"]))
+    slot_default_s = _fmt_num(int(defined["BT_CHARACTER_SLOT_DEFAULT"]))
+    start_mat_s = _fmt_num(defined.get("BT_START_MATERIALS", 30.0))
+    ban_max_s = _fmt_num(int(defined.get("BT_BAN_MAX_TOKEN", 8)))
+    id_hi_shift = int(defined.get("BT_OBS_ID_HI_SHIFT", 7))
+    id_lo_mask = int(defined.get("BT_OBS_ID_LO_MASK", 127))
+    enemy_scale = float(defined.get("BT_ENEMY_COUNT_SCALE", 0.01))
+    enemy_div_s = _fmt_num(round(1.0 / enemy_scale, 6)) if enemy_scale > 0.0 else "100"
+    t_locks = int(defined["BT_OBS_T_LOCKS"])
+    t_ban = int(defined["BT_OBS_T_BAN"])
+    t_lvloff = int(defined["BT_OBS_T_LVLOFF"])
+
+    fields: list[str] = []
+    specs: list[dict] = []
+
+    def add(field_label: str, name: str, norm: str, source: str, dim: int = 1) -> None:
+        specs.append({
+            "index": len(specs),
+            "name": name,
+            "dim": dim,
+            "norm": norm,
+            "source": source,
+        })
+        fields.append(field_label)
+
+    # Core player block (11)
+    add("hp/max_hp", "player.hp_ratio", "ratio:hp/max_hp|materials/%s" % start_mat_s, "bt_obs_health")
+    add("max_hp/64", "player.max_hp", "div:64", "s.max_hp")
+    add("regen/30", "player.regen", "div:30", "s.regen")
+    add("armor/20", "player.armor", "div:20", "bt_core_stat_read(armor)")
+    add("px/%s" % aw_s, "player.px", "div:%s" % aw_s, "s.px")
+    add("py/%s" % ah_s, "player.py", "div:%s" % ah_s, "s.py")
+    add("iframe_active", "player.iframe_active", "bool01", "s.iframe>0")
+    add("phase", "phase", "enum:0..2", "s.phase")
+    add("materials/100", "player.materials", "div:100", "s.materials")
+    add("level/20", "player.level", "div:20", "s.level")
+    add("xp/xp_need", "player.xp_ratio", "ratio:xp/xp_need", "s.xp/s.xp_need")
+
+    # Shop item summary block (4 * 4 = 16)
+    for i in range(4):
+        add("shop%d.tier/4" % i, "shop%d.tier" % i, "div:4", "BT_ITEMS[shop_id[%d]].tier" % i)
+        add("shop%d.affordable" % i, "shop%d.affordable" % i, "bool01", "s.materials>=bt_observe_shop_price(%d)" % i)
+        add("shop%d.dominant_stat/10" % i, "shop%d.dominant_stat" % i, "div:10", "BT_ITEMS[shop_id[%d]].dominant_stat" % i)
+        add("shop%d.magnitude*0.1" % i, "shop%d.magnitude" % i, "clamp_div:10,-1,1", "BT_ITEMS[shop_id[%d]].dominant_mag" % i)
+
+    # Level-up summary block (4 * 2 = 8)
+    for i in range(4):
+        add("lvl%d.stat/12" % i, "lvl%d.stat" % i, "div:12", "BT_UPGRADES[lvl_offers[%d]].stat" % i)
+        add("lvl%d.value*0.1" % i, "lvl%d.value" % i, "clamp_div:10,-1,1", "bt_upgrade_offer_value(lvl_offers[%d])" % i)
+
+    # Nearest 6 enemies block (slots * 5 = 30)
+    for i in range(slots):
+        add("enemy%d.dx/%s" % (i, aw_s), "enemy%d.dx" % i, "div:%s" % aw_s, "s.ex[e%d]-s.px" % i)
+        add("enemy%d.dy/%s" % (i, ah_s), "enemy%d.dy" % i, "div:%s" % ah_s, "s.ey[e%d]-s.py" % i)
+        add("enemy%d.hp_frac" % i, "enemy%d.hp_frac" % i, "ratio:ehp/emax", "s.ehp[e%d]/s.emax[e%d]" % (i, i))
+        add("enemy%d.dmg*0.1" % i, "enemy%d.dmg" % i, "div:10", "s.edmg[e%d]" % i)
+        add("enemy%d.elite" % i, "enemy%d.elite" % i, "bool01", "s.eelite[e%d]==1" % i)
+
+    # Wave block (3)
+    add("wave/%s" % waves_s, "wave.index", "div:%s" % waves_s, "s.wave")
+    add("wave.time_left_frac", "wave.time_left_frac", "ratio:time_left/wave_duration", "s.time_left/s.wave_duration")
+    add("wave.enemy_count/%s" % enemy_div_s, "wave.enemy_count", "div:%s" % enemy_div_s, "live_enemy_count")
+
+    # Nearest 3 projectiles (3 * 3 = 9) + nearest consumable (2)
+    for i in range(3):
+        add("proj%d.dx/%s" % (i, aw_s), "proj%d.dx" % i, "div:%s" % aw_s, "s.prx[p%d]-s.px" % i)
+        add("proj%d.dy/%s" % (i, ah_s), "proj%d.dy" % i, "div:%s" % ah_s, "s.pry[p%d]-s.py" % i)
+        add("proj%d.dmg*0.1" % i, "proj%d.dmg" % i, "div:10", "s.prdmg[p%d]" % i)
+    add("cons.dx/%s" % aw_s, "cons.dx", "div:%s" % aw_s, "s.conx[best]-s.px")
+    add("cons.dy/%s" % ah_s, "cons.dy", "div:%s" % ah_s, "s.cony[best]-s.py")
+
+    # Weapon / shop / profile / shop-action extension (82)
+    id_lo_norm = "id_lo:mask=%d,plus1" % id_lo_mask
+    id_hi_norm = "id_hi:shift=%d" % id_hi_shift
+    for i in range(slots):
+        add("weapon%d.id_lo" % i, "weapon%d.id_lo" % i, id_lo_norm, "s.wpn_id[%d]" % i)
+        add("weapon%d.tier/4" % i, "weapon%d.tier" % i, "div:4", "s.wpn_tier[%d]" % i)
+        add("weapon%d.kind" % i, "weapon%d.kind" % i, "enum:0..1", "BT_WEAPONS[wpn_id[%d]].kind" % i)
+        add("weapon%d.cooldown_frac" % i, "weapon%d.cooldown_frac" % i, "clamp_ratio:0..1", "st.cooldown_left/st.cooldown")
+        add("weapon%d.damage*0.1" % i, "weapon%d.damage" % i, "div:10", "st.damage")
+        add("weapon%d.range/%s" % (i, aw_s), "weapon%d.range" % i, "div:%s" % aw_s, "st.max_range")
+        add("weapon%d.crit_chance" % i, "weapon%d.crit_chance" % i, "raw:0..1", "st.crit_chance")
+        add("weapon%d.cursed" % i, "weapon%d.cursed" % i, "bool01", "s.wpn_cursed[%d]" % i)
+
+    for i in range(4):
+        add("shop%d.offer_type" % i, "shop%d.offer_type" % i, "enum:0..2", "s.shop_kind[%d]" % i)
+        add("shop%d.content_id_lo" % i, "shop%d.content_id_lo" % i, id_lo_norm, "s.shop_id[%d]" % i)
+        add("shop%d.cursed" % i, "shop%d.cursed" % i, "bool01", "s.shop_cursed[%d]" % i)
+
+    add("profile.character_id_plus1", "profile.character_id", "id:plus1", "s.character")
+    add("profile.weapon_slot_limit/%s" % slot_default_s, "profile.weapon_slot_limit", "div:%s" % slot_default_s, "bt_weapon_slot_cap")
+    add("shop.currency_is_hp", "shop.currency_is_hp", "bool01", "bt_character_hp_shop")
+    for i in range(4):
+        add("shop%d.price" % i, "shop%d.price" % i, "raw:currency", "bt_shop_slot_price(%d)" % i)
+        add("shop%d.eligible" % i, "shop%d.eligible" % i, "bool01", "bt_wshop_can_buy(%d)" % i)
+        add("shop%d.affordable_action" % i, "shop%d.affordable_action" % i, "bool01", "currency>=price[%d]" % i)
+        add("shop%d.buyable" % i, "shop%d.buyable" % i, "bool01", "buyable[%d]" % i)
+    add("shop.reroll_price", "shop.reroll_price", "raw:gold", "s.shop_reroll_price")
+    add("shop.reroll_free", "shop.reroll_free", "bool01", "s.free_rerolls_remaining|has_bonus_free_reroll")
+    add("shop.reroll_available", "shop.reroll_available", "bool01", "reroll_free|materials>=reroll_price")
+
+    # Target / endless / shop-owned / items / mask / id_hi / steal block
+    add("target.harvesting/100", "target.harvesting", "div:100", "s.harvest")
+    add("target.luck/100", "target.luck", "div:100", "s.luck")
+    add("target.endless_factor_squashed", "target.endless_factor", "squash:x/(1+x)", "bt_loot_endless_factor")
+    add("target.wave/50", "target.wave", "div:50", "s.wave")
+    for i in range(t_locks):
+        add("shop%d.locked" % i, "shop%d.locked" % i, "bool01", "s.shop_locked[%d]" % i)
+    add("crate.offer_kind", "crate.offer_kind", "enum:0..2", "s.crate_kind")
+    add("crate.offer_id_lo", "crate.offer_id_lo", id_lo_norm, "s.crate_id")
+    add("crate.cursed", "crate.cursed", "bool01", "s.crate_cursed")
+    add("crate.ready", "crate.ready", "bool01", "s.crate_kind!=NONE")
+    add("level_up.reroll_price", "level_up.reroll_price", "raw:gold", "s.lvl_reroll_price")
+    for gi, item in enumerate(guide_items):
+        add("item_%s.owned_norm" % item, "item.%s.owned" % item, "squash:x/(x+4)", "s.item_owned[%d]" % gi)
+    for _ in range(t_ban):
+        add("target.ban_tokens/%s" % ban_max_s, "target.ban_tokens", "div:%s" % ban_max_s, "s.ban_tokens")
+    for i in range(t_lvloff):
+        add("level_up%d.offer_present" % i, "level_up%d.offer_present" % i, "bool01", "bt_lvl_offer_present(%d)" % i)
+    for i in range(slots):
+        add("weapon%d.id_hi" % i, "weapon%d.id_hi" % i, id_hi_norm, "s.wpn_id[%d]" % i)
+    for i in range(4):
+        add("shop%d.content_id_hi" % i, "shop%d.content_id_hi" % i, id_hi_norm, "s.shop_id[%d]" % i)
+    add("crate.offer_id_hi", "crate.offer_id_hi", id_hi_norm, "s.crate_id")
+    add("shop.item_steals", "shop.item_steals", "raw:count", "s.shop_item_steals")
+    for i in range(4):
+        add("shop%d.steal_caught_chance" % i, "shop%d.steal_caught_chance" % i, "raw:prob", "bt_shop_steal_caught_chance(%d)" % i)
+
+    # v7 completeness block (+248 floats)
+    v7_stats = (
+        ("stat.speed/100", "stat.speed", "div:100", "bt_obs_v7_stat(0)"),
+        ("stat.dodge/100", "stat.dodge", "div:100", "bt_obs_v7_stat(1)"),
+        ("stat.percent_damage/100", "stat.percent_damage", "div:100", "bt_obs_v7_stat(2)"),
+        ("stat.melee_damage/20", "stat.melee_damage", "div:20", "bt_obs_v7_stat(3)"),
+        ("stat.ranged_damage/20", "stat.ranged_damage", "div:20", "bt_obs_v7_stat(4)"),
+        ("stat.elemental_damage/20", "stat.elemental_damage", "div:20", "bt_obs_v7_stat(5)"),
+        ("stat.crit_chance/100", "stat.crit_chance", "div:100", "bt_obs_v7_stat(6)"),
+        ("stat.curse/100", "stat.curse", "div:100", "bt_obs_v7_stat(7)"),
+        ("stat.attack_speed/100", "stat.attack_speed", "div:100", "bt_obs_v7_stat(8)"),
+        ("stat.engineering/20", "stat.engineering", "div:20", "bt_obs_v7_stat(9)"),
+        ("stat.lifesteal/100", "stat.lifesteal", "div:100", "bt_obs_v7_stat(10)"),
+        ("stat.range/200", "stat.range", "div:200", "bt_obs_v7_stat(11)"),
+        ("stat.evolution/100", "stat.evolution", "div:100", "bt_obs_v7_stat(12)"),
+        ("cap.dodge/100", "cap.dodge", "div:100", "bt_obs_v7_cap(0)"),
+        ("cap.hp/64", "cap.hp", "div:64", "bt_obs_v7_cap(1)"),
+        ("cap.speed_active", "cap.speed_active", "bool01", "bt_obs_v7_cap(2)"),
+        ("cap.speed/100", "cap.speed", "div:100", "bt_obs_v7_cap(3)"),
+        ("player.hit_protection/10", "player.hit_protection", "div:10", "bt_obs_v7_hitprot"),
+    )
+    for fl, nm, nrm, src in v7_stats:
+        add(fl, nm, nrm, src)
+    for i in range(4):
+        add("lvl%d.tier/4" % i, "lvl%d.tier" % i, "div:4", "bt_obs_v7_lvlext(%d,0)" % i)
+        add("lvl%d.value/60" % i, "lvl%d.value_unclamped" % i, "div:60", "bt_obs_v7_lvlext(%d,1)" % i)
+    for i in range(slots):
+        add("enemy%d.is_boss" % i, "enemy%d.is_boss" % i, "bool01", "bt_obs_v7_enemy_ext(%d,0)" % i)
+        add("enemy%d.is_cursed" % i, "enemy%d.is_cursed" % i, "bool01", "bt_obs_v7_enemy_ext(%d,1)" % i)
+        add("enemy%d.is_burning" % i, "enemy%d.is_burning" % i, "bool01", "bt_obs_v7_enemy_ext(%d,2)" % i)
+        add("enemy%d.evo_camp" % i, "enemy%d.evo_camp" % i, "enum:-1,0,1", "bt_obs_v7_enemy_ext(%d,3)" % i)
+        add("enemy%d.is_slowed" % i, "enemy%d.is_slowed" % i, "bool01", "bt_obs_v7_enemy_ext(%d,4)" % i)
+        add("enemy%d.vx/500" % i, "enemy%d.vx" % i, "div:500", "bt_obs_v7_enemy_ext(%d,5)" % i)
+        add("enemy%d.vy/500" % i, "enemy%d.vy" % i, "div:500", "bt_obs_v7_enemy_ext(%d,6)" % i)
+    for i in range(2):
+        add("boss%d.present" % i, "boss%d.present" % i, "bool01", "boss_slot[%d].present" % i)
+        add("boss%d.is_boss" % i, "boss%d.is_boss" % i, "bool01", "s.eelite[b%d]==2" % i)
+        add("boss%d.dx/%s" % (i, aw_s), "boss%d.dx" % i, "div:%s" % aw_s, "s.ex[b%d]-s.px" % i)
+        add("boss%d.dy/%s" % (i, ah_s), "boss%d.dy" % i, "div:%s" % ah_s, "s.ey[b%d]-s.py" % i)
+        add("boss%d.hp_frac" % i, "boss%d.hp_frac" % i, "ratio:ehp/emax", "s.ehp[b%d]/s.emax[b%d]" % (i, i))
+    for i in range(3):
+        add("proj%d.vx/500" % i, "proj%d.vx" % i, "div:500", "s.prvx[p%d]" % i)
+        add("proj%d.vy/500" % i, "proj%d.vy" % i, "div:500", "s.prvy[p%d]" % i)
+    add("mat.nearest_dx/%s" % aw_s, "mat.nearest_dx", "div:%s" % aw_s, "s.matx[best]-s.px")
+    add("mat.nearest_dy/%s" % ah_s, "mat.nearest_dy", "div:%s" % ah_s, "s.maty[best]-s.py")
+    add("mat.floor_count/50", "mat.floor_count", "div:50", "mat_floor_count")
+    add("mat.floor_value/100", "mat.floor_value", "div:100", "mat_floor_value")
+    add("cons.nearest_kind", "cons.nearest_kind", "enum:cons_kind", "bt_obs_v7_cons_kind_code")
+    add("crate.floor_present", "crate.floor_present", "bool01", "cbest>=0")
+    add("crate.floor_dx/%s" % aw_s, "crate.floor_dx", "div:%s" % aw_s, "s.conx[cbest]-s.px")
+    add("crate.floor_dy/%s" % ah_s, "crate.floor_dy", "div:%s" % ah_s, "s.cony[cbest]-s.py")
+    add("crate.floor_is_legendary", "crate.floor_is_legendary", "bool01", "s.conkind[cbest]==2")
+    add("wave.is_horde", "wave.is_horde", "bool01", "bt_obs_v7_wave_ext(0)")
+    add("wave.is_fog", "wave.is_fog", "bool01", "bt_obs_v7_wave_ext(1)")
+    add("next_wave.is_elite", "next_wave.is_elite", "bool01", "bt_obs_v7_wave_ext(2)")
+    add("next_wave.is_horde", "next_wave.is_horde", "bool01", "bt_obs_v7_wave_ext(3)")
+    add("next_wave.is_boss", "next_wave.is_boss", "bool01", "bt_obs_v7_wave_ext(4)")
+    for i in range(4):
+        add("birth%d.present" % i, "birth%d.present" % i, "bool01", "s.births[k%d].active" % i)
+        add("birth%d.dx/%s" % (i, aw_s), "birth%d.dx" % i, "div:%s" % aw_s, "s.births[k%d].x-s.px" % i)
+        add("birth%d.dy/%s" % (i, ah_s), "birth%d.dy" % i, "div:%s" % ah_s, "s.births[k%d].y-s.py" % i)
+        add("birth%d.rem_s" % i, "birth%d.rem_s" % i, "div:60", "s.births[k%d].timer" % i)
+    for i in range(slots):
+        add("enemy%d.kind_id_plus1" % i, "enemy%d.kind_id" % i, "id:plus1", "bt_obs_v7_enemy_kind(%d)" % i)
+    for i in range(4):
+        add("hazard%d.type" % i, "hazard%d.type" % i, "enum:0..3", "bt_obs_v7_hazard_at(%d).type" % i)
+        add("hazard%d.dx/%s" % (i, aw_s), "hazard%d.dx" % i, "div:%s" % aw_s, "bt_obs_v7_hazard_at(%d).dx" % i)
+        add("hazard%d.dy/%s" % (i, ah_s), "hazard%d.dy" % i, "div:%s" % ah_s, "bt_obs_v7_hazard_at(%d).dy" % i)
+        add("hazard%d.radius/200" % i, "hazard%d.radius" % i, "div:200", "bt_obs_v7_hazard_at(%d).radius" % i)
+    for i in range(slots):
+        add("weapon%d.can_combine" % i, "weapon%d.can_combine" % i, "bool01", "bt_weapon_can_combine(%d)" % i)
+    for i in range(8):
+        add("enemy_sector%d.density/20" % i, "enemy_sector%d.density" % i, "div:20", "sector_enemy_count[%d]" % i)
+    add("tree.nearest_dx/%s" % aw_s, "tree.nearest_dx", "div:%s" % aw_s, "s.ex[tbest]-s.px")
+    add("tree.nearest_dy/%s" % ah_s, "tree.nearest_dy", "div:%s" % ah_s, "s.ey[tbest]-s.py")
+    add("tree.count/20", "tree.count", "div:20", "live_tree_count")
+    add("pending.level_ups/5", "pending.level_ups", "div:5", "s.pending_upgrades")
+    add("pending.crates/5", "pending.crates", "div:5", "s.pending_items")
+    add("crate.recycling_value/100", "crate.recycling_value", "div:100", "bt_obs_v7_crate_recycle_value")
+    v7_sec = (
+        ("sec.pickup_range/200", "sec.pickup_range", "div:200", "bt_obs_v7_secstat(0)"),
+        ("sec.explosion_damage/100", "sec.explosion_damage", "div:100", "bt_obs_v7_secstat(1)"),
+        ("sec.explosion_size/100", "sec.explosion_size", "div:100", "bt_obs_v7_secstat(2)"),
+        ("sec.bounce/5", "sec.bounce", "div:5", "bt_obs_v7_secstat(3)"),
+        ("sec.piercing/5", "sec.piercing", "div:5", "bt_obs_v7_secstat(4)"),
+        ("sec.piercing_damage/100", "sec.piercing_damage", "div:100", "bt_obs_v7_secstat(5)"),
+        ("sec.damage_against_bosses/100", "sec.damage_against_bosses", "div:100", "bt_obs_v7_secstat(6)"),
+        ("sec.consumable_heal/20", "sec.consumable_heal", "div:20", "bt_obs_v7_secstat(7)"),
+        ("sec.knockback/20", "sec.knockback", "div:20", "bt_obs_v7_secstat(8)"),
+    )
+    for fl, nm, nrm, src in v7_sec:
+        add(fl, nm, nrm, src)
+    add("player.meca_parts/10", "player.meca_parts", "div:10", "s.meca_parts")
+    add("player.pending_mutations/5", "player.pending_mutations", "div:5", "s.pending_mutations")
+    for i in range(4):
+        add("shop%d.is_meca" % i, "shop%d.is_meca" % i, "bool01", "bt_obs_v7_shop_meca(%d,0)" % i)
+        add("shop%d.dismantle_price/100" % i, "shop%d.dismantle_price" % i, "div:100", "bt_obs_v7_shop_meca(%d,1)" % i)
+        add("shop%d.can_dismantle" % i, "shop%d.can_dismantle" % i, "bool01", "bt_obs_v7_shop_meca(%d,2)" % i)
+        add("shop%d.mopt0_stat/20" % i, "shop%d.mopt0_stat" % i, "div:20", "bt_obs_v7_shop_meca(%d,3)" % i)
+        add("shop%d.mopt0_val/20" % i, "shop%d.mopt0_val" % i, "div:20", "bt_obs_v7_shop_meca(%d,4)" % i)
+        add("shop%d.mopt1_stat/20" % i, "shop%d.mopt1_stat" % i, "div:20", "bt_obs_v7_shop_meca(%d,5)" % i)
+        add("shop%d.mopt1_val/20" % i, "shop%d.mopt1_val" % i, "div:20", "bt_obs_v7_shop_meca(%d,6)" % i)
+    for i in range(slots):
+        add("weapon%d.is_meca" % i, "weapon%d.is_meca" % i, "bool01", "bt_obs_v7_wpn_meca(%d,0)" % i)
+        add("weapon%d.meca_rank/8" % i, "weapon%d.meca_rank" % i, "div:8", "bt_obs_v7_wpn_meca(%d,1)" % i)
+        add("weapon%d.meca_power/20" % i, "weapon%d.meca_power" % i, "div:20", "bt_obs_v7_wpn_meca(%d,2)" % i)
+        add("weapon%d.can_mechanize" % i, "weapon%d.can_mechanize" % i, "bool01", "bt_obs_v7_wpn_meca(%d,3)" % i)
+        add("weapon%d.mopt0_stat/20" % i, "weapon%d.mopt0_stat" % i, "div:20", "bt_obs_v7_wpn_meca(%d,4)" % i)
+        add("weapon%d.mopt0_val/20" % i, "weapon%d.mopt0_val" % i, "div:20", "bt_obs_v7_wpn_meca(%d,5)" % i)
+        add("weapon%d.mopt1_stat/20" % i, "weapon%d.mopt1_stat" % i, "div:20", "bt_obs_v7_wpn_meca(%d,6)" % i)
+        add("weapon%d.mopt1_val/20" % i, "weapon%d.mopt1_val" % i, "div:20", "bt_obs_v7_wpn_meca(%d,7)" % i)
+    add("crate.can_take_opt1", "crate.can_take_opt1", "bool01", "bt_obs_v7_crate_meca(0)")
+    add("crate.mopt0_stat/20", "crate.mopt0_stat", "div:20", "bt_obs_v7_crate_meca(1)")
+    add("crate.mopt0_val/20", "crate.mopt0_val", "div:20", "bt_obs_v7_crate_meca(2)")
+    add("crate.mopt1_stat/20", "crate.mopt1_stat", "div:20", "bt_obs_v7_crate_meca(3)")
+    add("crate.mopt1_val/20", "crate.mopt1_val", "div:20", "bt_obs_v7_crate_meca(4)")
+
+    if include_v8:
+        # v8 observation extension (+138 floats)
+        add("struct.total/20", "struct.total", "div:20", "live_struct_total")
+        add("struct.turrets/12", "struct.turrets", "div:12", "live_struct_turrets")
+        add("struct.gardens/8", "struct.gardens", "div:8", "live_struct_gardens")
+        add("struct.traps/12", "struct.traps", "div:12", "live_struct_traps")
+        for i in range(4):
+            add("struct%d.type" % i, "struct%d.type" % i, "enum:0..4", "bt_obs_v8_struct_type(%d)" % i)
+            add("struct%d.dx/%s" % (i, aw_s), "struct%d.dx" % i, "div:%s" % aw_s, "s.pet_x[st%d]-s.px" % i)
+            add("struct%d.dy/%s" % (i, ah_s), "struct%d.dy" % i, "div:%s" % ah_s, "s.pet_y[st%d]-s.py" % i)
+            add("struct%d.cd_frac" % i, "struct%d.cd_frac" % i, "clamp_ratio:0..1", "bt_obs_v8_struct_cd(%d)" % i)
+        add("struct.attack_speed/100", "struct.attack_speed", "div:100", "s.scalar_effect[STRUCTURE_ATTACK_SPEED]")
+        add("struct.range/200", "struct.range", "div:200", "s.scalar_effect[STRUCTURE_RANGE]")
+        v8_econ = (
+            ("econ.bonus_gold/100", "econ.bonus_gold", "div:100", "bt_obs_v8_econ(0)"),
+            ("wave.time_left_s/60", "wave.time_left_s", "div:60", "bt_obs_v8_econ(1)"),
+            ("econ.xp_gain/100", "econ.xp_gain", "div:100", "bt_obs_v8_econ(2)"),
+            ("econ.gain_pct_gold_start_wave/100", "econ.gain_pct_gold_start_wave", "div:100", "bt_obs_v8_econ(3)"),
+            ("econ.gold_drops/100", "econ.gold_drops", "div:100", "bt_obs_v8_econ(4)"),
+            ("econ.recycling_gains/100", "econ.recycling_gains", "div:100", "bt_obs_v8_econ(5)"),
+            ("econ.items_price/100", "econ.items_price", "div:100", "bt_obs_v8_econ(6)"),
+            ("econ.weapons_price/100", "econ.weapons_price", "div:100", "bt_obs_v8_econ(7)"),
+            ("diff.enemy_health/100", "diff.enemy_health", "div:100", "bt_obs_v8_econ(8)"),
+            ("diff.enemy_damage/100", "diff.enemy_damage", "div:100", "bt_obs_v8_econ(9)"),
+            ("diff.enemy_speed/100", "diff.enemy_speed", "div:100", "bt_obs_v8_econ(10)"),
+            ("diff.number_of_enemies/100", "diff.number_of_enemies", "div:100", "bt_obs_v8_econ(11)"),
+        )
+        for fl, nm, nrm, src in v8_econ:
+            add(fl, nm, nrm, src)
+        for i in range(slots):
+            add("enemy%d.vuln_pct/300" % i, "enemy%d.vuln_pct" % i, "div:300", "bt_obs_v8_enemy_vuln(%d)" % i)
+            add("enemy%d.hp_squash" % i, "enemy%d.hp_squash" % i, "squash:x/(x+100)", "bt_obs_v8_enemy_hp_squash(%d)" % i)
+        add("charmed.present", "charmed.present", "bool01", "charmed_count>0")
+        add("charmed.count/10", "charmed.count", "div:10", "charmed_count")
+        add("charmed.nearest_dx/%s" % aw_s, "charmed.nearest_dx", "div:%s" % aw_s, "s.ex[cbest]-s.px")
+        add("charmed.nearest_dy/%s" % ah_s, "charmed.nearest_dy", "div:%s" % ah_s, "s.ey[cbest]-s.py")
+        add("time_shift.factor", "time_shift.factor", "raw:factor", "s.enemy_time_factor")
+        add("time_shift.rem_s/5", "time_shift.rem_s", "div:300", "s.enemy_slow_frames")
+        add("player.moving_active", "player.moving_active", "bool01", "bt_obs_v8_stance(0)")
+        add("player.not_moving_active", "player.not_moving_active", "bool01", "bt_obs_v8_stance(1)")
+        add("player.materials_as_health", "player.materials_as_health", "enum:0,0.5,1", "bt_obs_v8_stance(2)")
+        add("player.real_hp_ratio", "player.real_hp_ratio", "ratio:hp/max_hp", "bt_obs_v8_stance(3)")
+        add("player.half_wave_converted", "player.half_wave_converted", "bool01", "bt_obs_v8_stance(4)")
+        add("player.gold_step_progress", "player.gold_step_progress", "ratio:count/interval", "bt_obs_v8_stance(5)")
+        v8_wpn = (
+            ("wpn_sum.unique_count/6", "wpn_sum.unique_count", "div:6", "bt_obs_v8_weapon_summary(0)"),
+            ("wpn_sum.tier1_count/6", "wpn_sum.tier1_count", "div:6", "bt_obs_v8_weapon_summary(1)"),
+            ("wpn_sum.tier4_count/6", "wpn_sum.tier4_count", "div:6", "bt_obs_v8_weapon_summary(2)"),
+            ("wpn_sum.free_slots/6", "wpn_sum.free_slots", "div:6", "bt_obs_v8_weapon_summary(3)"),
+            ("wpn_sum.active_set_tier_sum/12", "wpn_sum.active_set_tier_sum", "div:12", "bt_obs_v8_weapon_summary(4)"),
+            ("extra_wpn.count/18", "extra_wpn.count", "div:18", "bt_obs_v8_weapon_summary(5)"),
+            ("extra_wpn.avg_tier/4", "extra_wpn.avg_tier", "div:4", "bt_obs_v8_weapon_summary(6)"),
+            ("extra_wpn.melee_count/18", "extra_wpn.melee_count", "div:18", "bt_obs_v8_weapon_summary(7)"),
+            ("extra_wpn.ranged_count/18", "extra_wpn.ranged_count", "div:18", "bt_obs_v8_weapon_summary(8)"),
+            ("extra_wpn.cursed_count/18", "extra_wpn.cursed_count", "div:18", "bt_obs_v8_weapon_summary(9)"),
+            ("extra_wpn.dps_proxy/100", "extra_wpn.dps_proxy", "div:100", "bt_obs_v8_weapon_summary(10)"),
+        )
+        for fl, nm, nrm, src in v8_wpn:
+            add(fl, nm, nrm, src)
+        for i in range(3, 12):
+            add("proj%d.dx/%s" % (i, aw_s), "proj%d.dx" % i, "div:%s" % aw_s, "s.prx[p%d]-s.px" % i)
+            add("proj%d.dy/%s" % (i, ah_s), "proj%d.dy" % i, "div:%s" % ah_s, "s.pry[p%d]-s.py" % i)
+            add("proj%d.vx/500" % i, "proj%d.vx" % i, "div:500", "s.prvx[p%d]" % i)
+            add("proj%d.vy/500" % i, "proj%d.vy" % i, "div:500", "s.prvy[p%d]" % i)
+            add("proj%d.dmg*0.1" % i, "proj%d.dmg" % i, "div:10", "s.prdmg[p%d]" % i)
+        add("bh.active", "bh.active", "bool01", "s.bh_active")
+        add("bh.enemy_proj_count/50", "bh.enemy_proj_count", "div:50", "enemy_proj_cnt")
+        add("bh.bh_proj_count/50", "bh.bh_proj_count", "div:50", "bh_proj_cnt")
+        add("bh.intensity", "bh.intensity", "ratio:bh_n/(spawn_rate*20)", "bt_obs_v8_bh_intensity")
+        add("pet.count/10", "pet.count", "div:10", "live_pet_count")
+        add("pet.nearest_dx/%s" % aw_s, "pet.nearest_dx", "div:%s" % aw_s, "s.pet_x[best]-s.px")
+        add("pet.nearest_dy/%s" % ah_s, "pet.nearest_dy", "div:%s" % ah_s, "s.pet_y[best]-s.py")
+        add("pet.nearest_state", "pet.nearest_state", "mixed:state_0..1", "bt_obs_v8_pet_state")
+        add("dig.remaining/4", "dig.remaining", "div:4", "dig_remaining")
+        add("dig.nearest_dx/%s" % aw_s, "dig.nearest_dx", "div:%s" % aw_s, "s.dig_sites[best].x-s.px")
+        add("dig.nearest_dy/%s" % ah_s, "dig.nearest_dy", "div:%s" % ah_s, "s.dig_sites[best].y-s.py")
+        add("dig.nearest_progress", "dig.nearest_progress", "clamp_ratio:0..1", "dig.progress/dig.dig_time")
+        add("poacher.zone_state", "poacher.zone_state", "enum:0,0.5,1", "poacher_zone_state")
+        add("poacher.nearest_dx/%s" % aw_s, "poacher.nearest_dx", "div:%s" % aw_s, "s.poacher_zones[best].x-s.px")
+        add("poacher.nearest_dy/%s" % ah_s, "poacher.nearest_dy", "div:%s" % ah_s, "s.poacher_zones[best].y-s.py")
+        add("poacher.kill_progress", "poacher.kill_progress", "clamp_ratio:0..1", "bt_obs_v8_poacher_kill_progress")
+        add("evo.tumor_mutations/20", "evo.tumor_mutations", "div:20", "s.tumor_mutations")
+        add("evo.mutated_items/20", "evo.mutated_items", "div:20", "mut_total")
+        add("evo.mutatable_copies/20", "evo.mutatable_copies", "div:20", "mutatable_copies")
+        add("evo.camp_lock", "evo.camp_lock", "enum:-1,0,0.5,1", "bt_obs_v8_evo_camp_lock")
+        add("spec.pending_steal_elites/4", "spec.pending_steal_elites", "div:4", "bt_obs_v8_spec(0)")
+        add("spec.mapped_cur_wave/%s" % waves_s, "spec.mapped_cur_wave", "div:%s" % waves_s, "bt_obs_v8_spec(1)")
+        add("spec.map_size_scale", "spec.map_size_scale", "affine:1+x/100", "bt_obs_v8_spec(2)")
+        add("spec.next_wave_extra_groups/10", "spec.next_wave_extra_groups", "div:10", "bt_obs_v8_spec(3)")
+
+    return fields, specs
+
+
 class CoreSchema:
-    def __init__(self, obs_size, constants, fields, revision, missing):
+    def __init__(self, obs_size, constants, fields, revision, missing, field_specs):
         self.obs_size = obs_size
         self.constants = constants
         self.fields = fields
         self.revision = revision
         self.missing = missing
+        self.field_specs = field_specs
 
 
 def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
@@ -1019,7 +1435,7 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
             "is_clean_v18": True,
             "default_combat_frame_skip": 1,
         }
-        return CoreSchema(192, constants, fields, revision, [])
+        return CoreSchema(192, constants, fields, revision, [], _simple_field_specs(fields))
 
     if is_fast and "BT_OBS_V44" in defined:
         required = ("BT_ARENA_W", "BT_ARENA_H", "BT_MAX", "BT_SLOTS", "BT_WAVES",
@@ -1118,7 +1534,7 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
             "is_fast_v47": "BT_OBS_V47" in defined,
             "default_combat_frame_skip": 2,
         }
-        return CoreSchema(obs_size, constants, fields, revision, [])
+        return CoreSchema(obs_size, constants, fields, revision, [], _simple_field_specs(fields))
 
     if is_fast and "BT_OBS_CLEAN_V18" in defined:
         required = ("BT_ARENA_W", "BT_ARENA_H", "BT_MAX", "BT_SLOTS", "BT_WAVES",
@@ -1199,7 +1615,7 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
             "is_clean_v18": True,
             "default_combat_frame_skip": 4,
         }
-        return CoreSchema(obs_size, constants, fields, revision, [])
+        return CoreSchema(obs_size, constants, fields, revision, [], _simple_field_specs(fields))
 
     required = ("BT_ARENA_W", "BT_ARENA_H", "BT_MAX", "BT_SLOTS", "BT_WAVES",
                 "BT_MAX_PROJ", "BT_MAX_CONS", "BT_ACTIONS", "BT_OBS_SIZE",
@@ -1207,7 +1623,7 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
                 "BT_OBS_T_STATS", "BT_OBS_T_LOCKS", "BT_OBS_T_CRATE",
                 "BT_OBS_T_LVLRR", "BT_OBS_T_ITEMS", "BT_OBS_T_BAN",
                 "BT_OBS_T_LVLOFF", "BT_OBS_T_ID_HI", "BT_OBS_T_STEAL",
-                "BT_OBS_T_V7", "BT_OBS_SIZE_PINNED")
+                "BT_OBS_T_V7", "BT_OBS_T_V8", "BT_OBS_SIZE_PINNED")
     absent = [name for name in required if name not in defined]
     if absent:
         raise ExportError(
@@ -1233,49 +1649,6 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
     characters = int(defined["BT_NCHARACTERS"])
     obs_size = int(defined["BT_OBS_SIZE"])
 
-    fields = [
-        "hp/max_hp", "max_hp/64", "regen/30", "armor/20",
-        "px/%s" % _fmt_num(aw), "py/%s" % _fmt_num(ah),
-        "iframe_active", "phase", "materials/100", "level/20", "xp/xp_need",
-    ]
-    for i in range(4):
-        fields += ["shop%d.tier/4" % i, "shop%d.affordable" % i,
-                   "shop%d.dominant_stat/10" % i, "shop%d.magnitude*0.1" % i]
-    for i in range(4):
-        fields += ["lvl%d.stat/12" % i, "lvl%d.value*0.1" % i]
-    for i in range(slots):
-        fields += ["enemy%d.dx/%s" % (i, _fmt_num(aw)),
-                   "enemy%d.dy/%s" % (i, _fmt_num(ah)),
-                   "enemy%d.hp_frac" % i, "enemy%d.dmg*0.1" % i,
-                   "enemy%d.elite" % i]
-    fields += ["wave/%s" % _fmt_num(waves), "wave.time_left_frac",
-               "wave.enemy_count/%s" % _fmt_num(max_enemies)]
-    for i in range(3):
-        fields += ["proj%d.dx/%s" % (i, _fmt_num(aw)),
-                   "proj%d.dy/%s" % (i, _fmt_num(ah)), "proj%d.dmg*0.1" % i]
-    fields += ["cons.dx/%s" % _fmt_num(aw), "cons.dy/%s" % _fmt_num(ah)]
-    # --- weapon / shop / profile extension (bt_weapon_observe_append, v6) -----
-    for i in range(slots):
-        fields += ["weapon%d.id_lo" % i,
-                   "weapon%d.tier/4" % i,
-                   "weapon%d.kind" % i,
-                   "weapon%d.cooldown_frac" % i,
-                   "weapon%d.damage*0.1" % i,
-                   "weapon%d.range/%s" % (i, _fmt_num(aw)),
-                   "weapon%d.crit_chance" % i,
-                   "weapon%d.cursed" % i]
-    for i in range(4):
-        fields += ["shop%d.offer_type" % i, "shop%d.content_id_lo" % i,
-                   "shop%d.cursed" % i]
-    fields += ["profile.character_id_plus1",
-               "profile.weapon_slot_limit/%s"
-               % _fmt_num(int(defined["BT_CHARACTER_SLOT_DEFAULT"]))]
-    fields += ["shop.currency_is_hp"]
-    for i in range(4):
-        fields += ["shop%d.price" % i, "shop%d.eligible" % i,
-                   "shop%d.affordable_action" % i, "shop%d.buyable" % i]
-    fields += ["shop.reroll_price", "shop.reroll_free", "shop.reroll_available"]
-
     t_stats = int(defined["BT_OBS_T_STATS"])
     t_locks = int(defined["BT_OBS_T_LOCKS"])
     t_crate = int(defined["BT_OBS_T_CRATE"])
@@ -1286,191 +1659,79 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
     t_id_hi = int(defined["BT_OBS_T_ID_HI"])
     t_steal = int(defined["BT_OBS_T_STEAL"])
     t_v7 = int(defined["BT_OBS_T_V7"])
+    t_v8 = int(defined["BT_OBS_T_V8"])
     if (t_stats != 4 or t_lvlrr != 1 or t_crate != 4 or t_ban != 1
-            or t_lvloff != 4 or t_id_hi != 11 or t_steal != 5 or t_v7 != 248):
+            or t_lvloff != 4 or t_id_hi != 11 or t_steal != 5 or t_v7 != 248
+            or t_v8 != 138):
         raise ExportError(
-            "the v7 target block changed shape (stats=%d, crate=%d, "
-            "level-up reroll=%d, ban=%d, level-up offers=%d, id_hi=%d, steal=%d, v7=%d); "
+            "the v8 target block changed shape (stats=%d, crate=%d, "
+            "level-up reroll=%d, ban=%d, level-up offers=%d, id_hi=%d, steal=%d, v7=%d, v8=%d); "
             "the schema mapping needs updating"
-            % (t_stats, t_crate, t_lvlrr, t_ban, t_lvloff, t_id_hi, t_steal, t_v7))
-    fields += ["target.harvesting/100", "target.luck/100",
-               "target.endless_factor_squashed", "target.wave/50"]
-    for i in range(t_locks):
-        fields += ["shop%d.locked" % i]
-    fields += ["crate.offer_kind", "crate.offer_id_lo", "crate.cursed",
-               "crate.ready"]
-    fields += ["level_up.reroll_price"]
+            % (t_stats, t_crate, t_lvlrr, t_ban, t_lvloff, t_id_hi, t_steal, t_v7, t_v8))
     guide_items = parse_guide_items(sources)
     if len(guide_items) != t_items:
         raise ExportError("item table has %d entries but BT_OBS_T_ITEMS "
                           "is %d" % (len(guide_items), t_items))
-    for item in guide_items:
-        fields += ["item_%s.owned_norm" % item]
-    for _ in range(t_ban):
-        fields += ["target.ban_tokens/8"]
-    for i in range(t_lvloff):
-        fields += ["level_up%d.offer_present" % i]
-    for i in range(slots):
-        fields += ["weapon%d.id_hi" % i]
-    for i in range(4):
-        fields += ["shop%d.content_id_hi" % i]
-    fields += ["crate.offer_id_hi"]
-    fields += ["shop.item_steals"]
-    for i in range(4):
-        fields += ["shop%d.steal_caught_chance" % i]
-    # v7 completeness block (docs/brotato_obs_audit.md H1..H13, +136 floats)
-    fields += [
-        "stat.speed/100", "stat.dodge/100", "stat.percent_damage/100",
-        "stat.melee_damage/20", "stat.ranged_damage/20", "stat.elemental_damage/20",
-        "stat.crit_chance/100", "stat.curse/100", "stat.attack_speed/100",
-        "stat.engineering/20", "stat.lifesteal/100", "stat.range/200",
-        "stat.evolution/100",
-        "cap.dodge/100", "cap.hp/64", "cap.speed_active", "cap.speed/100",
-        "player.hit_protection/10",
-    ]
-    for i in range(4):
-        fields += ["lvl%d.tier/4" % i, "lvl%d.value/60" % i]
-    for i in range(slots):
-        fields += [
-            "enemy%d.is_boss" % i, "enemy%d.is_cursed" % i,
-            "enemy%d.is_burning" % i, "enemy%d.evo_camp" % i,
-            "enemy%d.is_slowed" % i, "enemy%d.vx/500" % i, "enemy%d.vy/500" % i,
-        ]
-    for i in range(2):
-        fields += [
-            "boss%d.present" % i, "boss%d.is_boss" % i,
-            "boss%d.dx/%s" % (i, _fmt_num(aw)),
-            "boss%d.dy/%s" % (i, _fmt_num(ah)),
-            "boss%d.hp_frac" % i,
-        ]
-    for i in range(3):
-        fields += ["proj%d.vx/500" % i, "proj%d.vy/500" % i]
-    fields += [
-        "mat.nearest_dx/%s" % _fmt_num(aw),
-        "mat.nearest_dy/%s" % _fmt_num(ah),
-        "mat.floor_count/50", "mat.floor_value/100",
-        "cons.nearest_kind",
-        "crate.floor_present",
-        "crate.floor_dx/%s" % _fmt_num(aw),
-        "crate.floor_dy/%s" % _fmt_num(ah),
-        "crate.floor_is_legendary",
-        "wave.is_horde", "wave.is_fog",
-        "next_wave.is_elite", "next_wave.is_horde", "next_wave.is_boss",
-    ]
-    for i in range(4):
-        fields += [
-            "birth%d.present" % i,
-            "birth%d.dx/%s" % (i, _fmt_num(aw)),
-            "birth%d.dy/%s" % (i, _fmt_num(ah)),
-            "birth%d.rem_s" % i,
-        ]
-    for i in range(slots):
-        fields += ["enemy%d.kind_id_plus1" % i]
-    for i in range(4):
-        fields += [
-            "hazard%d.type" % i,
-            "hazard%d.dx/%s" % (i, _fmt_num(aw)),
-            "hazard%d.dy/%s" % (i, _fmt_num(ah)),
-            "hazard%d.radius/200" % i,
-        ]
-    # v7 P1 final block (W12, E10, T01, U05, U06, S10, +29 floats)
-    for i in range(slots):
-        fields += ["weapon%d.can_combine" % i]
-    for i in range(8):
-        fields += ["enemy_sector%d.density/20" % i]
-    fields += [
-        "tree.nearest_dx/%s" % _fmt_num(aw),
-        "tree.nearest_dy/%s" % _fmt_num(ah),
-        "tree.count/20",
-        "pending.level_ups/5",
-        "pending.crates/5",
-        "crate.recycling_value/100",
-        "sec.pickup_range/200",
-        "sec.explosion_damage/100",
-        "sec.explosion_size/100",
-        "sec.bounce/5",
-        "sec.piercing/5",
-        "sec.piercing_damage/100",
-        "sec.damage_against_bosses/100",
-        "sec.consumable_heal/20",
-        "sec.knockback/20",
-    ]
-    # v7 DLC2 Meca block (P12, SH11, W13, U07, +83 floats)
-    fields += ["player.meca_parts/10", "player.pending_mutations/5"]
-    for i in range(4):
-        fields += [
-            "shop%d.is_meca" % i,
-            "shop%d.dismantle_price/100" % i,
-            "shop%d.can_dismantle" % i,
-            "shop%d.mopt0_stat/20" % i,
-            "shop%d.mopt0_val/20" % i,
-            "shop%d.mopt1_stat/20" % i,
-            "shop%d.mopt1_val/20" % i,
-        ]
-    for i in range(slots):
-        fields += [
-            "weapon%d.is_meca" % i,
-            "weapon%d.meca_rank/8" % i,
-            "weapon%d.meca_power/20" % i,
-            "weapon%d.can_mechanize" % i,
-            "weapon%d.mopt0_stat/20" % i,
-            "weapon%d.mopt0_val/20" % i,
-            "weapon%d.mopt1_stat/20" % i,
-            "weapon%d.mopt1_val/20" % i,
-        ]
-    fields += [
-        "crate.can_take_opt1",
-        "crate.mopt0_stat/20", "crate.mopt0_val/20",
-        "crate.mopt1_stat/20", "crate.mopt1_val/20",
-    ]
+
+    fields, field_specs = build_obs_field_specs(defined, guide_items, include_v8=True)
 
     if is_fast and "BT_OBS_FAST_EXT" in defined:
+        fast_ext_fields: list[str] = []
         for i in range(4):
-            fields += ["demon_shop%d.hp_cost_frac" % i,
-                       "demon_shop%d.survives_buy" % i,
-                       "demon_shop%d.is_guide_item" % i,
-                       "demon_shop%d.is_pivot_weapon" % i,
-                       "demon_shop%d.net_hp_delta" % i,
-                       "demon_shop%d.off_synergy" % i,
-                       "demon_shop%d.def_synergy" % i]
-        fields += ["demon_econ.projected_hp_gain",
-                   "demon_econ.nearest_mat_dx",
-                   "demon_econ.nearest_mat_dy",
-                   "demon_econ.floor_gold_total"]
-        fields += ["build.speed_pct",
-                   "build.dodge_frac",
-                   "build.percent_damage",
-                   "build.melee_damage",
-                   "build.ranged_damage",
-                   "build.crit_chance",
-                   "build.attack_speed",
-                   "build.engineering",
-                   "build.lifesteal",
-                   "build.range",
-                   "build.pierce",
-                   "build.explosion_damage",
-                   "build.pickup_range",
-                   "build.crate_synergy",
-                   "build.tardigrade_charges"]
+            fast_ext_fields += ["demon_shop%d.hp_cost_frac" % i,
+                                "demon_shop%d.survives_buy" % i,
+                                "demon_shop%d.is_guide_item" % i,
+                                "demon_shop%d.is_pivot_weapon" % i,
+                                "demon_shop%d.net_hp_delta" % i,
+                                "demon_shop%d.off_synergy" % i,
+                                "demon_shop%d.def_synergy" % i]
+        fast_ext_fields += ["demon_econ.projected_hp_gain",
+                            "demon_econ.nearest_mat_dx",
+                            "demon_econ.nearest_mat_dy",
+                            "demon_econ.floor_gold_total"]
+        fast_ext_fields += ["build.speed_pct",
+                            "build.dodge_frac",
+                            "build.percent_damage",
+                            "build.melee_damage",
+                            "build.ranged_damage",
+                            "build.crit_chance",
+                            "build.attack_speed",
+                            "build.engineering",
+                            "build.lifesteal",
+                            "build.range",
+                            "build.pierce",
+                            "build.explosion_damage",
+                            "build.pickup_range",
+                            "build.crate_synergy",
+                            "build.tardigrade_charges"]
         for k in range(4):
-            fields += ["threats.enemy%d_vx" % k,
-                       "threats.enemy%d_vy" % k]
-        fields += ["threats.boss_alive",
-                   "threats.iframe_frac"]
+            fast_ext_fields += ["threats.enemy%d_vx" % k,
+                                "threats.enemy%d_vy" % k]
+        fast_ext_fields += ["threats.boss_alive",
+                            "threats.iframe_frac"]
         for oct_i in range(8):
-            fields += ["radar%d.enemies" % oct_i,
-                       "radar%d.gold" % oct_i,
-                       "radar%d.trees_cons" % oct_i]
+            fast_ext_fields += ["radar%d.enemies" % oct_i,
+                                "radar%d.gold" % oct_i,
+                                "radar%d.trees_cons" % oct_i]
         grid_n = int(defined.get("BT_OBS_GRID_N", 5))
         grid_ch = int(defined.get("BT_OBS_GRID_CH", 4))
         for ch in range(grid_ch):
             for cell in range(grid_n * grid_n):
-                fields += ["grid.ch%d.%d" % (ch, cell)]
+                fast_ext_fields += ["grid.ch%d.%d" % (ch, cell)]
         obs_pad = int(defined.get("BT_OBS_PAD", 0))
         for p in range(obs_pad):
-            fields += ["fast_pad.%d" % p]
+            fast_ext_fields += ["fast_pad.%d" % p]
+        for label in fast_ext_fields:
+            field_specs.append({
+                "index": len(field_specs),
+                "name": label,
+                "dim": 1,
+                "norm": label,
+                "source": label,
+            })
+            fields.append(label)
 
-    if len(fields) != obs_size:
+    if len(fields) != obs_size or len(field_specs) != obs_size:
         raise ExportError(
             "core field layout is %d entries but the headers declare "
             "BT_OBS_SIZE=%d; the schema mapping is out of date"
@@ -1482,7 +1743,7 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
     crate_index = fields.index("crate.offer_kind")
     kind_field = fields.index("shop0.offer_type")
     kind_stride = fields.index("shop1.offer_type") - kind_field
-    ban_field = fields.index("target.ban_tokens/8")
+    ban_field = next(i for i, f in enumerate(fields) if f.startswith("target.ban_tokens/"))
     level_up_present_field = fields.index("level_up0.offer_present")
     gold_field = fields.index("materials/100")
     lvl_reroll_price_field = fields.index("level_up.reroll_price")
@@ -1560,7 +1821,7 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
     }
     if brotato_encoder is not None:
         constants["brotato_encoder"] = brotato_encoder
-    return CoreSchema(obs_size, constants, fields, revision, [])
+    return CoreSchema(obs_size, constants, fields, revision, [], field_specs)
 
 
 # ---------------------------------------------------------------------------

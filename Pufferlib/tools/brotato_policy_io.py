@@ -186,6 +186,9 @@ def export_checkpoint_bundle(
     out_dir.mkdir(parents=True, exist_ok=True)
     policy_path = out_dir / "policy.json"
 
+    repeat = ckpt_meta.get("action_repeat", 1)
+    if type(repeat) is not int or repeat < 1:
+        raise ValueError("action_repeat 必须是正整数")
     artifact = export_policy.export(
         checkpoint_path=str(ckpt_path),
         output_path=str(policy_path),
@@ -197,6 +200,7 @@ def export_checkpoint_bundle(
         overwrite=True,
         core_dir=puffer_dir / "ocean" / "brotato",
         train_revision=str(ckpt_meta.get("base_commit") or layout["base_commit"]),
+        combat_frame_skip=repeat,
     )
 
     policy_bytes = policy_path.stat().st_size
@@ -395,13 +399,23 @@ def verify_policy_bundle(
     meta: dict[str, Any] | None = None
     if meta_path.is_file():
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        if meta.get("layout_hash") != layout["layout_hash"]:
+        meta_obs = int(meta.get("obs_size", -1))
+        meta_actions = int(meta.get("actions", -1))
+        hash_ok, _ = brotato_train_meta.check_layout_hash_compatible(
+            meta.get("layout_hash"),
+            meta_obs,
+            meta_actions,
+            str(layout["layout_hash"]),
+            int(layout["obs_size"]),
+            int(layout["actions"]),
+        )
+        if not hash_ok:
             errors.append(
                 f"meta layout_hash={meta.get('layout_hash')} != local={layout['layout_hash']}"
             )
-        if int(meta.get("obs_size", -1)) != int(layout["obs_size"]):
+        if meta_obs != int(layout["obs_size"]):
             errors.append(f"meta obs_size={meta.get('obs_size')} != local={layout['obs_size']}")
-        if int(meta.get("actions", -1)) != int(layout["actions"]):
+        if meta_actions != int(layout["actions"]):
             errors.append(f"meta actions={meta.get('actions')} != local={layout['actions']}")
         expected_sha = meta.get("policy_sha256")
         if expected_sha:

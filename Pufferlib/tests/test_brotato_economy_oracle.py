@@ -21,7 +21,7 @@ def fragment(source, start, end):
     return source[begin:source.index(end, begin)].rstrip() + "\n"
 
 
-def probes(tmp):
+def service_probe(tmp):
     # 只在临时子类中暴露抽取前的候选数组和概率阈值，保留游戏的计算及分支顺序。
     service = (GAME / "singletons/item_service.gd").read_text()
     tiers = fragment(service, "func get_tier_from_wave(", "func get_upgrades(")
@@ -52,6 +52,10 @@ def probes(tmp):
         + "func crate_tier(unit):\n\tvar consumable_tier\n"
         + crate_tier.replace("\t\t\t", "\t") + "\treturn consumable_tier\n"
     )
+
+
+def probes(tmp):
+    service_probe(tmp)
     main = (GAME / "main.gd").read_text()
     gold = fragment(main, "\tvar wave_factor = RunData.current_wave * 0.015", "\tif entity_type == EntityType.ENEMY and not")
     crate = fragment(main, "func spawn_consumables(", "\tvar consumable_to_spawn:")

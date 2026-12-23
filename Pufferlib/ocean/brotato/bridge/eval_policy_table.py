@@ -164,6 +164,8 @@ def _sim_worker(task: dict[str, Any]) -> dict[str, Any]:
         invulnerable=0,
         action_stream=None,
         action_mode=str(task["action_mode"]),
+        action_repeat=int(task["action_repeat"]),
+        order_hurts=task["order_hurts"],
     )
     row["character"] = str(task["character_id"])
     row["character_name"] = str(task["character_name"])
@@ -185,6 +187,8 @@ def run_sim_table(
     max_seconds: int,
     action_mode: str,
     workers: int,
+    action_repeat: int = 1,
+    order_hurts: bool | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     eval_game.init_action_gate()
     mask_spec, mask_selectors, mask_phase_field, masked_logit = eval_game.artifact_mask_spec(artifact)
@@ -223,6 +227,8 @@ def run_sim_table(
                     "mask_selectors": mask_selectors or "",
                     "mask_phase_field": int(mask_phase_field),
                     "action_mode": action_mode,
+                    "action_repeat": action_repeat,
+                    "order_hurts": order_hurts,
                 }
             )
 
@@ -284,6 +290,8 @@ def run_real_episodes(
     requested_parallel: int,
     native_policy: bool,
     reuse_pack: bool,
+    zone: int,
+    policy_so: Path | None,
 ) -> dict[str, list[dict[str, Any]]]:
     eff_parallel = eval_game.game_parallel(requested_parallel)
     eval_game.wait_for_game_memory()
@@ -293,6 +301,8 @@ def run_real_episodes(
     game_args = SimpleNamespace(
         run_root=run_root,
         policy=policy_path,
+        policy_so=policy_so,
+        zone=zone,
         action_source="policy",
         action_mode=action_mode,
         action_file=None,
@@ -316,7 +326,7 @@ def run_real_episodes(
     jobs: list[tuple[int, dict[str, Any], int, str]] = []
     idx = 0
     for entry in real_roster:
-        short_name = re.sub(r"[^a-z0-9_]", "", entry["character_name"].lower())[:16]
+        short_name = re.sub(r"[^a-z0-9_]", "", entry["character_name"].lower())
         for seed in seeds:
             tag = f"pt_{short_name}_s{seed}"
             jobs.append((idx, entry, seed, tag))
@@ -646,6 +656,8 @@ def main(argv: list[str] | None = None) -> int:
             requested_parallel=args.real_parallel,
             native_policy=bool(args.real_native_policy),
             reuse_pack=bool(args.reuse_pack),
+            zone=args.zone,
+            policy_so=None,
         )
 
         # Ensure any real-only character also has matching sim rows for paired comparison.

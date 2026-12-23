@@ -14,6 +14,75 @@ from pathlib import Path
 from typing import Any
 
 
+V7_STRUCTURAL_LAYOUT_HASH = "1b1c35998b58375a4f5bae5089c25811f8ded1e9f2748283a3f9a69624c9db8f"
+V8_STRUCTURAL_LAYOUT_HASH = "05fff4189455f74010c5de87b8c59f6581c9f51d5478cdf43d8f5fdcb3f532b8"
+
+# Explicit compatibility map from legacy text-derived hashes to structural hashes.
+# Any legacy hash outside this table is rejected loudly.
+LEGACY_LAYOUT_HASH_MAP: dict[str, dict[str, Any]] = {
+    "36e3ef764e26fb65e3daec660d6513ed9aba2d6e6bad2c76413e63a86f1616b7": {
+        "structural_hash": V7_STRUCTURAL_LAYOUT_HASH,
+        "obs_size": 737,
+        "actions": 56,
+        "label": "v7_legacy_4e9acc1",
+    },
+    "a818a64207e6ae585b920b6ef74fd07fed9f80b02503313d66b5e6d553a62e61": {
+        "structural_hash": V7_STRUCTURAL_LAYOUT_HASH,
+        "obs_size": 737,
+        "actions": 56,
+        "label": "v7_legacy_4662928",
+    },
+    "88b4a430b9a2a6b23a5562134653e12476ad301f760036b2ea86ac5b264ef77f": {
+        "structural_hash": V8_STRUCTURAL_LAYOUT_HASH,
+        "obs_size": 875,
+        "actions": 56,
+        "label": "v8_legacy_3b48b8b",
+    },
+}
+
+
+def resolve_legacy_layout_hash(
+    layout_hash: str,
+    obs_size: int | None,
+    actions: int | None,
+) -> tuple[str, dict[str, Any] | None]:
+    entry = LEGACY_LAYOUT_HASH_MAP.get(layout_hash)
+    if entry is None:
+        return layout_hash, None
+    if obs_size is not None and int(obs_size) != int(entry["obs_size"]):
+        return layout_hash, None
+    if actions is not None and int(actions) != int(entry["actions"]):
+        return layout_hash, None
+    return str(entry["structural_hash"]), entry
+
+
+def check_layout_hash_compatible(
+    ckpt_hash: Any,
+    ckpt_obs_size: int | None,
+    ckpt_actions: int | None,
+    target_hash: str,
+    target_obs_size: int,
+    target_actions: int,
+) -> tuple[bool, str]:
+    if not isinstance(ckpt_hash, str) or not ckpt_hash or ckpt_hash == "none":
+        return False, "missing_hash"
+    if not isinstance(target_hash, str) or not target_hash or target_hash == "none":
+        return False, "missing_target_hash"
+    if ckpt_obs_size is None or int(ckpt_obs_size) != int(target_obs_size):
+        return False, "obs_size_mismatch"
+    if ckpt_actions is None or int(ckpt_actions) != int(target_actions):
+        return False, "actions_mismatch"
+    if ckpt_hash == target_hash:
+        return True, "exact"
+
+    resolved_ckpt, ckpt_entry = resolve_legacy_layout_hash(ckpt_hash, ckpt_obs_size, ckpt_actions)
+    resolved_target, target_entry = resolve_legacy_layout_hash(target_hash, target_obs_size, target_actions)
+    if resolved_ckpt == resolved_target and (ckpt_entry is not None or target_entry is not None):
+        label = ckpt_entry["label"] if ckpt_entry is not None else target_entry["label"]
+        return True, f"legacy_map:{label}"
+    return False, "mismatch"
+
+
 def _puffer_root(explicit: str | None) -> Path:
     if explicit:
         return Path(explicit).resolve()
@@ -110,25 +179,14 @@ def read_layout(puffer_dir: Path) -> dict[str, Any]:
     contract_sha256 = hashlib.sha256(contract_bytes).hexdigest()
     contract_version = contract_json.get("contract_version")
 
-    obs_desc = {
-        "obs_size": schema.obs_size,
-        "fields": schema.fields,
-    }
-    action_desc = {
-        "actions": actions,
-        "action_bounds": schema.constants["action_bounds"],
-        "action_map": action_map,
-    }
-    obs_layout_sha256 = _canonical_sha256(obs_desc)
-    action_layout_sha256 = _canonical_sha256(action_desc)
-    layout_hash = _canonical_sha256(
-        {
-            "obs_size": schema.obs_size,
-            "actions": actions,
-            "obs_layout_sha256": obs_layout_sha256,
-            "action_layout_sha256": action_layout_sha256,
-            "state_contract_version": contract_version,
-        }
+    hash_info = export_policy.compute_structural_layout_hash(
+        obs_size=schema.obs_size,
+        actions=actions,
+        field_specs=schema.field_specs,
+        action_bounds=schema.constants["action_bounds"],
+        action_map=action_map,
+        encoder_cfg=schema.constants.get("brotato_encoder"),
+        state_contract_version=contract_version,
     )
 
     characters = read_supported_characters(core_dir)
@@ -140,9 +198,13 @@ def read_layout(puffer_dir: Path) -> dict[str, Any]:
         "characters_count": len(characters),
         "characters": [c["name"] for c in characters],
         "character_profiles": characters,
-        "layout_hash": layout_hash,
-        "obs_layout_sha256": obs_layout_sha256,
-        "action_layout_sha256": action_layout_sha256,
+        "hash_scheme": hash_info["hash_scheme"],
+        "layout_hash": hash_info["layout_hash"],
+        "obs_layout_sha256": hash_info["obs_layout_sha256"],
+        "action_layout_sha256": hash_info["action_layout_sha256"],
+        "encoder_layout_sha256": hash_info["encoder_layout_sha256"],
+        "field_specs_count": len(schema.field_specs),
+        "encoder": schema.constants.get("brotato_encoder"),
         "core_revision": schema.revision,
         "state_contract_version": contract_version,
         "state_contract_sha256": contract_sha256,
@@ -252,8 +314,19 @@ def verify_checkpoint(
         errors.append(f"binary obs_size={bin_obs_size} != schema obs_size={schema_obs}")
     if bin_actions is not None and int(bin_actions) != schema_actions:
         errors.append(f"binary actions={bin_actions} != schema actions={schema_actions}")
-    if expected_layout_hash and expected_layout_hash != layout["layout_hash"]:
-        errors.append(f"expected layout_hash={expected_layout_hash} != schema layout_hash={layout['layout_hash']}")
+    if expected_layout_hash:
+        exp_ok, _ = check_layout_hash_compatible(
+            expected_layout_hash,
+            target_obs,
+            target_actions,
+            str(layout["layout_hash"]),
+            schema_obs,
+            schema_actions,
+        )
+        if not exp_ok:
+            errors.append(
+                f"expected layout_hash={expected_layout_hash} != schema layout_hash={layout['layout_hash']}"
+            )
 
     meta_obs = _parse_int_field(meta, "obs_size")
     if meta_obs != target_obs:
@@ -267,7 +340,15 @@ def verify_checkpoint(
             errors.append(f"num_atns ckpt={meta.get('num_atns')} != current={bin_num_atns}")
 
     meta_hash = meta.get("layout_hash")
-    if not isinstance(meta_hash, str) or not meta_hash or meta_hash == "none" or meta_hash != target_hash:
+    hash_ok, hash_mode = check_layout_hash_compatible(
+        meta_hash,
+        meta_obs,
+        meta_actions,
+        target_hash,
+        target_obs,
+        target_actions,
+    )
+    if not hash_ok:
         errors.append(
             f"layout_hash ckpt={meta_hash} (commit={meta.get('base_commit')}) "
             f"!= current={target_hash} (commit={layout['base_commit']})"
@@ -281,6 +362,7 @@ def verify_checkpoint(
         "current_obs_size": target_obs,
         "current_actions": target_actions,
         "current_layout_hash": target_hash,
+        "layout_hash_match_mode": hash_mode,
     }
 
 

@@ -472,8 +472,92 @@ static void run_curriculum_resume_test(const char* tmp_dir) {
     puf_ini_free(&ini_c);
 }
 
-int main() {
+static void run_legacy_hash_resume_test(const char* self_exe, const char* tmp_dir) {
+    const char* v7_leg_a = "36e3ef764e26fb65e3daec660d6513ed9aba2d6e6bad2c76413e63a86f1616b7";
+    const char* v7_leg_b = "a818a64207e6ae585b920b6ef74fd07fed9f80b02503313d66b5e6d553a62e61";
+    const char* v7_struct = "1b1c35998b58375a4f5bae5089c25811f8ded1e9f2748283a3f9a69624c9db8f";
+    const char* v8_leg = "88b4a430b9a2a6b23a5562134653e12476ad301f760036b2ea86ac5b264ef77f";
+    const char* v8_struct = "05fff4189455f74010c5de87b8c59f6581c9f51d5478cdf43d8f5fdcb3f532b8";
+    const char* unknown_hash = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+
+    check_cond(puf_layout_hash_compatible(v8_leg, 875, 56, v8_struct, 875, 56) == 1,
+        "puf_layout_hash_compatible accepts v8 legacy -> v8 structural");
+    check_cond(puf_layout_hash_compatible(v7_leg_a, 737, 56, v7_struct, 737, 56) == 1,
+        "puf_layout_hash_compatible accepts v7 36e3ef76 -> v7 structural");
+    check_cond(puf_layout_hash_compatible(v7_leg_b, 737, 56, v7_struct, 737, 56) == 1,
+        "puf_layout_hash_compatible accepts v7 a818a642 -> v7 structural");
+    check_cond(puf_layout_hash_compatible(v7_leg_a, 737, 56, v7_leg_b, 737, 56) == 1,
+        "puf_layout_hash_compatible accepts v7 legacy aliases at (737, 56)");
+    check_cond(puf_layout_hash_compatible(v7_leg_a, 875, 56, v8_struct, 875, 56) == 0,
+        "puf_layout_hash_compatible rejects v7 legacy hash spoofed at (875, 56)");
+    check_cond(puf_layout_hash_compatible(v7_leg_b, 737, 56, v8_struct, 875, 56) == 0,
+        "puf_layout_hash_compatible rejects v7 -> v8 dimension mismatch");
+    check_cond(puf_layout_hash_compatible(unknown_hash, 875, 56, v8_struct, 875, 56) == 0,
+        "puf_layout_hash_compatible rejects unknown legacy hash");
+
+    const int total_agents = 16;
+    const int horizon = 16;
+    const int minibatch_size = 256;
+    TrainContext ctx = {.rank = 0, .world_size = 1, .gpu_id = 0, .artifact_owner = 1, .nccl_id = NULL};
+
+    // Save checkpoint stamped with legacy v8 hash, then resume under new v8 structural hash.
+    char ckpt_v8[1024];
+    snprintf(ckpt_v8, sizeof(ckpt_v8), "%s/0000000000000256_legv8.bin", tmp_dir);
+    Ini ini_save = {0};
+    init_minimal_ini(&ini_save, total_agents, horizon, minibatch_size, 51, "resume_legv8_test", v8_leg);
+    PuffeRL* p_save = create_pufferl(&ini_save, &ctx);
+    rollouts(p_save);
+    train_impl(p_save, NULL);
+    puf_save_weights(p_save, ckpt_v8);
+    puf_save_train_state(&ini_save, p_save, ckpt_v8);
+    close_pufferl(p_save);
+    puf_ini_free(&ini_save);
+
+    Ini ini_res = {0};
+    init_minimal_ini(&ini_res, total_agents, horizon, minibatch_size, 52, "resume_legv8_test", v8_struct);
+    PuffeRL* p_res = create_pufferl(&ini_res, &ctx);
+    int ok = puf_resume_train_checkpoint(&ini_res, p_res, ckpt_v8);
+    check_cond(ok == 1 && p_res->global_step == 256, "CUDA resume accepts v8 legacy hash under v8 structural hash");
+    close_pufferl(p_res);
+    puf_ini_free(&ini_res);
+
+    // Save checkpoints stamped with unknown hash and spoofed v7 hash; subprocess resume must reject both.
+    const char* bad_hashes[2] = {unknown_hash, v7_leg_a};
+    const char* bad_names[2] = {"unknown", "v7_spoof"};
+    for (int k = 0; k < 2; k++) {
+        char bad_ckpt[1024];
+        snprintf(bad_ckpt, sizeof(bad_ckpt), "%s/0000000000000256_bad_%s.bin", tmp_dir, bad_names[k]);
+        Ini ini_bad = {0};
+        init_minimal_ini(&ini_bad, total_agents, horizon, minibatch_size, 60 + k, "resume_bad_test", bad_hashes[k]);
+        PuffeRL* p_bad = create_pufferl(&ini_bad, &ctx);
+        puf_save_weights(p_bad, bad_ckpt);
+        puf_save_train_state(&ini_bad, p_bad, bad_ckpt);
+        close_pufferl(p_bad);
+        puf_ini_free(&ini_bad);
+
+        char cmd[2048];
+        snprintf(cmd, sizeof(cmd), "'%s' --try-resume '%s' '%s' >/dev/null 2>&1",
+            self_exe, bad_ckpt, v8_struct);
+        int rc = system(cmd);
+        char label[128];
+        snprintf(label, sizeof(label), "CUDA resume rejects %s hash checkpoint", bad_names[k]);
+        check_cond(rc != 0, label);
+    }
+}
+
+int main(int argc, char** argv) {
     setbuf(stdout, NULL);
+    if (argc == 4 && strcmp(argv[1], "--try-resume") == 0) {
+        TrainContext ctx = {.rank = 0, .world_size = 1, .gpu_id = 0, .artifact_owner = 1, .nccl_id = NULL};
+        Ini ini = {0};
+        init_minimal_ini(&ini, 16, 16, 256, 77, "resume_try", argv[3]);
+        PuffeRL* p = create_pufferl(&ini, &ctx);
+        puf_resume_train_checkpoint(&ini, p, argv[2]);
+        close_pufferl(p);
+        puf_ini_free(&ini);
+        return 0;
+    }
+
     char tmpl[] = "/tmp/brotato_resume_test_XXXXXX";
     char* tmp_dir = mkdtemp(tmpl);
     assert(tmp_dir && "mkdtemp failed");
@@ -481,6 +565,7 @@ int main() {
 
     run_exact_resume_test(tmp_dir);
     run_curriculum_resume_test(tmp_dir);
+    run_legacy_hash_resume_test(argv[0], tmp_dir);
 
     printf("test_brotato_resume: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

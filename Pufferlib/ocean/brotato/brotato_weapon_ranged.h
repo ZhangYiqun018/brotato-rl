@@ -264,7 +264,6 @@ BT_HD static int bt_ranged_pick_target(BT_DEVICE BtState* s, float ox, float oy,
     float best_d2 = 0.0f;
     float min2 = min_range * min_range;
     for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
-        if (!s->ealive[j]) continue;
         /* Range.body_entered is delivered by Physics2DServer::flush_queries
          * before the Node callback walk (main.cpp:2392-2394). A deferred birth
          * is visible in this frame's scene snapshot, but its newly created
@@ -282,13 +281,14 @@ BT_HD static int bt_ranged_pick_target(BT_DEVICE BtState* s, float ox, float oy,
          * s->ex/s->ey, which the server has not pushed back yet. */
         float dx = s->ehx[j] - ox, dy = s->ehy[j] - oy;
         float d2 = dx * dx + dy * dy;
+        if (d2 <= min2 || (best >= 0 && d2 >= best_d2)) continue;
         /* Range-circle vs body-circle overlap (exact for two circles). */
         BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, j);
         float bx = dx + G->body_x, by = dy + G->body_y;
         float reach = detect_range + G->body_radius;
-        if (bx * bx + by * by > reach * reach) continue;
-        if (d2 <= min2) continue;
-        if ((best < 0 || d2 < best_d2) && !s->e_charmed[j]) { best = j; best_d2 = d2; }
+        if (bx * bx + by * by > reach * reach || s->e_charmed[j]) continue;
+        best = j;
+        best_d2 = d2;
     }
     if (best < 0) { *out_slot = (unsigned short)BT_RANGED_NO_TARGET; *out_dist = 0.0f; return 0; }
     *out_slot = (unsigned short)best;
@@ -609,7 +609,7 @@ BT_HD static void bt_ranged_step(BT_DEVICE BtState* s, int moving, int facing) {
                 BT_CONST_PTR(BtBodyPhysics) body = bt_kgeom(s, tgt);
                 float dx = s->ehx[tgt] + body->body_x - ox, dy = s->ehy[tgt] + body->body_y - oy;
                 float reach = detect + body->body_radius;
-                has = !(s->e_jump_flags[tgt] & 1u) && !(s->e_box[tgt] & BT_EBOX_NO_BODY)
+                has = !s->e_charmed[tgt] && !(s->e_jump_flags[tgt] & 1u) && !(s->e_box[tgt] & BT_EBOX_NO_BODY)
                       && dx * dx + dy * dy <= reach * reach;
             }
             if (!has) s->wpn_target[slot] = BT_RANGED_NO_TARGET;

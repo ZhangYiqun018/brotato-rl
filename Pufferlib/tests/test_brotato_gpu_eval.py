@@ -224,11 +224,14 @@ def test_cpu_eval_pipeline_parity_and_report_integration() -> None:
             "--sim-workers", "2",
             "--cpu-run-root", str(cpu_run_root),
             "--evals-root", str(evals_root),
+            "--action-repeat", "3",
             "--quiet",
         )
         assert res_drive.returncode == 0, res_drive.stderr
         step_dir = evals_root / run_id / str(step)
-        assert (step_dir / "eval_table.json").is_file()
+        data = json.loads((step_dir / "eval_table.json").read_text(encoding="utf-8"))
+        assert data["config"]["action_repeat"] == 3
+        assert data["timing"]["total_frames"] > data["timing"]["total_steps"]
         assert (step_dir / "eval_table.md").is_file()
         assert (evals_root / run_id / "latest.json").is_file()
 
@@ -322,6 +325,62 @@ def test_checkpoint_validation_rejects_bad_hash_and_truncated_weights() -> None:
         assert "size mismatch" in res_size.stderr
 
 
+def test_gpu_eval_legacy_v8_compatible_and_v7_unknown_rejected() -> None:
+    v8_legacy = "88b4a430b9a2a6b23a5562134653e12476ad301f760036b2ea86ac5b264ef77f"
+    v7_legacy_a = "36e3ef764e26fb65e3daec660d6513ed9aba2d6e6bad2c76413e63a86f1616b7"
+    v7_legacy_b = "a818a64207e6ae585b920b6ef74fd07fed9f80b02503313d66b5e6d553a62e61"
+    unknown_legacy = "a" * 64
+
+    with tempfile.TemporaryDirectory(prefix="bt_eval_leg_") as td:
+        root = Path(td)
+        ckpt_path = _create_synthetic_ckpt(root / "ckpts", run_id="eval_leg_v8", step=2048, hidden=16, layers=2)
+        meta_path = Path(str(ckpt_path) + ".meta.json")
+        orig_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+
+        # Legacy v8 hash must pass eval checkpoint validation and run end-to-end.
+        meta_path.write_text(json.dumps(dict(orig_meta, layout_hash=v8_legacy)) + "\n", encoding="utf-8")
+        out_dir = root / "eval_v8_leg"
+        res_ok = _run_py(
+            GPU_EVAL_TOOL,
+            "--puffer-dir", str(PUFFER_DIR),
+            "--checkpoint", str(ckpt_path),
+            "--backend", "cpu",
+            "--characters", "demon",
+            "--seeds", "1",
+            "--max-seconds", "15",
+            "--cpu-run-root", str(root / "cpu_ref"),
+            "--out-dir", str(out_dir),
+            "--quiet",
+        )
+        assert res_ok.returncode == 0, res_ok.stderr
+        report = json.loads((out_dir / "eval_table.json").read_text(encoding="utf-8"))
+        assert report["checkpoint"]["layout_hash"] == brotato_train_meta.V8_STRUCTURAL_LAYOUT_HASH
+
+        # v7 hashes (737 or spoofed 875) and unknown legacy hashes must be rejected.
+        for bad_obs, bad_hash in (
+            (737, v7_legacy_a),
+            (737, v7_legacy_b),
+            (875, v7_legacy_a),
+            (875, v7_legacy_b),
+            (875, unknown_legacy),
+        ):
+            meta_path.write_text(
+                json.dumps(dict(orig_meta, obs_size=bad_obs, layout_hash=bad_hash)) + "\n",
+                encoding="utf-8",
+            )
+            res_bad = _run_py(
+                GPU_EVAL_TOOL,
+                "--puffer-dir", str(PUFFER_DIR),
+                "--checkpoint", str(ckpt_path),
+                "--backend", "cpu",
+                "--characters", "demon",
+                "--seeds", "1",
+                check=False,
+            )
+            assert res_bad.returncode != 0
+            assert "layout_hash" in res_bad.stderr
+
+
 def test_notebook_has_eval_after_train_and_drive_evals_sync() -> None:
     nb = json.loads(NOTEBOOK_PATH.read_text(encoding="utf-8"))
     code_cells = ["".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code"]
@@ -349,6 +408,10 @@ def test_gpu_vs_cpu_exact_parity_when_gpu_bin_provided() -> None:
         root = Path(td)
         ckpt_path = _create_synthetic_ckpt(root / "ckpts", run_id="f12_gpu_parity", step=4096, hidden=16, layers=2)
         cpu_run_root = root / "cpu_ref"
+        meta_path = Path(str(ckpt_path) + ".meta.json")
+        meta = json.loads(meta_path.read_text())
+        meta["action_repeat"] = 2
+        meta_path.write_text(json.dumps(meta))
         for mode in ("argmax", "sample"):
             out_dir = root / f"gpu_{mode}"
             res = _run_py(
@@ -373,5 +436,7 @@ def test_gpu_vs_cpu_exact_parity_when_gpu_bin_provided() -> None:
             )
             assert res.returncode == 0, res.stderr
             data = json.loads((out_dir / "eval_table.json").read_text(encoding="utf-8"))
+            assert data["config"]["action_repeat"] == 2
+            assert data["timing"]["total_frames"] > data["timing"]["total_steps"]
             assert data["cpu_parity"]["exact_match"] is True, data["cpu_parity"]
             assert data["cpu_parity"]["episodes_compared"] == 4

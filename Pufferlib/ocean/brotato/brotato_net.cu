@@ -14,7 +14,7 @@
 #define BT_ENC_ITEM_ROWS   (BT_NITEMS + 1)
 #define BT_ENC_ENEMY_ROWS  (BT_NKINDS + 1)
 
-/* Layout constants pinned against brotato_state.h v7 final (BT_OBS_SIZE == 737). */
+/* Layout constants pinned against brotato_state.h v8 (BT_OBS_SIZE == 875). */
 #define BT_ENC_WPN_BASE    79
 #define BT_ENC_WPN_STRIDE  8
 #define BT_ENC_SHOP_BASE   127
@@ -22,23 +22,23 @@
 #define BT_ENC_CHAR_IDX    139
 #define BT_ENC_CRATE_KIND  169
 #define BT_ENC_CRATE_ID    170
-#define BT_ENC_HI_BASE     (BT_OBS_SIZE - BT_OBS_T_ID_HI - BT_OBS_T_STEAL - BT_OBS_T_V7)
+#define BT_ENC_HI_BASE     (BT_OBS_SIZE - BT_OBS_T_ID_HI - BT_OBS_T_STEAL - BT_OBS_T_V7 - BT_OBS_T_V8)
 #define BT_ENC_HI_WPN_BASE BT_ENC_HI_BASE
 #define BT_ENC_HI_SHOP_BASE (BT_ENC_HI_BASE + BT_WEAPON_SLOTS)
 #define BT_ENC_HI_CRATE_IDX (BT_ENC_HI_BASE + BT_WEAPON_SLOTS + 4)
-#define BT_ENC_ENKIND_BASE (BT_OBS_SIZE - BT_OBS_T_V7 + BT_OBS_T_V7_STATS + BT_OBS_T_V7_CAPS + \
+#define BT_ENC_ENKIND_BASE (BT_OBS_SIZE - BT_OBS_T_V7 - BT_OBS_T_V8 + BT_OBS_T_V7_STATS + BT_OBS_T_V7_CAPS + \
                             BT_OBS_T_V7_HITPROT + BT_OBS_T_V7_LVLEXT + BT_OBS_T_V7_ENEXT + \
                             BT_OBS_T_V7_BOSS + BT_OBS_T_V7_PROJVEL + BT_OBS_T_V7_MAT + \
                             BT_OBS_T_V7_CONSEXT + BT_OBS_T_V7_WAVEEXT + BT_OBS_T_V7_BIRTH)
 
 #define BT_ENC_NCAT_SLOTS  18  /* 1 char + 6 weapons + 4 shop offers + 1 crate + 6 enemies */
 #define BT_ENC_NRAW_ID_COLS 29 /* 12 lo/char + 11 hi buckets + 6 enemy kinds excluded from dense copy */
-#define BT_ENC_CONT_D      (BT_OBS_SIZE - BT_ENC_NRAW_ID_COLS) /* 708 */
+#define BT_ENC_CONT_D      (BT_OBS_SIZE - BT_ENC_NRAW_ID_COLS) /* 846 */
 #define BT_ENC_EMB_TOTAL   (BT_ENC_NCAT_SLOTS * BT_ENC_EMB_D)  /* 288 */
-#define BT_ENC_PACKED_RAW  (BT_ENC_CONT_D + BT_ENC_EMB_TOTAL)  /* 996 */
-#define BT_ENC_PACKED_D    (((BT_ENC_PACKED_RAW + 7) / 8) * 8) /* 1000 */
+#define BT_ENC_PACKED_RAW  (BT_ENC_CONT_D + BT_ENC_EMB_TOTAL)  /* 1134 */
+#define BT_ENC_PACKED_D    (((BT_ENC_PACKED_RAW + 7) / 8) * 8) /* 1136 */
 
-static_assert(BT_OBS_SIZE == 737, "brotato_net.cu expects v7 final BT_OBS_SIZE == 737");
+static_assert(BT_OBS_SIZE == 875, "brotato_net.cu expects v8 BT_OBS_SIZE == 875");
 static_assert(BT_ENC_HI_BASE == 473, "brotato_net.cu expects BT_OBS_T_ID_HI at offset 473");
 static_assert(BT_ENC_ENKIND_BASE == 603, "brotato_net.cu expects BT_OBS_T_V7_ENKIND at offset 603");
 static_assert((BT_ENC_CHAR_ROWS * BT_ENC_EMB_D) % 8 == 0, "char_emb must be 8-aligned");

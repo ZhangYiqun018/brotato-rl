@@ -1436,6 +1436,11 @@ void vec_log(VecEnv* vec, Dict* out, int clear) {
         puf_log(&aggregate, &env_out);
     }
     dict_set(&env_out, "n", n);
+#ifdef PUF_HAS_VEC_LOG_EXTRA
+    // Keep both lengths in the visible dashboard rows before reward breakdowns.
+    DictItem* decisions = dict_find(&extra_out, "episode_length_decisions");
+    if (decisions) dict_set(out, "env/episode_length_decisions", decisions->value);
+#endif
     for (int i = 0; i < env_out.size; i++) {
         char key[256];
         snprintf(key, sizeof(key), "env/%s", env_out.items[i].key);
@@ -2375,6 +2380,12 @@ void puf_dashboard_print(Ini* ini, PuffeRL* p, Dict* log, int epoch) {
     dash_abbrev(params, sizeof(params), (double)numel(p->policies[0].master_weights.shape));
     dash_abbrev(steps_s, sizeof(steps_s), steps);
     dash_abbrev(sps_s, sizeof(sps_s), sps);
+    if (dict_find(log, "SPS_frames")) {
+        char fps[16];
+        dash_abbrev(fps, sizeof(fps), dash_num(log, "SPS_frames", 0));
+        size_t offset = strlen(sps_s);
+        snprintf(sps_s + offset, sizeof(sps_s) - offset, "/%s", fps);
+    }
     double up = dash_num(log, "uptime", wall_clock() - p->start_time);
     dash_duration(uptime, sizeof(uptime), up);
     dash_duration(remaining, sizeof(remaining), remain_sec);
@@ -2394,8 +2405,8 @@ void puf_dashboard_print(Ini* ini, PuffeRL* p, Dict* log, int epoch) {
     if (puf_dashboard_tty && (term_cols < PUF_DASH_W || term_rows <= PUF_DASH_BASE_ROWS)) {
         char compact[512];
         snprintf(compact, sizeof(compact),
-            "PufferLib 5.0  env=%s  steps=%s  SPS=%s  score=%.3f  epoch=%s  to_go=%s",
-            env_name, steps_s, sps_s, dash_num(log, "env/score", 0), epoch_s, remaining);
+            "PufferLib 5.0  env=%s  steps=%s  %s=%s  score=%.3f  epoch=%s  to_go=%s",
+            env_name, steps_s, dict_find(log, "SPS_frames") ? "SPS/FPS" : "SPS", sps_s, dash_num(log, "env/score", 0), epoch_s, remaining);
         printf("%.*s", term_cols > 1 ? term_cols - 1 : term_cols, compact);
         if (term_rows > 1) {
             dash_eol();
@@ -2442,7 +2453,7 @@ void puf_dashboard_print(Ini* ini, PuffeRL* p, Dict* log, int epoch) {
         {"Env", env_name, "Evaluate", NULL, rollout, "Losses", "loss/total"},
         {"Params", params, "  Model", "perf/eval_model", 0, "policy", "loss/policy"},
         {"Steps", steps_s, "  Env", "perf/eval_env", 0, "value", "loss/value"},
-        {"SPS", sps_s, "  Copy", "perf/eval_copy", 0, "entropy", "loss/entropy"},
+        {dict_find(log, "SPS_frames") ? "SPS/FPS" : "SPS", sps_s, "  Copy", "perf/eval_copy", 0, "entropy", "loss/entropy"},
         {"Epoch", epoch_s, "Train", NULL, train_time, "old_kl", "loss/old_kl"},
         {"Uptime", uptime, "  Model", "perf/train_model", 0, "kl", "loss/kl"},
         {"To go", remaining, "  Misc", "perf/train_misc", 0, "clipfrac", "loss/clipfrac"},
@@ -3339,6 +3350,7 @@ void puf_save_train_state(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     DictItem* it_diffs = dict_find(env_sec, "difficulties");
     DictItem* it_curr = dict_find(env_sec, "curriculum");
     DictItem* it_endless = dict_find(env_sec, "endless");
+    DictItem* it_repeat = dict_find(env_sec, "action_repeat");
     DictItem* it_decay = dict_find(env_sec, "rw_decay_steps");
     fprintf(mfp,
         "{\n"
@@ -3387,6 +3399,9 @@ void puf_save_train_state(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     if (it_endless) {
         fprintf(mfp, ",\n  \"endless\": %d", (int)it_endless->value);
     }
+    if (it_repeat) {
+        fprintf(mfp, ",\n  \"action_repeat\": %d", (int)it_repeat->value);
+    }
     if (it_decay) {
         fprintf(mfp, ",\n  \"rw_decay_steps\": %lld", (long long)it_decay->value);
     }
@@ -3395,6 +3410,61 @@ void puf_save_train_state(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     fsync(fileno(mfp));
     fclose(mfp);
     assert(rename(meta_tmp, meta_path) == 0 && "failed to publish checkpoint metadata");
+}
+
+typedef struct {
+    const char* legacy_hash;
+    const char* structural_hash;
+    int obs_size;
+    int actions;
+} PufLegacyLayoutHashEntry;
+
+static const PufLegacyLayoutHashEntry PUF_LEGACY_LAYOUT_HASH_MAP[] = {
+    {
+        "36e3ef764e26fb65e3daec660d6513ed9aba2d6e6bad2c76413e63a86f1616b7",
+        "1b1c35998b58375a4f5bae5089c25811f8ded1e9f2748283a3f9a69624c9db8f",
+        737,
+        56,
+    },
+    {
+        "a818a64207e6ae585b920b6ef74fd07fed9f80b02503313d66b5e6d553a62e61",
+        "1b1c35998b58375a4f5bae5089c25811f8ded1e9f2748283a3f9a69624c9db8f",
+        737,
+        56,
+    },
+    {
+        "88b4a430b9a2a6b23a5562134653e12476ad301f760036b2ea86ac5b264ef77f",
+        "05fff4189455f74010c5de87b8c59f6581c9f51d5478cdf43d8f5fdcb3f532b8",
+        875,
+        56,
+    },
+};
+
+static const char* puf_resolve_legacy_layout_hash(const char* h, int obs_size, int act_n, int* mapped) {
+    *mapped = 0;
+    if (!puf_has_meta_str(h)) return h;
+    int count = (int)(sizeof(PUF_LEGACY_LAYOUT_HASH_MAP) / sizeof(PUF_LEGACY_LAYOUT_HASH_MAP[0]));
+    for (int i = 0; i < count; i++) {
+        if (strcmp(h, PUF_LEGACY_LAYOUT_HASH_MAP[i].legacy_hash) == 0
+                && obs_size == PUF_LEGACY_LAYOUT_HASH_MAP[i].obs_size
+                && act_n == PUF_LEGACY_LAYOUT_HASH_MAP[i].actions) {
+            *mapped = 1;
+            return PUF_LEGACY_LAYOUT_HASH_MAP[i].structural_hash;
+        }
+    }
+    return h;
+}
+
+static int puf_layout_hash_compatible(
+        const char* ckpt_hash, int ckpt_obs, int ckpt_act,
+        const char* cur_hash, int cur_obs, int cur_act) {
+    if (ckpt_obs != cur_obs || ckpt_act != cur_act) return 0;
+    if (!puf_has_meta_str(cur_hash) || !puf_has_meta_str(ckpt_hash)) return 0;
+    if (strcmp(ckpt_hash, cur_hash) == 0) return 1;
+    int ckpt_mapped = 0, cur_mapped = 0;
+    const char* resolved_ckpt = puf_resolve_legacy_layout_hash(ckpt_hash, ckpt_obs, ckpt_act, &ckpt_mapped);
+    const char* resolved_cur = puf_resolve_legacy_layout_hash(cur_hash, cur_obs, cur_act, &cur_mapped);
+    return (ckpt_mapped || cur_mapped) && strcmp(resolved_ckpt, resolved_cur) == 0;
 }
 
 int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
@@ -3448,8 +3518,9 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     const char* cur_commit = puf_ini_get_str(ini, "base", "git_commit");
     int hash_mismatch = 0;
     if (puf_has_meta_str(cur_hash) || puf_has_meta_str(hdr.layout_hash)) {
-        hash_mismatch = !(puf_has_meta_str(cur_hash) && puf_has_meta_str(hdr.layout_hash)
-            && strcmp(hdr.layout_hash, cur_hash) == 0);
+        hash_mismatch = !puf_layout_hash_compatible(
+            hdr.layout_hash, hdr.obs_size, hdr.act_n,
+            cur_hash, (int)OBS_SIZE, p->vec->mask_size);
     }
     if (hdr.obs_size != (int)OBS_SIZE || hdr.act_n != p->vec->mask_size
             || hdr.num_atns != (int)NUM_ATNS
@@ -3576,7 +3647,8 @@ static const char* PUF_METRICS_CSV_HEADER =
     "perf_wave1,perf_snapshot,episode_return_wave1,episode_return_snapshot,"
     "snapshot_starts,start_wave_mean,lr,ent_coef,"
     "shop_actions,shop_budget_hit_rate,"
-    "rew_kill,rew_wave,rew_death,rew_buy,rew_upgrade,rew_shaping\n";
+    "rew_kill,rew_wave,rew_death,rew_buy,rew_upgrade,rew_shaping,"
+    "sps_decisions,sps_frames,episode_length_decisions,episode_length_frames\n";
 
 static void puf_write_effective_ini(const char* path, Ini* ini) {
     char tmp_path[4128];
@@ -3665,6 +3737,10 @@ static void puf_append_metrics_csv(const char* csv_path, Dict* log) {
     fputc(',', fp); puf_csv_write_opt(fp, log, "env/rew_buy", "%.6f");
     fputc(',', fp); puf_csv_write_opt(fp, log, "env/rew_upgrade", "%.6f");
     fputc(',', fp); puf_csv_write_opt(fp, log, "env/rew_shaping", "%.6f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "SPS_decisions", "%.2f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "SPS_frames", "%.2f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/episode_length_decisions", "%.3f");
+    fputc(',', fp); puf_csv_write_opt(fp, log, "env/episode_length_frames", "%.3f");
     fputc('\n', fp);
     fclose(fp);
 }
@@ -3913,6 +3989,9 @@ TrainResult run_train(Ini* ini, TrainContext* ctx) {
         dict_set(&new_log, "train/ent_coef", (double)pufferl->current_ent_coef);
 
         vec_log(pufferl->vec, &new_log, 1);
+        dict_set(&new_log, "SPS_decisions", sps);
+        if (dict_find(&new_log, "env/frames_per_decision"))
+            dict_set(&new_log, "SPS_frames", sps * dict_get(&new_log, "env/frames_per_decision"));
 
         float losses_host[NUM_LOSSES];
         cudaMemcpy(losses_host, pufferl->losses, sizeof(losses_host),

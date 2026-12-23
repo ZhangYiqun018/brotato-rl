@@ -100,15 +100,15 @@ int main(void) {
               "no crate offer -> all crate slots and id_hi are zero");
     }
 
-    check(BT_OBS_SIZE == 737,
-          "observation width is 737 (489 v6 + 248 v7 completeness block)");
-    check(BT_OBS_TARGET == 576 && BT_OBS_T_STATS == 4 && BT_OBS_T_LOCKS == 4 &&
+    check(BT_OBS_SIZE == 875,
+          "observation width is 875 (737 v7 + 138 v8 extension)");
+    check(BT_OBS_TARGET == 714 && BT_OBS_T_STATS == 4 && BT_OBS_T_LOCKS == 4 &&
           BT_OBS_T_CRATE == 4 && BT_OBS_T_LVLRR == 1 && BT_OBS_T_ITEMS == BT_NITEMS &&
           BT_OBS_T_BAN == 1 && BT_OBS_T_LVLOFF == 4 && BT_OBS_T_ID_HI == 11 &&
-          BT_OBS_T_STEAL == 5 && BT_OBS_T_V7 == 248,
-          "the appended v7 target block is 4 + 4 + 4 + 1 + 294 + 1 + 4 + 11 + 5 + 248");
+          BT_OBS_T_STEAL == 5 && BT_OBS_T_V7 == 248 && BT_OBS_T_V8 == 138,
+          "the appended v8 target block is 4 + 4 + 4 + 1 + 294 + 1 + 4 + 11 + 5 + 248 + 138");
     check(BT_ACTIONS == 56, "action space is 56 (21 v3 + lock 21..24, ban 25..28, crate 29/30, DLC 2 meca 31..51, steal 52..55)");
-    check(BT_OBS_SIZE_PINNED == 737 && BT_OBS_SIZE == BT_OBS_SIZE_PINNED,
+    check(BT_OBS_SIZE_PINNED == 875 && BT_OBS_SIZE == BT_OBS_SIZE_PINNED,
           "the literal pin gen_obs_tables.py emits equals the composed BT_OBS_SIZE");
     check(BT_OBS_WEAPONS == 48 && BT_OBS_SHOP_EXT == 12 && BT_OBS_PROFILE == 2 &&
           BT_OBS_SHOP_ACTION == 20,
@@ -584,7 +584,8 @@ int main(void) {
     check_near(o[483], (float)(257 >> 7), 1e-6f, "crate weapon id 257 hi");
 
     printf("[12] v7 completeness block H1..H13 + P1 + DLC2 Meca (indices 489..736)\n");
-    check(BT_OBS_SIZE == 737 && BT_OBS_T_V7 == 248, "v7 total width is 737 (BT_OBS_T_V7 == 248)");
+    check(BT_OBS_SIZE == 875 && BT_OBS_T_V7 == 248 && BT_OBS_T_V8 == 138,
+          "v8 total width is 875 (BT_OBS_T_V7 == 248, BT_OBS_T_V8 == 138)");
     check_near(BT_PUDDLE_RADIUS[0] * BT_PUDDLE_SMALL[0], 40.0f, 1e-6f, "acid small radius matches literal");
     check_near(BT_PUDDLE_RADIUS[0] * BT_PUDDLE_NORMAL[0], 80.0f, 1e-6f, "acid normal radius matches literal");
     check_near(BT_PUDDLE_RADIUS[1] * BT_PUDDLE_SMALL[1], 45.0f, 1e-6f, "petrol small radius matches literal");

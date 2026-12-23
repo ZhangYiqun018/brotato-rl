@@ -169,7 +169,7 @@ def _build_fixture_drive(root: Path) -> None:
         elapsed_sec=3600.0,
         base_commit=commit_a,
         layout_hash=hash_a,
-        obs_size=737,
+        obs_size=875,
         actions=56,
     )
 
@@ -469,7 +469,6 @@ def test_f14_extended_and_legacy_csv_schema_compatibility() -> None:
         logs_dir.mkdir(parents=True, exist_ok=True)
         reports_dir = root / "reports"
 
-        # New 27-column CSV matching PUF_METRICS_CSV_HEADER, including empty optional cells.
         new_run = "run_f14_new_schema"
         header_new = (
             "agent_steps,epoch,uptime,sps,env_n,perf,score,episode_return,"
@@ -478,16 +477,17 @@ def test_f14_extended_and_legacy_csv_schema_compatibility() -> None:
             "perf_wave1,perf_snapshot,episode_return_wave1,episode_return_snapshot,"
             "snapshot_starts,start_wave_mean,lr,ent_coef,"
             "shop_actions,shop_budget_hit_rate,"
-            "rew_kill,rew_wave,rew_death,rew_buy,rew_upgrade,rew_shaping"
+            "rew_kill,rew_wave,rew_death,rew_buy,rew_upgrade,rew_shaping,"
+            "sps_decisions,sps_frames,episode_length_decisions,episode_length_frames"
         )
         rows_new = [
             header_new,
             "100000000,100,120.0,600000.0,64,2.1,20,25.0,900,2.1,0.3,0.02,0.28,1.9,0.01,0.05,18.0,22.0,95.0,"
             "2.100000,,25.000000,,0,1.000000,0.001,0.02,14.500000,0.000000,"
-            "12.000000,16.000000,-15.000000,0.000000,0.000000,-0.350000",
+            "12.000000,16.000000,-15.000000,0.000000,0.000000,-0.350000,600000,1190000,460,900",
             "500000000,500,600.0,580000.0,80,3.2,45,44.0,1100,4.0,0.25,0.01,0.24,1.7,0.01,0.04,18.2,22.0,96.0,"
             "3.200000,7.500000,32.000000,68.000000,20,2.500000,0.0008,0.015,22.250000,0.125000,"
-            "28.400000,24.000000,-15.000000,0.000000,0.000000,-0.500000",
+            "28.400000,24.000000,-15.000000,0.000000,0.000000,-0.500000,580000,1150000,565,1100",
         ]
         (logs_dir / f"{new_run}_metrics.csv").write_text("\n".join(rows_new) + "\n", encoding="utf-8")
         (logs_dir / f"{new_run}.ini").write_text(
@@ -498,6 +498,7 @@ def test_f14_extended_and_legacy_csv_schema_compatibility() -> None:
                     "character = demon",
                     "difficulty = 6",
                     "endless = 1",
+                    "action_repeat = 2",
                     "snapshot_pool_size = 256",
                     "snapshot_min_wave = 5",
                     "snapshot_max_wave = 12",
@@ -535,6 +536,11 @@ def test_f14_extended_and_legacy_csv_schema_compatibility() -> None:
             "--reports-dir", str(reports_dir), "--json",
         )
         rep_new = json.loads(res_new.stdout)
+        assert rep_new["config"]["action_repeat"] == 2
+        assert rep_new["stats"]["sps_mean"] == 590000
+        assert rep_new["stats"]["sps_frames_mean"] == 1170000
+        assert rep_new["stats"]["episode_length_decisions_last"] == 565
+        assert rep_new["stats"]["episode_length_frames_last"] == 1100
         assert rep_new["stats"]["nan_or_inf_count"] == 0
         assert rep_new["stats"]["lr_source"] == "csv"
         assert rep_new["stats"]["ent_coef_source"] == "csv"

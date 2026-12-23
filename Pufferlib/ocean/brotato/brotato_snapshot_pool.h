@@ -30,6 +30,7 @@ typedef struct BtSnapPreserve {
     int zone;
     int shop_steps;
     int shop_action_budget;
+    unsigned char shop_lock_toggle_cap;
     unsigned char endless;
     unsigned char difficulty;
     unsigned char pending_difficulty;
@@ -114,6 +115,7 @@ BT_HD static inline void bt_snap_capture_preserve(BT_DEVICE const BtState* s,
     p->zone = s->zone;
     p->shop_steps = s->shop_steps;
     p->shop_action_budget = s->shop_action_budget;
+    p->shop_lock_toggle_cap = s->shop_lock_toggle_cap;
     p->endless = s->endless;
     p->difficulty = s->difficulty;
     p->pending_difficulty = s->pending_difficulty;
@@ -136,6 +138,7 @@ BT_HD static inline void bt_restore_run_config(BT_DEVICE BtState* s, const BtSna
     s->zone = p->zone;
     s->shop_steps = p->shop_steps;
     s->shop_action_budget = p->shop_action_budget;
+    s->shop_lock_toggle_cap = p->shop_lock_toggle_cap;
     s->endless = p->endless;
     s->difficulty = p->difficulty;
     s->pending_difficulty = p->pending_difficulty;

@@ -140,6 +140,8 @@ static __device__ void btfw_write_mask(BtState* s, unsigned char* row, int mask_
     for (int a = BT_ACTIONS; a < mask_size; a++) row[a] = 0;
 }
 
+#include "brotato_action_repeat.h"
+
 // One warp per env. H ticks per launch; use_policy replaces the action with the
 // fixture policy (timing runs only). rewards/terminals/obs are [H][n] slices.
 // `cycles` (optional) receives the summed clock64 cycles per env for the H ticks.
@@ -150,7 +152,7 @@ __global__ void btfw_step_kernel(BtState* __restrict__ base, size_t stride,
         float* __restrict__ rewards, float* __restrict__ terminals, int n, int H,
         int use_policy, void* __restrict__ scratch,
         unsigned long long* __restrict__ cycles,
-        unsigned char* __restrict__ masks, int mask_size) {
+        unsigned char* __restrict__ masks, int mask_size, int repeat, BtStepStats* stats) {
     int env = blockIdx.x;
     if (env >= n) return;
     BtState* s = BTF_AT(base, stride, env);
@@ -184,8 +186,9 @@ __global__ void btfw_step_kernel(BtState* __restrict__ base, size_t stride,
         int a = use_policy ? btfw_kite_action(s, o)
                            : (int)actions[(size_t)h * (size_t)n + (size_t)env];
         float r = 0.0f, t = 0.0f;
-        bt_core_step(s, a, o, &r, &t);
+        int frames = bt_step_repeat(s, a, o, &r, &t, repeat);
         if (BTF_LANE32 == 0) {
+            if (stats) bt_record_step((BtStepStats*)((char*)stats + env * stride), frames, t);
             if (rewards) rewards[(size_t)h * (size_t)n + (size_t)env] = r;
             if (terminals) terminals[(size_t)h * (size_t)n + (size_t)env] = t;
             if (masks) btfw_write_mask(s, masks + (size_t)env * (size_t)mask_size, mask_size);

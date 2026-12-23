@@ -109,6 +109,7 @@ var _exit_code := 0
 var _movement_probe := {}
 var _scene_preload_done := false
 var _phase_counts := {"combat": 0, "shop": 0, "level_up": 0}
+var _death_cause := ""
 
 # --- full unlock (#1) ------------------------------------------------------
 var _full_unlock_report := {}
@@ -1079,6 +1080,23 @@ func _bootstrap_step() -> void:
 # Phase detection
 # ---------------------------------------------------------------------------
 
+# player.gd:631-655 先执行 die，再发送 took_damage。投射物的 from 可能仍是发射者。
+func _record_lethal_hit(player, _value, _direction, _crit, _dodge, _protected, _armor, args, _type, _one_shot) -> void:
+	if not player.dead:
+		return
+	var hitbox = args.hitbox
+	if is_instance_valid(hitbox) and hitbox.get_parent() is Projectile:
+		_death_cause = "projectile"
+	elif args.from == player:
+		_death_cause = "self"
+	elif is_instance_valid(args.from) and args.from is Enemy:
+		_death_cause = "enemy"
+	elif is_instance_valid(hitbox):
+		_death_cause = "other_hitbox"
+	else:
+		_death_cause = "effect"
+
+
 func _phase(scene, scene_name: String) -> int:
 	if scene_name == SHOP_SCENE_HINT:
 		return PHASE_SHOP
@@ -1166,11 +1184,18 @@ func _physics_process(_delta: float) -> void:
 			else:
 				player = RLTrace.find_player(tree)
 			_cached_player = player
+			if player != null and _policy_mode() and not player.is_connected("took_damage", self, "_record_lethal_hit"):
+				player.connect("took_damage", self, "_record_lethal_hit")
 	else:
 		_cached_player = null
 	if player != null:
 		_last_position = player.global_position
 		_player_seen = true
+		if _policy_mode() and (player.dead or scene._is_run_lost):
+			if _death_cause.empty():
+				_death_cause = "unknown"
+			_finish("death")
+			return
 		if _measure:
 			_measure_arena(scene, player)
 			if _finished:
@@ -1933,7 +1958,7 @@ func _build_record(step_index: int, observed: Dictionary, action: int, applied: 
 		"x": position.x,
 		"y": position.y,
 		"position_carried": 1 if position_carried else 0,
-		"obs_version": 0 if _trace.partial_mode else 7,
+		"obs_version": 0 if _trace.partial_mode else 8,
 		"obs_complete": 0 if _trace.partial_mode else 1,
 		"contract": _trace.contract_name(),
 		"difficulty": RunData.current_difficulty,
@@ -2255,6 +2280,8 @@ func _finish(reason: String) -> void:
 		"scenes_seen": _scenes_seen,
 		"phase_ticks": _phase_counts,
 		"waves_seen": RunData.current_wave,
+		"death_cause": _death_cause,
+		"action_repeat": _combat_frame_skip,
 		"player_node_seen": _player_seen,
 		"hp_first": _hp_first,
 		"hp_last": _hp_last,

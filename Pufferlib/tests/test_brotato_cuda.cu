@@ -142,6 +142,7 @@
 // host reference below is the very same core code the device code was built
 // from (only the math macros differ per pass, which is the point of layer E).
 #include "../ocean/brotato/brotato.cu"
+#include "../ocean/brotato/brotato_gpu_observe.cuh"
 
 // GPU create-path hook (src/pufferenv.h declaration; pufferl.cu calls it with
 // p->env.action_mask.data). ocean/brotato/brotato.cu implements it and defines
@@ -384,7 +385,7 @@ struct Batch {
 
     Batch(int count, int zone, int shop_steps, const char *ch, const char *wp, int endless = 0,
           int audio_rng = 1, int start_wave = 0, int particles_rng = 1, int warp_step = 0,
-          float wave_ovr = 0.0f, int unlock_all = 1, int invulnerable = 0)
+          float wave_ovr = 0.0f, int unlock_all = 1, int invulnerable = 0, int repeat = 1)
         : n(count), character(ch), weapon(wp) {
         const size_t obytes = (size_t)n * BT_OBS_SIZE * sizeof(obs_t);
         const size_t sbytes = (size_t)n * sizeof(float);
@@ -397,6 +398,7 @@ struct Batch {
         ck(cudaMemset(mask_d, 1, mbytes ? mbytes : 1), "init action mask to 1");
         kwargs = make_kwargs(zone, shop_steps, ch, wp, endless, audio_rng, start_wave, particles_rng,
                              warp_step, unlock_all, invulnerable);
+        dict_set(kwargs, "action_repeat", repeat);
         envs_d = puf_vec_create(n, kwargs, obs_d, act_d, rew_d, term_d);
         require(envs_d != nullptr, "puf_vec_create must return the device Env base");
         puf_bind_action_mask(mask_d, BT_ACTIONS);
@@ -803,6 +805,45 @@ int main(int argc, char **argv) {
                 free_mem / 1073741824.0, total_mem / 1073741824.0);
     std::printf("BT_OBS_SIZE=%d BT_ACTIONS=%d sizeof(BtState)=%zu sizeof(Env)=%zu (%.2f MiB/env)\n",
                 BT_OBS_SIZE, BT_ACTIONS, sizeof(BtState), sizeof(Env), sizeof(Env) / 1048576.0);
+
+    if (getenv("BT_REPEAT_BENCH")) {
+        constexpr int n = 6144;
+        std::vector<int> acts(n);
+        for (int i = 0; i < n; i++) acts[i] = action_for(0, i);
+        for (int wave : {1, 20}) for (int repeat : {1, 2}) {
+            Batch b(n, 0, 1, "demon", "weapon_ghost_scepter_1", 1, 0, wave, 0, 0, 0, 1, 1, repeat);
+            b.reset();
+            b.set_actions(acts.data());
+            int warmup = wave == 1 ? 10 : 1200;
+            for (int t = 0; t < warmup / repeat; t++) puf_step(b.envs_d);
+            cudaEvent_t start, end;
+            ck(cudaEventCreate(&start), "repeat start");
+            ck(cudaEventCreate(&end), "repeat end");
+            ck(cudaEventRecord(start), "repeat record");
+            int decisions = 200 / repeat;
+            for (int t = 0; t < decisions; t++) puf_step(b.envs_d);
+            ck(cudaEventRecord(end), "repeat record");
+            ck(cudaEventSynchronize(end), "repeat sync");
+            float ms;
+            ck(cudaEventElapsedTime(&ms, start, end), "repeat time");
+            b.pull_all_envs();
+            for (int i = 0; i < n; i++) {
+                const BtState& state = b.env(i)->state;
+                require(state.wave == wave && state.phase == 0 && state.ticks == warmup + 200,
+                        "repeat benchmark wave and ticks", i);
+            }
+            Dict out = {};
+            puf_vec_log_extra(b.envs_d, n, &out);
+            require(dict_get(&out, "frames_per_decision") == repeat, "repeat benchmark combat frames");
+            dict_clear(&out);
+            double sps = n * 1000.0 * decisions / ms;
+            std::printf("wave=%d repeat=%d kernel_ms=%.6f decisions/s=%.0f frames/s=%.0f\n",
+                        wave, repeat, ms / decisions, sps, repeat * sps);
+            cudaEventDestroy(start);
+            cudaEventDestroy(end);
+        }
+        return 0;
+    }
 
     if (getenv("BT_DENSE_BENCH")) {
         const int total = getenv("BT_DENSE_ENVS") ? atoi(getenv("BT_DENSE_ENVS")) : 1536;
@@ -1534,6 +1575,7 @@ int main(int argc, char **argv) {
         dict_set_str(kw, "roster_weighting", mode == 3 ? "adaptive" : "uniform");
         dict_set(kw, "roster_interval", 1);
         dict_set(kw, "shop_action_budget", 7);
+        dict_set(kw, "shop_lock_toggle_cap", 2);
         dict_set(kw, "rw_kill", 0.2);
         dict_set(kw, "rw_death", -15.0);
         dict_set(kw, "rw_buy", 0.0);
@@ -1557,6 +1599,7 @@ int main(int argc, char **argv) {
             bt_roster_select(s, &batch.config, &draws[i]);
             bt_core_init_rng(s, seed_for(i), ZONE, SHOP_STEPS, s->character, s->starting_weapon, 0);
             s->shop_action_budget = 7;
+            s->shop_lock_toggle_cap = 2;
             bt_reward_cfg_init(s, kw);
             bt_core_observe(s, expected.data() + i * BT_OBS_SIZE);
         }
@@ -1592,13 +1635,15 @@ int main(int argc, char **argv) {
                 unsigned short old = s->character;
                 if (step) {
                     float r = 0, done = 0;
-                    bt_roster_step(s, 0, o, &r, &done, &batch, &draws[i]);
+                    bt_roster_step(s, 0, o, &r, &done, &batch, &draws[i], 1);
                     require(!std::memcmp(&r, rewards + i, sizeof(float)) && done == terminals[i], "D3 reward/terminal", i);
                     if (t == 3 && done && old != s->character) {
                         switches++;
                         const BtState& fresh = gpu[i].state;
                         require(fresh.shop_action_budget == 7 && !fresh.shop_actions_used,
                                 "D3 switched character retains shop budget", i);
+                        require(fresh.shop_lock_toggle_cap == 2 && !fresh.shop_lock_toggles,
+                                "D3 switched character retains lock cap", i);
                         require(fresh.rew.kill == 0.2f && fresh.rew.death == -15.0f &&
                                 !fresh.rew.buy && !fresh.rew.upgrade && !fresh.ep_rew_death,
                                 "D3 switched character retains v2 rewards and clears counters", i);
@@ -1968,6 +2013,7 @@ int main(int argc, char **argv) {
             Dict *dk = make_kwargs(ZONE, SHOP_STEPS, "demon", "weapon_ghost_scepter_1", 1, 0, 0, 0, 0, 1, 1);
             dict_set(dk, "snapshot_pool_size", (double)POOL_SZ);
             dict_set(dk, "shop_action_budget", 7);
+            dict_set(dk, "shop_lock_toggle_cap", 2);
             dict_set(dk, "rw_kill", 0.2);
             dict_set(dk, "rw_death", -15.0);
             dict_set(dk, "snapshot_min_wave", (double)MIN_W);
@@ -2097,6 +2143,8 @@ int main(int argc, char **argv) {
                 if (!bad.empty()) fail("I2 restored BtState CPU/CUDA parity: " + bad, i);
                 require(dev_envs[i].state.shop_action_budget == 7 && !dev_envs[i].state.shop_actions_used,
                         "I2 restored episode keeps shop budget and clears usage", i);
+                require(dev_envs[i].state.shop_lock_toggle_cap == 2 && !dev_envs[i].state.shop_lock_toggles,
+                        "I2 restored shop entry keeps lock cap", i);
                 const BtState& restored = dev_envs[i].state;
                 require(restored.rew.kill == 0.2f && restored.rew.death == -15.0f &&
                         !restored.ep_rew_kill && !restored.ep_rew_wave && !restored.ep_rew_death &&
@@ -2543,12 +2591,14 @@ int main(int argc, char **argv) {
     // L. Configurable reward weights (v2 profile) + per-episode reward breakdown:
     //    CPU-vs-CUDA bit-exact parity across combat kills, wave clear, upgrade, shop buy,
     //    shaping, death, and CUDA puf_log breakdown export.
-    {
+    for (int repeat : {1, 2, 3}) {
         constexpr int NL = 4;
         constexpr int LSTEPS = 420;
         Dict *dl = make_kwargs(0, 1, "demon", "weapon_ghost_scepter", 1, 0, 0, 0, 0, 1, 0);
+        dict_set(dl, "action_repeat", repeat);
         dict_set(dl, "difficulty", 6.0);
         dict_set(dl, "shop_action_budget", 64.0);
+        dict_set(dl, "shop_lock_toggle_cap", 2.0);
         dict_set(dl, "rw_buy", 0.0);
         dict_set(dl, "rw_upgrade", 0.0);
         dict_set(dl, "rw_wave", 8.0);
@@ -2568,6 +2618,11 @@ int main(int argc, char **argv) {
         ck(cudaMalloc(&term_d, (size_t)NL * sizeof(float)), "l term");
 
         Env *lenvs_d = puf_vec_create(NL, dl, obs_d, act_d, rew_d, term_d);
+        unsigned char* lmask_d;
+        ck(cudaMalloc(&lmask_d, NL * BT_ACTIONS), "l mask");
+        puf_bind_action_mask(lmask_d, BT_ACTIONS);
+        std::vector<unsigned char> lhmask(NL * BT_ACTIONS), ldmask(NL * BT_ACTIONS);
+        std::vector<float> ldobs(NL * BT_OBS_SIZE), lhterm(NL), ldterm(NL);
         std::vector<Env> ldev(NL);
         std::vector<BtState> lhost(NL);
         std::vector<float> lhobs((size_t)NL * BT_OBS_SIZE, 0.0f);
@@ -2586,6 +2641,7 @@ int main(int argc, char **argv) {
             lhost[i].endless = 1;
             lhost[i].difficulty = 6;
             lhost[i].shop_action_budget = 64;
+            lhost[i].shop_lock_toggle_cap = 2;
             lhost[i].wave_ovr = 2.0f;
 #if !defined(__CUDA_ARCH__)
             bt_reward_cfg_init(&lhost[i], dl);
@@ -2600,26 +2656,64 @@ int main(int argc, char **argv) {
         ck(cudaMemcpy(lenvs_d, ldev.data(), (size_t)NL * sizeof(Env), cudaMemcpyHostToDevice), "l h2d ovr");
         puf_reset(lenvs_d);
         ck(cudaDeviceSynchronize(), "l reset");
+        if (repeat > 1) {
+            lhost[0].hp = 0;
+            ck(cudaMemset(&lenvs_d[0].state.hp, 0, sizeof(float)), "l first frame death");
+        }
 
-        int saw_wave = 0, saw_shop_buy = 0;
+        int saw_wave = 0, saw_shop_buy = 0, saw_lock_cap = 0;
         for (int t = 0; t < LSTEPS; t++) {
+            bool shop_step = false;
             for (int i = 0; i < NL; i++) {
                 int a = 1 + ((t + i * 3) / 10) % 8;
                 if (lhost[i].phase == 2) {
                     a = (lhost[i].crate_kind != BT_SHOP_NONE) ? BT_ACT_CRATE_TAKE : 0;
                 } else if (lhost[i].phase == 1) {
-                    if (lhost[i].shop_actions_used < 2) { a = lhost[i].shop_actions_used; saw_shop_buy = 1; }
+                    shop_step = true;
+                    int used = lhost[i].shop_actions_used;
+                    if (used < 2) a = BT_ACT_LOCK0 + 3;
+                    else if (used < 4) { a = used - 2; saw_shop_buy = 1; }
                     else a = BT_ACT_SKIP;
                 }
                 lact[i] = (float)a;
                 float tm = 0.0f;
-                bt_core_step(&lhost[i], a, &lhobs[(size_t)i * BT_OBS_SIZE], &lhrew[i], &tm);
+                int count = lhost[i].phase == 0 && !lhost[i].shop_go_pending ? repeat : 1;
+                lhrew[i] = 0;
+                for (int j = 0; j < count; j++) {
+                    float r;
+                    bt_core_step(&lhost[i], a, &lhobs[(size_t)i * BT_OBS_SIZE], &r, &tm);
+                    lhrew[i] += r;
+                    if (tm || lhost[i].phase != 0 || lhost[i].shop_go_pending) break;
+                }
+                lhterm[i] = tm;
+                bt_action_mask(&lhost[i], lhmask.data() + i * BT_ACTIONS);
+                if (lhost[i].phase == 1 && lhost[i].shop_actions_used == 2) {
+                    require(lhost[i].shop_lock_toggles == (2u << 6) &&
+                            !lhmask[i * BT_ACTIONS + BT_ACT_LOCK0 + 3] && lhmask[i * BT_ACTIONS + BT_ACT_LOCK0],
+                            "L lock cap masks only the toggled offer", i);
+                    saw_lock_cap = 1;
+                }
                 if (lhost[i].ep_rew_wave > 0.0f || lhost[i].log.rew_wave > 0.0f) saw_wave = 1;
             }
             ck(cudaMemcpy(act_d, lact.data(), (size_t)NL * sizeof(float), cudaMemcpyHostToDevice), "l h2d act");
             puf_step(lenvs_d);
             ck(cudaDeviceSynchronize(), "l step");
+            ck(cudaMemcpy(ldmask.data(), lmask_d, ldmask.size(), cudaMemcpyDeviceToHost), "l d2h mask");
+            ck(cudaMemcpy(ldobs.data(), obs_d, ldobs.size() * sizeof(float), cudaMemcpyDeviceToHost), "l d2h obs");
+            ck(cudaMemcpy(ldterm.data(), term_d, NL * sizeof(float), cudaMemcpyDeviceToHost), "l d2h terminal");
+            require(ldmask == lhmask && ldterm == lhterm, "L mask and terminal parity", t);
+            require(!memcmp(ldobs.data(), lhobs.data(), ldobs.size() * sizeof(float)), "L observation parity", t);
+            if (repeat > 1 && t == 0) require(ldterm[0] == 1, "L first frame terminates repeat");
             ck(cudaMemcpy(ldrew.data(), rew_d, (size_t)NL * sizeof(float), cudaMemcpyDeviceToHost), "l d2h rew");
+            if (shop_step) {
+                require(!std::memcmp(ldrew.data(), lhrew.data(), NL * sizeof(float)), "L shop reward bits", t);
+                bt_gpu_layout_pack(lenvs_d, 0, NL);
+                ck(cudaMemcpy(ldev.data(), lenvs_d, NL * sizeof(Env), cudaMemcpyDeviceToHost), "l shop state");
+                for (int i = 0; i < NL; i++) {
+                    std::string bad = compare_state_bytes(lhost[i], ldev[i].state, nullptr);
+                    if (!bad.empty()) fail("L shop CPU/CUDA parity: " + bad, i);
+                }
+            }
             for (int i = 0; i < NL; i++) {
                 if (!feq(ldrew[i], lhrew[i])) {
                     fail("L v2 reward CPU/CUDA mismatch at step " + std::to_string(t) +
@@ -2630,6 +2724,7 @@ int main(int argc, char **argv) {
         bt_gpu_layout_pack(lenvs_d, 0, NL);
         ck(cudaMemcpy(ldev.data(), lenvs_d, (size_t)NL * sizeof(Env), cudaMemcpyDeviceToHost), "l d2h final");
         require(saw_wave == 1 && saw_shop_buy == 1, "L exercised wave clear and shop buy under v2 config");
+        require(saw_lock_cap == 1, "L exercised shop_lock_toggle_cap=2");
         for (int i = 0; i < NL; i++) {
             require(feq(lhost[i].ep_rew_buy, 0.0f) && feq(lhost[i].log.rew_buy, 0.0f),
                     "L v2 rw_buy=0 kept ep_rew_buy/log.rew_buy at 0", i);
@@ -2660,9 +2755,146 @@ int main(int argc, char **argv) {
         dict_clear(&lout);
 
         puf_close(lenvs_d);
+        cudaFree(lmask_d);
         cudaFree(obs_d); cudaFree(act_d); cudaFree(rew_d); cudaFree(term_d);
         dict_clear(dl); std::free(dl);
-        std::printf("L. v2 configurable rewards & breakdown CPU/CUDA parity (%d steps) + Log export PASS\n", LSTEPS);
+        std::printf("L. v2 configurable rewards & breakdown CPU/CUDA parity (%d steps, K=%d) + Log export PASS\n", LSTEPS, repeat);
+    }
+
+    // M. v8 observation extension (138 new floats, BT_OBS_SIZE == 875):
+    //    CPU bt_core_observe vs GPU scalar (btgo_observe_thread_kernel) vs
+    //    GPU 32-lane warp (btgo_observe_warp_kernel) bit-exact byte parity
+    //    over every v8 module (M1..M5, P8 12-proj/bullet-hell, M6..M9).
+    {
+        constexpr int NM = 8;
+        std::vector<BtState> mhost(NM);
+        for (int i = 0; i < NM; i++) {
+            std::memset(&mhost[i], 0, sizeof(BtState));
+        }
+        // Env 0: Engineer turrets/gardens/traps + structure stats
+        bt_core_init(&mhost[0], 8001u, 0, 1, BT_CHARACTER_ENGINEER, BT_WEAPON_NONE);
+        mhost[0].px = 500.0f; mhost[0].py = 400.0f; mhost[0].pet_n = 4;
+        mhost[0].pet_alive[0] = 1; mhost[0].pet_isstruct[0] = 1; mhost[0].pet_opcode[0] = BT_ITEMEFF_TURRET; mhost[0].pet_row[0] = 441;
+        mhost[0].pet_x[0] = 600.0f; mhost[0].pet_y[0] = 400.0f; mhost[0].pet_cd[0] = 2.0f; mhost[0].pet_timer[0] = 0.5f;
+        mhost[0].pet_alive[1] = 1; mhost[0].pet_isstruct[1] = 1; mhost[0].pet_opcode[1] = BT_ITEMEFF_TURRET; mhost[0].pet_row[1] = 440;
+        mhost[0].pet_x[1] = 500.0f; mhost[0].pet_y[1] = 550.0f; mhost[0].pet_cd[1] = 4.0f; mhost[0].pet_timer[1] = 2.0f;
+        mhost[0].pet_alive[2] = 1; mhost[0].pet_isstruct[2] = 1; mhost[0].pet_opcode[2] = BT_ITEMEFF_TURRET; mhost[0].pet_row[2] = 189;
+        mhost[0].pet_x[2] = 400.0f; mhost[0].pet_y[2] = 400.0f; mhost[0].pet_cd[2] = 15.0f; mhost[0].pet_timer[2] = 7.5f;
+        mhost[0].pet_alive[3] = 1; mhost[0].pet_isstruct[3] = 1; mhost[0].pet_opcode[3] = BT_ITEMEFF_STRUCTURE; mhost[0].pet_row[3] = 245;
+        mhost[0].pet_x[3] = 750.0f; mhost[0].pet_y[3] = 400.0f; mhost[0].pet_cd[3] = 1.0e9f; mhost[0].pet_timer[3] = 1.0e9f;
+        mhost[0].structure_attack_speed = 35.0f;
+        mhost[0].scalar_effect[BT_ISTR_STRUCTURE_RANGE] = 60.0f;
+
+        // Env 1: Builder bonus_gold + wave time_left_s + Beast Master pet
+        bt_core_init(&mhost[1], 8002u, 0, 1, BT_CHARACTER_BUILDER, BT_WEAPON_NONE);
+        mhost[1].bonus_gold = 240; mhost[1].time_left = 17.5f;
+        mhost[1].pet_n = 2;
+        mhost[1].pet_alive[0] = 1; mhost[1].pet_isstruct[0] = 0; mhost[1].pet_opcode[0] = BT_ITEMEFF_HUNGRY_HUNGRY_DINOSAUR;
+        mhost[1].pet_x[0] = mhost[1].px + 90.0f; mhost[1].pet_y[0] = mhost[1].py - 40.0f;
+        mhost[1].pet_fx[0] = 0; mhost[1].summon_fx[0].fruits_eaten = 11;
+        mhost[1].pet_alive[1] = 1; mhost[1].pet_isstruct[1] = 0; mhost[1].pet_opcode[1] = BT_ITEMEFF_SCAPEGOAT;
+        mhost[1].pet_x[1] = mhost[1].px + 300.0f; mhost[1].pet_y[1] = mhost[1].py;
+        mhost[1].pet_hp[1] = 15.0f; mhost[1].pet_maxhp[1] = 30.0f;
+
+        // Env 2: Diver vuln + Romantic charmed + Time Shifter slow & mapped wave
+        bt_core_init(&mhost[2], 8003u, 0, 1, BT_CHARACTER_TIME_SHIFTER, BT_WEAPON_NONE);
+        mhost[2].wave = 4; mhost[2].time_shifter_wave_mapping[3] = 14;
+        bt_slow_enemy_time(&mhost[2], 75, 5);
+        mhost[2].e_used = 3;
+        for (int e = 0; e < 3; e++) {
+            bt_enemy_set_alive(&mhost[2], e, 1);
+            mhost[2].ex[e] = mhost[2].px + 60.0f * (float)(e + 1);
+            mhost[2].ey[e] = mhost[2].py;
+            mhost[2].ehp[e] = 250.0; mhost[2].emax[e] = 500.0;
+            mhost[2].e_charmed[e] = (unsigned char)(e == 0 ? 1 : 0);
+            mhost[2].ehitfx.total[e] = (e == 1 ? 300 : 50);
+        }
+
+        // Env 3: Droid materials_as_health + Veteran real_hp in shop + stance flags
+        bt_core_init(&mhost[3], 8004u, 0, 1, BT_CHARACTER_DROID, BT_WEAPON_NONE);
+        mhost[3].phase = 1; mhost[3].materials = 12.0f; mhost[3].hp = 4.0f; mhost[3].max_hp = 20.0f;
+        mhost[3].moving_bonuses_applied = 1; mhost[3].not_moving_bonuses_applied = 0;
+        mhost[3].half_wave_converted = 1; mhost[3].gold_step_interval = 10; mhost[3].gold_step_count = 7;
+
+        // Env 4: Baby 24 weapons (18 extra slots 6..23)
+        bt_core_init(&mhost[4], 8005u, 0, 1, BT_CHARACTER_BABY, BT_WEAPON_NONE);
+        mhost[4].scalar_effect[BT_ISTR_WEAPON_SLOT] = 24.0f;
+        mhost[4].weapon_slot_limit = 24;
+        mhost[4].wpn_count = 24;
+        for (int w = 0; w < 24; w++) {
+            mhost[4].wpn_id[w] = (unsigned short)(w % BT_NWEAPONS);
+            mhost[4].wpn_tier[w] = BT_WEAPONS[mhost[4].wpn_id[w]].tier;
+            mhost[4].wpn_cursed[w] = (unsigned char)(w & 1);
+        }
+
+        // Env 5: Bullet Hell + 15 enemy projectiles (inside & outside 70000 cutoff)
+        bt_core_init(&mhost[5], 8006u, 0, 1, BT_CHARACTER_DEMON, BT_WEAPON_NONE);
+        mhost[5].phase = 0; mhost[5].px = 500.0f; mhost[5].py = 500.0f;
+        mhost[5].bh_active = 1; mhost[5].bh_n = 12; mhost[5].bh_spawn_rate = 0.6;
+        mhost[5].pr_used = 15;
+        for (int p = 0; p < 15; p++) {
+            mhost[5].pralive[p] = 1; mhost[5].prfriendly[p] = 0; mhost[5].prsrc[p] = 0;
+            mhost[5].prx[p] = mhost[5].px + 45.0f * (float)(p + 1);
+            mhost[5].pry[p] = mhost[5].py + 10.0f * (float)(p & 3);
+            mhost[5].prvx[p] = -150.0f; mhost[5].prvy[p] = 60.0f;
+            mhost[5].prdmg[p] = 8.0 + (double)p;
+            mhost[5].pr_bhgen[p] = (unsigned char)(p >= 3 ? 0 : BT_BH_NOT_HELL);
+        }
+
+        // Env 6: Archaeologist dig sites + Poacher zones & kill progress
+        bt_core_init(&mhost[6], 8007u, 0, 1, BT_CHARACTER_POACHER, BT_WEAPON_NONE);
+        mhost[6].px = 600.0f; mhost[6].py = 600.0f;
+        mhost[6].dig_site_n = 2;
+        mhost[6].dig_sites[0] = { 650.0f, 600.0f, 5.0f, 3.0f, 1, 0 };
+        mhost[6].dig_sites[1] = { 900.0f, 600.0f, 5.0f, 1.0f, 1, 0 };
+        mhost[6].poacher_zone_n = 1;
+        mhost[6].poacher_zones[0] = { 620.0f, 600.0f, -50.0f, 0, 1 };
+        mhost[6].n_gwb = 1; mhost[6].gwb_every[0] = 3; mhost[6].gwb_kills[0] = 2;
+
+        // Env 7: Variant M8 mutations + Explorer/Gangster/Fisherman M9 spec
+        bt_core_init(&mhost[7], 8008u, 0, 1, BT_CHARACTER_VARIANT, BT_WEAPON_NONE);
+        mhost[7].tumor_mutations = 5;
+        mhost[7].item_owned[0] = 3; mhost[7].item_mutant_owned[0] = 2;
+        mhost[7].pending_steal_elite_count = 3;
+        mhost[7].generation.map_size = 33;
+        mhost[7].n_exg_active = 2;
+        mhost[7].exg_active[0] = 5; mhost[7].exg_count[5] = 2;
+        mhost[7].exg_active[1] = 9; mhost[7].exg_count[9] = 3;
+
+        BtState* md = nullptr;
+        float *mobs_thread_d = nullptr, *mobs_warp_d = nullptr;
+        ck(cudaMalloc(&md, (size_t)NM * sizeof(BtState)), "m states");
+        ck(cudaMalloc(&mobs_thread_d, (size_t)NM * BT_OBS_SIZE * sizeof(float)), "m obs thread");
+        ck(cudaMalloc(&mobs_warp_d, (size_t)NM * BT_OBS_SIZE * sizeof(float)), "m obs warp");
+        ck(cudaMemcpy(md, mhost.data(), (size_t)NM * sizeof(BtState), cudaMemcpyHostToDevice), "m h2d");
+
+        btgo_observe_thread_kernel<<<1, NM>>>(md, sizeof(BtState), mobs_thread_d, nullptr, NM);
+        btgo_observe_warp_kernel<<<(NM + BTGO_WARPS_PER_BLOCK - 1) / BTGO_WARPS_PER_BLOCK,
+                                   BTGO_WARPS_PER_BLOCK * 32>>>(
+            md, sizeof(BtState), mobs_warp_d, nullptr, NM);
+        ck(cudaDeviceSynchronize(), "m kernels");
+
+        std::vector<float> obs_cpu((size_t)NM * BT_OBS_SIZE, 0.0f);
+        std::vector<float> obs_gpu_t((size_t)NM * BT_OBS_SIZE, 0.0f);
+        std::vector<float> obs_gpu_w((size_t)NM * BT_OBS_SIZE, 0.0f);
+        ck(cudaMemcpy(obs_gpu_t.data(), mobs_thread_d, obs_gpu_t.size() * sizeof(float), cudaMemcpyDeviceToHost), "m d2h t");
+        ck(cudaMemcpy(obs_gpu_w.data(), mobs_warp_d, obs_gpu_w.size() * sizeof(float), cudaMemcpyDeviceToHost), "m d2h w");
+
+        for (int i = 0; i < NM; i++) {
+            bt_core_observe(&mhost[i], &obs_cpu[(size_t)i * BT_OBS_SIZE]);
+            const float* c = &obs_cpu[(size_t)i * BT_OBS_SIZE];
+            const float* gt = &obs_gpu_t[(size_t)i * BT_OBS_SIZE];
+            const float* gw = &obs_gpu_w[(size_t)i * BT_OBS_SIZE];
+            for (int k = 0; k < BT_OBS_SIZE; k++) {
+                if (std::memcmp(&c[k], &gt[k], sizeof(float)) != 0)
+                    fail("M v8 CPU vs GPU thread obs mismatch at idx " + std::to_string(k), i);
+                if (std::memcmp(&c[k], &gw[k], sizeof(float)) != 0)
+                    fail("M v8 CPU vs GPU warp obs mismatch at idx " + std::to_string(k), i);
+            }
+        }
+        cudaFree(md); cudaFree(mobs_thread_d); cudaFree(mobs_warp_d);
+        std::printf("M. v8 obs (%d floats) CPU vs GPU thread & GPU 32-lane warp bit-exact parity (%d envs) PASS\n",
+                    (int)BT_OBS_SIZE, NM);
     }
 
     std::printf("PASS: device kernel is bit-exact with the host core over every compared field\n");
