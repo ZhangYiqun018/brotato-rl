@@ -155,6 +155,8 @@ def check_scripts(pack: Path, timeout: float = 180.0) -> tuple[bool, str]:
     ]
     tmp_home = tempfile.TemporaryDirectory(prefix="brotato_pck_chk_")
     env = dict(os.environ)
+    # WSLg 的音频连接可能阻塞 Godot 脚本检查。
+    env.setdefault("PULSE_SERVER", "unix:/tmp/brotato-no-pulse")
     env["HOME"] = tmp_home.name
     env["XDG_DATA_HOME"] = os.path.join(tmp_home.name, ".local", "share")
     env["XDG_CONFIG_HOME"] = os.path.join(tmp_home.name, ".config")
