@@ -21,7 +21,7 @@ extends Reference
 #         shop_items_container.gd:250  on_shop_item_ban_button_pressed(item) (25..28 ban offer;
 #                                      shop_item.ban_item() pushes banned_items, token -= 1, then
 #                                      base_shop.gd:844 on_shop_item_banned removes the offer)
-#   level-up upgrades_ui_player_container.gd:175 _on_RerollButton_pressed()  (level-up 4 reroll)
+#   level-up upgrades_ui_player_container.gd:303 _on_RerollButton_pressed()  (level-up 4 reroll)
 #         ...:216 / :222               _on_TakeButton_pressed / _on_DiscardButton_pressed (crate 29/30)
 #                                      -> main.gd:1145 RunData.add_item / main.gd:1148 RunData.add_gold
 #
@@ -33,6 +33,9 @@ extends Reference
 
 var notes := []
 var shop_actions_done := 0
+var shop_action_budget := 0
+var shop_actions_used := 0
+var shop_budget_hits := 0
 var shop_rerolls := 0
 var shop_skips := 0
 var shop_buys := 0
@@ -156,7 +159,6 @@ func _buy_shop_slot(shop, slot_idx: int, meca_option: int = 0) -> Dictionary:
 	shop_buys += 1
 	if meca_option == 1:
 		shop_buys_opt1 += 1
-	shop_actions_done += 1
 	return {
 		"ok": true,
 		"kind": "buy_weapon" if data is WeaponData else "buy_item",
@@ -192,7 +194,6 @@ func _dismantle_shop_slot(shop, slot_idx: int) -> Dictionary:
 	if slot.active or int(RunData.get_player_meca_parts(0)) <= parts_before:
 		return _fail("shop_slot_%d_dismantle_not_applied" % slot_idx)
 	shop_dismantles += 1
-	shop_actions_done += 1
 	return {"ok": true, "kind": "dismantle", "slot": slot_idx}
 
 
@@ -242,7 +243,6 @@ func _mechanize_weapon_slot(shop, slot_idx: int, option: int) -> Dictionary:
 	if int(RunData.get_player_meca_parts(0)) != parts_before - cost:
 		return _fail("mechanize_slot_%d_not_applied" % slot_idx)
 	shop_mechanizes += 1
-	shop_actions_done += 1
 	return {
 		"ok": true,
 		"kind": "mechanize",
@@ -280,11 +280,61 @@ func _steal_shop_slot(shop, slot_idx: int) -> Dictionary:
 	if slot.active:
 		return _fail("shop_slot_%d_steal_not_applied" % slot_idx)
 	shop_steals += 1
-	shop_actions_done += 1
 	return {"ok": true, "kind": "steal_weapon" if data is WeaponData else "steal_item", "slot": slot_idx}
 
 
+func shop_budget_exhausted() -> bool:
+	return shop_action_budget > 0 and shop_actions_used >= shop_action_budget
+
+
+func policy_mask(phase: int, scene, policy, obs: PoolRealArray) -> PoolByteArray:
+	if phase == 1 and shop_budget_exhausted():
+		var skip := PoolByteArray()
+		skip.resize(action_count)
+		for i in range(action_count):
+			skip[i] = 0
+		skip[14 if clean_actions else 8] = 1
+		return skip
+	if clean_actions:
+		return live_action_mask(phase, scene)
+	var mask: PoolByteArray = policy.legal_mask_for(obs)
+	if mask.empty():
+		return mask
+	if phase == 2:
+		var container = scene._upgrades_ui._get_player_container(0)
+		if container.is_showing_item():
+			var item = container._item_data
+			if item is WeaponData and not RunData.can_take_weapon(item, 0):
+				mask[29] = 0
+		else:
+			mask[4] = int(container._reroll_button.visible and RunData.get_player_gold(0) >= container._reroll_price)
+		return mask
+	var slots = scene._get_shop_items_container(0)
+	var locking_disabled = RunData.get_player_effect_bool(Keys.disable_item_locking_hash, 0)
+	var weapons_locked = RunData.get_player_effect_bool(Keys.lock_current_weapons_hash, 0)
+	if weapons_locked:
+		for i in range(9, 21):
+			mask[i] = 0
+	if RunData.get_player_locked_shop_items(0).size() >= ItemService.NB_SHOP_ITEMS:
+		mask[4] = 0
+	for i in range(4):
+		var slot = slots._shop_items[i]
+		var active: bool = slot.active and slot.item_data != null
+		if locking_disabled or not active or not slot.item_data.is_lockable:
+			mask[21 + i] = 0
+		if not active or not slot._ban_button.visible or RunData.players_data[0].banned_items.has(slot.item_data.my_id_hash):
+			mask[25 + i] = 0
+		if mask.size() > 52 + i:
+			mask[52 + i] = int(active and slots.item_steals > 0 and (slot.item_data is ItemData or slots._can_weapon_be_bought(slot)))
+	return mask
+
+
 func shop_action(shop, action: int) -> Dictionary:
+	if shop_budget_exhausted():
+		shop_budget_hits += 1
+		action = 14 if clean_actions else 8
+	shop_actions_used += 1
+	shop_actions_done += 1
 	if shop == null:
 		return _fail("shop_scene_missing")
 	if clean_actions:
@@ -293,12 +343,10 @@ func shop_action(shop, action: int) -> Dictionary:
 		if action == 13:
 			shop._on_RerollButton_pressed(0)
 			shop_rerolls += 1
-			shop_actions_done += 1
 			return {"ok": true, "kind": "reroll"}
 		if action == 14:
 			shop._on_GoButton_pressed(0)
 			shop_skips += 1
-			shop_actions_done += 1
 			return {"ok": true, "kind": "skip"}
 		if action >= 15 and action <= 20:
 			if RunData.get_player_effect_bool(Keys.lock_current_weapons_hash, 0):
@@ -318,7 +366,6 @@ func shop_action(shop, action: int) -> Dictionary:
 					shop._on_item_combine_button_pressed(wdata, 0)
 					if RunData.get_player_weapons(0).size() == count_before - 1:
 						shop_combines += 1
-						shop_actions_done += 1
 						return {"ok": true, "kind": "combine", "slot": wslot,
 							"weapon": str(wdata.get("my_id"))}
 			if not shop.has_method("_on_item_discard_button_pressed"):
@@ -327,7 +374,6 @@ func shop_action(shop, action: int) -> Dictionary:
 			if RunData.get_player_weapons(0).size() != count_before - 1:
 				return _fail("shop_recycle_not_applied")
 			shop_recycles += 1
-			shop_actions_done += 1
 			return {"ok": true, "kind": "recycle", "slot": wslot,
 				"weapon": str(wdata.get("my_id"))}
 		if action >= 21 and action <= 24:
@@ -340,12 +386,10 @@ func shop_action(shop, action: int) -> Dictionary:
 	if action == 4:
 		shop._on_RerollButton_pressed(0)
 		shop_rerolls += 1
-		shop_actions_done += 1
 		return {"ok": true, "kind": "reroll"}
 	if action == 8:
 		shop._on_GoButton_pressed(0)
 		shop_skips += 1
-		shop_actions_done += 1
 		return {"ok": true, "kind": "skip"}
 	# Recycle owned weapon slot (action-9) through base_shop.gd
 	# _on_item_discard_button_pressed(weapon_data, player_index): the game's own
@@ -360,7 +404,6 @@ func shop_action(shop, action: int) -> Dictionary:
 		var recycle_weapon = weapons[recycle_slot]
 		shop._on_item_discard_button_pressed(recycle_weapon, 0)
 		shop_recycles += 1
-		shop_actions_done += 1
 		return {"ok": true, "kind": "recycle", "slot": recycle_slot,
 			"weapon": str(recycle_weapon.get("my_id"))}
 	# Combine owned weapon slot (action-15) through base_shop.gd
@@ -377,17 +420,12 @@ func shop_action(shop, action: int) -> Dictionary:
 		var combine_weapon = cweapons[combine_slot]
 		if combine_weapon.get("upgrades_into") == null:
 			return _fail("combine_slot_%d_no_upgrade_target" % combine_slot)
-		var duplicates := 0
-		for weapon in cweapons:
-			if weapon != null and ItemService.is_same_weapon(weapon, combine_weapon):
-				duplicates += 1
-		if duplicates < 2:
-			return _fail("combine_slot_%d_no_duplicate" % combine_slot)
+		if not RunData.can_combine(combine_weapon, 0):
+			return _fail("combine_slot_%d_ineligible" % combine_slot)
 		if not shop.has_method("_on_item_combine_button_pressed"):
 			return _fail("shop_combine_handler_missing")
 		shop._on_item_combine_button_pressed(combine_weapon, 0)
 		shop_combines += 1
-		shop_actions_done += 1
 		return {"ok": true, "kind": "combine", "slot": combine_slot,
 			"weapon": str(combine_weapon.get("my_id"))}
 	if action >= 21 and action <= 24:
@@ -524,7 +562,6 @@ func _shop_lock_toggle(shop, slot: int) -> Dictionary:
 	if bool(item.locked) == was_locked:
 		return _fail("shop_slot_%d_lock_not_applied" % slot)
 	shop_locks += 1
-	shop_actions_done += 1
 	return {"ok": true, "kind": "unlock" if was_locked else "lock", "slot": slot}
 
 
@@ -547,6 +584,8 @@ func _shop_ban_offer(shop, slot: int) -> Dictionary:
 		return _fail("shop_slot_%d_empty" % slot)
 	if item.item_data is WeaponData:
 		return _fail("shop_slot_%d_ban_weapon_unsupported" % slot)
+	if not item._ban_button.visible:
+		return _fail("shop_slot_%d_ban_hidden" % slot)
 	if ban_tokens() <= 0:
 		return _fail("shop_ban_no_tokens")
 	if RunData.players_data[0].banned_items.has(item.item_data.my_id_hash):
@@ -556,7 +595,6 @@ func _shop_ban_offer(shop, slot: int) -> Dictionary:
 	if ban_tokens() != tokens_before - 1:
 		return _fail("shop_slot_%d_ban_not_applied" % slot)
 	shop_bans += 1
-	shop_actions_done += 1
 	return {"ok": true, "kind": "ban", "slot": slot}
 
 
@@ -610,11 +648,11 @@ func level_up_action(ui, action: int) -> Dictionary:
 	if ui == null:
 		return _fail("upgrades_ui_missing")
 	var container = ui._get_player_container(0)
+	if container != null and container._button_pressed:
+		return _fail("level_up_button_delay_active")
 	if clean_actions:
-		if container != null and typeof(container.get("_button_pressed")) == TYPE_BOOL and bool(container.get("_button_pressed")):
-			return _fail("level_up_button_delay_active")
 		if action == 13:
-			return _level_up_reroll(ui, container)
+			return _level_up_reroll(container)
 		if action == 29 or action == 30:
 			return _crate_action(container, action)
 		var slot_idx: int = action - 25
@@ -627,7 +665,7 @@ func level_up_action(ui, action: int) -> Dictionary:
 		level_ups_chosen += 1
 		return {"ok": true, "kind": "level_up", "offer": slot_idx}
 	if action == 4:
-		return _level_up_reroll(ui, container)
+		return _level_up_reroll(container)
 	if action == 29 or action == 30 or action == 51:
 		return _crate_action(container, action)
 	if action < 0 or action > 3:
@@ -640,16 +678,21 @@ func level_up_action(ui, action: int) -> Dictionary:
 	return {"ok": true, "kind": "level_up", "offer": action}
 
 
-# Level-up 4: the UI's own reroll button (upgrades_ui_player_container.gd:175):
+# Level-up 4: the UI's own reroll button (upgrades_ui_player_container.gd:303):
 # it debits the reroll price and re-rolls the four offers.  The handler itself
 # refuses when the price is unaffordable, so a rejected reroll keeps that reason.
-func _level_up_reroll(ui, container) -> Dictionary:
+func _level_up_reroll(container) -> Dictionary:
 	if container == null or not container.has_method("_on_RerollButton_pressed"):
 		return _fail("level_up_reroll_handler_missing")
+	if container.is_showing_item() or not container._reroll_button.visible:
+		return _fail("level_up_reroll_hidden")
 	var gold_before = RunData.get_player_gold(0)
-	var offers_before = str(level_up_offers(ui))
+	var price = container._reroll_price
+	if gold_before < price:
+		return _fail("level_up_reroll_insufficient_gold")
+	var count_before = container._reroll_count
 	container._on_RerollButton_pressed()
-	if RunData.get_player_gold(0) == gold_before and str(level_up_offers(ui)) == offers_before:
+	if container._reroll_count != count_before + 1 or RunData.get_player_gold(0) != gold_before - price:
 		return _fail("level_up_reroll_not_applied")
 	level_up_rerolls += 1
 	return {"ok": true, "kind": "level_up_reroll"}
@@ -722,28 +765,15 @@ func _crate_action(container, action: int) -> Dictionary:
 
 # A chosen upgrade must reduce the pending list for player 0 or change a stat.
 func verify_level_up(ui, before: Dictionary, kind: String = "") -> Dictionary:
-	var pending := -1
-	if ui != null and ui.get("_upgrades_to_process") != null:
-		var lists = ui.get("_upgrades_to_process")
-		if typeof(lists) == TYPE_ARRAY and lists.size() > 0 and typeof(lists[0]) == TYPE_ARRAY:
-			pending = lists[0].size()
-	var now := {
-		"max_hp": RunData.get_player_max_health(0),
-		"level": RunData.get_player_level(0),
-		"pending": pending,
-		"gold": RunData.get_player_gold(0),
-		"item_count": RunData.get_player_items(0).size(),
-		"weapon_sig": _weapons_sig(),
-		"meca_parts": int(RunData.get_player_meca_parts(0)),
-		"offers": str(level_up_offers(ui))
-	}
+	var now := level_up_snapshot(ui)
+	var pending := int(now["pending"])
 	var applied := 0
 	var error := ""
 	if kind == "level_up_reroll":
-		if now["gold"] != before.get("gold", now["gold"]) or str(level_up_offers(ui)) != str(before.get("offers", "")):
+		if now["reroll_count"] == before["reroll_count"] + 1 and now["gold"] == before["gold"] - before["reroll_price"] and now["offers"] != before["offers"]:
 			applied = 1
 		else:
-			error = "reroll neither debited gold nor changed the offers"
+			error = "reroll count, price or candidates mismatch"
 	elif kind == "crate_take" or kind == "crate_take_opt1":
 		if int(now["item_count"]) == int(before.get("item_count", now["item_count"])) + 1 or str(now["weapon_sig"]) != str(before.get("weapon_sig", "")):
 			applied = 1
@@ -767,6 +797,10 @@ func verify_level_up(ui, before: Dictionary, kind: String = "") -> Dictionary:
 
 
 func level_up_snapshot(ui) -> Dictionary:
+	var container = ui._get_player_container(0)
+	var offers := []
+	for data in level_up_offers(ui):
+		offers.append([data.upgrade_id, data.tier] if data != null else null)
 	var pending := -1
 	if ui != null and ui.get("_upgrades_to_process") != null:
 		var lists = ui.get("_upgrades_to_process")
@@ -780,7 +814,9 @@ func level_up_snapshot(ui) -> Dictionary:
 		"item_count": RunData.get_player_items(0).size(),
 		"weapon_sig": _weapons_sig(),
 		"meca_parts": int(RunData.get_player_meca_parts(0)),
-		"offers": str(level_up_offers(ui))
+		"offers": offers,
+		"reroll_count": container._reroll_count,
+		"reroll_price": container._reroll_price
 	}
 
 
@@ -860,7 +896,7 @@ func live_action_mask(phase: int, scene) -> PoolByteArray:
 							mask[9 + i] = 1
 					elif sdata is ItemData:
 						mask[9 + i] = 1
-				if ban_ok and (sdata is ItemData) and not RunData.players_data[0].banned_items.has(sdata.my_id_hash):
+				if ban_ok and sitem._ban_button.visible and (sdata is ItemData) and not RunData.players_data[0].banned_items.has(sdata.my_id_hash):
 					mask[21 + i] = 1
 				if n_act >= 35 and not lock_disabled and not bool(sitem.locked) and bool(sdata.get("is_lockable")):
 					mask[31 + i] = 1
@@ -901,6 +937,9 @@ func live_action_mask(phase: int, scene) -> PoolByteArray:
 func report() -> Dictionary:
 	return {
 		"shop_actions": shop_actions_done,
+		"shop_action_budget": shop_action_budget,
+		"shop_actions_used": shop_actions_used,
+		"shop_budget_hits": shop_budget_hits,
 		"shop_buys": shop_buys,
 		"shop_buys_opt1": shop_buys_opt1,
 		"shop_dismantles": shop_dismantles,

@@ -139,6 +139,7 @@ def _sim_worker(task: dict[str, Any]) -> dict[str, Any]:
         weapon=int(task["sim_weapon"]),
         zone=int(task["zone"]),
         shop_steps=1,
+        shop_action_budget=task["shop_action_budget"],
         policy=None,
         script=eval_game.ScriptPolicy(),
         max_steps=int(task["max_steps"]),
@@ -200,6 +201,7 @@ def run_sim_table(
             tasks.append(
                 {
                     "binary": str(binary),
+                    "shop_action_budget": artifact["layout"].get("shop_action_budget", 64),
                     "weights": str(weights),
                     "dims": list(dims),
                     "seed": seed,

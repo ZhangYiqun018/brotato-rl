@@ -182,6 +182,38 @@ def test_checkpoint_drives_demon_with_repeated_combat_actions(live_root, tmp_pat
     assert obs == pytest.approx(rows[0]["obs"], rel=0, abs=1e-5)
 
 
+def test_policy_lock_budget_resets_each_visit(live_root, tmp_path):
+    from tests.test_brotato_gpu_eval import _create_synthetic_ckpt, export_policy
+    import brotato_real_eval as real
+
+    checkpoint = _create_synthetic_ckpt(tmp_path, "budget", 1, 16, 2)
+    meta = Path(str(checkpoint) + ".meta.json")
+    meta.write_text(json.dumps(dict(json.loads(meta.read_text()), shop_action_budget=2)))
+    core = export_policy.read_core_schema()
+    layout = export_policy.build_layout(core.obs_size, 16, 2, 56, False,
+                                        encoder_cfg=core.constants.get("brotato_encoder"))
+    export_policy.write_trainer_checkpoint(
+        str(checkpoint), layout, lambda name, i: float(name == "decoder.weight" and i // 16 == 21))
+    bundle = real.brotato_policy_io.export_checkpoint_bundle(
+        ROOT, checkpoint, tmp_path, "", "", None, None, None, False, False, None)
+    native = real.build_native(tmp_path, Path.home() / "tools/godot-src/modules/gdnative/include")
+    result, trace = run_game(
+        live_root, "policy_lock", _timeout=210, BROTATO_WATCHDOG="180",
+        BROTATO_RL_INVULNERABLE="1", BROTATO_RL_WAVE_SECONDS="3", BROTATO_MAX_SECONDS="22",
+        BROTATO_ACTION_SOURCE="policy", BROTATO_POLICY="1", BROTATO_RL_ACTION_MODE="argmax",
+        BROTATO_RL_POLICY_ARTIFACT=bundle["policy_path"], BROTATO_RL_POLICY_SO=str(native))
+    assert result.returncode == 0, result.stdout + result.stderr
+    shops = [row for row in map(json.loads, trace.read_text().splitlines()) if row["phase"] == 1]
+    assert [row["action"] for row in shops[:6]] == [21, 21, 8] * 2
+    for row in shops[2::3]:
+        assert row["decision_mask"][8] == sum(row["decision_mask"]) == 1
+    assert all(row["action_applied"] for row in shops)
+    progress = json.loads(Path(str(trace) + ".summary.json").read_text())["progression"]
+    assert progress["shop_action_budget"] == 2
+    assert progress["shop_actions"] == len(shops)
+    assert progress["shop_budget_hits"] == progress["shop_skips"] == len(shops) // 3
+
+
 def test_unknown_starting_weapon_fails_closed_before_the_run(live_root):
     result, trace = run_game(live_root, "badweapon",
                              BROTATO_RL_WEAPON="weapon_this_does_not_exist")

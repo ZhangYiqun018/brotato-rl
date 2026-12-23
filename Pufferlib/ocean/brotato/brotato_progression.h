@@ -197,8 +197,9 @@ BT_HD static void bt_progress_roll_upgrade(BT_DEVICE BtState* s) {
             int pick = (int)bt_rng_bounded(&s->rng, (unsigned int)n);
             int index = 0;
             for (int i = 0; i < BT_NUPGRADES; i++) {
-                if (BT_UPGRADES[i].tier != tier) continue;
-                if (pick-- == 0) { index = i; break; }
+                int row = BT_UPGRADE_DRAW_ORDER[i];  /* item_service.gd:265,948 */
+                if (BT_UPGRADES[row].tier != tier) continue;
+                if (pick-- == 0) { index = row; break; }
             }
             s->lvl_offers[slot] = (unsigned short)(index + 1);
             if (tries >= 50 || bt_upgrade_allowed(s, index, slot)) break;

@@ -313,6 +313,24 @@ def test_real_eval_repeat_metadata_and_seed_validation(tmp_path) -> None:
     assert result.returncode == 2 and "无重复" in result.stderr
 
 
+def test_shop_action_budget_sources(tmp_path):
+    config = tmp_path / "train.ini"
+    assert export_policy.resolve_shop_action_budget({}, config) == 64
+    config.write_text("[env]\nshop_action_budget = 7 ; per visit\n")
+    assert export_policy.resolve_shop_action_budget({}, config) == 7
+    checkpoint = _create_synthetic_trainer_ckpt(tmp_path, "budget", 1, 16, 2)
+    exported = _run_py(POLICY_IO, "export", "--checkpoint", str(checkpoint),
+                       "--policies-root", str(tmp_path), "--config", str(config))
+    bundle = json.loads(exported.stdout)
+    assert json.loads(Path(bundle["policy_path"]).read_text())["layout"]["shop_action_budget"] == 7
+    assert json.loads(Path(bundle["meta_path"]).read_text())["shop_action_budget"] == 7
+    for value in (0, 2):
+        assert export_policy.resolve_shop_action_budget({"shop_action_budget": value}, config) == value
+    for value in (True, 1.5, -1, 2**31):
+        with pytest.raises(ValueError):
+            export_policy.resolve_shop_action_budget({"shop_action_budget": value}, config)
+
+
 def test_real_eval_concurrency_and_memory_guards() -> None:
     assert eval_game.MAX_GAME_JOBS == 6
     assert eval_game.game_parallel(12) == 6

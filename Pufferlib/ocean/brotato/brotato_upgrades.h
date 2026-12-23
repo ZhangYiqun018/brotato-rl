@@ -58,7 +58,7 @@ BT_HOST_ONLY(static inline const char* bt_stat_display_name(int stat) {
 
 typedef struct { unsigned char stat, tier; float value; } BtUpgrade;
 
-/* BT_UPGRADES index order is the core's own draw order.  Row 0 stays a tier-1
+/* BT_UPGRADES uses stable stat ids.  Row 0 stays a tier-1
  * row because bt_core_observe emits it as the empty-slot encoding (an
  * absent level-up slot).  BtState.lvl_offers[] / lvl_prev[] store a row as
  * `row + 1`, so 0 is the unambiguous "no offer" marker. */
@@ -128,6 +128,13 @@ BT_TABLE BtUpgrade BT_UPGRADES[BT_NUPGRADES] = {
     { 18, 2, 30.0f },           /* upgrade_range_2 */
     { 18, 3, 45.0f },           /* upgrade_range_3 */
     { 18, 4, 60.0f },           /* upgrade_range_4 */
+};
+
+BT_TABLE unsigned short BT_UPGRADE_DRAW_ORDER[BT_NUPGRADES] = {
+    9, 10, 11, 48, 49, 50, 51, 36, 37, 38, 39, 0, 1, 2, 3, 4,
+    5, 6, 7, 56, 57, 58, 59, 40, 41, 42, 43, 25, 26, 27, 16, 17,
+    18, 19, 20, 21, 22, 23, 60, 61, 62, 63, 29, 30, 31, 12, 13, 14,
+    15, 32, 33, 34, 28, 35, 44, 45, 46, 47, 24, 8, 52, 53, 54, 55,
 };
 
 /* Upgrade resources the level-up picker can never return (absent from

@@ -75,6 +75,7 @@ from __future__ import annotations
 import argparse
 import ast
 import base64
+import configparser
 import hashlib
 import json
 import os
@@ -2062,13 +2063,26 @@ def build_artifact(checkpoint_path, tensors, obs_size, hidden, layers, actions,
     return artifact
 
 
+def resolve_shop_action_budget(meta: dict, config_path: Path) -> int:
+    if "shop_action_budget" in meta:
+        budget = meta["shop_action_budget"]
+    else:
+        config = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=(";", "#"))
+        config.read(config_path, encoding="utf-8")
+        budget = config.getint("env", "shop_action_budget", fallback=64)
+    if type(budget) is not int or not 0 <= budget <= 2147483647:
+        raise ValueError("shop_action_budget 必须是非负的 32 位整数")
+    return budget
+
+
 def export(checkpoint_path: str, output_path: str, obs_size, hidden: int,
            layers: int, actions: int, continuous: bool = False,
            overwrite: bool = True,
            core_dir=None, train_revision=None,
            combat_frame_skip=None, fast_v44: bool = False,
            fast_v45: bool = False, fast_v46: bool = False,
-           fast_v47: bool = False, linear_encoder: bool = False) -> dict:
+           fast_v47: bool = False, linear_encoder: bool = False,
+           shop_action_budget: int | None = None) -> dict:
     if (fast_v44 or fast_v45 or fast_v46 or fast_v47) and core_dir is None:
         core_dir = DEFAULT_CORE_DIR.parent / "brotato_fast"
     core = read_core_schema(core_dir, legacy_obs_size=obs_size)
@@ -2119,6 +2133,11 @@ def export(checkpoint_path: str, output_path: str, obs_size, hidden: int,
                               arch_override=arch_override,
                               is_v46_layout=use_v46_layout,
                               encoder_cfg=encoder_cfg)
+    if shop_action_budget is None:
+        sidecar = Path(str(checkpoint_path) + ".meta.json")
+        meta = json.loads(sidecar.read_text(encoding="utf-8")) if sidecar.is_file() else {}
+        shop_action_budget = resolve_shop_action_budget(meta, DEFAULT_CORE_DIR.parents[1] / "config/brotato.ini")
+    artifact["layout"]["shop_action_budget"] = shop_action_budget
     if not overwrite and os.path.exists(output_path):
         raise ExportError("output already exists: %s" % output_path)
     tmp = output_path + ".tmp"

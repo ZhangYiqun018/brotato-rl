@@ -210,6 +210,7 @@ def resolve_checkpoint_info(
         "hidden_size": hidden,
         "num_layers": layers,
         "binary_verified": bin_path is not None,
+        "shop_action_budget": export_policy.resolve_shop_action_budget(ckpt_meta, config_path),
     }
 
 
@@ -281,6 +282,7 @@ def run_gpu_episodes(
             "eval-table",
             str(ckpt_info["path"]),
             f"--config={config_path}",
+            f"--shop-action-budget={ckpt_info['shop_action_budget']}",
             f"--tasks={tasks_tsv}",
             f"--out={out_jsonl}",
             f"--action-mode={action_mode}",
@@ -379,6 +381,7 @@ def run_cpu_episodes(
             overwrite=True,
             core_dir=puffer_dir / "ocean" / "brotato",
             train_revision=str(ckpt_info["base_commit"]),
+            shop_action_budget=ckpt_info["shop_action_budget"],
         )
         weights, dims = eval_game.write_policy_weights(artifact, tmp)
 
@@ -782,6 +785,7 @@ def evaluate_checkpoint(
             "zone": int(zone),
             "start_wave": 1,
             "snapshot_pool_disabled": True,
+            "shop_action_budget": ckpt_info["shop_action_budget"],
             "curriculum_disabled": True,
             "action_mode": action_mode,
             "max_seconds": int(max_seconds),

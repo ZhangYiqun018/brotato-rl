@@ -53,6 +53,7 @@ typedef struct BtGpuEvalConfig {
     int endless;       /* 0 or 1 */
     int zone;          /* 0..2 */
     int shop_steps;
+    int shop_action_budget;
     int audio_rng;
     int particles_rng;
     int unlock_all;
@@ -281,7 +282,7 @@ __global__ void bt_eval_count_active_kernel(
 
 __global__ void bt_eval_init_kernel(
         Env* __restrict__ envs, int num_envs,
-        int zone, int shop_steps, int audio_rng, int particles_rng,
+        int zone, int shop_steps, int shop_action_budget, int audio_rng, int particles_rng,
         struct BtReward rew_cfg, obs_t* __restrict__ observations,
         float* __restrict__ rewards, float* __restrict__ terminals,
         int endless, int unlock_all,
@@ -312,6 +313,7 @@ __global__ void bt_eval_init_kernel(
     bt_core_init_rng(&e->state, seeds[i], zone, shop_steps, character, starting_weapon,
                      (unsigned char)(audio_rng ? 1 : 0));
     e->state.particles_rng = (unsigned char)(particles_rng ? 1 : 0);
+    e->state.shop_action_budget = shop_action_budget;
     e->state.invulnerable = 0;
     e->state.rew = rew_cfg;
     e->state.start_wave = (unsigned short)1;
@@ -696,7 +698,7 @@ static int bt_gpu_eval_run_tasks(
 
         bt_gpu_cap_reset();
         bt_eval_init_kernel<<<bt_gpu_grid(B), BT_GPU_BLOCK, 0, stream>>>(
-            envs_d, B, cfg->zone, shop_steps,
+            envs_d, B, cfg->zone, shop_steps, cfg->shop_action_budget,
             cfg->audio_rng, cfg->particles_rng,
             rew_cfg, obs_d, rewards_d, terminals_d,
             cfg->endless, cfg->unlock_all,
@@ -883,6 +885,7 @@ static int bt_gpu_eval_cli(int argc, char** argv) {
     int endless = 1;
     int zone = 0;
     int shop_steps = 1;
+    int shop_action_budget = -1;
     int audio_rng = 0;
     int particles_rng = 0;
     int unlock_all = 1;
@@ -934,6 +937,8 @@ static int bt_gpu_eval_cli(int argc, char** argv) {
             zone = atoi(argv[++i]);
         } else if (strncmp(a, "--shop-steps=", 13) == 0) {
             shop_steps = atoi(a + 13);
+        } else if (strncmp(a, "--shop-action-budget=", 21) == 0) {
+            shop_action_budget = atoi(a + 21);
         } else if (strncmp(a, "--audio-rng=", 12) == 0) {
             audio_rng = atoi(a + 12) ? 1 : 0;
         } else if (strncmp(a, "--particles-rng=", 16) == 0) {
@@ -975,9 +980,13 @@ static int bt_gpu_eval_cli(int argc, char** argv) {
 
     int hidden = hidden_override;
     int layers = layers_override;
-    if (hidden <= 0 || layers <= 0) {
+    if (hidden <= 0 || layers <= 0 || shop_action_budget < 0) {
         Ini ini = {0};
         puf_ini_load_env_with_config(&ini, PUFFER_ENV_NAME, config_path, 0, NULL);
+        if (shop_action_budget < 0) {
+            DictItem* budget = dict_find(puf_ini_section(&ini, "env", 0), "shop_action_budget");
+            shop_action_budget = budget ? (int)budget->value : 64;
+        }
         if (hidden <= 0) hidden = (int)puf_ini_get(&ini, "policy", "hidden_size");
         if (layers <= 0) layers = (int)puf_ini_get(&ini, "policy", "num_layers");
         puf_ini_free(&ini);
@@ -1006,6 +1015,7 @@ static int bt_gpu_eval_cli(int argc, char** argv) {
     cfg.endless = endless;
     cfg.zone = zone;
     cfg.shop_steps = shop_steps;
+    cfg.shop_action_budget = shop_action_budget;
     cfg.audio_rng = audio_rng;
     cfg.particles_rng = particles_rng;
     cfg.unlock_all = unlock_all;

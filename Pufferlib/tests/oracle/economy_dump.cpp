@@ -98,6 +98,25 @@ static void prices(BtState* s, istream& in) {
                         bt_wshop_offer_banned(s, BT_SHOP_ITEM, BT_ITEM_IDX_ACID)};
 }
 
+static void reroll(BtState* s, istream& in) {
+    int seed;
+    in >> seed >> s->materials >> s->level;
+    s->phase = 2;
+    s->pending_upgrades = 1;
+    bt_rng_seed(&s->rng, seed);
+    bt_progress_roll_upgrade(s);
+    for (int step = 0; step < 3; ++step) {
+        if (step) bt_progress_choose_upgrade(s, BT_ACT_REROLL);
+        auto key = to_string(step);
+        values[key] = {int(s->materials), s->lvl_reroll_count, s->lvl_reroll_price};
+        for (auto offer : s->lvl_offers) {
+            auto upgrade = BT_UPGRADES[bt_lvl_offer_row(offer)];
+            pools[key + "offers"].push_back(BT_STAT_KEYS[upgrade.stat]);
+            pools[key + "offers"].push_back(to_string(upgrade.tier - 1));
+        }
+    }
+}
+
 static void tokens(BtState* s, istream& in) {
     int mode;
     in >> mode;
@@ -225,6 +244,7 @@ int main() {
         if (mode == "pools") candidates(&state, in);
         if (mode == "loot") loot(&state, in);
         if (mode == "tokens") tokens(&state, in);
+        if (mode == "reroll") reroll(&state, in);
         cout << "{";
         string sep;
         for (auto& [key, row] : values) {
@@ -234,7 +254,7 @@ int main() {
             sep = ",";
         }
         for (auto& [key, row] : pools) {
-            sort(row.begin(), row.end());
+            if (mode != "reroll") sort(row.begin(), row.end());
             cout << sep << '"' << key << "\":[";
             for (size_t i = 0; i < row.size(); ++i) cout << (i ? "," : "") << '"' << row[i] << '"';
             cout << "]";

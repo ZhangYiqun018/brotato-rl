@@ -393,7 +393,7 @@ def emit_header(data, out_path, game_root):
     lines.append("")
     lines.append("typedef struct { unsigned char stat, tier; float value; } BtUpgrade;")
     lines.append("")
-    lines.append("/* BT_UPGRADES index order is the core's own draw order.  Row 0 stays a tier-1")
+    lines.append("/* BT_UPGRADES uses stable stat ids.  Row 0 stays a tier-1")
     lines.append(" * row because bt_core_observe emits it as the empty-slot encoding (an")
     lines.append(" * absent level-up slot).  BtState.lvl_offers[] / lvl_prev[] store a row as")
     lines.append(" * `row + 1`, so 0 is the unambiguous \"no offer\" marker. */")
@@ -404,6 +404,12 @@ def emit_header(data, out_path, game_root):
                      % (row["stat"], row["core_tier"], cfloat(row["stat_value"]),
                         " " * max(1, 16 - len(cfloat(row["stat_value"]))),
                         row["my_id"] or row["source"]))
+    lines.append("};")
+    lines.append("")
+    lines.append("BT_TABLE unsigned short BT_UPGRADE_DRAW_ORDER[BT_NUPGRADES] = {")
+    indices = sorted(range(len(rows)), key=lambda i: rows[i]["service_index"])
+    for i in range(0, len(rows), 16):
+        lines.append("    " + ", ".join(map(str, indices[i:i + 16])) + ",")
     lines.append("};")
     lines.append("")
     lines.append("/* Upgrade resources the level-up picker can never return (absent from")

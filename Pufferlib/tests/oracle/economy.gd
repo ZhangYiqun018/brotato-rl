@@ -86,6 +86,7 @@ func _run():
 		utils.reset_stat_cache(0)
 		var result
 		match parts[0]:
+			"reroll": result = _reroll(a, load(dir + "rl_progress.gd").new())
 			"tiers": result = _tiers(a)
 			"prices": result = _prices(a)
 			"pools": result = _pools(a)
@@ -97,6 +98,35 @@ func _run():
 	fees.free()
 	probe.free()
 	quit()
+
+func _reroll(a, bridge):
+	var ui = load("res://ui/menus/ingame/upgrades_ui.tscn").instance()
+	main.add_child(ui)
+	var container = ui._get_player_container(0)
+	data.gold = a[3]
+	seed(a[2])
+	container.show_upgrades_for_level(a[4])
+	var result = {}
+	for step in range(3):
+		if step > 0:
+			container._on_ButtonDelayTimer_timeout()
+			var before = bridge.level_up_snapshot(ui)
+			var action = bridge.level_up_action(ui, 4)
+			if action.ok:
+				if not bridge.verify_level_up(ui, before, action.kind).applied:
+					return {}
+				if bridge.level_up_action(ui, 4).get("error") != "level_up_button_delay_active":
+					return {}
+			elif action.error != "level_up_reroll_insufficient_gold":
+				return {}
+		result[str(step)] = [data.gold, container._reroll_count, container._reroll_price]
+		var row = []
+		for upgrade in bridge.level_up_offers(ui):
+			row.append(upgrade.effects[0].key)
+			row.append(str(upgrade.tier))
+		result[str(step) + "offers"] = row
+	ui.free()
+	return result
 
 func _bits(value):
 	buffer.seek(0)

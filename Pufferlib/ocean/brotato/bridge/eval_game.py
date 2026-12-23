@@ -723,6 +723,9 @@ static void update_masks(const float* obs) {
     for (int a = 0; a < BT_ACTIONS && a < 64; a++)
         if (g_core_bytes[a]) g_core_mask |= 1ull << a;
     artifact_mask_for(obs, g_applied_bytes, BT_ACTIONS);
+    if (g_state.phase == 1 && g_state.shop_action_budget > 0 &&
+            g_state.shop_actions_used >= g_state.shop_action_budget)
+        std::memcpy(g_applied_bytes, g_core_bytes, sizeof(g_core_bytes));
     g_applied_mask = 0;
     for (int a = 0; a < BT_ACTIONS && a < 64; a++)
         if (g_applied_bytes[a]) g_applied_mask |= 1ull << a;
@@ -777,6 +780,7 @@ static int parse_phase_spec(const char* spec, unsigned long long* out) {
 int main(int argc, char** argv) {
     unsigned long long seed = 1;
     int zone = 0, character = 0, weapon = 0xFFFF, shop_steps = 1, endless = 0;
+    int shop_action_budget = 0;
     long max_steps = 0, bench = 0;
     int audio_rng = 0;      /* 0 = the bridge's audiovisual neutralization */
     int particles_rng = 0;  /* 0 = the bridge suppresses particle RNG draws */
@@ -800,6 +804,7 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(k, "--char")) { character = std::atoi(v); i++; }
         else if (!std::strcmp(k, "--weapon")) { weapon = std::atoi(v); i++; }
         else if (!std::strcmp(k, "--shop-steps")) { shop_steps = std::atoi(v); i++; }
+        else if (!std::strcmp(k, "--shop-action-budget")) { shop_action_budget = std::atoi(v); i++; }
         else if (!std::strcmp(k, "--endless")) { endless = std::atoi(v); i++; }
         else if (!std::strcmp(k, "--print-every")) { g_print_every = std::atoi(v); i++; }
         else if (!std::strcmp(k, "--obs-every")) { g_obs_every = std::atoi(v); i++; }
@@ -858,6 +863,7 @@ int main(int argc, char** argv) {
      * registered (player.gd:114-115 disable_hurtbox).  Matched game-vs-sim
      * work uses the same value on both sides. */
     g_state.invulnerable = (unsigned char)(invulnerable ? 1 : 0);
+    g_state.shop_action_budget = shop_action_budget;
     g_state.order_hurts = (unsigned char)(order_hurts != 0);
     /* Endless is a run option set AFTER init (brotato.h puf_init); the state
      * keeps it until the episode terminates (bt_core_reset clears it, and that
@@ -1743,6 +1749,7 @@ def run_sim_episode(binary: Path, seed: int, character: int, weapon: int,
                     audio_rng: int = 0, start_wave: int = 0,
                     particles_rng: int = 0, invulnerable: int = 0,
                     action_stream: list | None = None,
+                    shop_action_budget: int = 0,
                     action_mode: str = "sample") -> dict:
     """One simulator episode.
 
@@ -1760,6 +1767,7 @@ def run_sim_episode(binary: Path, seed: int, character: int, weapon: int,
     argv = [str(binary),
             "--seed", str(seed), "--zone", str(zone), "--char", str(character),
             "--weapon", str(weapon), "--shop-steps", str(shop_steps),
+            "--shop-action-budget", str(shop_action_budget),
             "--endless", "1" if endless else "0",
             "--print-every", str(max(1, print_every)), "--obs-every", str(obs_every),
             "--max-steps", str(max_steps), "--audio-rng", str(int(audio_rng)),
@@ -3860,6 +3868,7 @@ def main(argv=None) -> int:
                 mask_selectors=mask_selectors, mask_phase_field=mask_phase_field,
                 audio_rng=args.audio_rng, start_wave=args.start_wave,
                 particles_rng=args.particles_rng, invulnerable=int(args.invulnerable),
+                shop_action_budget=artifact["layout"].get("shop_action_budget", 64) if artifact else 0,
                 action_stream=action_stream, action_mode=args.action_mode, danger=r_danger)
             row["character"] = r_char
             row["weapon"] = r_weapon

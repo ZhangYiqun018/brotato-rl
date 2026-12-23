@@ -998,11 +998,12 @@ func _bootstrap_step() -> void:
 			if policy_port > 0:
 				_policy.connect_native(policy_port)
 			_policy.reset()
+			_progress.shop_action_budget = int(_policy.metadata.get("layout", {}).get("shop_action_budget", 64))
+			_progress.action_count = int(policy_load["actions"])
 			var loaded_obs_size := int(policy_load.get("obs_size", RLObs.OBS_SIZE))
 			if loaded_obs_size == RLObs.FAST_OBS_SIZE:
 				_obs.set_fast_ext(true)
 				_progress.clean_actions = true
-				_progress.action_count = int(policy_load.get("actions", 31))
 			elif loaded_obs_size == RLObs.FAST_V44_OBS_SIZE:
 				var loaded_arch := str(policy_load.get("arch", ""))
 				if loaded_arch == "brotato_fast_v45" or loaded_arch == "brotato_fast_v46":
@@ -1010,7 +1011,6 @@ func _bootstrap_step() -> void:
 				else:
 					_obs.set_fast_v44(true)
 				_progress.clean_actions = true
-				_progress.action_count = int(policy_load.get("actions", 35))
 			var cfg_skip := int(config.get("combat_frame_skip", 0))
 			if cfg_skip > 0:
 				_combat_frame_skip = cfg_skip
@@ -1212,6 +1212,8 @@ func _physics_process(_delta: float) -> void:
 		_wave_end_probe_offsets.clear()
 
 	var phase := _phase(scene, scene_name)
+	if phase == PHASE_SHOP and _prev_phase != PHASE_SHOP:
+		_progress.shop_actions_used = 0
 	# First arena tick after a shop / level-up phase: the player was not simulated
 	# while the arena was inactive, so its movement state cannot be verified for
 	# that tick (rl_inject.verify() skips the comparison once).
@@ -1341,25 +1343,23 @@ func _physics_process(_delta: float) -> void:
 # Progression drivers (shop / level-up)
 # ---------------------------------------------------------------------------
 
-var _shop_delay_waits := 0
-var _lvl_delay_waits := 0
+func _wait_for_button() -> void:
+	_inject.set_action(0)
+	_inject.apply_input(0)
+	_pending_action_valid = true
+	if _ticks >= int(config["max_ticks"]):
+		_finish("tick_budget")
 
 
 func _drive_shop(scene, step_index: int) -> void:
 	_combat_skip_rem = 0
 	var tree := get_tree()
 	var wave_timer = scene.get_node_or_null("WaveTimer")
-	if _progress.clean_actions and scene != null and scene.has_method("_get_shop_items_container"):
+	if _policy_mode() and not _progress.shop_budget_exhausted():
 		var scont = scene._get_shop_items_container(0)
-		if scont != null and is_instance_valid(scont) and typeof(scont.get("_is_delay_active")) == TYPE_BOOL and bool(scont.get("_is_delay_active")) and _shop_delay_waits < 30:
-			_shop_delay_waits += 1
-			_inject.set_action(0)
-			_inject.apply_input(0)
-			_pending_action_valid = true
-			if _ticks >= int(config["max_ticks"]):
-				_finish("tick_budget")
+		if scont != null and scont._is_delay_active:
+			_wait_for_button()
 			return
-	_shop_delay_waits = 0
 	# Pre-action observation: this is what the ACTION CHOICE sees (a real player
 	# sees the shop frame, presses, and the effect shows up in the NEXT frame's
 	# observation), and a skip must not make the choice describe the arena it
@@ -1420,17 +1420,11 @@ func _drive_level_up(scene, player, step_index: int) -> void:
 	_combat_skip_rem = 0
 	var ui = scene.get("_upgrades_ui")
 	var wave_timer = scene.get_node_or_null("WaveTimer")
-	if _progress.clean_actions and ui != null and is_instance_valid(ui) and ui.has_method("_get_player_container"):
+	if _policy_mode() or not config.get("script_level_up_actions_list", []).empty():
 		var lcont = ui._get_player_container(0)
-		if lcont != null and is_instance_valid(lcont) and typeof(lcont.get("_button_pressed")) == TYPE_BOOL and bool(lcont.get("_button_pressed")) and _lvl_delay_waits < 30:
-			_lvl_delay_waits += 1
-			_inject.set_action(0)
-			_inject.apply_input(0)
-			_pending_action_valid = true
-			if _ticks >= int(config["max_ticks"]):
-				_finish("tick_budget")
+		if lcont != null and lcont._button_pressed:
+			_wait_for_button()
 			return
-	_lvl_delay_waits = 0
 	# Pre-action observation with the live player, so player stats come from the
 	# entity/RunData and not from a post-action re-query.
 	var observed: Dictionary = _obs.observe(get_tree(), player, PHASE_LEVEL_UP, wave_timer, player.global_position)
@@ -1529,9 +1523,8 @@ func _progression_action(step_index: int, phase_kind: String, obs: PoolRealArray
 	# The caller passes the observation it already built (pre-action, with the live
 	# player when the arena is active) so the policy consumes exactly the vector the
 	# row records - never a post-action re-query that could land in another phase.
-	var pmask := PoolByteArray()
-	if _progress.clean_actions:
-		pmask = _progress.live_action_mask(PHASE_SHOP if phase_kind == "shop" else PHASE_LEVEL_UP, scene)
+	var phase := PHASE_SHOP if phase_kind == "shop" else PHASE_LEVEL_UP
+	var pmask: PoolByteArray = _progress.policy_mask(phase, scene, _policy, obs)
 	var policy_result: Dictionary = _policy.step(obs, pmask)
 	if bool(policy_result.get("ok", false)):
 		var proposed := int(policy_result["action"])
@@ -1550,7 +1543,7 @@ func _progression_action(step_index: int, phase_kind: String, obs: PoolRealArray
 		else:
 			valid = proposed >= 0 and proposed <= 8
 		if valid:
-			return {"action": proposed, "source": "policy", "reason": ""}
+			return {"action": proposed, "source": "policy", "reason": "", "decision_mask": pmask}
 		return {"action": scripted, "source": "script_fallback",
 			"reason": "policy action %d not valid in the %s phase" % [proposed, phase_kind]}
 	return {"action": scripted, "source": "script_fallback", "reason": str(policy_result.get("error", ""))}
@@ -2009,6 +2002,8 @@ func _build_record(step_index: int, observed: Dictionary, action: int, applied: 
 		record["player_can_move"] = 1 if bool(player.get("_can_move")) else 0
 		record["player_cleaning_up"] = 1 if bool(player.get("cleaning_up")) else 0
 		record["player_move_locked"] = 1 if bool(player.get("_move_locked")) else 0
+	if choice.has("decision_mask"):
+		record["decision_mask"] = Array(choice["decision_mask"])
 	# Per-row applied mask: the mask the bridge itself applies at this phase (artifact
 	# clauses + conditionals via rl_policy.legal_mask_for), so an eval/replay can
 	# assert per-row equality against the sim's own mask ("mask":[31] in

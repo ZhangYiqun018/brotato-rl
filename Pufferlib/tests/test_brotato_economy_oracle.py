@@ -89,6 +89,10 @@ def probes(tmp):
 
 
 def cases():
+    for seed in (3, 4):
+        for gold in (3, 4, 9):
+            yield "reroll", "demon", 4, 6, seed, gold, 5
+        yield "reroll", "demon", 4, 6, seed, 9, 6
     for name in ("well_rounded", "knight", "wildling", "bull"):
         for wave in (1, 2, 3, 4, 5, 6, 7, 8, 10, 15, 19, 20, 21, 25, 36, 81):
             for luck, danger, increase in ((-150, 0, 0), (0, 5, 0), (37, 6, 1), (500, 6, 0)):
@@ -127,6 +131,7 @@ def cases():
 def results(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("economy")
     probes(tmp)
+    shutil.copy(ROOT / "ocean/brotato/bridge/mod/res/mods-unpacked/rlbridge-headlessrl/rl_progress.gd", tmp)
     source, trace, exe = tmp / "input", tmp / "trace", tmp / "dump"
     samples = list(cases())
     source.write_text("".join(" ".join(map(str, row)) + "\n" for row in samples))
@@ -148,7 +153,7 @@ def results(tmp_path_factory):
     return list(zip(samples, rows, map(json.loads, sim.splitlines()), strict=True))
 
 
-@pytest.mark.parametrize("mode", ["tiers", "prices", "pools", "tokens", "loot"])
+@pytest.mark.parametrize("mode", ["tiers", "prices", "pools", "tokens", "loot", "reroll"])
 def test_economy_matches_engine(results, mode):
     comparisons = 0
     errors = []

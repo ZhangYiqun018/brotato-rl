@@ -156,6 +156,7 @@ def export_checkpoint_bundle(
     compress: bool,
     update_latest: bool,
     bin_path: Path | None,
+    config_path: Path | None = None,
 ) -> dict[str, Any]:
     layout = brotato_train_meta.read_layout(puffer_dir)
     _verify_against_binary(layout, bin_path, puffer_dir)
@@ -201,6 +202,8 @@ def export_checkpoint_bundle(
         core_dir=puffer_dir / "ocean" / "brotato",
         train_revision=str(ckpt_meta.get("base_commit") or layout["base_commit"]),
         combat_frame_skip=repeat,
+        shop_action_budget=export_policy.resolve_shop_action_budget(
+            ckpt_meta, config_path or puffer_dir / "config/brotato.ini"),
     )
 
     policy_bytes = policy_path.stat().st_size
@@ -228,6 +231,7 @@ def export_checkpoint_bundle(
             "export_commit": layout["base_commit"],
             "layout_hash": layout["layout_hash"],
             "obs_size": int(artifact["layout"]["obs_size"]),
+            "shop_action_budget": artifact["layout"]["shop_action_budget"],
             "actions": int(artifact["layout"]["actions"]),
             "hidden_size": int(artifact["layout"]["hidden"]),
             "num_layers": int(artifact["layout"]["layers"]),
@@ -310,6 +314,7 @@ def export_checkpoint_dir(
     compress: bool,
     bin_path: Path | None,
     skip_existing: bool,
+    config_path: Path | None = None,
 ) -> dict[str, Any]:
     ckpts = _finalized_checkpoints(ckpt_dir)
     if not ckpts:
@@ -339,6 +344,7 @@ def export_checkpoint_dir(
             compress=compress,
             update_latest=(ckpt == targets[-1]),
             bin_path=bin_path,
+            config_path=config_path,
         )
         exported.append(res)
 
@@ -654,6 +660,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_exp = sub.add_parser("export", help="Validate and export one checkpoint to policies/<run_id>/<step>/")
     p_exp.add_argument("--checkpoint", required=True)
+    p_exp.add_argument("--config", type=Path)
     p_exp.add_argument("--policies-root", required=True)
     p_exp.add_argument("--run-id", default="")
     p_exp.add_argument("--step", default="")
@@ -666,6 +673,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_dir = sub.add_parser("export-dir", help="Export latest or all finalized checkpoints in a directory")
     p_dir.add_argument("--ckpt-dir", required=True)
+    p_dir.add_argument("--config", type=Path)
     p_dir.add_argument("--policies-root", required=True)
     p_dir.add_argument("--run-id", default="")
     p_dir.add_argument("--mode", choices=("latest", "all"), default="latest")
@@ -720,6 +728,7 @@ def main(argv: list[str] | None = None) -> int:
             compress=bool(args.compress),
             update_latest=bool(args.update_latest),
             bin_path=bin_path,
+            config_path=args.config,
         )
         print(json.dumps(res, indent=2, ensure_ascii=False))
         return 0
@@ -737,6 +746,7 @@ def main(argv: list[str] | None = None) -> int:
             compress=bool(args.compress),
             bin_path=bin_path,
             skip_existing=bool(args.skip_existing),
+            config_path=args.config,
         )
         print(json.dumps(res, indent=2, ensure_ascii=False))
         return 0

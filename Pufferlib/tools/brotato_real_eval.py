@@ -36,6 +36,7 @@ def build_native(root: Path, headers: Path) -> Path:
 def simulate(args, checkpoint: Path, output: Path) -> dict:
     cmd = [sys.executable, str(ROOT / "tools/brotato_gpu_eval.py"),
            "--checkpoint", str(checkpoint), "--backend", args.backend,
+           "--config", str(args.config),
            "--bin-path", str(args.bin_path), "--characters", args.characters,
            "--weapons", args.weapons, "--seeds", str(args.seeds),
            "--seed-start", str(args.seed_start), "--seed-list", args.seed_list,
@@ -58,6 +59,7 @@ def read_episode(row: dict, config: dict, obs_size: int) -> dict:
     cfg = summary.get("config") or {}
     policy = summary.get("policy") or {}
     action = summary.get("action") or {}
+    progress = summary.get("progression") or {}
     reason = summary.get("reason")
     ticks = int((summary.get("phase_ticks") or {}).get("combat", 0))
     wave = int(summary.get("waves_seen", 0))
@@ -65,6 +67,8 @@ def read_episode(row: dict, config: dict, obs_size: int) -> dict:
                 "difficulty": config["danger"], "is_endless_run": config["endless"],
                 "zone": config["zone"], "wave": 1, "engine_physics_fps": 60}
     errors = [key for key, value in expected.items() if facts.get(key) != value]
+    if progress.get("shop_action_budget") != config["shop_action_budget"]:
+        errors.append("商店动作预算")
     if not {"primal_dread", "abyssal_terrors"}.issubset(facts.get("available_dlc_ids", [])):
         errors.append("双 DLC")
     if (cfg.get("seed") != str(row["seed"]) or cfg.get("invulnerable") or cfg.get("instant_waves")
@@ -91,7 +95,7 @@ def read_episode(row: dict, config: dict, obs_size: int) -> dict:
     result.update(waves_reached=wave, ticks=ticks, survival_s=round(ticks / 60, 6),
                   steps=policy["step_ok"], truncated=reason == "tick_budget",
                   policy_fallbacks=action["policy_fallbacks"], phase_ticks=summary["phase_ticks"],
-                  progression_failures=(summary.get("progression") or {}).get("failures"),
+                  progression_failures=progress.get("failures"), shop_budget_hits=progress.get("shop_budget_hits"),
                   death_cause=(summary.get("death_cause") or "unknown") if reason == "death" else None)
     return result
 
@@ -133,7 +137,8 @@ def render(report: dict) -> str:
         "# 真机与仿真策略验收", "",
         (f"`{ckpt['run_id']}`，第 {ckpt['step']} 步，观测 {ckpt['obs_size']} 维，"
         f"危险 {cfg['danger']}，{'无尽' if cfg['endless'] else '战役'}，区域 {cfg['zone']}，"
-        f"{cfg['action_mode']}，战斗动作重复 {cfg['action_repeat']} 帧，仿真后端 {report['backend']}。"),
+        f"{cfg['action_mode']}，战斗动作重复 {cfg['action_repeat']} 帧，商店动作预算 {cfg['shop_action_budget']}，"
+        f"仿真后端 {report['backend']}。"),
         "", ("波次差距按（仿真平均波次 − 真机平均波次）/ 真机平均波次计算。"
         "全部种子配对有效且差距绝对值不超过 15% 时通过。达到步数上限的局计入统计，单列截断数。"),
         "", ("| 角色 | 武器 | 有效/总局 | 真机平均 | 中位 | p90 | 最大 | 仿真平均 | 中位 | p90 | 最大 | "
@@ -167,6 +172,7 @@ def render(report: dict) -> str:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="使用同一 checkpoint、角色、武器和种子对比 Godot 与仿真")
     parser.add_argument("--checkpoint", type=Path, required=True)
+    parser.add_argument("--config", type=Path, default=ROOT / gpu.DEFAULT_CONFIG_PATH)
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--characters", required=True)
     parser.add_argument("--weapons", default="")
@@ -198,7 +204,7 @@ def main(argv: list[str]) -> int:
     bundle = brotato_policy_io.export_checkpoint_bundle(
         puffer_dir=ROOT, ckpt_path=checkpoint, policies_root=root / "policies",
         run_id="", step_label="", hidden=None, layers=None, actions=None, compress=False,
-        update_latest=False, bin_path=None)
+        update_latest=False, bin_path=None, config_path=args.config.resolve())
     policy_path = Path(bundle["policy_path"])
     repeat = json.loads(Path(bundle["meta_path"]).read_text(encoding="utf-8")).get("action_repeat", 1)
     sim = simulate(args, checkpoint, root / "sim")
