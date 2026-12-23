@@ -335,7 +335,7 @@ def test_observation_schema_is_derived_from_core_headers(tmp_path):
     assert schema["constants"] == CORE.constants
     assert ("/%d" % CORE.constants["arena_w"]) in schema["fields"][4]
     assert schema["fields"][5].endswith("/%d" % CORE.constants["arena_h"])
-    assert schema["fields"][67].endswith("/%d" % CORE.constants["max_enemies"])
+    assert schema["fields"][67] == "wave.enemy_count/100"
     # Header revision stamp: every header the schema reads.
     for header in export.CORE_HEADERS:
         assert len(schema["revision"][header]) == 64

@@ -3412,6 +3412,61 @@ void puf_save_train_state(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     assert(rename(meta_tmp, meta_path) == 0 && "failed to publish checkpoint metadata");
 }
 
+typedef struct {
+    const char* legacy_hash;
+    const char* structural_hash;
+    int obs_size;
+    int actions;
+} PufLegacyLayoutHashEntry;
+
+static const PufLegacyLayoutHashEntry PUF_LEGACY_LAYOUT_HASH_MAP[] = {
+    {
+        "36e3ef764e26fb65e3daec660d6513ed9aba2d6e6bad2c76413e63a86f1616b7",
+        "1b1c35998b58375a4f5bae5089c25811f8ded1e9f2748283a3f9a69624c9db8f",
+        737,
+        56,
+    },
+    {
+        "a818a64207e6ae585b920b6ef74fd07fed9f80b02503313d66b5e6d553a62e61",
+        "1b1c35998b58375a4f5bae5089c25811f8ded1e9f2748283a3f9a69624c9db8f",
+        737,
+        56,
+    },
+    {
+        "88b4a430b9a2a6b23a5562134653e12476ad301f760036b2ea86ac5b264ef77f",
+        "05fff4189455f74010c5de87b8c59f6581c9f51d5478cdf43d8f5fdcb3f532b8",
+        875,
+        56,
+    },
+};
+
+static const char* puf_resolve_legacy_layout_hash(const char* h, int obs_size, int act_n, int* mapped) {
+    *mapped = 0;
+    if (!puf_has_meta_str(h)) return h;
+    int count = (int)(sizeof(PUF_LEGACY_LAYOUT_HASH_MAP) / sizeof(PUF_LEGACY_LAYOUT_HASH_MAP[0]));
+    for (int i = 0; i < count; i++) {
+        if (strcmp(h, PUF_LEGACY_LAYOUT_HASH_MAP[i].legacy_hash) == 0
+                && obs_size == PUF_LEGACY_LAYOUT_HASH_MAP[i].obs_size
+                && act_n == PUF_LEGACY_LAYOUT_HASH_MAP[i].actions) {
+            *mapped = 1;
+            return PUF_LEGACY_LAYOUT_HASH_MAP[i].structural_hash;
+        }
+    }
+    return h;
+}
+
+static int puf_layout_hash_compatible(
+        const char* ckpt_hash, int ckpt_obs, int ckpt_act,
+        const char* cur_hash, int cur_obs, int cur_act) {
+    if (ckpt_obs != cur_obs || ckpt_act != cur_act) return 0;
+    if (!puf_has_meta_str(cur_hash) || !puf_has_meta_str(ckpt_hash)) return 0;
+    if (strcmp(ckpt_hash, cur_hash) == 0) return 1;
+    int ckpt_mapped = 0, cur_mapped = 0;
+    const char* resolved_ckpt = puf_resolve_legacy_layout_hash(ckpt_hash, ckpt_obs, ckpt_act, &ckpt_mapped);
+    const char* resolved_cur = puf_resolve_legacy_layout_hash(cur_hash, cur_obs, cur_act, &cur_mapped);
+    return (ckpt_mapped || cur_mapped) && strcmp(resolved_ckpt, resolved_cur) == 0;
+}
+
 int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     char state_path[4128];
     snprintf(state_path, sizeof(state_path), "%s.state", ckpt_path);
@@ -3463,8 +3518,9 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     const char* cur_commit = puf_ini_get_str(ini, "base", "git_commit");
     int hash_mismatch = 0;
     if (puf_has_meta_str(cur_hash) || puf_has_meta_str(hdr.layout_hash)) {
-        hash_mismatch = !(puf_has_meta_str(cur_hash) && puf_has_meta_str(hdr.layout_hash)
-            && strcmp(hdr.layout_hash, cur_hash) == 0);
+        hash_mismatch = !puf_layout_hash_compatible(
+            hdr.layout_hash, hdr.obs_size, hdr.act_n,
+            cur_hash, (int)OBS_SIZE, p->vec->mask_size);
     }
     if (hdr.obs_size != (int)OBS_SIZE || hdr.act_n != p->vec->mask_size
             || hdr.num_atns != (int)NUM_ATNS

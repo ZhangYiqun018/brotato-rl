@@ -399,13 +399,23 @@ def verify_policy_bundle(
     meta: dict[str, Any] | None = None
     if meta_path.is_file():
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        if meta.get("layout_hash") != layout["layout_hash"]:
+        meta_obs = int(meta.get("obs_size", -1))
+        meta_actions = int(meta.get("actions", -1))
+        hash_ok, _ = brotato_train_meta.check_layout_hash_compatible(
+            meta.get("layout_hash"),
+            meta_obs,
+            meta_actions,
+            str(layout["layout_hash"]),
+            int(layout["obs_size"]),
+            int(layout["actions"]),
+        )
+        if not hash_ok:
             errors.append(
                 f"meta layout_hash={meta.get('layout_hash')} != local={layout['layout_hash']}"
             )
-        if int(meta.get("obs_size", -1)) != int(layout["obs_size"]):
+        if meta_obs != int(layout["obs_size"]):
             errors.append(f"meta obs_size={meta.get('obs_size')} != local={layout['obs_size']}")
-        if int(meta.get("actions", -1)) != int(layout["actions"]):
+        if meta_actions != int(layout["actions"]):
             errors.append(f"meta actions={meta.get('actions')} != local={layout['actions']}")
         expected_sha = meta.get("policy_sha256")
         if expected_sha:
