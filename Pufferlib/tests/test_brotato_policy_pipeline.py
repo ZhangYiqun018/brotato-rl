@@ -334,6 +334,73 @@ def test_shop_action_budget_sources(tmp_path):
             export_policy.resolve_shop_action_budget({"shop_action_budget": value}, config)
 
 
+def test_legacy_v8_export_and_verify_compatible_while_v7_and_unknown_rejected() -> None:
+    v8_legacy = "88b4a430b9a2a6b23a5562134653e12476ad301f760036b2ea86ac5b264ef77f"
+    v7_legacy_a = "36e3ef764e26fb65e3daec660d6513ed9aba2d6e6bad2c76413e63a86f1616b7"
+    v7_legacy_b = "a818a64207e6ae585b920b6ef74fd07fed9f80b02503313d66b5e6d553a62e61"
+    unknown_legacy = "1" * 64
+
+    with tempfile.TemporaryDirectory(prefix="bt_legacy_exp_") as td:
+        root = Path(td)
+        ckpt_dir = root / "ckpts"
+        policies_root = root / "policies"
+        ckpt_path = _create_synthetic_trainer_ckpt(ckpt_dir, run_id="v8_legacy_run", step=2048, hidden=16, layers=2)
+        meta_path = Path(str(ckpt_path) + ".meta.json")
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+
+        # Legacy v8 hash in checkpoint meta must export cleanly and stamp new structural hash.
+        meta["layout_hash"] = v8_legacy
+        meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        exp_ok = _run_py(
+            POLICY_IO,
+            "--puffer-dir", str(PUFFER_DIR),
+            "export",
+            "--checkpoint", str(ckpt_path),
+            "--policies-root", str(policies_root),
+            "--run-id", "v8_legacy_run",
+            "--no-compress",
+        )
+        out = json.loads(exp_ok.stdout)
+        assert out["ok"] is True
+        assert out["layout_hash"] == brotato_train_meta.V8_STRUCTURAL_LAYOUT_HASH
+
+        # Verify must also accept a policy.meta.json stamped with legacy v8 hash.
+        pol_meta_path = Path(out["meta_path"])
+        pol_meta = json.loads(pol_meta_path.read_text(encoding="utf-8"))
+        pol_meta["layout_hash"] = v8_legacy
+        pol_meta_path.write_text(json.dumps(pol_meta, indent=2) + "\n", encoding="utf-8")
+        ver_ok = _run_py(
+            POLICY_IO,
+            "--puffer-dir", str(PUFFER_DIR),
+            "verify",
+            "--policy", out["policy_path"],
+        )
+        assert json.loads(ver_ok.stdout)["ok"] is True
+
+        # v7 hashes (at obs=737 or spoofed obs=875) and unknown hashes must be rejected.
+        for bad_obs, bad_hash in (
+            (737, v7_legacy_a),
+            (737, v7_legacy_b),
+            (875, v7_legacy_a),
+            (875, v7_legacy_b),
+            (875, unknown_legacy),
+        ):
+            bad_meta = dict(meta, obs_size=bad_obs, layout_hash=bad_hash)
+            meta_path.write_text(json.dumps(bad_meta, indent=2) + "\n", encoding="utf-8")
+            bad_res = _run_py(
+                POLICY_IO,
+                "--puffer-dir", str(PUFFER_DIR),
+                "export",
+                "--checkpoint", str(ckpt_path),
+                "--policies-root", str(policies_root),
+                "--run-id", "v8_bad_run",
+                "--no-compress",
+                check=False,
+            )
+            assert bad_res.returncode != 0
+            assert "layout_hash" in (bad_res.stderr + bad_res.stdout)
+
+
 def test_real_eval_concurrency_and_memory_guards() -> None:
     assert eval_game.MAX_GAME_JOBS == 6
     assert eval_game.game_parallel(12) == 6
