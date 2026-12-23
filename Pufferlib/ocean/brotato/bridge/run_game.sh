@@ -115,7 +115,9 @@
 set -euo pipefail
 
 # WSLg 的 PulseAudio 连接可能阻塞无窗口 Godot 启动。
-export PULSE_SERVER="${PULSE_SERVER-unix:/tmp/brotato-no-pulse}"
+if [[ ${BROTATO_KEEP_PULSE:-0} != 1 && ${PULSE_SERVER-unix:/mnt/wslg/PulseServer} == unix:/mnt/wslg/PulseServer ]]; then
+    export PULSE_SERVER=unix:/tmp/brotato-no-pulse
+fi
 
 REPO_ROOT="${BROTATO_REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}"
 PLATFORM="$(uname -s)"
