@@ -293,6 +293,26 @@ def test_end_to_end_export_fetch_verify_and_eval_table() -> None:
         assert "obs_size" in (v7_exp.stderr + v7_exp.stdout)
 
 
+def test_real_eval_repeat_metadata_and_seed_validation(tmp_path) -> None:
+    ckpt = _create_synthetic_trainer_ckpt(tmp_path, "repeat", 1, 16, 2)
+    sidecar = Path(str(ckpt) + ".meta.json")
+    meta = json.loads(sidecar.read_text())
+    for repeat in (None, 3, 0, -1, 1.5, True):
+        if repeat is not None:
+            sidecar.write_text(json.dumps(dict(meta, action_repeat=repeat)))
+        result = _run_py(POLICY_IO, "export", "--checkpoint", str(ckpt),
+                         "--policies-root", str(tmp_path), "--no-compress", check=False)
+        if repeat is None or repeat == 3:
+            assert result.returncode == 0, result.stderr
+            artifact = json.loads(Path(json.loads(result.stdout)["policy_path"]).read_text())
+            assert artifact["layout"]["combat_frame_skip"] == (repeat or 1)
+        else:
+            assert result.returncode != 0 and "action_repeat" in result.stderr
+    result = _run_py(TOOLS_DIR / "brotato_real_eval.py", "--checkpoint", str(ckpt),
+                     "--characters", "demon", "--seed-list", "2,1,2", "--out-dir", str(tmp_path), check=False)
+    assert result.returncode == 2 and "无重复" in result.stderr
+
+
 def test_real_eval_concurrency_and_memory_guards() -> None:
     assert eval_game.MAX_GAME_JOBS == 6
     assert eval_game.game_parallel(12) == 6

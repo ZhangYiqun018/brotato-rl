@@ -755,8 +755,7 @@ func projectile_features_with_vel(projectiles: Array, px: float, py: float) -> D
 		var dx := position.x - px
 		var dy := position.y - py
 		var d := dx * dx + dy * dy
-		var fn := str(node.filename)
-		if fn.find("bullet_hell") >= 0:
+		if node is BulletHellProjectile:
 			bh_cnt += 1
 		cands.push_back([d, i, node])
 	var top_c := []
@@ -2134,9 +2133,10 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 	var hp_cap := _numeric(RunData.get_player_effect(Keys.hp_cap_hash, 0), 1e9, "hp_cap")
 	var speed_cap := _numeric(RunData.get_player_effect(Keys.speed_cap_hash, 0), 1e9, "speed_cap")
 	obs[b] = dodge_cap / 100.0; b += 1
-	obs[b] = (hp_cap / 64.0) if hp_cap < 1e8 else 0.0; b += 1
-	obs[b] = 1.0 if speed_cap < 1e8 else 0.0; b += 1
-	obs[b] = (speed_cap / 100.0) if speed_cap < 1e8 else 0.0; b += 1
+	# player_run_data.gd:475-476 的无上限值 99999999 在仿真 float32 中会舍入到 1e8。
+	obs[b] = (hp_cap / 64.0) if hp_cap < Utils.LARGE_NUMBER else 0.0; b += 1
+	obs[b] = 1.0 if speed_cap < Utils.LARGE_NUMBER else 0.0; b += 1
+	obs[b] = (speed_cap / 100.0) if speed_cap < Utils.LARGE_NUMBER else 0.0; b += 1
 	# H3: hit protection charges / 10
 	var hit_prot := 0
 	if phase == 1:
@@ -2212,7 +2212,7 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 	obs[b] = float(crate["can_take_opt1"]); b += 1
 	for v in crate["meca_opts"]:
 		obs[b] = float(v); b += 1
-	for v in v8_features(phase, scene, player, px, py, time_left, enemies, enemy_v8, proj_res):
+	for v in v8_features(phase, scene, player, px, py, time_left, wave_duration, enemies, enemy_v8, proj_res):
 		obs[b] = float(v); b += 1
 
 	if fast_ext:
@@ -2256,8 +2256,27 @@ func _v8_eff(key_name: String) -> float:
 	return _numeric(RunData.get_player_effect(kh, 0), 0.0, key_name)
 
 
+func _bullet_hell_state(scene: Node, elapsed: float) -> Array:
+	# main.gd:310-312 把弹幕场景挂在 EnemyProjectiles 下。
+	var container := _container(scene, "EnemyProjectiles")
+	if container == null:
+		return [0.0, 0.0]
+	for child in container.get_children():
+		if not child is BulletHell:
+			continue
+		# bullets_generator.gd:42 和 bt_bullet_hell_step 在首个决策后才计入发射器。
+		if elapsed <= 1.0 / 60.0 + 0.00001 or child.spawn_rate <= 0.0:
+			return [1.0, 0.0]
+		var emitters := 0
+		for generator in child.get_children():
+			if generator is BulletsGenerator:
+				emitters += generator.get_child_count()
+		return [1.0, float(emitters) / (child.spawn_rate * 20.0)]
+	return [0.0, 0.0]
+
+
 func v8_features(phase: int, scene: Node, player: Node, px: float, py: float,
-		time_left: float, enemies: Array, enemy_v8: Array, proj_res: Dictionary) -> Array:
+		time_left: float, wave_duration: float, enemies: Array, enemy_v8: Array, proj_res: Dictionary) -> Array:
 	var out: Array = []
 	# M1 structures (22) + M6 pets (4)
 	var st_total := 0
@@ -2340,10 +2359,7 @@ func v8_features(phase: int, scene: Node, player: Node, px: float, py: float,
 	out.push_back(_v8_eff("structure_range_hash") / 200.0)
 
 	# M2 economy & difficulty (12)
-	var bonus_gold := 0.0
-	if RunData.players_data.size() > 0 and RunData.players_data[0] != null:
-		bonus_gold = _numeric(RunData.players_data[0].get("bonus_gold"), 0.0, "bonus_gold")
-	out.push_back(bonus_gold / 100.0)
+	out.push_back(float(RunData.bonus_gold) / 100.0)
 	out.push_back(max(0.0, time_left) / 60.0)
 	out.push_back(_v8_eff("xp_gain_hash") / 100.0)
 	out.push_back(_v8_eff("gain_pct_gold_start_wave_hash") / 100.0)
@@ -2384,15 +2400,9 @@ func v8_features(phase: int, scene: Node, player: Node, px: float, py: float,
 	out.push_back(0.0)
 
 	# M4 stance & real survival (6)
-	var is_moving := 0.0
-	var is_not_moving := 0.0
-	if player != null and is_instance_valid(player):
-		var mv = player.get("_current_movement")
-		if typeof(mv) == TYPE_VECTOR2:
-			is_moving = 1.0 if mv.length_squared() > 0.0 else 0.0
-			is_not_moving = 0.0 if is_moving > 0.5 else 1.0
-	out.push_back(is_moving)
-	out.push_back(is_not_moving)
+	# player.gd:243,272 仅在角色有对应临时属性时才应用移动或静止加成。
+	out.push_back(float(_bool_field(player, "moving_bonuses_applied")))
+	out.push_back(float(_bool_field(player, "not_moving_bonuses_applied")))
 	var mah_flag := 0.0
 	if _v8_eff("materials_as_health_hash") > 0.0:
 		mah_flag = 1.0
@@ -2461,14 +2471,11 @@ func v8_features(phase: int, scene: Node, player: Node, px: float, py: float,
 	var v8_proj: Array = proj_res.get("v8_extra", [])
 	for v in v8_proj:
 		out.push_back(float(v))
-	var bh_active := 0.0
-	if phase != 1 and scene != null and is_instance_valid(scene):
-		if scene.get_node_or_null("BulletHell") != null:
-			bh_active = 1.0
-	out.push_back(bh_active)
+	var bh := _bullet_hell_state(scene, wave_duration - time_left) if phase != 1 else [0.0, 0.0]
+	out.push_back(bh[0])
 	out.push_back(float(int(proj_res.get("enemy_proj_cnt", 0))) / 50.0)
 	out.push_back(float(int(proj_res.get("bh_proj_cnt", 0))) / 50.0)
-	out.push_back(bh_active)
+	out.push_back(bh[1])
 
 	# M6 compact pets (4)
 	if pet_cnt > 0 and pet_best != null:

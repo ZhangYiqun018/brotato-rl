@@ -424,7 +424,7 @@ def summarize_character_episodes(entry: dict[str, Any], rows: list[dict[str, Any
     usable = [r for r in rows if r["status"] in ("ok", "bridge_warn")]
     waves = sorted(float(r["waves_reached"]) for r in usable)
     survivals = sorted(float(r["survival_s"]) for r in usable)
-    kills = [float(r["kills"]) for r in usable]
+    kills = [float(r["kills"]) for r in usable if r.get("kills") is not None]
     wins = sum(1 for r in usable if r.get("won"))
     truncated = sum(1 for r in usable if r.get("truncated"))
 

@@ -186,6 +186,9 @@ def export_checkpoint_bundle(
     out_dir.mkdir(parents=True, exist_ok=True)
     policy_path = out_dir / "policy.json"
 
+    repeat = ckpt_meta.get("action_repeat", 1)
+    if type(repeat) is not int or repeat < 1:
+        raise ValueError("action_repeat 必须是正整数")
     artifact = export_policy.export(
         checkpoint_path=str(ckpt_path),
         output_path=str(policy_path),
@@ -197,6 +200,7 @@ def export_checkpoint_bundle(
         overwrite=True,
         core_dir=puffer_dir / "ocean" / "brotato",
         train_revision=str(ckpt_meta.get("base_commit") or layout["base_commit"]),
+        combat_frame_skip=repeat,
     )
 
     policy_bytes = policy_path.stat().st_size
