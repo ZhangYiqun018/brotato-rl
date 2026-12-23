@@ -2420,7 +2420,9 @@ func v8_features(phase: int, scene: Node, player: Node, px: float, py: float,
 	var real_hp := _numeric(RunData.get_player_current_health(0), 0.0, "real_hp")
 	var real_max := _numeric(RunData.get_player_max_health(0), 1.0, "real_max_hp")
 	out.push_back(real_hp / real_max if real_max > 0.0 else 0.0)
-	out.push_back(0.0)
+	# WaveTimer 在首个战斗观测前已计时一帧，按物理帧取整避免浮点误差提前触发半波转换。
+	var wave_ticks := round((wave_duration - time_left) * 60.0) - 1.0
+	out.push_back(float(phase == 1 or wave_ticks >= wave_duration * 30.0))
 	out.push_back(0.0)
 
 	# M5 weapon summary + extra slots 7..24 (11)

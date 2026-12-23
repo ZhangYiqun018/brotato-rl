@@ -182,6 +182,26 @@ def test_checkpoint_drives_demon_with_repeated_combat_actions(live_root, tmp_pat
     assert obs == pytest.approx(rows[0]["obs"], rel=0, abs=1e-5)
 
 
+def test_demon_half_wave_observation_resets_on_next_wave(live_root):
+    result, trace = run_game(
+        live_root, "demon_half_wave", _timeout=180, BROTATO_WATCHDOG="150",
+        BROTATO_CHAR="character_demon", BROTATO_RL_DANGER="6",
+        BROTATO_WEAPON="weapon_ghost_scepter_1", BROTATO_ENDLESS="1",
+        BROTATO_RL_INVULNERABLE="1", BROTATO_RL_WAVE_SECONDS="3",
+        BROTATO_RL_SCRIPT_SHOP_ACTIONS="8", BROTATO_MAX_SECONDS="12",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    rows = list(map(json.loads, trace.read_text().splitlines()))
+    # wave_timer.gd:19-21，main.gd:2145-2149。3 秒波次在第 90 个物理步触发半波转换。
+    assert rows[89]["wave_time_left"] == pytest.approx(1.5)
+    assert rows[90]["wave_time_left"] < 1.5
+    assert [row["obs"][793] for row in rows[:90]] == [0.0] * 90
+    shop = next(i for i, row in enumerate(rows) if row["phase"] == 1)
+    assert all(row["obs"][793] == 1.0 for row in rows[90:shop + 1])
+    assert rows[shop + 1]["phase"] == 0
+    assert rows[shop + 1]["obs"][793] == 0.0
+
+
 def test_policy_lock_budget_resets_each_visit(live_root, tmp_path):
     from tests.test_brotato_gpu_eval import _create_synthetic_ckpt, export_policy
     import brotato_real_eval as real
