@@ -30,6 +30,8 @@ def main():
         if args.engine:
             trace = directory / 'engine.jsonl'
             env = dict(os.environ, BROTATO_PHYSICS_TRACE=str(trace))
+            if env.get("BROTATO_KEEP_PULSE") != "1" and env.get("PULSE_SERVER") in (None, "unix:/mnt/wslg/PulseServer"):
+                env["PULSE_SERVER"] = "unix:/tmp/brotato-no-pulse"
             subprocess.run([args.engine, '--path', str(ROOT/'tests/brotato_physics_project'),
                 '--no-window', '--fixed-fps', '60', '--disable-audio', '--script',
                 str(ROOT/'tests/brotato_physics_fixture.gd')], env=env, check=True,

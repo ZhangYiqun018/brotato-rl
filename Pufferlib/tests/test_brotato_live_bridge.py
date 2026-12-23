@@ -143,6 +143,45 @@ def test_demon_emits_current_schema_and_starting_weapon(live_root):
         assert 0.0 <= row["obs"][468] <= 1.0, row["tick"]
 
 
+def test_checkpoint_drives_demon_with_repeated_combat_actions(live_root, tmp_path):
+    from tests.test_brotato_gpu_eval import _create_synthetic_ckpt
+    import brotato_real_eval as real
+
+    checkpoint = _create_synthetic_ckpt(tmp_path, "live", 1, 16, 2)
+    meta = Path(str(checkpoint) + ".meta.json")
+    meta.write_text(json.dumps(dict(json.loads(meta.read_text()), action_repeat=3)))
+    bundle = real.brotato_policy_io.export_checkpoint_bundle(
+        ROOT, checkpoint, tmp_path, "", "", None, None, None, False, False, None)
+    native = real.build_native(tmp_path, Path.home() / "tools/godot-src/modules/gdnative/include")
+    result, trace = run_game(
+        live_root, "demon_policy", BROTATO_CHAR="character_demon", BROTATO_RL_DANGER="6",
+        BROTATO_WEAPON="weapon_ghost_scepter_1", BROTATO_ENDLESS="1", BROTATO_POLICY="1",
+        BROTATO_ACTION_SOURCE="policy", BROTATO_RL_ACTION_MODE="argmax",
+        BROTATO_RL_POLICY_ARTIFACT=bundle["policy_path"], BROTATO_RL_POLICY_SO=str(native),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    rows = [json.loads(line) for line in trace.read_text().splitlines()]
+    summary = json.loads(Path(str(trace) + ".summary.json").read_text())
+    assert summary["action_repeat"] == 3
+    assert summary["action"]["policy_fallbacks"] == 0
+    assert summary["policy"]["step_ok"] == (len(rows) + 2) // 3
+    for i, row in enumerate(rows):
+        assert row["action_source"] == "policy"
+        assert row["next_action"] == rows[i - i % 3]["next_action"]
+
+    driver = real.eval_game.build_sim_driver(tmp_path, quiet=True)
+    entry, = real.table.resolve_roster(ROOT, "demon", "")
+    probe = subprocess.run(
+        [str(driver), "--seed", "1", "--zone", "0", "--char", str(entry["character_index"]),
+         "--weapon", str(entry["sim_weapon"]), "--danger", "6", "--endless", "1",
+         "--audio-rng", "0", "--particles-rng", "0", "--max-steps", "1", "--obs-every", "1"],
+        input="", text=True, capture_output=True, check=True,
+    )
+    obs = next(json.loads(line)["obs"] for line in probe.stdout.splitlines() if '"obs":[' in line)
+    assert len(obs) == len(rows[0]["obs"]) == 875
+    assert obs == pytest.approx(rows[0]["obs"], rel=0, abs=1e-5)
+
+
 def test_unknown_starting_weapon_fails_closed_before_the_run(live_root):
     result, trace = run_game(live_root, "badweapon",
                              BROTATO_RL_WEAPON="weapon_this_does_not_exist")

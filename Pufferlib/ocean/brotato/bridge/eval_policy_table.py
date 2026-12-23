@@ -290,6 +290,8 @@ def run_real_episodes(
     requested_parallel: int,
     native_policy: bool,
     reuse_pack: bool,
+    zone: int,
+    policy_so: Path | None,
 ) -> dict[str, list[dict[str, Any]]]:
     eff_parallel = eval_game.game_parallel(requested_parallel)
     eval_game.wait_for_game_memory()
@@ -299,6 +301,8 @@ def run_real_episodes(
     game_args = SimpleNamespace(
         run_root=run_root,
         policy=policy_path,
+        policy_so=policy_so,
+        zone=zone,
         action_source="policy",
         action_mode=action_mode,
         action_file=None,
@@ -322,7 +326,7 @@ def run_real_episodes(
     jobs: list[tuple[int, dict[str, Any], int, str]] = []
     idx = 0
     for entry in real_roster:
-        short_name = re.sub(r"[^a-z0-9_]", "", entry["character_name"].lower())[:16]
+        short_name = re.sub(r"[^a-z0-9_]", "", entry["character_name"].lower())
         for seed in seeds:
             tag = f"pt_{short_name}_s{seed}"
             jobs.append((idx, entry, seed, tag))
@@ -652,6 +656,8 @@ def main(argv: list[str] | None = None) -> int:
             requested_parallel=args.real_parallel,
             native_policy=bool(args.real_native_policy),
             reuse_pack=bool(args.reuse_pack),
+            zone=args.zone,
+            policy_so=None,
         )
 
         # Ensure any real-only character also has matching sim rows for paired comparison.

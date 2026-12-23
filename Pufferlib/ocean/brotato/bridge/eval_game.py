@@ -2802,6 +2802,8 @@ def run_game_episode(args, tag: str, seed: int, stage: Path,
         "BROTATO_ACTION_SOURCE": args.action_source,
         "BROTATO_RL_ACTION_MODE": args.action_mode,
     })
+    if hasattr(args, "zone"):
+        env["BROTATO_RL_ZONE"] = str(args.zone)
     if getattr(args, "characters", ""):
         env["BROTATO_RL_CHARS"] = args.characters
         env["BROTATO_RL_ENV_INDEX"] = str(env_index)
@@ -2837,7 +2839,11 @@ def run_game_episode(args, tag: str, seed: int, stage: Path,
                     want_so = True
             except OSError:
                 pass
-        if want_so and so_bin.is_file():
+        if getattr(args, "policy_so", None):
+            env["BROTATO_RL_POLICY_SO"] = str(args.policy_so)
+            env["BROTATO_RL_COMBAT_FRAME_SKIP"] = "0"
+            env["BROTATO_RL_ENDLESS"] = str(int(args.endless))
+        elif want_so and so_bin.is_file():
             env["BROTATO_RL_POLICY_SO"] = str(so_bin.resolve())
         elif getattr(args, "native_policy", False) and srv_bin.is_file():
             policy_srv = subprocess.Popen(
@@ -2864,7 +2870,9 @@ def run_game_episode(args, tag: str, seed: int, stage: Path,
         rc, stdout, stderr = proc.returncode, proc.stdout, proc.stderr
         metrics["game_wait_s"] = proc.game_wait_s
     except subprocess.TimeoutExpired as exc:
-        rc, stdout, stderr = 124, exc.stdout or "", exc.stderr or ""
+        rc = 124
+        stdout = (exc.stdout or b"").decode("utf-8", errors="replace")
+        stderr = (exc.stderr or b"").decode("utf-8", errors="replace")
         metrics["status"] = "bridge_failure"
         metrics["failure"] = "harness timeout after %ds" % (args.watchdog + 120)
     finally:
