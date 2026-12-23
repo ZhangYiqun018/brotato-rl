@@ -16,7 +16,7 @@ from typing import Any, Sequence
 
 V7_STRUCTURAL_LAYOUT_HASH = "1b1c35998b58375a4f5bae5089c25811f8ded1e9f2748283a3f9a69624c9db8f"
 V8_STRUCTURAL_LAYOUT_HASH = "05fff4189455f74010c5de87b8c59f6581c9f51d5478cdf43d8f5fdcb3f532b8"
-DEFAULT_STATE_BYTES = 1691456
+DEFAULT_STATE_BYTES = 1691488
 V3_CLAMP_LOSS_WARN_THRESHOLD = 0.01
 _V3_NAME_RE = re.compile(r"(?:^|[_\-/])v3(?:\.ini|$|[_\-])")
 
@@ -426,6 +426,7 @@ def resolve_effective_config(puffer_dir: Path, config_path: str) -> dict[str, An
         "shop_action_budget": _cfg_int(ini, "env", "shop_action_budget", 64),
         "shop_lock_toggle_cap": _cfg_int(ini, "env", "shop_lock_toggle_cap", 0),
         "rw_concave": _cfg_int(ini, "env", "rw_concave", 0),
+        "rw_anchor_init": _cfg_int(ini, "env", "rw_anchor_init", 0),
         "rw_wave": _cfg_float(ini, "env", "rw_wave", 1.0),
         "rw_wave_drip_max": _cfg_float(ini, "env", "rw_wave_drip_max", 0.0),
         "rw_terminal_phi_cap": _cfg_float(ini, "env", "rw_terminal_phi_cap", 0.0),

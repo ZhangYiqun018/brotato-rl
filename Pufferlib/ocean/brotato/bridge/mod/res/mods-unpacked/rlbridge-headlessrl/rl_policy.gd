@@ -117,7 +117,11 @@ func _parse_metadata_common(meta_dict: Dictionary, artifact_path: String) -> Dic
 						"count": int(t.get("count", 0)),
 						"field": int(t.get("field", -1)),
 						"other": int(t.get("other", -1)),
-						"scale": float(t.get("scale", 1.0))})
+						"scale": float(t.get("scale", 1.0)),
+						"hi_base": int(t.get("hi_base", -1)),
+						"hi_stride": int(t.get("hi_stride", 0)),
+						"id_lo": float(t.get("id_lo", 0.0)),
+						"id_hi": float(t.get("id_hi", 0.0))})
 				mask_conditionals.push_back({
 					"clause": str(c.get("clause", "")),
 					"id_base": int(c.get("id_base", -1)),
@@ -392,6 +396,13 @@ func _test_passes(t: Dictionary, obs: PoolRealArray, k: int) -> bool:
 		if a < 0 or a >= obs.size() or b < 0 or b >= obs.size():
 			return false
 		return obs[a] >= obs[b] * float(t["scale"])
+	if op == "not_split_id_when":
+		var cf: int = int(t["field"])
+		var lof: int = int(t["field_base"]) + k * int(t["field_stride"])
+		var hif: int = int(t["hi_base"]) + k * int(t["hi_stride"])
+		if cf < 0 or cf >= obs.size() or lof < 0 or lof >= obs.size() or hif < 0 or hif >= obs.size():
+			return false
+		return not (obs[cf] == float(t["value"]) and obs[lof] == float(t["id_lo"]) and obs[hif] == float(t["id_hi"]))
 	var field_base: int = int(t["field_base"])
 	var stride: int = int(t["field_stride"])
 	if field_base < 0:

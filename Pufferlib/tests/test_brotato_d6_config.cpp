@@ -109,6 +109,7 @@ int main(void) {
     check(d5->nm_bh_mask == 0u, "d5 does not schedule bullet_hell_event");
     check(d5->nm_fog_mask == 0u, "d5 does not schedule fog_of_war_event");
     check(d5->rew.concave == 0, "default config/brotato.ini sets rw_concave == 0");
+    check(d5->rew.anchor_init == 0, "default config/brotato.ini sets rw_anchor_init == 0");
 
     // Verify Danger 6 + Jungle (--env.zone=2) via CLI override path.
     char arg_zone[] = "--env.zone=2";
@@ -209,7 +210,7 @@ int main(void) {
         check_near((float)puf_ini_get(&v3, "train", "learning_rate"), 0.0025f, 1e-6f, "v3 train.learning_rate == 0.0025");
         check((int)puf_ini_get(&v3, "train", "anneal_lr") == 1, "v3 train.anneal_lr == 1");
         check_near((float)puf_ini_get(&v3, "train", "min_lr_ratio"), 0.10f, 1e-6f, "v3 train.min_lr_ratio == 0.10");
-        check_near((float)puf_ini_get(&v3, "train", "ent_coef"), 0.0008f, 1e-6f, "v3 train.ent_coef == 0.0008");
+        check_near((float)puf_ini_get(&v3, "train", "ent_coef"), 0.0002f, 1e-6f, "v3 train.ent_coef == 0.0002");
         check((int)puf_ini_get(&v3, "train", "anneal_ent_coef") == 1, "v3 train.anneal_ent_coef == 1");
         check_near((float)puf_ini_get(&v3, "train", "min_ent_coef_ratio"), 0.20f, 1e-6f, "v3 train.min_ent_coef_ratio == 0.20");
         check_near((float)puf_ini_get(&v3, "train", "clip_coef"), 0.20f, 1e-6f, "v3 train.clip_coef == 0.20");
@@ -241,6 +242,22 @@ int main(void) {
         check_near(s->rew.death, -0.70f, 1e-6f, "v3 rw_death == -0.70");
         check_near(s->rew.terminal_phi_cap, 0.20f, 1e-6f, "v3 rw_terminal_phi_cap == 0.20");
         check(s->rew.concave == 1, "v3 rw_concave == 1");
+        check(s->rew.anchor_init == 1, "v3 rw_anchor_init == 1");
+        {
+            float p0_v3[BT_RW_NTERMS];
+            check_near(bt_reward_phi(s, p0_v3), 0.0f, 1e-6f, "v3 initial anchored Phi(s_0) == 0.0");
+            // Verify snapshot restore re-anchors ep_phi0 to the restored state.
+            s->stat_raw[BT_RW_STAT_MAX_HP] += 80.0f;
+            s->item_owned[BT_ITEM_IDX_PADDING] = 2;
+            check(bt_reward_phi(s, p0_v3) > 0.2f, "v3 pre-snapshot state has positive anchored Phi");
+            BtSnapPreserve pres;
+            bt_snap_capture_preserve(s, &pres);
+            BtRng snap_rng;
+            bt_snap_env_rng_init(&snap_rng, 377ull);
+            bt_snap_post_restore(s, &pres, &snap_rng);
+            check_near(bt_reward_phi(s, p0_v3), 0.0f, 1e-6f, "v3 bt_snap_post_restore re-anchors Phi(s_snap) == 0.0");
+            puf_reset(&g_env);
+        }
         check_near(s->rew.hp, 0.080f, 1e-6f, "v3 rw_hp == 0.080");
         check_near(s->rew.harvest, 0.055f, 1e-6f, "v3 rw_harvest == 0.055");
         check_near(s->rew.luck, 0.028f, 1e-6f, "v3 rw_luck == 0.028");
@@ -481,17 +498,19 @@ int main(void) {
         check(std::strcmp(dict_get_str(env_sec, "rw_guide_character"), "demon") == 0,
               "all74_v3 env.rw_guide_character == demon");
         check((int)puf_ini_get(&a74, "env", "rw_concave") == 1, "all74_v3 env.rw_concave == 1");
+        check((int)puf_ini_get(&a74, "env", "rw_anchor_init") == 1, "all74_v3 env.rw_anchor_init == 1");
         check_near((float)puf_ini_get(&a74, "env", "rw_auto_role"), 0.05f, 1e-6f,
                    "all74_v3 env.rw_auto_role == 0.05");
         check((int)puf_ini_get(&a74, "vec", "total_agents") == 8192, "all74_v3 vec.total_agents == 8192");
         check_near((float)puf_ini_get(&a74, "train", "gamma"), 0.9995f, 1e-6f, "all74_v3 train.gamma == 0.9995");
         check_near((float)puf_ini_get(&a74, "train", "learning_rate"), 0.0025f, 1e-6f, "all74_v3 train.learning_rate == 0.0025");
-        check_near((float)puf_ini_get(&a74, "train", "ent_coef"), 0.0008f, 1e-6f, "all74_v3 train.ent_coef == 0.0008");
+        check_near((float)puf_ini_get(&a74, "train", "ent_coef"), 0.0002f, 1e-6f, "all74_v3 train.ent_coef == 0.0002");
         puf_ini_free(&a74);
 
         int all74_zero_clamp = 1;
         int all74_shop_bound = 1;
         int all74_died_clean = 1;
+        int all74_anchor_zero = 1;
         for (int cid = 0; cid < BT_NCHARACTERS; cid++) {
             char arg_ch[96];
             std::snprintf(arg_ch, sizeof(arg_ch), "--env.characters=%s", BT_CHARACTERS[cid].name);
@@ -502,6 +521,10 @@ int main(void) {
             if (st->character != (unsigned short)cid) {
                 all74_zero_clamp = 0;
                 break;
+            }
+            {
+                float p0_c[BT_RW_NTERMS];
+                if (std::fabs(bt_reward_phi(st, p0_c)) > 1e-6f) all74_anchor_zero = 0;
             }
             // Combat: floor gold pickup + low-HP enemy kill.
             st->stat_raw[BT_RW_STAT_MAX_HP] += 120.0f;
@@ -610,6 +633,7 @@ int main(void) {
                 all74_zero_clamp = 0;
             }
         }
+        check(all74_anchor_zero, "all74_v3 all 74 characters start with anchored Phi(s_0) == 0.0");
         check(all74_died_clean, "all74_v3 all 74 characters reach terminal death cleanly");
         check(all74_shop_bound, "all74_v3 all 74 characters keep single-step shop |dPhi| < 0.4");
         check(all74_zero_clamp, "all74_v3 all 74 characters achieve rw_clamp_loss == 0.0 and rw_clamp_frac == 0.0");

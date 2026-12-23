@@ -528,6 +528,7 @@ __global__ void bt_gpu_init_kernel(Env* __restrict__ envs, int num_envs,
     e->state.difficulty = difficulty;
     e->state.pending_difficulty = 0;
     e->state.lock_default_items = (unsigned char)(unlock_all ? 0 : 1);
+    bt_reward_anchor_reset(&e->state);
     if (observations) bt_core_observe(&e->state, observations + (long)i * OBS_SIZE);
     if (rewards) rewards[i] = 0.0f;
     if (terminals) terminals[i] = 0.0f;

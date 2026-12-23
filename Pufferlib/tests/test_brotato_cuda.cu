@@ -2925,6 +2925,7 @@ int main(int argc, char **argv) {
         dict_set(dn, "rw_death", -0.70);
         dict_set(dn, "rw_terminal_phi_cap", 0.20);
         dict_set(dn, "rw_concave", 1.0);
+        dict_set(dn, "rw_anchor_init", 1.0);
         dict_set(dn, "rw_hp", 0.080);
         dict_set(dn, "rw_harvest", 0.055);
         dict_set(dn, "rw_luck", 0.028);
@@ -2977,6 +2978,7 @@ int main(int argc, char **argv) {
             require(feq(ndev[i].state.rew.gold, 0.0015f) &&
                     ndev[i].state.rew.dmg_norm == 1 &&
                     ndev[i].state.rew.concave == 1 &&
+                    ndev[i].state.rew.anchor_init == 1 &&
                     feq(ndev[i].state.rew.wave_drip_max, 0.20f) &&
                     feq(ndev[i].state.rew.terminal_phi_cap, 0.20f) &&
                     feq(ndev[i].state.rew.item_w[0], 0.048f) &&
@@ -2990,6 +2992,10 @@ int main(int argc, char **argv) {
         // Place guaranteed floor gold on env 0..NN-1 so rw_gold fires deterministically on both CPU and GPU.
         ck(cudaMemcpy(ndev.data(), nenvs_d, (size_t)NN * sizeof(Env), cudaMemcpyDeviceToHost), "n d2h post-reset");
         for (int i = 0; i < NN; i++) {
+            float hp0[BT_RW_NTERMS], dp0[BT_RW_NTERMS];
+            require(feq(bt_reward_phi(&nhost[i], hp0), 0.0f) &&
+                    feq(bt_reward_phi(&ndev[i].state, dp0), 0.0f),
+                    "N post-reset anchored Phi(s_0) == 0 on CPU and CUDA", i);
             auto seed_gold = [](BtState &st) {
                 st.matalive[0] = 1;
                 st.matcount = 1;
@@ -3117,6 +3123,7 @@ int main(int argc, char **argv) {
         dict_set(d74, "rw_death", -0.70);
         dict_set(d74, "rw_terminal_phi_cap", 0.20);
         dict_set(d74, "rw_concave", 1.0);
+        dict_set(d74, "rw_anchor_init", 1.0);
         dict_set(d74, "rw_hp", 0.080);
         dict_set(d74, "rw_harvest", 0.055);
         dict_set(d74, "rw_luck", 0.028);
@@ -3153,8 +3160,9 @@ int main(int argc, char **argv) {
         ck(cudaMemcpy(odev.data(), oenvs_d, (size_t)N74 * sizeof(Env), cudaMemcpyDeviceToHost), "o d2h init");
         for (int i = 0; i < N74; i++) {
             require(odev[i].state.character == (unsigned short)i, "O env i assigned character i", i);
-            require(odev[i].state.rew.concave == 1 && odev[i].state.rew.guide_char == BT_CHARACTER_DEMON,
-                    "O CUDA init received rw_concave=1 and rw_guide_character=demon", i);
+            require(odev[i].state.rew.concave == 1 && odev[i].state.rew.anchor_init == 1 &&
+                    odev[i].state.rew.guide_char == BT_CHARACTER_DEMON,
+                    "O CUDA init received rw_concave=1, rw_anchor_init=1 and rw_guide_character=demon", i);
             std::memset(&ohost[i], 0, sizeof(BtState));
             bt_core_init_rng(&ohost[i], seed_for(i), 0, 1, odev[i].state.character,
                              odev[i].state.starting_weapon, 0u);
@@ -3177,6 +3185,10 @@ int main(int argc, char **argv) {
 
         // Inject deep-wave high-stat & high-material states across all 74 characters.
         for (int i = 0; i < N74; i++) {
+            float hp0[BT_RW_NTERMS], dp0[BT_RW_NTERMS];
+            require(feq(bt_reward_phi(&ohost[i], hp0), 0.0f) &&
+                    feq(bt_reward_phi(&odev[i].state, dp0), 0.0f),
+                    "O post-reset anchored Phi(s_0) == 0 across all 74 chars on CPU and CUDA", i);
             auto inject_deep = [&](BtState &st) {
                 st.wave = (i % 3 == 0) ? 12 : ((i % 3 == 1) ? 21 : 25);
                 st.stat_raw[BT_RW_STAT_MAX_HP] += 200.0f;

@@ -620,3 +620,42 @@ def test_all74_starting_weapon_resolution_and_validation() -> None:
             os.environ["BROTATO_MAX_GAME_JOBS"] = orig_env
 
 
+def test_fisherman_shop_bait_mask_parity_end_to_end(tmp_path) -> None:
+    """End-to-end eval_game.py sim-only check on Fisherman (guaranteed Bait in shop,
+    bt_wshop_bannable_item brotato_weapon_shop.h:505-509): applied_mask == declared == core_mask."""
+    import eval_policy_table
+
+    # Prioritize ban0..ban3 (25..28) over skip (8) with --invulnerable so Fisherman is guaranteed
+    # to enter Shop 1 (with guaranteed Bait offer), ban non-Bait slots while Bait stays unbannable,
+    # and advance cleanly into Wave 2 with applied_mask == declared == core_mask.
+    checkpoint = _create_lock_ckpt(tmp_path, {25: 3.0, 26: 3.0, 27: 3.0, 28: 3.0, 8: 1.0})
+    policy = tmp_path / "fisherman_policy.json"
+    export_policy.export(str(checkpoint), str(policy), None, 16, 2, 56, shop_lock_toggle_cap=2)
+    entry, = eval_policy_table.resolve_roster(PUFFER_DIR, "fisherman", "auto")
+    output = tmp_path / "fisherman_eval.json"
+    res = _run_py(
+        BRIDGE_DIR / "eval_game.py",
+        "--sim-only",
+        "--policy", str(policy),
+        "--sim-forward", "python",
+        "--character", "character_fisherman",
+        "--sim-weapon", str(entry["sim_weapon"]),
+        "--danger", "0",
+        "--invulnerable",
+        "--max-seconds", "30",
+        "--seeds", "1",
+        "--action-mode", "argmax",
+        "--run-root", str(tmp_path),
+        "--json", str(output),
+        "--quiet",
+    )
+    assert res.returncode == 0, res.stderr
+    row, = json.loads(output.read_text(encoding="utf-8"))["sim"]
+    assert row["status"] == "ok", row
+    assert row["waves_reached"] >= 2, row
+    mr = row["mask_report"]
+    assert mr["applied_equals_core"] is True, mr
+    assert mr["harness_equals_core"] is True, mr
+    assert mr["harness_mask_differs_outside_combine"] == 0, mr
+
+

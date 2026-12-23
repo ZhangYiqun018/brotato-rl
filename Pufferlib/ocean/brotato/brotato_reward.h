@@ -213,6 +213,21 @@ BT_HD static float bt_reward_phi_impl(BT_DEVICE BtState* s, BT_THREAD float* par
                 items += w * (float)owned;
             }
         }
+        if (concave) {
+            /* 对照 brotato_fast_core.h:748-763：在 Demon 引导层内对自杀陷阱道具施加负势能，
+             * 严格限于 guide_on，避免误伤 masochist/lich 等特殊机制角色。 */
+            int n_onehp = (int)s->item_owned[BT_ITEM_IDX_WEIRD_GHOST]
+                        + (int)s->item_owned[BT_ITEM_IDX_HOURGLASS]
+                        + (int)s->item_owned[BT_ITEM_IDX_BROKEN_HOURGLASS];
+            if (n_onehp > 0) items -= 0.55f * (float)n_onehp;
+            int n_bleed = (int)s->item_owned[BT_ITEM_IDX_BLOOD_DONATION]
+                        + (int)s->item_owned[BT_ITEM_IDX_BLOODY_HAND];
+            if (n_bleed > 0) items -= 0.45f * (float)n_bleed;
+            if (s->item_owned[BT_ITEM_IDX_HANDCUFFS] > 0) items -= 1.00f;
+            if (s->item_owned[BT_ITEM_IDX_SHACKLES] > 0)  items -= 0.35f;
+            if (s->item_owned[BT_ITEM_IDX_BAIT] > 0)
+                items -= 0.50f * (float)s->item_owned[BT_ITEM_IDX_BAIT];
+        }
         part[4] = items;
 
         float pivot = 0.0f;
@@ -262,6 +277,8 @@ BT_HD static float bt_reward_phi_impl(BT_DEVICE BtState* s, BT_THREAD float* par
                 } else if (fam == scepter_fam ||
                            (start_fam != (unsigned short)BT_WEAPON_NONE && fam == start_fam)) {
                     pivot += (pivot_ready ? 1.40f : 1.60f) * tier_val;
+                } else {
+                    pivot -= 0.50f;
                 }
             }
             if (pivot > 36.0f) pivot = 36.0f + bt_rw_concave(pivot - 36.0f, 1.0f);
@@ -364,10 +381,27 @@ BT_HD static float bt_reward_phi_impl(BT_DEVICE BtState* s, BT_THREAD float* par
     return phi;
 }
 
+BT_HD static void bt_reward_anchor_reset(BT_DEVICE BtState* s) {
+    float p0[BT_RW_NTERMS];
+    for (int i = 0; i < BT_RW_NTERMS; i++) p0[i] = 0.0f;
+    if (s->rew.on && s->rew.anchor_init && s->rew.scale * s->rew.decay_mult > 0.0f) {
+        (void)bt_reward_phi_impl(s, p0);
+    }
+    for (int i = 0; i < BT_RW_NTERMS; i++) s->ep_phi0[i] = p0[i];
+}
+
 BT_HD static inline float bt_reward_phi(BT_DEVICE BtState* s, BT_THREAD float* part) {
     for (int i = 0; i < BT_RW_NTERMS; i++) part[i] = 0.0f;
-    if (!s->rew.on) return 0.0f;
-    return bt_reward_phi_impl(s, part);
+    if (!s->rew.on || s->rew.scale * s->rew.decay_mult <= 0.0f) return 0.0f;
+    float phi = bt_reward_phi_impl(s, part);
+    if (s->rew.anchor_init) {
+        phi = 0.0f;
+        for (int i = 0; i < BT_RW_NTERMS; i++) {
+            part[i] -= s->ep_phi0[i];
+            phi += part[i];
+        }
+    }
+    return phi;
 }
 
 #if defined(__METAL_VERSION__) || defined(__CUDACC__)
@@ -454,8 +488,8 @@ BT_HD static void bt_reward_cfg_off(BT_DEVICE BtState* s) {
     s->rew.terminal_phi_cap = 0.0f;
     s->rew.dmg_norm = 0;
     s->rew.concave = 0;
+    s->rew.anchor_init = 0;
     s->rew.rw_pad[0] = 0;
-    s->rew.rw_pad[1] = 0;
     s->rew.decay_steps = (bt_u64)0;
     for (int k = 0; k < BT_RW_NITEMS; k++) s->rew.item_w[k] = 0.0f;
     for (int k = 0; k < BT_RW_NPIVOT; k++) s->rew.pivot_family[k] = 0xFFFFu;
@@ -499,8 +533,9 @@ BT_HOST_ONLY(static inline void bt_reward_cfg_init(BT_DEVICE BtState* s, Dict* k
     s->rew.dmg_norm = (it != NULL && it->value != 0.0) ? 1 : 0;
     it = dict_find(kv, "rw_concave");
     s->rew.concave = (it != NULL && it->value != 0.0) ? 1 : 0;
+    it = dict_find(kv, "rw_anchor_init");
+    s->rew.anchor_init = (it != NULL && it->value != 0.0) ? 1 : 0;
     s->rew.rw_pad[0] = 0;
-    s->rew.rw_pad[1] = 0;
     it = dict_find(kv, "rw_decay_steps");
     s->rew.decay_steps = (it != NULL && it->value > 0.0) ? (bt_u64)it->value : (bt_u64)0;
     s->rew.decay_mult = 1.0f;

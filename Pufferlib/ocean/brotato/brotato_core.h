@@ -444,6 +444,7 @@ BT_HD static void bt_character_starting_apply(BT_DEVICE BtState* s);
 BT_HD static void bt_recompute_links(BT_DEVICE BtState* s);
 BT_HD static float bt_player_damage(BT_DEVICE BtState* s, double raw_dmg, int dodgeable,
                                     int attacker_slot, BT_THREAD float* reward);
+BT_HD static void bt_reward_anchor_reset(BT_DEVICE BtState* s);
 BT_HD static int bt_character_explode_on_hit(unsigned short character);
 BT_HD static float bt_character_explode_chance(unsigned short character);
 BT_HD static unsigned short bt_character_ban_group_mask(unsigned short character);
@@ -3982,6 +3983,8 @@ BT_HD void bt_core_configure(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sh
     s->difficulty = BT_RUN_DIFFICULTY;
     s->pending_difficulty = 0;
     s->defer_reset = 0;
+    s->defer_step_shaping = 0;
+    for (int i = 0; i < BT_RW_NTERMS; i++) s->ep_phi0[i] = 0.0f;
     s->log.perf = 0.0f; s->log.score = 0.0f; s->log.episode_return = 0.0f;
     s->log.episode_length = 0.0f; s->log.n = 0.0f;
     s->log.endless_wave = 0.0f;
@@ -4028,8 +4031,8 @@ BT_HD void bt_core_configure(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sh
     s->rew.terminal_phi_cap = 0.0f;
     s->rew.dmg_norm = 0;
     s->rew.concave = 0;
+    s->rew.anchor_init = 0;
     s->rew.rw_pad[0] = 0;
-    s->rew.rw_pad[1] = 0;
     s->rew.decay_steps = (bt_u64)0;
     for (int k = 0; k < BT_RW_NITEMS; k++) s->rew.item_w[k] = 0.0f;
     for (int k = 0; k < BT_RW_NPIVOT; k++) s->rew.pivot_family[k] = 0xFFFFu;
@@ -4618,6 +4621,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->ep_start_wave = (unsigned short)(s->wave > 0 ? s->wave : 1);
     s->snap_last_wave = 0;
     s->ep_from_snapshot = 0;
+    bt_reward_anchor_reset(s);
 }
 
 BT_HD void bt_core_add_log(BT_DEVICE BtState* s) {
@@ -9755,7 +9759,14 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
      * F = gamma*Phi(s') - Phi(s) is added at each exit below. With no configured
      * weights bt_reward_shaping returns exactly 0.0f. */
     float rw_p0[BT_RW_NTERMS];
-    (void)bt_reward_phi(s, rw_p0);
+    if (!s->defer_step_shaping) (void)bt_reward_phi(s, rw_p0);
+    float base_pos0 = 0.0f, base_death0 = 0.0f;
+    BT_SERIAL({
+        if (!s->defer_step_shaping && s->rew.dmg_norm && s->rew.dmg < 0.0f) {
+            base_pos0 = s->ep_rew_kill + s->ep_rew_gold + s->ep_rew_wave;
+            base_death0 = s->ep_rew_death;
+        }
+    });
     /* Frame boundary: the deferred MessageQueue flush of the RunData
      * _physics_process emit and the StatsManager _physics_process refresh of the
      * previous frame (bt_player_stat_sync_step).  Runs before the shop/level-up
@@ -11149,11 +11160,20 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
      * only runs below, so Phi(s') is read here.  On an episode end Phi is taken
      * as 0 (episodic convention) and the transition pays -Phi(s). */
     BT_SERIAL({
-        if (!s->done || !bt_player_dead(s)) {
-            float drip = bt_reward_drip_wave(s);
-            if (drip != 0.0f) r += drip;
+        if (!s->defer_step_shaping) {
+            if (s->rew.dmg_norm && s->rew.dmg < 0.0f) {
+                float pos_delta = (s->ep_rew_kill + s->ep_rew_gold + s->ep_rew_wave) - base_pos0;
+                if (s->won && s->rew.wave_drip_max <= 0.0f) pos_delta += s->rew.win;
+                float death_delta = s->ep_rew_death - base_death0;
+                float raw_dmg_r = r - pos_delta - death_delta;
+                if (raw_dmg_r < s->rew.dmg) r += (s->rew.dmg - raw_dmg_r);
+            }
+            if (!s->done || !bt_player_dead(s)) {
+                float drip = bt_reward_drip_wave(s);
+                if (drip != 0.0f) r += drip;
+            }
+            r += bt_reward_shaping(s, rw_p0, s->done);
         }
-        r += bt_reward_shaping(s, rw_p0, s->done);
         *reward = r;
         s->episode_return += r;
         bt_core_observe(s, obs);
@@ -11168,10 +11188,12 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
 
     if (s->done) {
         BT_SERIAL({
-            bt_core_add_log(s);
-            if (!s->defer_reset) {
-                bt_core_reset(s);
-                bt_core_observe(s, obs);
+            if (!s->defer_step_shaping) {
+                bt_core_add_log(s);
+                if (!s->defer_reset) {
+                    bt_core_reset(s);
+                    bt_core_observe(s, obs);
+                }
             }
         });
         *terminal = 1.0f;

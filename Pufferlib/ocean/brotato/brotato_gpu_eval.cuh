@@ -329,6 +329,8 @@ __global__ void bt_eval_init_kernel(
         e->state.difficulty = difficulty;
         e->state.rng_ready = 0;
         bt_core_reset(&e->state);
+    } else {
+        bt_reward_anchor_reset(&e->state);
     }
     if (observations) bt_core_observe(&e->state, observations + (long)i * OBS_SIZE);
     if (rewards) rewards[i] = 0.0f;

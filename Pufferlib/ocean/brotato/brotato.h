@@ -1257,6 +1257,7 @@ void puf_init(Env* env, Dict* kwargs) {
      * (brotato_reward.h). Read AFTER bt_core_init: init must not clobber the
      * configured weights, and reset never touches them. */
     bt_reward_cfg_init(&env->state, kwargs);
+    bt_reward_anchor_reset(&env->state);
     bt_core_observe(&env->state, env->agents[0].observations);
     /* Fail closed: a configuration whose very first state already lost work to an
      * implementation bound must not be trained on. */

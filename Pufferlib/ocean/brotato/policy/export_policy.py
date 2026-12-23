@@ -356,7 +356,15 @@ def build_action_mask(actions: int, bounds: dict, phase_index: int,
                       shop_meca_stride: int = 7,
                       wpn_meca_field: int | None = None,
                       wpn_meca_stride: int = 8,
-                      crate_can_take_opt1_field: int | None = None) -> dict:
+                      crate_can_take_opt1_field: int | None = None,
+                      char_field: int | None = None,
+                      fisherman_obs_val: int | None = None,
+                      shop_id_lo_field: int | None = None,
+                      shop_id_lo_stride: int = 3,
+                      shop_id_hi_field: int | None = None,
+                      shop_id_hi_stride: int = 1,
+                      bait_id_lo: int | None = None,
+                      bait_id_hi: int | None = None) -> dict:
     """Per-phase legality + the state-dependent rules, straight from the core's
     single legality function (``bt_action_legal``, brotato_core.h; the mask
     function just delegates to it).
@@ -445,12 +453,26 @@ def build_action_mask(actions: int, bounds: dict, phase_index: int,
             {"clause": "1_shop", "id_base": lock0, "count": ban0 - lock0,
              "tests": [{"op": "nonzero", "field_base": kind_field,
                         "field_stride": kind_stride}]},
-            # ban i: an ITEM offer (weapons cannot be banned) AND a token left
+            # ban i: an ITEM offer (weapons cannot be banned), a token left,
+            # and not Fisherman's unbannable Bait (brotato_weapon_shop.h:505-509).
             {"clause": "1_shop", "id_base": ban0, "count": take - ban0,
-             "tests": [{"op": "equals", "value": bounds["BT_SHOP_ITEM"],
-                        "field_base": kind_field, "field_stride": kind_stride},
-                       {"op": "nonzero", "field_base": ban_field,
-                        "field_stride": 0}]},
+             "tests": ([{"op": "equals", "value": bounds["BT_SHOP_ITEM"],
+                         "field_base": kind_field, "field_stride": kind_stride},
+                        {"op": "nonzero", "field_base": ban_field,
+                         "field_stride": 0}]
+                       + ([{"op": "not_split_id_when",
+                            "field": char_field, "value": fisherman_obs_val,
+                            "field_base": shop_id_lo_field,
+                            "field_stride": shop_id_lo_stride,
+                            "hi_base": shop_id_hi_field,
+                            "hi_stride": shop_id_hi_stride,
+                            "id_lo": bait_id_lo, "id_hi": bait_id_hi}]
+                          if (char_field is not None
+                              and fisherman_obs_val is not None
+                              and shop_id_lo_field is not None
+                              and shop_id_hi_field is not None
+                              and bait_id_lo is not None
+                              and bait_id_hi is not None) else []))},
             # level-up i: the slot holds a real offer (the presence field is the
             # unambiguous sim-side marker; the empty slot no longer aliases it)
             {"clause": "2_level_up", "id_base": buy0, "count": reroll - buy0,
@@ -1756,6 +1778,19 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
     wpn_meca_field = fields.index("weapon0.is_meca")
     wpn_meca_stride = fields.index("weapon1.is_meca") - wpn_meca_field
     crate_can_take_opt1_field = fields.index("crate.can_take_opt1")
+    char_field = fields.index("profile.character_id_plus1")
+    shop_id_lo_field = fields.index("shop0.content_id_lo")
+    shop_id_lo_stride = fields.index("shop1.content_id_lo") - shop_id_lo_field
+    shop_id_hi_field = fields.index("shop0.content_id_hi")
+    shop_id_hi_stride = fields.index("shop1.content_id_hi") - shop_id_hi_field
+    id_lo_mask = int(defined.get("BT_OBS_ID_LO_MASK", 127))
+    id_hi_shift = int(defined.get("BT_OBS_ID_HI_SHIFT", 7))
+    fisherman_obs_val = (int(defined["BT_CHARACTER_FISHERMAN"]) + 1
+                         if "BT_CHARACTER_FISHERMAN" in defined else None)
+    bait_id_lo = (((int(defined["BT_ITEM_IDX_BAIT"]) & id_lo_mask) + 1)
+                  if "BT_ITEM_IDX_BAIT" in defined else None)
+    bait_id_hi = ((int(defined["BT_ITEM_IDX_BAIT"]) >> id_hi_shift)
+                  if "BT_ITEM_IDX_BAIT" in defined else None)
     build_action_mask(int(defined["BT_ACTIONS"]), action_bounds, phase_index,
                       crate_index, kind_field, kind_stride,
                       fields.index("shop0.buyable"),
@@ -1770,7 +1805,11 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
                       ban_field, level_up_present_field, gold_field,
                       lvl_reroll_price_field, steals_field, steal_chance_field,
                       weapon_can_combine_field, shop_meca_field, shop_meca_stride,
-                      wpn_meca_field, wpn_meca_stride, crate_can_take_opt1_field)
+                      wpn_meca_field, wpn_meca_stride, crate_can_take_opt1_field,
+                      char_field, fisherman_obs_val,
+                      shop_id_lo_field, shop_id_lo_stride,
+                      shop_id_hi_field, shop_id_hi_stride,
+                      bait_id_lo, bait_id_hi)
 
     brotato_encoder = None if is_fast else parse_brotato_encoder(defined, sources)
 
@@ -1816,6 +1855,14 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
         "wpn_meca_field": wpn_meca_field,
         "wpn_meca_stride": wpn_meca_stride,
         "crate_can_take_opt1_field": crate_can_take_opt1_field,
+        "char_field": char_field,
+        "fisherman_obs_val": fisherman_obs_val,
+        "shop_id_lo_field": shop_id_lo_field,
+        "shop_id_lo_stride": shop_id_lo_stride,
+        "shop_id_hi_field": shop_id_hi_field,
+        "shop_id_hi_stride": shop_id_hi_stride,
+        "bait_id_lo": bait_id_lo,
+        "bait_id_hi": bait_id_hi,
         "action_bounds": action_bounds,
         "is_fast_core": is_fast,
         "default_combat_frame_skip": 4 if is_fast else 1,
@@ -2188,7 +2235,15 @@ def build_artifact(checkpoint_path, tensors, obs_size, hidden, layers, actions,
                 core.constants.get("shop_meca_stride", 7),
                 core.constants.get("wpn_meca_field"),
                 core.constants.get("wpn_meca_stride", 8),
-                core.constants.get("crate_can_take_opt1_field"))),
+                core.constants.get("crate_can_take_opt1_field"),
+                core.constants.get("char_field"),
+                core.constants.get("fisherman_obs_val"),
+                core.constants.get("shop_id_lo_field"),
+                core.constants.get("shop_id_lo_stride", 3),
+                core.constants.get("shop_id_hi_field"),
+                core.constants.get("shop_id_hi_stride", 1),
+                core.constants.get("bait_id_lo"),
+                core.constants.get("bait_id_hi"))),
         "tensors": encoded,
         "source_checkpoint": {
             "path": os.path.basename(checkpoint_path),

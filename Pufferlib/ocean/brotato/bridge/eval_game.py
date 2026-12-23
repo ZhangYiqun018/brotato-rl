@@ -564,6 +564,7 @@ typedef struct {
     int id_base, count, ntest;
     char op[MASK_MAX_TEST];
     double a[MASK_MAX_TEST], b[MASK_MAX_TEST], c[MASK_MAX_TEST], d[MASK_MAX_TEST];
+    double e[MASK_MAX_TEST], f[MASK_MAX_TEST], g[MASK_MAX_TEST], h[MASK_MAX_TEST];
 } MaskCond;
 static MaskCond g_mask_conds[MASK_MAX_COND];
 static int g_mask_nconds = 0;
@@ -598,7 +599,14 @@ static int parse_mask_conditionals(const char* spec) {
             if (c.ntest >= MASK_MAX_TEST) return 0;
             double x = 0, y = 0, z = 0, w = 0;
             char op = *p;
-            if (std::sscanf(p + 1, ":%lf:%lf:%lf:%lf", &x, &y, &z, &w) != 4) return 0;
+            if (op == 'x') {
+                double u = 0, v2 = 0, s2 = 0, t2 = 0;
+                if (std::sscanf(p + 1, ":%lf:%lf:%lf:%lf:%lf:%lf:%lf:%lf",
+                                &x, &y, &z, &w, &u, &v2, &s2, &t2) != 8) return 0;
+                c.e[c.ntest] = u; c.f[c.ntest] = v2; c.g[c.ntest] = s2; c.h[c.ntest] = t2;
+            } else if (std::sscanf(p + 1, ":%lf:%lf:%lf:%lf", &x, &y, &z, &w) != 4) {
+                return 0;
+            }
             c.op[c.ntest] = op;
             c.a[c.ntest] = x; c.b[c.ntest] = y; c.c[c.ntest] = z; c.d[c.ntest] = w;
             c.ntest++;
@@ -622,6 +630,16 @@ static int mask_cond_test(const MaskCond* c, int t, const float* obs, int k) {
         int i = (int)fb, j = (int)stride;
         if (i < 0 || i >= BT_OBS_SIZE || j < 0 || j >= BT_OBS_SIZE) return 0;
         return obs[i] >= obs[j] * (float)arg_c;
+    }
+    if (op == 'x') {
+        int cf = (int)fb;
+        int lof = (int)arg_c + k * (int)arg_d;
+        int hif = (int)c->e[t] + k * (int)c->f[t];
+        if (cf < 0 || cf >= BT_OBS_SIZE || lof < 0 || lof >= BT_OBS_SIZE ||
+            hif < 0 || hif >= BT_OBS_SIZE) return 0;
+        return !(obs[cf] == (float)stride &&
+                 obs[lof] == (float)c->g[t] &&
+                 obs[hif] == (float)c->h[t]);
     }
     if (op == 'k') {
         int cnt = (int)arg_c, need = (int)arg_d, have = 0;
@@ -1297,6 +1315,12 @@ def artifact_mask_conditionals(artifact: dict | None) -> str:
             elif op == "ge":
                 tests.append("g:%d:%d:%g:0" % (int(t["field"]), int(t["other"]),
                                                float(t["scale"])))
+            elif op == "not_split_id_when":
+                tests.append("x:%d:%g:%d:%d:%d:%d:%g:%g" % (
+                    int(t["field"]), float(t["value"]),
+                    int(t["field_base"]), int(t["field_stride"]),
+                    int(t["hi_base"]), int(t["hi_stride"]),
+                    float(t["id_lo"]), float(t["id_hi"])))
         if tests:
             entries.append("%s|%d|%d|%s" % (str(c.get("clause", "")),
                                             int(c.get("id_base", -1)),
@@ -2574,6 +2598,15 @@ def _cond_test(t: dict, obs, k: int, actions: int) -> bool:
         if not (0 <= a < len(obs) and 0 <= b < len(obs)):
             return False
         return obs[a] >= obs[b] * float(t.get("scale", 1.0))
+    if op == "not_split_id_when":
+        cf = int(t.get("field", -1))
+        lof = int(t.get("field_base", -1)) + k * int(t.get("field_stride", 0))
+        hif = int(t.get("hi_base", -1)) + k * int(t.get("hi_stride", 0))
+        if not (0 <= cf < len(obs) and 0 <= lof < len(obs) and 0 <= hif < len(obs)):
+            return False
+        return not (obs[cf] == float(t.get("value", 0.0))
+                    and obs[lof] == float(t.get("id_lo", 0.0))
+                    and obs[hif] == float(t.get("id_hi", 0.0)))
     base, stride = int(t.get("field_base", -1)), int(t.get("field_stride", 0))
     if base < 0:
         return False

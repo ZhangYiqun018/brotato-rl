@@ -194,6 +194,7 @@ BT_HD static inline void bt_snap_post_restore(BT_DEVICE BtState* s,
     s->ep_rew_shaping = 0.0f;
     s->ep_rew_gold = 0.0f;
     s->pending_wave_rew = 0.0f;
+    bt_reward_anchor_reset(s);
 }
 
 #if !defined(__CUDA_ARCH__)

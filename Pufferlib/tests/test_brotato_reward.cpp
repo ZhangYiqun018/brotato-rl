@@ -433,15 +433,15 @@ int main(void) {
         check_near(c->log.rew_wave, 0.20f, 1e-5f, "log.rew_wave equals actually dripped 0.20");
         check_near(c->pending_wave_rew, 0.0f, 1e-6f, "pending_wave_rew zeroed after death");
 
-        // Wave 30 (1.251 bonus) under K=2 drips 0.20/frame = 0.40 per K=2 decision step (< 1.0).
+        // Wave 30 (1.251 bonus) under K=2 drips at most 1x wave_drip_max (0.20) per decision step (F25).
         bt_core_reset(c);
         c->wave = 30;
         c->time_left = 0.0f;
         c->hp = c->p_max_hp;
         c->e_used = 0;
         bt_step_repeat(c, BT_ACT_HOLD, g_obs, &r, &tm, 2);
-        check_near(r, 0.40f, 1e-5f, "K=2 wave 30 drips 0.20 x 2 == 0.40");
-        check_near(c->pending_wave_rew, 1.251f - 0.40f, 1e-4f, "K=2 pending_wave_rew remaining == 0.851");
+        check_near(r, 0.20f, 1e-5f, "K=2 wave 30 drips 1x 0.20 per decision step");
+        check_near(c->pending_wave_rew, 1.251f - 0.20f, 1e-4f, "K=2 pending_wave_rew remaining == 1.051");
 
         // Campaign wave-20 win with rw_wave_drip_max writes rw_wave + rw_win to pending_wave_rew and caps step at drip_max.
         c->endless = 0;
@@ -718,6 +718,218 @@ int main(void) {
         float cyb_after = bt_reward_phi(c, part);
         check_near(cyb_after, cyb_before, 1e-6f,
                    "concave Cyborg half-wave temp_stat conversion leaves Phi invariant");
+    }
+
+    printf("[10] F25 decision-step shaping/drip, initial-phi anchoring, Demon traps/off-plan weapons & K=2 double-hit death bound\n");
+    {
+        BtState* c = &g_scratch;
+        float part[BT_RW_NTERMS];
+        auto set_v3_rew = [](BtState* st, int anchor) {
+            st->rew.on = 1;
+            st->rew.concave = 1;
+            st->rew.anchor_init = (unsigned char)(anchor ? 1 : 0);
+            st->rew.scale = 1.0f;
+            st->rew.gamma = 0.9995f;
+            st->rew.buy = 0.0f;
+            st->rew.upgrade = 0.0f;
+            st->rew.regen = 0.0f;
+            st->rew.herd = 0.0f;
+            st->rew.dodge = 0.0f;
+            st->rew.win = 0.0f;
+            st->rew.wave = 0.45f;
+            st->rew.wave_scale = 1.78f;
+            st->rew.wave_drip_max = 0.20f;
+            st->rew.kill = 0.0020f;
+            st->rew.gold = 0.0015f;
+            st->rew.dmg = -0.08f;
+            st->rew.dmg_norm = 1;
+            st->rew.death = -0.70f;
+            st->rew.terminal_phi_cap = 0.20f;
+            st->rew.hp = 0.080f;
+            st->rew.harvest = 0.055f;
+            st->rew.luck = 0.028f;
+            st->rew.materials = 0.022f;
+            st->rew.late_wave = 12;
+            st->rew.items = 0.045f;
+            st->rew.pivot = 0.060f;
+            st->rew.damage = 0.025f;
+            st->rew.auto_role = 0.05f;
+            st->rew.guide_char = BT_CHARACTER_DEMON;
+            st->rew.item_w[0] = 0.048f; /* padding */
+            st->rew.pivot_family[0] = BT_WEAPONS[BT_WEAPON_IDX_WEAPON_PRUNER_1].family;
+            st->rew.pivot_family[1] = BT_WEAPONS[BT_WEAPON_IDX_WEAPON_POTATO_THROWER_2].family;
+            st->rew.pivot_family[2] = BT_WEAPONS[BT_WEAPON_IDX_WEAPON_EXCALIBUR_4].family;
+        };
+
+        // (a) rw_anchor_init=1: all 74 characters start with Phi(s_0)==0 and every part[i]==0,
+        //     and a no-change step produces shaping == 0.0f.
+        int all74_zero_phi0 = 1;
+        int all74_zero_idle_shaping = 1;
+        for (int cid = 0; cid < BT_NCHARACTERS; cid++) {
+            unsigned short sw = BT_WEAPON_NONE;
+            if (BT_CHARACTERS[cid].weapon_slots > 0 && BT_CHARACTERS[cid].start_count > 0) {
+                sw = BT_CHARACTER_START_IDS[BT_CHARACTERS[cid].start_first];
+            }
+            memset(c, 0, sizeof(*c));
+            bt_core_init_rng(c, (bt_u64)(300 + cid), 0, 1, (unsigned short)cid, sw, 0u);
+            c->particles_rng = 0;
+            c->endless = 1;
+            set_v3_rew(c, 1);
+            bt_core_reset(c);
+            float phi0 = bt_reward_phi(c, part);
+            if (bt_fabsf(phi0) > 1e-6f) all74_zero_phi0 = 0;
+            for (int i = 0; i < BT_RW_NTERMS; i++) {
+                if (bt_fabsf(part[i]) > 1e-6f) all74_zero_phi0 = 0;
+            }
+            float idle_f = bt_reward_shaping(c, part, 0);
+            if (bt_fabsf(idle_f) > 1e-6f) all74_zero_idle_shaping = 0;
+        }
+        check(all74_zero_phi0, "rw_anchor_init=1: all 74 characters start with Phi(s_0)==0 across all 8 terms");
+        check(all74_zero_idle_shaping, "rw_anchor_init=1: no-change frame has bt_reward_shaping==0 across all 74 chars");
+
+        // (b) Marginal buying deltas (Ghost Scepter / Padding) are invariant to rw_anchor_init,
+        //     while off-plan weapons & Demon trap items produce exact negative deltas.
+        memset(c, 0, sizeof(*c));
+        bt_core_init_rng(c, 388u, 0, 1, BT_CHARACTER_DEMON, BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1, 0u);
+        c->particles_rng = 0;
+        c->endless = 1;
+        set_v3_rew(c, 0);
+        bt_core_reset(c);
+        float p_unanch_0 = bt_reward_phi(c, part);
+        c->item_owned[BT_ITEM_IDX_PADDING] += 1;
+        float d_pad_unanch = bt_reward_phi(c, part) - p_unanch_0;
+        c->wpn_id[c->wpn_count++] = BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1;
+        float d_sc_unanch = bt_reward_phi(c, part) - (p_unanch_0 + d_pad_unanch);
+
+        set_v3_rew(c, 1);
+        bt_core_reset(c);
+        float p_anch_0 = bt_reward_phi(c, part);
+        check_near(p_anch_0, 0.0f, 1e-6f, "Demon anchored initial Phi == 0");
+        c->item_owned[BT_ITEM_IDX_PADDING] += 1;
+        float d_pad_anch = bt_reward_phi(c, part) - p_anch_0;
+        c->wpn_id[c->wpn_count++] = BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1;
+        float d_sc_anch = bt_reward_phi(c, part) - (p_anch_0 + d_pad_anch);
+        check_near(d_pad_anch, d_pad_unanch, 1e-6f, "Padding marginal dPhi invariant to rw_anchor_init");
+        check_near(d_sc_anch, d_sc_unanch, 1e-6f, "Ghost Scepter marginal dPhi invariant to rw_anchor_init");
+
+        // Off-plan weapon (Pistol on Demon): pivot -= 0.50 -> part[5] delta == -0.030.
+        float phi_before_off = bt_reward_phi(c, part);
+        c->wpn_id[c->wpn_count++] = BT_WEAPON_IDX_WEAPON_PISTOL_1;
+        float d_off = bt_reward_phi(c, part) - phi_before_off;
+        check_near(d_off, -0.030f, 1e-6f, "Demon off-plan weapon pays -0.50 * 0.060 == -0.030");
+
+        // Demon trap items in part[4].
+        float phi_base = bt_reward_phi(c, part);
+        c->item_owned[BT_ITEM_IDX_WEIRD_GHOST] = 1;
+        check_near(bt_reward_phi(c, part) - phi_base, -0.55f, 1e-5f, "Demon weird_ghost penalty == -0.55");
+        c->item_owned[BT_ITEM_IDX_WEIRD_GHOST] = 0;
+        c->item_owned[BT_ITEM_IDX_HOURGLASS] = 1;
+        c->item_owned[BT_ITEM_IDX_BROKEN_HOURGLASS] = 1;
+        check_near(bt_reward_phi(c, part) - phi_base, -1.10f, 1e-5f, "Demon hourglass + broken_hourglass == -1.10");
+        c->item_owned[BT_ITEM_IDX_HOURGLASS] = 0;
+        c->item_owned[BT_ITEM_IDX_BROKEN_HOURGLASS] = 0;
+        c->item_owned[BT_ITEM_IDX_BLOOD_DONATION] = 1;
+        c->item_owned[BT_ITEM_IDX_BLOODY_HAND] = 1;
+        check_near(bt_reward_phi(c, part) - phi_base, -0.90f, 1e-5f, "Demon blood_donation + bloody_hand == -0.90");
+        c->item_owned[BT_ITEM_IDX_BLOOD_DONATION] = 0;
+        c->item_owned[BT_ITEM_IDX_BLOODY_HAND] = 0;
+        c->item_owned[BT_ITEM_IDX_HANDCUFFS] = 1;
+        check_near(bt_reward_phi(c, part) - phi_base, -1.00f, 1e-5f, "Demon handcuffs penalty == -1.00");
+        c->item_owned[BT_ITEM_IDX_HANDCUFFS] = 0;
+        c->item_owned[BT_ITEM_IDX_SHACKLES] = 1;
+        check_near(bt_reward_phi(c, part) - phi_base, -0.35f, 1e-5f, "Demon shackles penalty == -0.35");
+        c->item_owned[BT_ITEM_IDX_SHACKLES] = 0;
+        c->item_owned[BT_ITEM_IDX_BAIT] = 2;
+        check_near(bt_reward_phi(c, part) - phi_base, -1.00f, 1e-5f, "Demon 2x bait penalty == -1.00");
+        c->item_owned[BT_ITEM_IDX_BAIT] = 0;
+
+        // Non-Demon (Masochist) with guide_char=demon must NOT get Demon trap penalties.
+        memset(c, 0, sizeof(*c));
+        bt_core_init_rng(c, 389u, 0, 1, bt_character_id_from_name("masochist"),
+                         BT_WEAPON_IDX_WEAPON_SCISSORS_1, 0u);
+        c->particles_rng = 0;
+        c->endless = 1;
+        set_v3_rew(c, 1);
+        bt_core_reset(c);
+        c->item_owned[BT_ITEM_IDX_BLOOD_DONATION] = 1;
+        c->item_owned[BT_ITEM_IDX_HANDCUFFS] = 1;
+        c->item_owned[BT_ITEM_IDX_WEIRD_GHOST] = 1;
+        bt_reward_phi(c, part);
+        check_near(part[4], 0.0f, 1e-6f, "non-Demon (masochist) part[4] unaffected by Demon-only trap penalties");
+
+        // (d) K=2 decision-step shaping applies gamma*Phi(s_{t+2}) - Phi(s_t) ONCE, not twice.
+        memset(c, 0, sizeof(*c));
+        bt_core_init_rng(c, 390u, 0, 1, BT_CHARACTER_DEMON, BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1, 0u);
+        c->particles_rng = 0;
+        c->endless = 1;
+        set_v3_rew(c, 0); /* keep Phi(s_t) large and positive so 1x vs 2x decay is clearly distinguishable */
+        c->rew.gamma = 0.99f;
+        bt_core_reset(c);
+        c->stat_raw[BT_RW_STAT_MAX_HP] = 400.0f;
+        c->p_max_hp = 400.0f;
+        c->max_hp = 400.0f;
+        c->hp = 400.0f;
+        c->e_used = 0;
+        float p_t0[BT_RW_NTERMS], p_t2[BT_RW_NTERMS];
+        float phi_t0 = bt_reward_phi(c, p_t0);
+        float r_k2 = 0.0f, tm_k2 = 0.0f;
+        int f_k2 = bt_step_repeat(c, BT_ACT_HOLD, g_obs, &r_k2, &tm_k2, 2);
+        float phi_t2 = bt_reward_phi(c, p_t2);
+        float want_once = c->rew.gamma * phi_t2 - phi_t0;
+        float wrong_twice = (c->rew.gamma * phi_t0 - phi_t0) + (c->rew.gamma * phi_t2 - phi_t0);
+        check(f_k2 == 2 && tm_k2 == 0.0f, "K=2 combat decision step ran 2 subframes");
+        check_near(r_k2, want_once, 1e-5f, "K=2 decision-step shaping == gamma*Phi(s_{t+2}) - Phi(s_t) once");
+        check(bt_fabsf(r_k2 - wrong_twice) > 0.01f, "K=2 no longer leaks double subframe potential decay");
+
+        // (e) Extreme K=2 double-subframe hit + death + terminal_phi_cap: total step reward >= -1.0f.
+        memset(c, 0, sizeof(*c));
+        bt_core_init_rng(c, 391u, 0, 1, BT_CHARACTER_DEMON, BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1, 0u);
+        c->particles_rng = 0;
+        c->endless = 1;
+        set_v3_rew(c, 1);
+        bt_core_reset(c);
+        c->stat_raw[BT_RW_STAT_MAX_HP] = 2000.0f;
+        c->p_max_hp = 2000.0f;
+        c->max_hp = 2000.0f;
+        c->hp = 2000.0f;
+        /* Raise anchored Phi well above 0.20 / 0.15 so terminal_phi_cap saturates at -0.20f. */
+        check(bt_reward_phi(c, part) > 2.0f, "extreme K=2 test starts with large anchored Phi");
+        /* Subframe 1: non-lethal acid tick (dodgeable=0, grants NO iframes) dealing 1600 dmg (-0.064),
+         * then player picks up a consumable fruit at (px, py) healing back toward max_hp so subframe 2
+         * lethal contact takes > 1000 dmg (raw hit sum < -0.10, clamped to rw_dmg == -0.08). */
+        c->acid_dot_active = 1;
+        c->acid_in_puddle = 1;
+        c->acid_tick_timer = 0.0;
+        c->acid_damage_per_tick = 1600.0;
+        c->scalar_effect[BT_ISTR_CONSUMABLE_HEAL] = 1500.0f;
+        c->con_used = 1;
+        c->conalive[0] = 1;
+        c->conkind[0] = 0;
+        c->conx[0] = c->px; c->cony[0] = c->py;
+        c->con_attr[0] = 1;
+        c->con_arc[0][BT_LOOT_ARC_MON] = 1.0f;
+        /* Subframe 2: lethal contact queued by placing a live enemy overlapping player on subframe 1
+         * -> contact scan queues epend at end of subframe 1, contact apply kills player on subframe 2. */
+        c->e_used = 1;
+        bt_enemy_set_alive(c, 0, 1);
+        c->ex[0] = c->px; c->ey[0] = c->py;
+        c->ehx[0] = c->px; c->ehy[0] = c->py;
+        c->ehp[0] = 1e6; c->emax[0] = 1e6;
+        c->edmg[0] = 5000.0;
+        c->e_hold_tick[0] = -1;
+        c->phys.bodies[0].active = 1;
+        c->phys.bodies[0].pos = bt_v2(c->px, c->py);
+        c->phys.bodies[0].vel = bt_v2(0.0f, 0.0f);
+        c->iframe = 0.0f;
+        c->p_hurtbox_frames = 0.0f;
+        c->defer_reset = 1;
+        float r_ext = 0.0f, tm_ext = 0.0f;
+        int f_ext = bt_step_repeat(c, BT_ACT_HOLD, g_obs, &r_ext, &tm_ext, 2);
+        c->defer_reset = 0;
+        check(f_ext == 2 && tm_ext == 1.0f, "extreme K=2 double-subframe hit killed player on subframe 2");
+        check(c->dmg_taken > 2000.0, "extreme K=2 recorded >max_hp cumulative damage across both subframes");
+        check(r_ext >= -1.0f, "extreme K=2 double-hit + death + terminal_phi_cap stays >= -1.0f (zero clamp)");
+        check_near(r_ext, -0.98f, 1e-4f, "extreme K=2 worst-case death step == -0.08 - 0.70 - 0.20 == -0.98");
     }
 
     printf("%d checks, %d failures\n", g_checks, g_failures);

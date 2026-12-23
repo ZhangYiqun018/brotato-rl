@@ -628,7 +628,8 @@ struct BtReward {
     float terminal_phi_cap;
     unsigned char dmg_norm;
     unsigned char concave;
-    unsigned char rw_pad[2];
+    unsigned char anchor_init;
+    unsigned char rw_pad[1];
     float gamma;
     float hp;
     float harvest;
@@ -2445,6 +2446,8 @@ typedef struct BtState {
     /* Deferred difficulty transition for auto curriculum (0 = none, d + 1 = apply d on next reset). */
     unsigned char pending_difficulty;
     unsigned char defer_reset;
+    unsigned char defer_step_shaping;
+    float ep_phi0[BT_RW_NTERMS];
 } BtState;
 
 /* Keep membership and the source-compatible byte flags together. Callers that

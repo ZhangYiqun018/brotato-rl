@@ -591,7 +591,11 @@ def test_action_count_and_mask_match_the_live_core(tmp_path):
         {"clause": "1_shop", "id_base": 25, "count": 4,
          "tests": [{"op": "equals", "value": 1, "field_base": 127,
                     "field_stride": 3},
-                   {"op": "nonzero", "field_base": 468, "field_stride": 0}]},
+                   {"op": "nonzero", "field_base": 468, "field_stride": 0},
+                   {"op": "not_split_id_when", "field": 139, "value": 32,
+                    "field_base": 128, "field_stride": 3,
+                    "hi_base": 479, "hi_stride": 1,
+                    "id_lo": 14, "id_hi": 0}]},
         {"clause": "2_level_up", "id_base": 0, "count": 4,
          "tests": [{"op": "nonzero", "field_base": 469, "field_stride": 1}]},
         {"clause": "2_level_up", "id_base": 4, "count": 1,
@@ -1310,6 +1314,10 @@ def test_demon_trace_observations_drive_the_exported_policy(tmp_path):
         op = t["op"]
         if op == "ge":
             return obs[t["field"]] >= obs[t["other"]] * t["scale"]
+        if op == "not_split_id_when":
+            return not (obs[t["field"]] == t["value"]
+                        and obs[t["field_base"] + i * t["field_stride"]] == t["id_lo"]
+                        and obs[t["hi_base"] + i * t["hi_stride"]] == t["id_hi"])
         base, stride = t["field_base"], t["field_stride"]
         if op == "block_count_gte":
             return sum(1 for j in range(t["count"])
@@ -1774,3 +1782,54 @@ func _init() -> void:
                 break
         assert g_smp["action"] == exp_drawn
         assert mask[g_smp["action"]] == 1
+
+
+def test_fisherman_bait_ban_mask_parity(tmp_path):
+    """bt_wshop_bannable_item (brotato_weapon_shop.h:505-509): Fisherman cannot ban Bait,
+    while non-Bait items remain bannable for Fisherman and Bait remains bannable for other chars."""
+    import importlib.util
+
+    bridge_path = Path(__file__).resolve().parents[1] / "ocean" / "brotato" / "bridge" / "eval_game.py"
+    spec = importlib.util.spec_from_file_location("eval_game_fisherman_test", bridge_path)
+    eval_game = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(eval_game)
+
+    artifact = _export_core(tmp_path / "ckpt.bin", tmp_path / "p.json", HID, 1, ACTIONS)
+    rules = eval_game.artifact_mask_rules(artifact)
+    c = artifact["observation_schema"]["constants"]
+    ban0 = c["action_bounds"]["BT_ACT_BAN0"]
+
+    def make_shop_obs(char_obs_val: float, slot_item_ids: list[int]) -> list[float]:
+        obs = [0.0] * OBS
+        obs[c["phase_field_index"]] = 1.0
+        obs[c["char_field"]] = char_obs_val
+        obs[c["ban_field"]] = 1.0
+        for slot, item_id in enumerate(slot_item_ids):
+            obs[c["shop_offer_kind_field"] + slot * c["shop_offer_kind_stride"]] = 1.0
+            obs[c["shop_id_lo_field"] + slot * c["shop_id_lo_stride"]] = float((item_id & 127) + 1)
+            obs[c["shop_id_hi_field"] + slot * c["shop_id_hi_stride"]] = float(item_id >> 7)
+        return obs
+
+    bait_id = (int(c["bait_id_lo"]) - 1) + (int(c["bait_id_hi"]) << 7)
+    other_item_id = 0 if bait_id != 0 else 1
+    high_id_same_lo = bait_id + 128
+
+    # Fisherman with Bait in slot 0 & slot 2, non-Bait in slot 1, id+128 (same lo, hi=1) in slot 3.
+    obs_fish = make_shop_obs(float(c["fisherman_obs_val"]),
+                             [bait_id, other_item_id, bait_id, high_id_same_lo])
+    bits_fish = eval_game.mask_from_rules(rules, obs_fish, ACTIONS)
+    assert ((bits_fish >> (ban0 + 0)) & 1) == 0
+    assert ((bits_fish >> (ban0 + 1)) & 1) == 1
+    assert ((bits_fish >> (ban0 + 2)) & 1) == 0
+    assert ((bits_fish >> (ban0 + 3)) & 1) == 1
+
+    # Non-Fisherman (Demon) with Bait in slot 0 can ban all 4 item slots.
+    obs_other = make_shop_obs(1.0, [bait_id, other_item_id, bait_id, high_id_same_lo])
+    bits_other = eval_game.mask_from_rules(rules, obs_other, ACTIONS)
+    for slot in range(4):
+        assert ((bits_other >> (ban0 + slot)) & 1) == 1
+
+    # Verify serialized --mask-conditionals string includes the 'x:' test for ban0..ban3.
+    cond_spec = eval_game.artifact_mask_conditionals(artifact)
+    assert "1_shop|25|4|" in cond_spec
+    assert "+x:" in cond_spec
