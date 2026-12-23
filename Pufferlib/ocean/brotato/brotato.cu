@@ -488,7 +488,8 @@ static int bt_gpu_step_block(int n) {
 // enemy/pet contact worlds and owned effects; avoid materialising a second
 // batch on the host. Seeds/zone/shop_steps/profile match brotato.h puf_init.
 __global__ void bt_gpu_init_kernel(Env* __restrict__ envs, int num_envs,
-        int zone, int shop_steps, int shop_action_budget, BtEnvRoster roster, BtRosterDraw* draws,
+        int zone, int shop_steps, int shop_action_budget, unsigned char shop_lock_toggle_cap,
+        BtEnvRoster roster, BtRosterDraw* draws,
         int audio_rng, int particles_rng, int invulnerable, unsigned short start_wave, struct BtReward rew_cfg, obs_t* __restrict__ observations,
         float* __restrict__ rewards, float* __restrict__ terminals,
         int endless, int unlock_all, BtDiffRoster diff_roster,
@@ -518,6 +519,7 @@ __global__ void bt_gpu_init_kernel(Env* __restrict__ envs, int num_envs,
     bt_core_init_rng(&e->state, (bt_u64)e->rng, zone, shop_steps, e->state.character, e->state.starting_weapon,
                  (unsigned char)(audio_rng ? 1 : 0));
     e->state.shop_action_budget = shop_action_budget;
+    e->state.shop_lock_toggle_cap = shop_lock_toggle_cap;
     e->state.particles_rng = (unsigned char)(particles_rng ? 1 : 0);
     e->state.invulnerable = (unsigned char)(invulnerable ? 1 : 0);
     e->state.rew = rew_cfg;
@@ -812,7 +814,8 @@ Env* puf_vec_create(int n, Dict* env_kwargs,
     /* Argument order must match the kernel signature exactly:
      * (..., character, starting_weapon, audio_rng, particles_rng, invulnerable, start_wave, rew_cfg, ...). */
     bt_gpu_cap_reset();   // clean latch before the init kernels write it
-    bt_gpu_init_kernel<<<bt_gpu_grid(n), BT_GPU_BLOCK>>>(envs, n, zone, shop_steps, shop_action_budget, roster, g_gpu.draws_d,
+    bt_gpu_init_kernel<<<bt_gpu_grid(n), BT_GPU_BLOCK>>>(envs, n, zone, shop_steps, shop_action_budget,
+            bt_shop_lock_toggle_cap(env_kwargs), roster, g_gpu.draws_d,
         audio_rng, particles_rng, invulnerable, start_wave, rew_cfg, observations, rewards,
         terminals, endless, unlock_all, diff_roster, g_gpu.curr_diff_d);
     bt_gpu_check(cudaGetLastError(), "init kernel launch");

@@ -432,6 +432,7 @@ BT_HD static float bt_wshop_owned_action(BT_DEVICE BtState* s, int action) {
 
 /* Clear one offer slot (bought or emptied). */
 BT_HD static void bt_wshop_clear_offer(BT_DEVICE BtState* s, int slot) {
+    s->shop_lock_toggles &= (unsigned char)~(3u << (2 * slot));
     s->shop_kind[slot] = BT_SHOP_NONE;
     s->shop_id[slot] = 0;
     s->shop_meca[slot] = 0;
@@ -459,10 +460,19 @@ BT_HD static void bt_wshop_unlock_offer(BT_DEVICE BtState* s, int slot) {
     for (int i = 0; i < 4; i++)                              /* erase() keeps order */
         if ((int)s->shop_locked[i] > gone) s->shop_locked[i]--;
 }
+BT_HD static unsigned int bt_wshop_lock_toggles(BT_DEVICE const BtState* s, int slot) {
+    return (s->shop_lock_toggles >> (2 * slot)) & 3u;
+}
+BT_HD static int bt_wshop_lock_cap_reached(BT_DEVICE const BtState* s, int slot) {
+    return s->shop_lock_toggle_cap && bt_wshop_lock_toggles(s, slot) >= s->shop_lock_toggle_cap;
+}
 BT_HD static void bt_wshop_toggle_lock(BT_DEVICE BtState* s, int slot) {
     if (slot < 0 || slot >= 4) return;
     if (s->scalar_effect[BT_ISTR_DISABLE_ITEM_LOCKING] > 0.0f) return;
     if (!(s->shop_available & (1u << slot)) || s->shop_kind[slot] == BT_SHOP_NONE) return;
+    if (bt_wshop_lock_cap_reached(s, slot)) return;
+    if (bt_wshop_lock_toggles(s, slot) < 3u)
+        s->shop_lock_toggles += (unsigned char)(1u << (2 * slot));
     if (s->shop_locked[slot] == 0) {
         int rank = 0;
         for (int i = 0; i < 4; i++) if ((int)s->shop_locked[i] > rank) rank = (int)s->shop_locked[i];

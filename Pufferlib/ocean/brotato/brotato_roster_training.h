@@ -111,6 +111,12 @@ BT_HD static inline void bt_roster_record(const BtState* s, BtRosterBatch* batch
     }
 }
 
+static inline unsigned char bt_shop_lock_toggle_cap(Dict* kwargs) {
+    DictItem* item = dict_find(kwargs, "shop_lock_toggle_cap");
+    if (!item || !(item->value > 0)) return 0;
+    return item->value >= 3 ? 3 : (unsigned char)item->value;
+}
+
 static inline int bt_action_repeat(Dict* kwargs) {
     DictItem* item = dict_find(kwargs, "action_repeat");
     if (!item) return 1;

@@ -1104,6 +1104,7 @@ void puf_init(Env* env, Dict* kwargs) {
     bt_core_init_rng(&env->state, (bt_u64)env->rng, zone, shop_steps, env->state.character, env->state.starting_weapon,
                  (unsigned char)audio_rng);
     env->state.shop_action_budget = shop_action_budget;
+    env->state.shop_lock_toggle_cap = bt_shop_lock_toggle_cap(kwargs);
     /* Set after bt_core_init (whose arity stays unchanged); bt_core_reset
      * preserves it, and the prologue draws no particle randomness. */
     env->state.particles_rng = (unsigned char)(particles_rng ? 1 : 0);
