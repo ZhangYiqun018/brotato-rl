@@ -155,7 +155,7 @@ _LEGAL_CLAUSES = (("id < BT_ACT_MOVE_COUNT", 1),
                   # rl_progress.gd:312-324 applies these gates to the live shop.
                   ("bt_wshop_all_locked(s)", 1),
                   ("bt_wshop_lock_current_weapons(s)", 2),
-                  ("bt_shop_offer_is_lockable(s,", 1),
+                  ("bt_shop_offer_is_lockable(s, slot) && !bt_wshop_lock_cap_reached(s, slot)", 1),
                   ("s->shop_kind[slot] != BT_SHOP_ITEM", 1),
                   ("s->ban_mode && s->ban_tokens > 0", 1),
                   ("id >= BT_ACT_STEAL0 && id < BT_ACT_STEAL0 + 4", 1))
@@ -2271,6 +2271,19 @@ def resolve_shop_action_budget(meta: dict, config_path: Path) -> int:
     return budget
 
 
+def resolve_shop_lock_toggle_cap(meta: dict, config_path: Path | None) -> int:
+    if "shop_lock_toggle_cap" in meta:
+        cap = meta["shop_lock_toggle_cap"]
+    else:
+        config = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=(";", "#"))
+        if config_path is not None:
+            config.read(config_path, encoding="utf-8")
+        cap = config.getint("env", "shop_lock_toggle_cap", fallback=0)
+    if type(cap) is not int:
+        raise ValueError("shop_lock_toggle_cap 必须是整数")
+    return min(3, max(0, cap))
+
+
 def export(checkpoint_path: str, output_path: str, obs_size, hidden: int,
            layers: int, actions: int, continuous: bool = False,
            overwrite: bool = True,
@@ -2278,7 +2291,9 @@ def export(checkpoint_path: str, output_path: str, obs_size, hidden: int,
            combat_frame_skip=None, fast_v44: bool = False,
            fast_v45: bool = False, fast_v46: bool = False,
            fast_v47: bool = False, linear_encoder: bool = False,
-           shop_action_budget: int | None = None) -> dict:
+           shop_action_budget: int | None = None,
+           shop_lock_toggle_cap: int | None = None,
+           config_path: Path | None = None) -> dict:
     if (fast_v44 or fast_v45 or fast_v46 or fast_v47) and core_dir is None:
         core_dir = DEFAULT_CORE_DIR.parent / "brotato_fast"
     core = read_core_schema(core_dir, legacy_obs_size=obs_size)
@@ -2329,10 +2344,15 @@ def export(checkpoint_path: str, output_path: str, obs_size, hidden: int,
                               arch_override=arch_override,
                               is_v46_layout=use_v46_layout,
                               encoder_cfg=encoder_cfg)
-    if shop_action_budget is None:
+    if shop_action_budget is None or shop_lock_toggle_cap is None:
         sidecar = Path(str(checkpoint_path) + ".meta.json")
         meta = json.loads(sidecar.read_text(encoding="utf-8")) if sidecar.is_file() else {}
-        shop_action_budget = resolve_shop_action_budget(meta, DEFAULT_CORE_DIR.parents[1] / "config/brotato.ini")
+        config_path = config_path or DEFAULT_CORE_DIR.parents[1] / "config/brotato.ini"
+        if shop_action_budget is None:
+            shop_action_budget = resolve_shop_action_budget(meta, config_path)
+        if shop_lock_toggle_cap is None:
+            shop_lock_toggle_cap = resolve_shop_lock_toggle_cap(meta, config_path)
+    artifact["layout"]["shop_lock_toggle_cap"] = shop_lock_toggle_cap
     artifact["layout"]["shop_action_budget"] = shop_action_budget
     if not overwrite and os.path.exists(output_path):
         raise ExportError("output already exists: %s" % output_path)
@@ -2388,6 +2408,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--linear-encoder", action="store_true",
                         help="read legacy pure-linear encoder.weight [hidden, obs_size] "
                              "instead of ocean/brotato/brotato_net.cu embedding encoder")
+    parser.add_argument("--config", type=Path)
     parser.add_argument("--no-overwrite", action="store_true")
     return parser
 
@@ -2415,7 +2436,7 @@ def main(argv=None) -> int:
                           fast_v45=args.fast_v45,
                           fast_v46=args.fast_v46,
                           fast_v47=args.fast_v47,
-                          linear_encoder=args.linear_encoder)
+                          linear_encoder=args.linear_encoder, config_path=args.config)
     except ExportError as exc:
         print("export_policy: %s" % exc, file=sys.stderr)
         return 1

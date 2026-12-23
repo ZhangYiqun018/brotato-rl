@@ -397,6 +397,52 @@ def test_notebook_has_eval_after_train_and_drive_evals_sync() -> None:
     assert "eval_table.md" in joined
 
 
+def _create_lock_ckpt(tmp_path, priorities):
+    checkpoint = _create_synthetic_ckpt(tmp_path, "lock", 1, 16, 2)
+    core = export_policy.read_core_schema()
+    layout = export_policy.build_layout(core.obs_size, 16, 2, 56, False,
+                                        encoder_cfg=core.constants["brotato_encoder"])
+    export_policy.write_trainer_checkpoint(
+        str(checkpoint), layout,
+        lambda name, i: priorities.get(i // 16, 0.0) if name == "decoder.weight" else 0.0)
+    return checkpoint
+
+
+def test_shop_lock_toggle_cap(tmp_path):
+    checkpoint = _create_lock_ckpt(tmp_path, {21: 2.0, 8: 1.0})
+    gpu = os.environ.get("BROTATO_GPU_EVAL_BIN")
+    backend = ["--backend", "gpu", "--bin-path", gpu, "--compare-cpu"] if gpu else ["--backend", "cpu"]
+    results = {}
+    for cap in (0, 2):
+        output = tmp_path / str(cap)
+        override = ["--shop-lock-toggle-cap", "0"] if cap == 0 else []
+        _run_py(GPU_EVAL_TOOL, "--checkpoint", str(checkpoint), *backend, *override,
+                "--config", "config/brotato_d6_endless_v2.ini", "--action-repeat", "2",
+                "--characters", "bull", "--danger", "0", "--seeds", "1", "--max-seconds", "25",
+                "--action-mode", "argmax", "--cpu-run-root", str(tmp_path), "--out-dir", str(output))
+        report = json.loads((output / "eval_table.json").read_text())
+        assert report["config"]["shop_lock_toggle_cap"] == cap
+        if gpu:
+            assert report["cpu_parity"]["exact_match"], report["cpu_parity"]
+        row, = report["episodes"]["character_bull"]
+        assert row["waves_reached"] == 2
+        results[cap] = row
+    # 首次进店后，62 个单帧锁定动作被 31 次双帧战斗决策替代。
+    assert results[0]["steps"] - results[2]["steps"] == (64 - 2) // 2
+
+    policy = tmp_path / "lock.json"
+    export_policy.export(str(checkpoint), str(policy), None, 16, 2, 56, shop_lock_toggle_cap=2)
+    output = tmp_path / "reference.json"
+    _run_py(BRIDGE_DIR / "eval_game.py", "--sim-only", "--policy", str(policy),
+            "--sim-forward", "python", "--character", "character_bull", "--danger", "0",
+            "--max-seconds", "25", "--seeds", "1", "--action-mode", "argmax",
+            "--run-root", str(tmp_path), "--json", str(output), "--quiet")
+    reference, = json.loads(output.read_text())["sim"]
+    assert reference["status"] == "ok"
+    assert reference["ticks"] == results[2]["ticks"]
+    assert reference["mask_report"]["harness_mask_differs_outside_combine"] == 0
+
+
 def test_gpu_vs_cpu_exact_parity_when_gpu_bin_provided() -> None:
     gpu_bin_env = os.environ.get("BROTATO_GPU_EVAL_BIN", "").strip()
     if not gpu_bin_env:

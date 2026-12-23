@@ -319,7 +319,8 @@ def test_real_eval_repeat_metadata_and_seed_validation(tmp_path) -> None:
 def test_shop_action_budget_sources(tmp_path):
     config = tmp_path / "train.ini"
     assert export_policy.resolve_shop_action_budget({}, config) == 64
-    config.write_text("[env]\nshop_action_budget = 7 ; per visit\n")
+    assert export_policy.resolve_shop_lock_toggle_cap({}, config) == 0
+    config.write_text("[env]\nshop_action_budget = 7 ; per visit\nshop_lock_toggle_cap = 2 ; per offer\n")
     assert export_policy.resolve_shop_action_budget({}, config) == 7
     checkpoint = _create_synthetic_trainer_ckpt(tmp_path, "budget", 1, 16, 2)
     exported = _run_py(POLICY_IO, "export", "--checkpoint", str(checkpoint),
@@ -327,6 +328,12 @@ def test_shop_action_budget_sources(tmp_path):
     bundle = json.loads(exported.stdout)
     assert json.loads(Path(bundle["policy_path"]).read_text())["layout"]["shop_action_budget"] == 7
     assert json.loads(Path(bundle["meta_path"]).read_text())["shop_action_budget"] == 7
+    assert json.loads(Path(bundle["policy_path"]).read_text())["layout"]["shop_lock_toggle_cap"] == 2
+    meta = json.loads(Path(bundle["meta_path"]).read_text())
+    assert meta["shop_lock_toggle_cap"] == 2
+    assert meta["layout_hash"] == json.loads(Path(str(checkpoint) + ".meta.json").read_text())["layout_hash"]
+    for value, expected in ((0, 0), (1, 1), (-1, 0), (256, 3)):
+        assert export_policy.resolve_shop_lock_toggle_cap({"shop_lock_toggle_cap": value}, config) == expected
     for value in (0, 2):
         assert export_policy.resolve_shop_action_budget({"shop_action_budget": value}, config) == value
     for value in (True, 1.5, -1, 2**31):

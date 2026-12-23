@@ -140,6 +140,7 @@ def _sim_worker(task: dict[str, Any]) -> dict[str, Any]:
         zone=int(task["zone"]),
         shop_steps=1,
         shop_action_budget=task["shop_action_budget"],
+        shop_lock_toggle_cap=task["shop_lock_toggle_cap"],
         policy=None,
         script=eval_game.ScriptPolicy(),
         max_steps=int(task["max_steps"]),
@@ -205,6 +206,7 @@ def run_sim_table(
             tasks.append(
                 {
                     "binary": str(binary),
+                    "shop_lock_toggle_cap": artifact["layout"].get("shop_lock_toggle_cap", 0),
                     "shop_action_budget": artifact["layout"].get("shop_action_budget", 64),
                     "weights": str(weights),
                     "dims": list(dims),
@@ -295,6 +297,7 @@ def run_real_episodes(
     zone: int,
     policy_so: Path | None,
     action_repeat: int | None = None,
+    shop_lock_toggle_cap: int | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     eff_parallel = eval_game.game_parallel(requested_parallel)
     eval_game.wait_for_game_memory()
@@ -306,6 +309,7 @@ def run_real_episodes(
         policy=policy_path,
         policy_so=policy_so,
         action_repeat=action_repeat,
+        shop_lock_toggle_cap=shop_lock_toggle_cap,
         zone=zone,
         action_source="policy",
         action_mode=action_mode,
@@ -531,6 +535,8 @@ def build_parser() -> argparse.ArgumentParser:
         description="Evaluate a Brotato policy across multiple characters in CPU sim and optional real-game comparison."
     )
     p.add_argument("--policy", required=True, help="Path to policy.json, policy.json.gz, or policy directory")
+    p.add_argument("--config", type=Path)
+    p.add_argument("--shop-lock-toggle-cap", type=int, choices=range(4))
     p.add_argument("--meta", default="", help="Optional explicit policy.meta.json path")
     p.add_argument("--characters", required=True, help="Comma-separated characters (e.g. demon,bull,knight) or 'all'")
     p.add_argument("--weapons", default="", help="Optional comma-separated starting weapons (default: auto per character)")
@@ -596,6 +602,9 @@ def main(argv: list[str] | None = None) -> int:
         }
 
     artifact = json.loads(policy_path.read_text(encoding="utf-8"))
+    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+    cap = eval_game.resolve_shop_lock_toggle_cap(args, {**meta, **artifact["layout"]})
+    artifact["layout"]["shop_lock_toggle_cap"] = cap
     weights, dims = eval_game.write_policy_weights(artifact, run_root)
 
     roster = resolve_roster(PUFFER_ROOT, args.characters, args.weapons)
@@ -662,6 +671,7 @@ def main(argv: list[str] | None = None) -> int:
             reuse_pack=bool(args.reuse_pack),
             zone=args.zone,
             policy_so=None,
+            shop_lock_toggle_cap=cap,
         )
 
         # Ensure any real-only character also has matching sim rows for paired comparison.
@@ -706,6 +716,7 @@ def main(argv: list[str] | None = None) -> int:
             "action_mode": args.action_mode,
             "seeds": seeds,
             "sim_workers": args.sim_workers,
+            "shop_lock_toggle_cap": cap,
             "real_enabled": bool(args.real),
             "real_parallel_cap": eval_game.MAX_GAME_JOBS,
         },

@@ -715,10 +715,14 @@ static unsigned long long g_core_mask = 0;
 static unsigned char g_core_bytes[BT_ACTIONS];
 static unsigned char g_applied_bytes[BT_ACTIONS];
 
+static unsigned int g_mask_lock_toggles = 0;
+static int g_mask_shop_actions = 0;
 static int g_mask_phase_now = 0;   /* phase the masks below belong to */
 
 static void update_masks(const float* obs) {
     g_mask_phase_now = g_state.phase;
+    g_mask_lock_toggles = g_state.shop_lock_toggles;
+    g_mask_shop_actions = g_state.shop_actions_used;
     bt_action_mask(&g_state, g_core_bytes);
     g_core_mask = 0;
     for (int a = 0; a < BT_ACTIONS && a < 64; a++)
@@ -738,7 +742,7 @@ static void update_masks(const float* obs) {
         if (g_applied_bytes[a]) g_applied_mask |= 1ull << a;
 }
 
-static void emit_row(const float* obs, int tick, int action, float reward) {
+static void emit_row(const float* obs, int tick, int action, float reward, int external) {
     std::printf("{\"crate\":%d,\"t\":%d,\"a\":%d,\"ph\":%d,\"w\":%d,\"hp\":%.9g,"
                 "\"mhp\":%.9g,\"mat\":%.9g,\"lvl\":%d,\"kills\":%d,"
                 "\"wc\":%d,\"x\":%.9g,\"y\":%.9g,\"r\":%.9g,"
@@ -747,7 +751,13 @@ static void emit_row(const float* obs, int tick, int action, float reward) {
                 g_state.materials, g_state.level, g_state.kills, g_state.waves_cleared,
                 g_state.px, g_state.py, reward, g_core_mask, g_applied_mask,
                 g_mask_phase_now);
+    if (g_mask_phase_now == 1)
+        std::printf(",\"lock_toggles\":%u,\"shop_actions_used\":%d", g_mask_lock_toggles, g_mask_shop_actions);
     if (obs && g_obs_every > 0 && (tick % g_obs_every) == 0) {
+        if (external) {
+            update_masks(obs);
+            std::printf(",\"next_am\":%llu", g_applied_mask);
+        }
         std::printf(",\"obs\":[");
         for (int i = 0; i < BT_OBS_SIZE; i++) std::printf("%s%.9g", i ? "," : "", obs[i]);
         std::printf("]");
@@ -788,6 +798,7 @@ int main(int argc, char** argv) {
     unsigned long long seed = 1;
     int zone = 0, character = 0, weapon = 0xFFFF, shop_steps = 1, endless = 0;
     int shop_action_budget = 0;
+    int shop_lock_toggle_cap = 0;
     int action_repeat = 1;
     long max_steps = 0, bench = 0;
     int audio_rng = 0;      /* 0 = the bridge's audiovisual neutralization */
@@ -812,6 +823,7 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(k, "--char")) { character = std::atoi(v); i++; }
         else if (!std::strcmp(k, "--weapon")) { weapon = std::atoi(v); i++; }
         else if (!std::strcmp(k, "--shop-steps")) { shop_steps = std::atoi(v); i++; }
+        else if (!std::strcmp(k, "--shop-lock-toggle-cap")) { shop_lock_toggle_cap = std::atoi(v); i++; }
         else if (!std::strcmp(k, "--shop-action-budget")) { shop_action_budget = std::atoi(v); i++; }
         else if (!std::strcmp(k, "--endless")) { endless = std::atoi(v); i++; }
         else if (!std::strcmp(k, "--print-every")) { g_print_every = std::atoi(v); i++; }
@@ -873,6 +885,7 @@ int main(int argc, char** argv) {
      * work uses the same value on both sides. */
     g_state.invulnerable = (unsigned char)(invulnerable ? 1 : 0);
     g_state.shop_action_budget = shop_action_budget;
+    g_state.shop_lock_toggle_cap = shop_lock_toggle_cap;
     g_state.order_hurts = (unsigned char)(order_hurts != 0);
     /* Endless is a run option set AFTER init (brotato.h puf_init); the state
      * keeps it until the episode terminates (bt_core_reset clears it, and that
@@ -1014,7 +1027,7 @@ int main(int argc, char** argv) {
     }
     bt_core_observe(&g_state, obs);
     update_masks(obs);
-    emit_row(obs, 0, 0, 0.0f);
+    emit_row(obs, 0, 0, 0.0f, !policy_ok && !use_bot);
 
     long core_steps = 0;
     long steps = 0, shops = 0, rerolls = 0, skips = 0, recycles = 0, combines = 0;
@@ -1124,7 +1137,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if ((steps % g_print_every) == 0) {
-            emit_row(obs, g_state.ticks, action, reward);
+            emit_row(obs, g_state.ticks, action, reward, !policy_ok && !use_bot);
         }
     }
     if (policy) bt_policy_free(policy);
@@ -1501,8 +1514,7 @@ def sample_masked_logits(masked_logits, rng: SampledRng, allowed=None) -> int:
 
     Masked-off ids carry MASKED_LOGIT (-1e4), whose exp() underflows to exactly
     0.0, so they can never be drawn.  ``allowed`` optionally restricts the draw
-    to a phase's legal ids (the reference forward applies no artifact mask, so
-    its own contract sets stand in for one)."""
+    to a phase's legal ids."""
     best = None
     for a, logit in enumerate(masked_logits):
         if allowed is not None and a not in allowed:
@@ -1552,9 +1564,10 @@ class PhasePolicy:
         if seed is not None:
             self.rng.seed(int(seed))
 
-    def act(self, obs, phase: int) -> int:
+    def act(self, obs, phase: int, mask_bits: int) -> int:
         self.step_calls += 1
-        result = self.ref.step(obs)
+        mask = [(mask_bits >> a) & 1 for a in range(self.ref.actions)]
+        result = self.ref.step(obs, mask)
         if self.action_mode == "sample":
             allowed = {a for a in range(len(result["masked_logits"]))
                        if phase_action_valid(phase, a)}
@@ -1728,6 +1741,7 @@ def run_sim_bench(binary: Path, args, weights, dims, bot, character: int,
     """Measure the sim inner loop (observe -> action -> step) in one process."""
     argv = [str(binary), "--seed", "1", "--zone", "0", "--char", str(character),
             "--weapon", str(sim_weapon), "--shop-steps", "1",
+            "--shop-lock-toggle-cap", str(args.shop_lock_toggle_cap),
             "--endless", "1" if args.endless else "0",
             "--print-every", "1000000", "--obs-every", "0",
             "--max-steps", "1000000000", "--bench", str(args.sim_bench),
@@ -1762,7 +1776,8 @@ def run_sim_episode(binary: Path, seed: int, character: int, weapon: int,
                     particles_rng: int = 0, invulnerable: int = 0,
                     action_stream: list | None = None,
                     action_mode: str = "sample", action_repeat: int = 1,
-                    order_hurts: bool | None = None, shop_action_budget: int = 0) -> dict:
+                    order_hurts: bool | None = None, shop_action_budget: int = 0,
+                    shop_lock_toggle_cap: int = 0) -> dict:
     """One simulator episode.
 
     Two forward paths for a policy: ``weights`` set -> the driver computes each
@@ -1782,6 +1797,7 @@ def run_sim_episode(binary: Path, seed: int, character: int, weapon: int,
             "--seed", str(seed), "--zone", str(zone), "--char", str(character),
             "--weapon", str(weapon), "--shop-steps", str(shop_steps),
             "--shop-action-budget", str(shop_action_budget),
+            "--shop-lock-toggle-cap", str(shop_lock_toggle_cap),
             "--endless", "1" if endless else "0",
             "--print-every", str(max(1, print_every)), "--obs-every", str(obs_every),
             "--max-steps", str(max_steps), "--audio-rng", str(int(audio_rng)),
@@ -1983,12 +1999,6 @@ def run_sim_episode(binary: Path, seed: int, character: int, weapon: int,
                         mask_admits_illegal_other += 1
                 elif core_mask & ~applied_mask:
                     mask_narrower += 1
-                if mask_rules and mask_obs_prev is not None:
-                    # The harness's own evaluation of the artifact metadata for the
-                    # observation the driver masked, checked against `am`.
-                    harness_mask = mask_from_rules(mask_rules, mask_obs_prev, actions_n)
-                    if harness_mask != applied_mask:
-                        mask_meta_diff += 1
                 # The masks in a row belong to the phase that was current when the
                 # action was chosen ("pm"), which is the pre-step phase: a row that
                 # entered a new phase carries the previous phase's mask.
@@ -1996,6 +2006,16 @@ def run_sim_episode(binary: Path, seed: int, character: int, weapon: int,
                 declared = None
                 if mask_rules and mask_obs_prev is not None:
                     declared = mask_from_rules(mask_rules, mask_obs_prev, actions_n)
+                    if mask_phase == 1:
+                        if shop_action_budget and row["shop_actions_used"] >= shop_action_budget:
+                            declared = 1 << 8
+                        elif shop_lock_toggle_cap:
+                            for slot in range(4):
+                                toggles = (row["lock_toggles"] >> (2 * slot)) & 3
+                                if toggles >= shop_lock_toggle_cap:
+                                    declared &= ~(1 << (21 + slot))
+                    if declared != applied_mask:
+                        mask_meta_diff += 1
                 crate = mask_phase == 2 and applied_mask == ((1 << 29) | (1 << 30))
                 key = "crate" if crate else mask_phase
                 mask_phase_steps[key] = mask_phase_steps.get(key, 0) + 1
@@ -2027,7 +2047,7 @@ def run_sim_episode(binary: Path, seed: int, character: int, weapon: int,
                 continue
             if policy is not None:
                 try:
-                    action = policy.act(row["obs"], phase)
+                    action = policy.act(row["obs"], phase, row["next_am"])
                 except ValueError as exc:
                     metrics["status"] = "sim_failure"
                     metrics["failure"] = "policy_reference rejected the observation: %s" % exc
@@ -2833,6 +2853,8 @@ def run_game_episode(args, tag: str, seed: int, stage: Path,
         env["BROTATO_ENDLESS"] = "1"
     if args.invulnerable:
         env["BROTATO_RL_INVULNERABLE"] = "1"
+    if getattr(args, "shop_lock_toggle_cap", None) is not None:
+        env["BROTATO_RL_SHOP_LOCK_TOGGLE_CAP"] = str(args.shop_lock_toggle_cap)
     if getattr(args, "fast_eval", False):
         env["BROTATO_RL_FAST_EVAL"] = "1"
         env.setdefault("BROTATO_XVFB_SCREEN", "160x120x16")
@@ -3487,9 +3509,20 @@ def parse_seeds(text: str) -> list:
     return seeds
 
 
+def resolve_shop_lock_toggle_cap(args, layout: dict) -> int:
+    if args.shop_lock_toggle_cap is not None:
+        return args.shop_lock_toggle_cap
+    if str(POLICY_DIR) not in sys.path:
+        sys.path.insert(0, str(POLICY_DIR))
+    import export_policy
+    return export_policy.resolve_shop_lock_toggle_cap(layout, args.config)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description="Evaluate a Brotato policy in the real game and the simulator.")
+    p.add_argument("--config", type=Path)
+    p.add_argument("--shop-lock-toggle-cap", type=int, choices=range(4))
     p.add_argument("--policy", type=Path, default=None,
                    help="exported artifact JSON (export_policy.py)")
     p.add_argument("--action-source", choices=("policy", "script", "file"),
@@ -3653,14 +3686,15 @@ def main(argv=None) -> int:
     gate_notes = action_gate_notes()
     for note in gate_notes:
         print("eval: WARNING action gate: %s" % note, file=sys.stderr)
+    artifact = json.loads(args.policy.read_text()) if args.policy else None
+    layout = (artifact or {}).get("layout") or {}
+    args.shop_lock_toggle_cap = resolve_shop_lock_toggle_cap(args, layout)
     if args.policy:
-        artifact_obs = int((json.loads(args.policy.read_text()).get("layout") or {})
-                           .get("obs_size", 0))
+        artifact_obs = int(layout.get("obs_size", 0))
         contract = contract_obs_size()
         contract_actions = int((read_json(HERE / "state_contract.json") or {})
                                .get("action", {}).get("count", 0))
-        artifact_actions = int((json.loads(args.policy.read_text()).get("layout") or {})
-                               .get("actions", 0))
+        artifact_actions = int(layout.get("actions", 0))
         if contract_actions and artifact_actions != contract_actions:
             print("eval: WARNING artifact actions=%d but the bridge contract declares "
                   "%d" % (artifact_actions, contract_actions), file=sys.stderr)
@@ -3691,6 +3725,7 @@ def main(argv=None) -> int:
 
     result = {"seeds": seeds, "action_source": args.action_source,
               "action_mode": args.action_mode,
+              "shop_lock_toggle_cap": args.shop_lock_toggle_cap,
               "endless": bool(args.endless),
               "invulnerable": bool(args.invulnerable),
               "character": args.game_char, "weapon": args.game_weapon,
@@ -3720,7 +3755,6 @@ def main(argv=None) -> int:
             binary = build_sim_driver(args.run_root, args.quiet, args.sim_include)
         except EvalError as exc:
             raise EvalError(str(exc))
-        artifact = json.loads(args.policy.read_text()) if args.policy else None
         weights = dims = None
         if artifact is not None and args.sim_forward == "native":
             weights, dims = write_policy_weights(artifact, args.run_root)
@@ -3792,7 +3826,6 @@ def main(argv=None) -> int:
         game_rows.sort(key=lambda r: r["seed"])
 
     if not args.game_only:
-        artifact = json.loads(args.policy.read_text()) if args.policy else None
         sim_error = ""
         binary = None
         try:
@@ -3882,6 +3915,7 @@ def main(argv=None) -> int:
                 mask_selectors=mask_selectors, mask_phase_field=mask_phase_field,
                 audio_rng=args.audio_rng, start_wave=args.start_wave,
                 particles_rng=args.particles_rng, invulnerable=int(args.invulnerable),
+                shop_lock_toggle_cap=args.shop_lock_toggle_cap,
                 shop_action_budget=artifact["layout"].get("shop_action_budget", 64) if artifact else 0,
                 action_stream=action_stream, action_mode=args.action_mode, danger=r_danger)
             row["character"] = r_char

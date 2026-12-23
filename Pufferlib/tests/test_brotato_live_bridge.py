@@ -202,36 +202,61 @@ def test_demon_half_wave_observation_resets_on_next_wave(live_root):
     assert rows[shop + 1]["obs"][793] == 0.0
 
 
-def test_policy_lock_budget_resets_each_visit(live_root, tmp_path):
-    from tests.test_brotato_gpu_eval import _create_synthetic_ckpt, export_policy
+def _run_lock_policy(live_root, tmp_path, tag, priorities, budget, cap, **overrides):
+    from tests.test_brotato_gpu_eval import _create_lock_ckpt
     import brotato_real_eval as real
 
-    checkpoint = _create_synthetic_ckpt(tmp_path, "budget", 1, 16, 2)
+    checkpoint = _create_lock_ckpt(tmp_path, priorities)
     meta = Path(str(checkpoint) + ".meta.json")
-    meta.write_text(json.dumps(dict(json.loads(meta.read_text()), shop_action_budget=2)))
-    core = export_policy.read_core_schema()
-    layout = export_policy.build_layout(core.obs_size, 16, 2, 56, False,
-                                        encoder_cfg=core.constants.get("brotato_encoder"))
-    export_policy.write_trainer_checkpoint(
-        str(checkpoint), layout, lambda name, i: float(name == "decoder.weight" and i // 16 == 21))
+    meta.write_text(json.dumps(dict(json.loads(meta.read_text()), shop_action_budget=budget,
+                                    shop_lock_toggle_cap=cap)))
     bundle = real.brotato_policy_io.export_checkpoint_bundle(
         ROOT, checkpoint, tmp_path, "", "", None, None, None, False, False, None)
     native = real.build_native(tmp_path, Path.home() / "tools/godot-src/modules/gdnative/include")
     result, trace = run_game(
-        live_root, "policy_lock", _timeout=210, BROTATO_WATCHDOG="180",
-        BROTATO_RL_INVULNERABLE="1", BROTATO_RL_WAVE_SECONDS="3", BROTATO_MAX_SECONDS="22",
+        live_root, tag, _timeout=210, BROTATO_WATCHDOG="180",
+        BROTATO_RL_INVULNERABLE="1", BROTATO_RL_WAVE_SECONDS="3", **overrides,
         BROTATO_ACTION_SOURCE="policy", BROTATO_POLICY="1", BROTATO_RL_ACTION_MODE="argmax",
         BROTATO_RL_POLICY_ARTIFACT=bundle["policy_path"], BROTATO_RL_POLICY_SO=str(native))
     assert result.returncode == 0, result.stdout + result.stderr
     shops = [row for row in map(json.loads, trace.read_text().splitlines()) if row["phase"] == 1]
-    assert [row["action"] for row in shops[:6]] == [21, 21, 8] * 2
-    for row in shops[2::3]:
-        assert row["decision_mask"][8] == sum(row["decision_mask"]) == 1
-    assert all(row["action_applied"] for row in shops)
     progress = json.loads(Path(str(trace) + ".summary.json").read_text())["progression"]
-    assert progress["shop_action_budget"] == 2
+    assert all(row["action_applied"] for row in shops)
+    return shops, progress
+
+
+@pytest.mark.parametrize("budget,cap", [(2, 0), (64, 2)])
+def test_policy_lock_budget_resets_each_visit(live_root, tmp_path, budget, cap):
+    shops, progress = _run_lock_policy(live_root, tmp_path, f"policy_lock_{cap}",
+                                       {21: 2.0, 8: 1.0}, budget, cap, BROTATO_MAX_SECONDS="22")
+    assert [row["action"] for row in shops] == [21, 21, 8] * progress["shop_skips"]
+    assert progress["shop_skips"] >= 2
+    for row in shops[2::3]:
+        mask = row["decision_mask"]
+        assert mask[8] == 1 and mask[21] == 0
+        if cap:
+            assert any(mask[22:25])
+        else:
+            assert sum(mask) == 1
+    assert progress["shop_action_budget"] == budget
+    assert progress["shop_lock_toggle_cap"] == cap
     assert progress["shop_actions"] == len(shops)
-    assert progress["shop_budget_hits"] == progress["shop_skips"] == len(shops) // 3
+    assert progress["shop_skips"] == len(shops) // 3
+    assert progress["shop_budget_hits"] == (0 if cap else progress["shop_skips"])
+
+
+def test_policy_lock_cap_follows_rerolled_offers(live_root, tmp_path):
+    shops, progress = _run_lock_policy(
+        live_root, tmp_path, "policy_lock_shift", {24: 3.0, 4: 2.0, 8: 1.0}, 64, 2,
+        BROTATO_MAX_SECONDS="8", BROTATO_RL_GRANT_ITEMS="item_dangerous_bunny",
+        BROTATO_RL_SHOP_LOCK_TOGGLE_CAP="1")
+    assert progress["shop_lock_toggle_cap"] == 1 and progress["shop_budget_hits"] == 0
+    assert [row["action"] for row in shops] == [24, 4] * 3 + [24, 8]
+    # base_shop.gd:455,532-540 每次重掷后，原锁定商品按锁定顺序排在前面。
+    for i in range(4):
+        assert shops[2 * i]["decision_mask"][21:25] == [0] * i + [1] * (4 - i)
+        assert shops[2 * i + 1]["decision_mask"][21:25] == [0] * i + [1] * (3 - i) + [0]
+    assert shops[-1]["decision_mask"][4] == 0
 
 
 def test_unknown_starting_weapon_fails_closed_before_the_run(live_root):

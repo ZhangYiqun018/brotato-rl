@@ -46,6 +46,8 @@ def simulate(args, checkpoint: Path, output: Path) -> dict:
            "--cpu-run-root", str(output / "cpu"), "--out-dir", str(output), "--quiet"]
     if args.action_repeat is not None:
         cmd.extend(["--action-repeat", str(args.action_repeat)])
+    if args.shop_lock_toggle_cap is not None:
+        cmd.extend(["--shop-lock-toggle-cap", str(args.shop_lock_toggle_cap)])
     if args.backend == "gpu":
         cmd = ["bash", str(ROOT / "tests/accept/gpu_lock.sh"), *cmd]
     subprocess.run(cmd, check=True)
@@ -71,6 +73,8 @@ def read_episode(row: dict, config: dict, obs_size: int) -> dict:
     errors = [key for key, value in expected.items() if facts.get(key) != value]
     if progress.get("shop_action_budget") != config["shop_action_budget"]:
         errors.append("商店动作预算")
+    if progress.get("shop_lock_toggle_cap") != config["shop_lock_toggle_cap"]:
+        errors.append("商店锁定切换上限")
     if not {"primal_dread", "abyssal_terrors"}.issubset(facts.get("available_dlc_ids", [])):
         errors.append("双 DLC")
     if (cfg.get("seed") != str(row["seed"]) or cfg.get("invulnerable") or cfg.get("instant_waves")
@@ -140,6 +144,7 @@ def render(report: dict) -> str:
         (f"`{ckpt['run_id']}`，第 {ckpt['step']} 步，观测 {ckpt['obs_size']} 维，"
         f"危险 {cfg['danger']}，{'无尽' if cfg['endless'] else '战役'}，区域 {cfg['zone']}，"
         f"{cfg['action_mode']}，战斗动作重复 {cfg['action_repeat']} 帧，商店动作预算 {cfg['shop_action_budget']}，"
+        f"每件商品锁定切换上限 {cfg['shop_lock_toggle_cap']}（0 表示不限），"
         f"仿真后端 {report['backend']}。"),
         "", ("波次差距按（仿真平均波次 − 真机平均波次）/ 真机平均波次计算。"
         "全部种子配对有效且差距绝对值不超过 15% 时通过。达到步数上限的局计入统计，单列截断数。"),
@@ -174,6 +179,7 @@ def render(report: dict) -> str:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="使用同一 checkpoint、角色、武器和种子对比 Godot 与仿真")
     parser.add_argument("--checkpoint", type=Path, required=True)
+    parser.add_argument("--shop-lock-toggle-cap", type=int, choices=range(4))
     parser.add_argument("--config", type=Path, default=ROOT / gpu.DEFAULT_CONFIG_PATH)
     parser.add_argument("--action-repeat", type=int, help="同时覆盖真机和仿真的战斗动作重复帧数")
     parser.add_argument("--out-dir", type=Path, required=True)
@@ -213,7 +219,10 @@ def main(argv: list[str]) -> int:
     policy_path = Path(bundle["policy_path"])
     meta = json.loads(Path(bundle["meta_path"]).read_text(encoding="utf-8"))
     repeat = args.action_repeat or meta.get("action_repeat", gpu._parse_eval_config(args.config)[2])
+    cap = meta["shop_lock_toggle_cap"] if args.shop_lock_toggle_cap is None else args.shop_lock_toggle_cap
     sim = simulate(args, checkpoint, root / "sim")
+    if cap != sim["config"]["shop_lock_toggle_cap"]:
+        raise ValueError("仿真后端的商店锁定切换上限与真机配置不匹配")
     if repeat != sim["config"]["action_repeat"] or meta["shop_action_budget"] != sim["config"]["shop_action_budget"]:
         raise ValueError("仿真后端的动作重复帧数或商店动作预算与真机配置不匹配")
     library = build_native(root, args.godot_headers)
@@ -228,7 +237,7 @@ def main(argv: list[str]) -> int:
         danger=args.danger, endless=args.endless, start_wave=1, max_seconds=args.max_seconds,
         watchdog=args.watchdog, sample_every=60, action_mode=args.action_mode,
         requested_parallel=args.parallel, native_policy=True, reuse_pack=False,
-        zone=args.zone, policy_so=library, action_repeat=repeat)
+        zone=args.zone, policy_so=library, action_repeat=repeat, shop_lock_toggle_cap=cap)
     report = compare(sim, real, roster, repeat)
     markdown = render(report)
     (root / "real_table.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

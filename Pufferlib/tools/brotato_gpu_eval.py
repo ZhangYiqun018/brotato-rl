@@ -216,6 +216,7 @@ def resolve_checkpoint_info(
         "hidden_size": hidden,
         "num_layers": layers,
         "binary_verified": bin_path is not None,
+        "shop_lock_toggle_cap": export_policy.resolve_shop_lock_toggle_cap(ckpt_meta, config_path),
         "shop_action_budget": export_policy.resolve_shop_action_budget(ckpt_meta, config_path),
     }
 
@@ -289,6 +290,7 @@ def run_gpu_episodes(
             str(ckpt_info["path"]),
             f"--config={config_path}",
             f"--shop-action-budget={ckpt_info['shop_action_budget']}",
+            f"--shop-lock-toggle-cap={ckpt_info['shop_lock_toggle_cap']}",
             f"--tasks={tasks_tsv}",
             f"--out={out_jsonl}",
             f"--action-mode={action_mode}",
@@ -389,6 +391,7 @@ def run_cpu_episodes(
             core_dir=puffer_dir / "ocean" / "brotato",
             train_revision=str(ckpt_info["base_commit"]),
             shop_action_budget=ckpt_info["shop_action_budget"],
+            shop_lock_toggle_cap=ckpt_info["shop_lock_toggle_cap"],
         )
         weights, dims = eval_game.write_policy_weights(artifact, tmp)
 
@@ -706,6 +709,7 @@ def evaluate_checkpoint(
     cpu_run_root: Path,
     quiet: bool,
     action_repeat: int | None = None,
+    shop_lock_toggle_cap: int | None = None,
 ) -> tuple[dict[str, Any], str]:
     if backend not in ("gpu", "cpu"):
         raise ValueError(f"unsupported backend '{backend}'; expected gpu|cpu")
@@ -723,6 +727,8 @@ def evaluate_checkpoint(
         bin_path=bin_path if backend == "gpu" else None,
     )
 
+    if shop_lock_toggle_cap is not None:
+        ckpt_info["shop_lock_toggle_cap"] = shop_lock_toggle_cap
     repeat = ckpt_info["action_repeat"] if action_repeat is None else action_repeat
     if not 1 <= repeat <= 2**31 - 1:
         raise ValueError("action_repeat must be a positive integer")
@@ -802,6 +808,7 @@ def evaluate_checkpoint(
             "start_wave": 1,
             "snapshot_pool_disabled": True,
             "shop_action_budget": ckpt_info["shop_action_budget"],
+            "shop_lock_toggle_cap": ckpt_info["shop_lock_toggle_cap"],
             "curriculum_disabled": True,
             "action_mode": action_mode,
             "action_repeat": repeat,
@@ -854,6 +861,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--hidden", type=int, default=None)
     p.add_argument("--layers", type=int, default=None)
     p.add_argument("--run-id", default="")
+    p.add_argument("--shop-lock-toggle-cap", type=int, choices=range(4))
     p.add_argument("--action-repeat", type=int, help="Override checkpoint or config combat action repeat")
     p.add_argument("--step", default="")
     p.add_argument("--verify-layout", action=argparse.BooleanOptionalAction, default=True)
@@ -898,6 +906,7 @@ def main(argv: list[str] | None = None) -> int:
         run_id=args.run_id,
         step=args.step,
         action_repeat=args.action_repeat,
+        shop_lock_toggle_cap=args.shop_lock_toggle_cap,
         verify_layout=bool(args.verify_layout),
         compare_cpu=bool(args.compare_cpu),
         cpu_run_root=Path(args.cpu_run_root).resolve(),

@@ -3402,6 +3402,9 @@ void puf_save_train_state(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     if (it_repeat) {
         fprintf(mfp, ",\n  \"action_repeat\": %d", (int)it_repeat->value);
     }
+#ifdef PUFFER_BROTATO
+    fprintf(mfp, ",\n  \"shop_lock_toggle_cap\": %d", (int)bt_shop_lock_toggle_cap(env_sec));
+#endif
     if (it_decay) {
         fprintf(mfp, ",\n  \"rw_decay_steps\": %lld", (long long)it_decay->value);
     }

@@ -202,8 +202,7 @@ def export_checkpoint_bundle(
         core_dir=puffer_dir / "ocean" / "brotato",
         train_revision=str(ckpt_meta.get("base_commit") or layout["base_commit"]),
         combat_frame_skip=repeat,
-        shop_action_budget=export_policy.resolve_shop_action_budget(
-            ckpt_meta, config_path or puffer_dir / "config/brotato.ini"),
+        config_path=config_path or puffer_dir / "config/brotato.ini",
     )
 
     policy_bytes = policy_path.stat().st_size
@@ -231,6 +230,7 @@ def export_checkpoint_bundle(
             "export_commit": layout["base_commit"],
             "layout_hash": layout["layout_hash"],
             "obs_size": int(artifact["layout"]["obs_size"]),
+            "shop_lock_toggle_cap": artifact["layout"]["shop_lock_toggle_cap"],
             "shop_action_budget": artifact["layout"]["shop_action_budget"],
             "actions": int(artifact["layout"]["actions"]),
             "hidden_size": int(artifact["layout"]["hidden"]),

@@ -11185,7 +11185,8 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
         return bt_weapon_can_combine(s, slot);     /* the game's own can_combine */
     }
     if (id >= BT_ACT_LOCK0 && id < BT_ACT_LOCK0 + 4) {
-        return bt_shop_offer_is_lockable(s, id - BT_ACT_LOCK0);
+        int slot = id - BT_ACT_LOCK0;
+        return bt_shop_offer_is_lockable(s, slot) && !bt_wshop_lock_cap_reached(s, slot);
     }
     if (id >= BT_ACT_BAN0 && id < BT_ACT_BAN0 + 4) {
         int slot = id - BT_ACT_BAN0;

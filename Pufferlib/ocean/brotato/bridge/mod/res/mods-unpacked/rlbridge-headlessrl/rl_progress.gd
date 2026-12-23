@@ -35,6 +35,9 @@ var notes := []
 var shop_actions_done := 0
 var shop_action_budget := 0
 var shop_actions_used := 0
+var shop_lock_toggle_cap := 0
+var _lock_toggles := [0, 0, 0, 0]
+var _locked_slots := []
 var shop_budget_hits := 0
 var shop_rerolls := 0
 var shop_skips := 0
@@ -156,6 +159,7 @@ func _buy_shop_slot(shop, slot_idx: int, meca_option: int = 0) -> Dictionary:
 	container.on_shop_item_buy_button_pressed(slot)
 	if slot.active:
 		return _fail("shop_slot_%d_purchase_not_applied" % slot_idx)
+	_consume_offer(slot_idx)
 	shop_buys += 1
 	if meca_option == 1:
 		shop_buys_opt1 += 1
@@ -193,6 +197,7 @@ func _dismantle_shop_slot(shop, slot_idx: int) -> Dictionary:
 	container.on_shop_item_dismantle_button_pressed(slot)
 	if slot.active or int(RunData.get_player_meca_parts(0)) <= parts_before:
 		return _fail("shop_slot_%d_dismantle_not_applied" % slot_idx)
+	_consume_offer(slot_idx)
 	shop_dismantles += 1
 	return {"ok": true, "kind": "dismantle", "slot": slot_idx}
 
@@ -279,8 +284,44 @@ func _steal_shop_slot(shop, slot_idx: int) -> Dictionary:
 	container.on_shop_item_steal_button_pressed(slot)
 	if slot.active:
 		return _fail("shop_slot_%d_steal_not_applied" % slot_idx)
+	_consume_offer(slot_idx)
 	shop_steals += 1
 	return {"ok": true, "kind": "steal_weapon" if data is WeaponData else "steal_item", "slot": slot_idx}
+
+
+func enter_shop(shop) -> void:
+	shop_actions_used = 0
+	_lock_toggles = [0, 0, 0, 0]
+	_locked_slots.clear()
+	if shop_lock_toggle_cap > 0:
+		var slots = shop._get_shop_items_container(0)._shop_items
+		for i in range(4):
+			if slots[i].active and slots[i].locked:
+				_locked_slots.append(i)
+
+
+func _lock_cap_reached(slot: int) -> bool:
+	return shop_lock_toggle_cap > 0 and _lock_toggles[slot] >= shop_lock_toggle_cap
+
+
+func _consume_offer(slot: int) -> void:
+	_lock_toggles[slot] = 0
+	_locked_slots.erase(slot)
+
+
+func _reroll_shop(shop) -> Dictionary:
+	var before := int(shop._reroll_count[0])
+	shop._on_RerollButton_pressed(0)
+	if int(shop._reroll_count[0]) == before:
+		return _fail("shop_reroll_not_applied")
+	# base_shop.gd:455,532-540 按锁定顺序将保留商品放到前几个槽位。
+	var carried := [0, 0, 0, 0]
+	for i in range(_locked_slots.size()):
+		carried[i] = _lock_toggles[_locked_slots[i]]
+		_locked_slots[i] = i
+	_lock_toggles = carried
+	shop_rerolls += 1
+	return {"ok": true, "kind": "reroll"}
 
 
 func shop_budget_exhausted() -> bool:
@@ -320,7 +361,7 @@ func policy_mask(phase: int, scene, policy, obs: PoolRealArray) -> PoolByteArray
 	for i in range(4):
 		var slot = slots._shop_items[i]
 		var active: bool = slot.active and slot.item_data != null
-		if locking_disabled or not active or not slot.item_data.is_lockable:
+		if locking_disabled or not active or not slot.item_data.is_lockable or _lock_cap_reached(i):
 			mask[21 + i] = 0
 		if not active or not slot._ban_button.visible or RunData.players_data[0].banned_items.has(slot.item_data.my_id_hash):
 			mask[25 + i] = 0
@@ -341,9 +382,7 @@ func shop_action(shop, action: int) -> Dictionary:
 		if action >= 9 and action <= 12:
 			return _buy_shop_slot(shop, action - 9)
 		if action == 13:
-			shop._on_RerollButton_pressed(0)
-			shop_rerolls += 1
-			return {"ok": true, "kind": "reroll"}
+			return _reroll_shop(shop)
 		if action == 14:
 			shop._on_GoButton_pressed(0)
 			shop_skips += 1
@@ -384,9 +423,7 @@ func shop_action(shop, action: int) -> Dictionary:
 	if action >= 0 and action <= 3:
 		return _buy_shop_slot(shop, action)
 	if action == 4:
-		shop._on_RerollButton_pressed(0)
-		shop_rerolls += 1
-		return {"ok": true, "kind": "reroll"}
+		return _reroll_shop(shop)
 	if action == 8:
 		shop._on_GoButton_pressed(0)
 		shop_skips += 1
@@ -557,10 +594,18 @@ func _shop_lock_toggle(shop, slot: int) -> Dictionary:
 		return _fail("shop_lock_disabled_by_effect")
 	if not bool(item.item_data.get("is_lockable")):
 		return _fail("shop_slot_%d_not_lockable" % slot)
+	if _lock_cap_reached(slot):
+		return _fail("shop_slot_%d_lock_cap_reached" % slot)
 	var was_locked = bool(item.locked)
 	item.change_lock_status(not was_locked)
 	if bool(item.locked) == was_locked:
 		return _fail("shop_slot_%d_lock_not_applied" % slot)
+	if shop_lock_toggle_cap > 0:
+		_lock_toggles[slot] += 1
+		if was_locked:
+			_locked_slots.erase(slot)
+		else:
+			_locked_slots.append(slot)
 	shop_locks += 1
 	return {"ok": true, "kind": "unlock" if was_locked else "lock", "slot": slot}
 
@@ -594,6 +639,7 @@ func _shop_ban_offer(shop, slot: int) -> Dictionary:
 	container.on_shop_item_ban_button_pressed(item)
 	if ban_tokens() != tokens_before - 1:
 		return _fail("shop_slot_%d_ban_not_applied" % slot)
+	_consume_offer(slot)
 	shop_bans += 1
 	return {"ok": true, "kind": "ban", "slot": slot}
 
@@ -898,7 +944,7 @@ func live_action_mask(phase: int, scene) -> PoolByteArray:
 						mask[9 + i] = 1
 				if ban_ok and sitem._ban_button.visible and (sdata is ItemData) and not RunData.players_data[0].banned_items.has(sdata.my_id_hash):
 					mask[21 + i] = 1
-				if n_act >= 35 and not lock_disabled and not bool(sitem.locked) and bool(sdata.get("is_lockable")):
+				if n_act >= 35 and not lock_disabled and not bool(sitem.locked) and bool(sdata.get("is_lockable")) and not _lock_cap_reached(i):
 					mask[31 + i] = 1
 	var free_rr := false
 	var frees = scene.get("_free_rerolls")
@@ -938,6 +984,7 @@ func report() -> Dictionary:
 	return {
 		"shop_actions": shop_actions_done,
 		"shop_action_budget": shop_action_budget,
+		"shop_lock_toggle_cap": shop_lock_toggle_cap,
 		"shop_actions_used": shop_actions_used,
 		"shop_budget_hits": shop_budget_hits,
 		"shop_buys": shop_buys,

@@ -999,6 +999,7 @@ func _bootstrap_step() -> void:
 				_policy.connect_native(policy_port)
 			_policy.reset()
 			_progress.shop_action_budget = int(_policy.metadata.get("layout", {}).get("shop_action_budget", 64))
+			_progress.shop_lock_toggle_cap = int(_policy.metadata.get("layout", {}).get("shop_lock_toggle_cap", 0))
 			_progress.action_count = int(policy_load["actions"])
 			var loaded_obs_size := int(policy_load.get("obs_size", RLObs.OBS_SIZE))
 			if loaded_obs_size == RLObs.FAST_OBS_SIZE:
@@ -1036,6 +1037,10 @@ func _bootstrap_step() -> void:
 		return
 	else:
 		prints("RLBRIDGE: policy harness disabled (BROTATO_RL_POLICY=0)")
+	var lock_cap := OS.get_environment("BROTATO_RL_SHOP_LOCK_TOGGLE_CAP")
+	if lock_cap.is_valid_integer():
+		_progress.shop_lock_toggle_cap = int(lock_cap)
+	_progress.shop_lock_toggle_cap = int(clamp(_progress.shop_lock_toggle_cap, 0, 3))
 	_inject_report = _inject.report()
 
 	_write_meta()
@@ -1213,7 +1218,7 @@ func _physics_process(_delta: float) -> void:
 
 	var phase := _phase(scene, scene_name)
 	if phase == PHASE_SHOP and _prev_phase != PHASE_SHOP:
-		_progress.shop_actions_used = 0
+		_progress.enter_shop(scene)
 	# First arena tick after a shop / level-up phase: the player was not simulated
 	# while the arena was inactive, so its movement state cannot be verified for
 	# that tick (rl_inject.verify() skips the comparison once).

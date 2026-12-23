@@ -55,6 +55,7 @@ typedef struct BtGpuEvalConfig {
     int zone;          /* 0..2 */
     int shop_steps;
     int shop_action_budget;
+    unsigned char shop_lock_toggle_cap;
     int action_repeat;
     int audio_rng;
     int particles_rng;
@@ -284,7 +285,8 @@ __global__ void bt_eval_count_active_kernel(
 
 __global__ void bt_eval_init_kernel(
         Env* __restrict__ envs, int num_envs,
-        int zone, int shop_steps, int shop_action_budget, int audio_rng, int particles_rng,
+        int zone, int shop_steps, int shop_action_budget, unsigned char shop_lock_toggle_cap,
+        int audio_rng, int particles_rng,
         struct BtReward rew_cfg, obs_t* __restrict__ observations,
         float* __restrict__ rewards, float* __restrict__ terminals,
         int endless, int unlock_all,
@@ -316,6 +318,7 @@ __global__ void bt_eval_init_kernel(
                      (unsigned char)(audio_rng ? 1 : 0));
     e->state.particles_rng = (unsigned char)(particles_rng ? 1 : 0);
     e->state.shop_action_budget = shop_action_budget;
+    e->state.shop_lock_toggle_cap = shop_lock_toggle_cap;
     e->state.invulnerable = 0;
     e->state.rew = rew_cfg;
     e->state.start_wave = (unsigned short)1;
@@ -703,7 +706,7 @@ static int bt_gpu_eval_run_tasks(
 
         bt_gpu_cap_reset();
         bt_eval_init_kernel<<<bt_gpu_grid(B), BT_GPU_BLOCK, 0, stream>>>(
-            envs_d, B, cfg->zone, shop_steps, cfg->shop_action_budget,
+            envs_d, B, cfg->zone, shop_steps, cfg->shop_action_budget, cfg->shop_lock_toggle_cap,
             cfg->audio_rng, cfg->particles_rng,
             rew_cfg, obs_d, rewards_d, terminals_d,
             cfg->endless, cfg->unlock_all,
@@ -891,6 +894,8 @@ static int bt_gpu_eval_cli(int argc, char** argv) {
     int zone = 0;
     int shop_steps = 1;
     int shop_action_budget = -1;
+    const char* cap_override = NULL;
+    unsigned char shop_lock_toggle_cap = 0;
     const char* repeat_override = NULL;
     int audio_rng = 0;
     int particles_rng = 0;
@@ -949,6 +954,10 @@ static int bt_gpu_eval_cli(int argc, char** argv) {
             shop_steps = atoi(a + 13);
         } else if (strncmp(a, "--shop-action-budget=", 21) == 0) {
             shop_action_budget = atoi(a + 21);
+        } else if (strncmp(a, "--shop-lock-toggle-cap=", 23) == 0) {
+            cap_override = a + 23;
+        } else if (strcmp(a, "--shop-lock-toggle-cap") == 0 && i + 1 < argc) {
+            cap_override = argv[++i];
         } else if (strncmp(a, "--audio-rng=", 12) == 0) {
             audio_rng = atoi(a + 12) ? 1 : 0;
         } else if (strncmp(a, "--particles-rng=", 16) == 0) {
@@ -983,7 +992,7 @@ static int bt_gpu_eval_cli(int argc, char** argv) {
         fprintf(stderr,
                 "usage: %s eval-table MODEL.bin --tasks=TASKS.tsv [--out=OUT.jsonl] "
                 "[--config=PATH] [--action-mode=sample|argmax] [--danger=6] [--endless=1] "
-                "[--zone=0] [--action-repeat=1] [--max-steps=108000] [--batch-size=1024] [--hidden=H] [--layers=L]\n",
+                "[--zone=0] [--shop-lock-toggle-cap=0] [--action-repeat=1] [--max-steps=108000] [--batch-size=1024] [--hidden=H] [--layers=L]\n",
                 argv[0]);
         return 2;
     }
@@ -997,6 +1006,8 @@ static int bt_gpu_eval_cli(int argc, char** argv) {
         Dict* env = puf_ini_section(&ini, "env", 1);
         if (repeat_override) puf_ini_set(env, "action_repeat", repeat_override);
         repeat = bt_action_repeat(env);
+        if (cap_override) puf_ini_set(env, "shop_lock_toggle_cap", cap_override);
+        shop_lock_toggle_cap = bt_shop_lock_toggle_cap(env);
         if (shop_action_budget < 0) {
             DictItem* budget = dict_find(env, "shop_action_budget");
             shop_action_budget = budget ? (int)budget->value : 64;
@@ -1030,6 +1041,7 @@ static int bt_gpu_eval_cli(int argc, char** argv) {
     cfg.zone = zone;
     cfg.shop_steps = shop_steps;
     cfg.shop_action_budget = shop_action_budget;
+    cfg.shop_lock_toggle_cap = shop_lock_toggle_cap;
     cfg.action_repeat = repeat;
     cfg.audio_rng = audio_rng;
     cfg.particles_rng = particles_rng;
