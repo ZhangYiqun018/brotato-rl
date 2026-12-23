@@ -11,11 +11,32 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 
 V7_STRUCTURAL_LAYOUT_HASH = "1b1c35998b58375a4f5bae5089c25811f8ded1e9f2748283a3f9a69624c9db8f"
 V8_STRUCTURAL_LAYOUT_HASH = "05fff4189455f74010c5de87b8c59f6581c9f51d5478cdf43d8f5fdcb3f532b8"
+DEFAULT_STATE_BYTES = 1691456
+V3_CLAMP_LOSS_WARN_THRESHOLD = 0.01
+_V3_NAME_RE = re.compile(r"(?:^|[_\-/])v3(?:\.ini|$|[_\-])")
+
+_TRAIN_OVERRIDE_KEYS: tuple[tuple[str, str, str], ...] = (
+    ("checkpoint_interval", "base", "checkpoint_interval"),
+    ("zone", "env", "zone"),
+    ("action_repeat", "env", "action_repeat"),
+    ("shop_action_budget", "env", "shop_action_budget"),
+    ("shop_lock_toggle_cap", "env", "shop_lock_toggle_cap"),
+    ("horizon", "train", "horizon"),
+    ("gamma", "train", "gamma"),
+    ("gae_lambda", "train", "gae_lambda"),
+    ("vtrace", "train", "vtrace"),
+    ("learning_rate", "train", "learning_rate"),
+    ("ent_coef", "train", "ent_coef"),
+    ("clip_coef", "train", "clip_coef"),
+    ("vf_coef", "train", "vf_coef"),
+    ("vf_clip_coef", "train", "vf_clip_coef"),
+    ("max_grad_norm", "train", "max_grad_norm"),
+)
 
 # Explicit compatibility map from legacy text-derived hashes to structural hashes.
 # Any legacy hash outside this table is rejected loudly.
@@ -274,6 +295,541 @@ def _parse_int_field(meta: dict[str, Any], key: str) -> int | None:
         return None
 
 
+def _quantile(sorted_vals: list[float], q: float) -> float | None:
+    n = len(sorted_vals)
+    if n == 0:
+        return None
+    if n == 1:
+        return float(sorted_vals[0])
+    pos = q * (n - 1)
+    lo = int(math.floor(pos))
+    hi = min(n - 1, lo + 1)
+    frac = pos - lo
+    return float(sorted_vals[lo] + frac * (sorted_vals[hi] - sorted_vals[lo]))
+
+
+def is_v3_config(config_path: str) -> bool:
+    return bool(_V3_NAME_RE.search(Path(str(config_path)).name.lower()))
+
+
+def parse_ini_text(text: str) -> dict[str, dict[str, str]]:
+    sections: dict[str, dict[str, str]] = {}
+    current = ""
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or line.startswith(";"):
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            current = line[1:-1].strip()
+            sections.setdefault(current, {})
+            continue
+        if "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        for marker in (" ;", "\t;", " #", "\t#"):
+            idx = val.find(marker)
+            if idx >= 0:
+                val = val[:idx].strip()
+        if len(val) >= 2 and ((val[0] == "'" and val[-1] == "'") or (val[0] == '"' and val[-1] == '"')):
+            val = val[1:-1]
+        sections.setdefault(current, {})[key] = val
+    return sections
+
+
+def load_effective_ini(puffer_dir: Path, config_path: str) -> dict[str, dict[str, str]]:
+    cfg_raw = Path(config_path)
+    cfg_file = cfg_raw.resolve() if cfg_raw.is_absolute() else (puffer_dir / cfg_raw).resolve()
+    if not cfg_file.is_file():
+        raise FileNotFoundError(f"config file not found: {cfg_file}")
+
+    merged: dict[str, dict[str, str]] = {}
+    chain = [
+        puffer_dir / "config" / "default.ini",
+        puffer_dir / "config" / "brotato.ini",
+        cfg_file,
+    ]
+    seen: set[Path] = set()
+    for p in chain:
+        rp = p.resolve()
+        if rp in seen or not rp.is_file():
+            continue
+        seen.add(rp)
+        parsed = parse_ini_text(rp.read_text(encoding="utf-8", errors="replace"))
+        for sec, kv in parsed.items():
+            merged.setdefault(sec, {}).update(kv)
+    return merged
+
+
+def _cfg_str(ini: dict[str, dict[str, str]], section: str, key: str, fallback: str = "") -> str:
+    return ini.get(section, {}).get(key, fallback).strip()
+
+
+def _cfg_float(ini: dict[str, dict[str, str]], section: str, key: str, fallback: float = 0.0) -> float:
+    raw = _cfg_str(ini, section, key, "")
+    if not raw or raw.lower() == "none":
+        return float(fallback)
+    return float(raw.replace("_", ""))
+
+
+def _cfg_int(ini: dict[str, dict[str, str]], section: str, key: str, fallback: int = 0) -> int:
+    return int(round(_cfg_float(ini, section, key, float(fallback))))
+
+
+def read_state_bytes(puffer_dir: Path) -> int:
+    baseline = puffer_dir / "tests" / "accept" / "baseline" / "state_bytes.txt"
+    if baseline.is_file():
+        for ln in baseline.read_text(encoding="utf-8").splitlines():
+            tok = ln.strip()
+            if tok and not tok.startswith("#"):
+                return int(tok.split()[0])
+    return DEFAULT_STATE_BYTES
+
+
+def resolve_effective_config(puffer_dir: Path, config_path: str) -> dict[str, Any]:
+    ini = load_effective_ini(puffer_dir, config_path)
+    supported = [c["name"] for c in read_supported_characters(puffer_dir / "ocean" / "brotato")]
+    supported_set = set(supported)
+
+    characters_raw = _cfg_str(ini, "env", "characters", "")
+    single_char = _cfg_str(ini, "env", "character", "demon") or "demon"
+    starting_weapon = _cfg_str(ini, "env", "starting_weapon", "weapon_ghost_scepter")
+    starting_weapons = _cfg_str(ini, "env", "starting_weapons", "")
+    roster_weighting = _cfg_str(ini, "env", "roster_weighting", "uniform")
+
+    is_multi = bool(characters_raw)
+    if not is_multi:
+        roster = [single_char]
+    elif characters_raw.lower() == "all":
+        roster = list(supported)
+    else:
+        roster = [tok.strip() for tok in characters_raw.split(",") if tok.strip()]
+        invalid = [name for name in roster if name not in supported_set]
+        if invalid:
+            raise ValueError(f"unsupported character(s) in [env] characters: {invalid}")
+
+    return {
+        "config_path": config_path,
+        "is_v3": is_v3_config(config_path),
+        "is_multi_character": is_multi,
+        "characters_raw": characters_raw,
+        "roster_characters": roster,
+        "character": single_char,
+        "starting_weapon": starting_weapon,
+        "starting_weapons": starting_weapons,
+        "roster_weighting": roster_weighting,
+        "zone": _cfg_int(ini, "env", "zone", 0),
+        "difficulty": _cfg_int(ini, "env", "difficulty", 6),
+        "endless": _cfg_int(ini, "env", "endless", 1),
+        "action_repeat": _cfg_int(ini, "env", "action_repeat", 1),
+        "shop_action_budget": _cfg_int(ini, "env", "shop_action_budget", 64),
+        "shop_lock_toggle_cap": _cfg_int(ini, "env", "shop_lock_toggle_cap", 0),
+        "rw_concave": _cfg_int(ini, "env", "rw_concave", 0),
+        "rw_wave": _cfg_float(ini, "env", "rw_wave", 1.0),
+        "rw_wave_drip_max": _cfg_float(ini, "env", "rw_wave_drip_max", 0.0),
+        "rw_terminal_phi_cap": _cfg_float(ini, "env", "rw_terminal_phi_cap", 0.0),
+        "rw_dmg_norm": _cfg_int(ini, "env", "rw_dmg_norm", 0),
+        "rw_gold": _cfg_float(ini, "env", "rw_gold", 0.0),
+        "checkpoint_interval": _cfg_int(ini, "base", "checkpoint_interval", 100),
+        "async_enabled": _cfg_int(ini, "base", "async", 1),
+        "reset_every_horizon": _cfg_int(ini, "base", "reset_every_horizon", 0),
+        "total_agents": _cfg_int(ini, "vec", "total_agents", 6144),
+        "num_buffers": _cfg_int(ini, "vec", "num_buffers", 1),
+        "hidden_size": _cfg_int(ini, "policy", "hidden_size", 256),
+        "num_layers": _cfg_int(ini, "policy", "num_layers", 2),
+        "total_timesteps": _cfg_int(ini, "train", "total_timesteps", 1_000_000_000),
+        "horizon": _cfg_int(ini, "train", "horizon", 128),
+        "minibatch_size": _cfg_int(ini, "train", "minibatch_size", 49152),
+        "gamma": _cfg_float(ini, "train", "gamma", 0.999),
+        "gae_lambda": _cfg_float(ini, "train", "gae_lambda", 0.95),
+        "vtrace": _cfg_int(ini, "train", "vtrace", 0),
+        "learning_rate": _cfg_float(ini, "train", "learning_rate", 0.001),
+        "anneal_lr": _cfg_int(ini, "train", "anneal_lr", 1),
+        "min_lr_ratio": _cfg_float(ini, "train", "min_lr_ratio", 0.0),
+        "ent_coef": _cfg_float(ini, "train", "ent_coef", 0.02),
+        "anneal_ent_coef": _cfg_int(ini, "train", "anneal_ent_coef", 0),
+        "min_ent_coef_ratio": _cfg_float(ini, "train", "min_ent_coef_ratio", 0.1),
+        "clip_coef": _cfg_float(ini, "train", "clip_coef", 0.2),
+        "vf_coef": _cfg_float(ini, "train", "vf_coef", 2.0),
+        "vf_clip_coef": _cfg_float(ini, "train", "vf_clip_coef", 0.2),
+        "max_grad_norm": _cfg_float(ini, "train", "max_grad_norm", 1.5),
+    }
+
+
+def estimate_vram_gib(
+    total_agents: int,
+    obs_size: int,
+    actions: int,
+    horizon: int,
+    state_bytes: int,
+    async_enabled: bool = True,
+    bf16: bool = True,
+    hidden_size: int = 256,
+    num_layers: int = 2,
+) -> dict[str, float]:
+    # Matches brotato.cu (n * sizeof(Env)) and pufferl.cu (rollouts + train_rollouts + env IO + CUDA context).
+    gib = float(1024 ** 3)
+    env_struct_bytes = int(state_bytes) + 144
+    env_bytes = int(total_agents) * env_struct_bytes
+
+    prec_bytes = 2 if bf16 else 4
+    per_step_bytes = (int(obs_size) + int(actions) + 4) * prec_bytes + 4
+    rollout_slots = 3 if async_enabled else 2
+    rollout_bytes = rollout_slots * int(horizon) * int(total_agents) * per_step_bytes
+    env_io_bytes = int(total_agents) * (int(obs_size) * 4 + int(actions) + 16)
+    init_state_bytes = (2 if async_enabled else 1) * int(num_layers) * int(total_agents) * int(hidden_size) * prec_bytes
+
+    env_gib = env_bytes / gib
+    rollout_gib = (rollout_bytes + env_io_bytes + init_state_bytes) / gib
+    overhead_gib = 1.25
+    total_gib = env_gib + rollout_gib + overhead_gib
+    return {
+        "env_gib": round(env_gib, 3),
+        "rollout_gib": round(rollout_gib, 3),
+        "overhead_gib": round(overhead_gib, 3),
+        "estimated_total_gib": round(total_gib, 3),
+    }
+
+
+def _validate_concurrency_divisibility(
+    total_agents: int,
+    horizon: int,
+    minibatch_size: int,
+    bf16: bool = True,
+) -> tuple[int, int]:
+    vec_width = 8 if bf16 else 4
+    if total_agents <= 0:
+        raise ValueError(f"total_agents must be positive, got {total_agents}")
+    if horizon <= 0:
+        raise ValueError(f"horizon must be positive, got {horizon}")
+    if horizon % vec_width != 0:
+        raise ValueError(f"horizon ({horizon}) must be a multiple of ADV_VEC_WIDTH ({vec_width})")
+    if minibatch_size <= 0 or minibatch_size % horizon != 0:
+        raise ValueError(f"minibatch_size ({minibatch_size}) must be a positive multiple of horizon ({horizon})")
+    if minibatch_size > total_agents * horizon:
+        raise ValueError(
+            f"minibatch_size ({minibatch_size}) cannot exceed total_agents * horizon ({total_agents * horizon})"
+        )
+    mb_segments = minibatch_size // horizon
+    if total_agents % mb_segments != 0:
+        raise ValueError(
+            f"total_agents ({total_agents}) must be divisible by minibatch_size // horizon ({mb_segments})"
+        )
+    return mb_segments, total_agents // mb_segments
+
+
+def _pick_auto_minibatch_size(total_agents: int, horizon: int, target_minibatches: int = 16) -> int:
+    for div in range(min(target_minibatches, total_agents), 0, -1):
+        if total_agents % div == 0:
+            return (total_agents // div) * horizon
+    return total_agents * horizon
+
+
+def resolve_gpu_concurrency(
+    cuda_arch: str,
+    gpu_mem_mib: int,
+    obs_size: int,
+    actions: int,
+    state_bytes: int,
+    cfg_total_agents: int,
+    cfg_horizon: int,
+    cfg_minibatch_size: int,
+    total_agents_override: int | None = None,
+    horizon_override: int | None = None,
+    minibatch_size_override: int | None = None,
+    async_enabled: bool = True,
+    bf16: bool = True,
+    hidden_size: int = 256,
+    num_layers: int = 2,
+    strict_vram: bool = True,
+) -> dict[str, Any]:
+    eff_horizon = int(horizon_override) if horizon_override is not None else int(cfg_horizon)
+    gpu_mem_gib = float(gpu_mem_mib) / 1024.0
+
+    if total_agents_override is not None:
+        eff_agents = int(total_agents_override)
+    else:
+        if cuda_arch in ("sm_80", "sm_90") and gpu_mem_mib >= 70000:
+            candidates = (16384, 12288, 8192, 6144, 4096)
+        elif cuda_arch in ("sm_80", "sm_90") and gpu_mem_mib >= 36000:
+            candidates = (12288, 8192, 6144, 4096)
+        elif gpu_mem_mib >= 22000:
+            candidates = (8192, 6144, 4096)
+        elif gpu_mem_mib >= 20000:
+            candidates = (6144, 4096)
+        else:
+            candidates = (4096,)
+
+        eff_agents = candidates[-1]
+        for cand in candidates:
+            est = estimate_vram_gib(
+                cand, obs_size, actions, eff_horizon, state_bytes,
+                async_enabled=async_enabled, bf16=bf16,
+                hidden_size=hidden_size, num_layers=num_layers,
+            )
+            if est["estimated_total_gib"] <= gpu_mem_gib * 0.96:
+                eff_agents = cand
+                break
+
+    if minibatch_size_override is not None:
+        eff_mb = int(minibatch_size_override)
+    elif eff_agents == int(cfg_total_agents) and eff_horizon == int(cfg_horizon):
+        try:
+            _validate_concurrency_divisibility(eff_agents, eff_horizon, int(cfg_minibatch_size), bf16=bf16)
+            eff_mb = int(cfg_minibatch_size)
+        except ValueError:
+            eff_mb = _pick_auto_minibatch_size(eff_agents, eff_horizon)
+    else:
+        eff_mb = _pick_auto_minibatch_size(eff_agents, eff_horizon)
+
+    mb_segments, num_minibatches = _validate_concurrency_divisibility(eff_agents, eff_horizon, eff_mb, bf16=bf16)
+    vram = estimate_vram_gib(
+        eff_agents, obs_size, actions, eff_horizon, state_bytes,
+        async_enabled=async_enabled, bf16=bf16,
+        hidden_size=hidden_size, num_layers=num_layers,
+    )
+    headroom = round(gpu_mem_gib - vram["estimated_total_gib"], 3)
+    fits = vram["estimated_total_gib"] <= gpu_mem_gib
+    if strict_vram and not fits:
+        raise ValueError(
+            f"estimated VRAM ({vram['estimated_total_gib']:.2f} GiB) exceeds GPU memory ({gpu_mem_gib:.2f} GiB) "
+            f"for total_agents={eff_agents}, horizon={eff_horizon}, obs_size={obs_size}"
+        )
+
+    return {
+        "total_agents": eff_agents,
+        "horizon": eff_horizon,
+        "minibatch_size": eff_mb,
+        "minibatch_segments": mb_segments,
+        "num_minibatches": num_minibatches,
+        "gpu_mem_gib": round(gpu_mem_gib, 3),
+        "vram_estimate": vram,
+        "vram_headroom_gib": headroom,
+        "vram_fits": fits,
+    }
+
+
+def build_train_overrides(
+    cfg: dict[str, Any],
+    overrides: dict[str, Any],
+    character_mode: str | None = None,
+    selected_character: str | None = None,
+    selected_weapon: str | None = None,
+) -> list[str]:
+    args: list[str] = []
+    for key, section, ini_key in _TRAIN_OVERRIDE_KEYS:
+        val = overrides.get(key)
+        if val is None:
+            continue
+        args.append(f"--{section}.{ini_key}={val}")
+
+    mode_norm = (character_mode or "config").strip().lower()
+    if mode_norm != "config":
+        if not selected_character:
+            raise ValueError(f"selected_character is required when character_mode='{mode_norm}'")
+        args.append(f"--env.character={selected_character}")
+        if selected_weapon:
+            args.append(f"--env.starting_weapon={selected_weapon}")
+        if cfg.get("is_multi_character"):
+            args.append("--env.characters=")
+    return args
+
+
+def resolve_eval_plan(
+    cfg: dict[str, Any],
+    eval_characters: str | None,
+    eval_seeds: int | None,
+    eval_action_mode: str | Sequence[str],
+    eval_danger: int | None,
+    eval_endless: bool | None,
+    eval_zone: int | None,
+    selected_character: str | None = None,
+) -> dict[str, Any]:
+    raw_chars = "" if eval_characters is None else str(eval_characters).strip()
+    if not raw_chars or raw_chars.lower() == "auto":
+        if cfg.get("is_multi_character"):
+            eff_chars = str(cfg.get("characters_raw") or "all")
+        else:
+            eff_chars = str(selected_character or cfg.get("character") or "demon")
+    else:
+        eff_chars = raw_chars
+
+    is_multi_eval = eff_chars.lower() == "all" or "," in eff_chars
+    eff_seeds = int(eval_seeds) if eval_seeds is not None else (8 if is_multi_eval else 16)
+    if eff_seeds <= 0:
+        raise ValueError(f"eval_seeds must be positive, got {eff_seeds}")
+
+    if isinstance(eval_action_mode, str):
+        modes = [m.strip().lower() for m in eval_action_mode.split(",") if m.strip()]
+    else:
+        modes = [str(m).strip().lower() for m in eval_action_mode if str(m).strip()]
+    if not modes:
+        raise ValueError("eval_action_mode must specify at least one mode (argmax|sample)")
+    for m in modes:
+        if m not in ("argmax", "sample"):
+            raise ValueError(f"unsupported eval_action_mode '{m}'; expected argmax|sample")
+
+    eff_danger = int(eval_danger) if eval_danger is not None else int(cfg.get("difficulty", 6))
+    eff_endless = bool(eval_endless) if eval_endless is not None else bool(cfg.get("endless", 1))
+    eff_zone = int(eval_zone) if eval_zone is not None else int(cfg.get("zone", 0))
+
+    return {
+        "characters": eff_chars,
+        "is_multi_eval": is_multi_eval,
+        "seeds": eff_seeds,
+        "action_modes": modes,
+        "danger": eff_danger,
+        "endless": eff_endless,
+        "zone": eff_zone,
+    }
+
+
+def format_eval_ranked_table(report: dict[str, Any], sort_by: str = "mean_wave") -> str:
+    rows = list(report.get("summary") or [])
+    valid_key = sort_by or "mean_wave"
+    rows.sort(
+        key=lambda r: (
+            r.get(valid_key) is not None,
+            float(r.get(valid_key) or -1e9),
+            str(r.get("character_name", "")),
+        ),
+        reverse=True,
+    )
+    overall = report.get("overall") or {}
+    cfg = report.get("config") or {}
+    lines = [
+        f"按角色排序表 (sort_by={valid_key}, mode={cfg.get('action_mode', '-')}, "
+        f"action_repeat={cfg.get('action_repeat', '-')}, "
+        f"shop_budget={cfg.get('shop_action_budget', '-')}, "
+        f"lock_cap={cfg.get('shop_lock_toggle_cap', '-')}, "
+        f"chars={overall.get('characters', len(rows))}, "
+        f"macro_mean_wave={overall.get('macro_mean_wave')}, "
+        f"pooled_p50={overall.get('pooled_median_wave')}, "
+        f"pooled_p90={overall.get('pooled_p90_wave')}, "
+        f"max={overall.get('max_wave')})",
+        "| # | 角色 | 起始武器 | 有效/总局 | 平均波次 | 中位波次 | p90 波次 | 最大波次 | 平均存活(s) | 通关率 |",
+        "| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for rank, r in enumerate(rows, start=1):
+        wr = r.get("win_rate")
+        wr_s = f"{float(wr) * 100.0:.1f}%" if isinstance(wr, (int, float)) and math.isfinite(float(wr)) else "-"
+        mean_w = f"{r['mean_wave']:.2f}" if r.get("mean_wave") is not None else "-"
+        med_w = f"{r['median_wave']:.2f}" if r.get("median_wave") is not None else "-"
+        p90_w = f"{r['p90_wave']:.2f}" if r.get("p90_wave") is not None else "-"
+        max_w = f"{r['max_wave']:.0f}" if r.get("max_wave") is not None else "-"
+        surv = f"{r['mean_survival_s']:.2f}" if r.get("mean_survival_s") is not None else "-"
+        lines.append(
+            f"| {rank} | {r.get('character_name', '-')} | {r.get('weapon_id') or 'none'} | "
+            f"{r.get('episodes_usable', '-')}/{r.get('episodes_total', '-')} | "
+            f"{mean_w} | {med_w} | {p90_w} | {max_w} | {surv} | {wr_s} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _try_finite_float(raw: Any) -> float | None:
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    try:
+        v = float(s)
+    except ValueError:
+        return None
+    return v if math.isfinite(v) else None
+
+
+def _summarize_optional_series(vals: list[float], digits: int = 6) -> tuple[float | None, float | None, float | None]:
+    if not vals:
+        return None, None, None
+    return (
+        round(sum(vals) / len(vals), digits),
+        round(max(vals), digits),
+        round(vals[-1], digits),
+    )
+
+
+def summarize_chars_csv(chars_csv_path: Path, expected_characters: int = 74) -> dict[str, Any]:
+    data_lines: list[str] = []
+    with chars_csv_path.open("r", encoding="utf-8", newline="") as f:
+        for raw_line in f:
+            stripped = raw_line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            data_lines.append(raw_line)
+    rows = list(csv.DictReader(data_lines))
+    per_char: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        name = (row.get("character") or "").strip()
+        if not name:
+            continue
+        entry = per_char.setdefault(
+            name,
+            {
+                "character": name,
+                "episodes": 0,
+                "wave1_episodes": 0,
+                "perf_wave1": None,
+                "weight": None,
+                "last_epoch": None,
+                "last_agent_steps": None,
+            },
+        )
+        ep = _try_finite_float(row.get("episodes"))
+        if ep is not None:
+            entry["episodes"] += int(round(ep))
+        w1 = _try_finite_float(row.get("wave1_episodes"))
+        if w1 is not None:
+            entry["wave1_episodes"] += int(round(w1))
+        pw1 = _try_finite_float(row.get("perf_wave1"))
+        if pw1 is not None:
+            entry["perf_wave1"] = round(pw1, 4)
+        wt = _try_finite_float(row.get("weight"))
+        if wt is not None:
+            entry["weight"] = round(wt, 6)
+        ep_no = _try_finite_float(row.get("epoch"))
+        if ep_no is not None:
+            entry["last_epoch"] = int(round(ep_no))
+        st = _try_finite_float(row.get("agent_steps"))
+        if st is not None:
+            entry["last_agent_steps"] = int(round(st))
+
+    with_perf = [e for e in per_char.values() if e["perf_wave1"] is not None]
+    with_perf_asc = sorted(with_perf, key=lambda e: (float(e["perf_wave1"]), e["character"]))
+    with_perf_desc = sorted(with_perf, key=lambda e: (-float(e["perf_wave1"]), e["character"]))
+    vals = [float(e["perf_wave1"]) for e in with_perf_asc]
+
+    def _public_char(e: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "character": e["character"],
+            "perf_wave1": e["perf_wave1"],
+            "wave1_episodes": e["wave1_episodes"],
+            "episodes": e["episodes"],
+            "weight": e["weight"],
+        }
+
+    covered = len(with_perf)
+    with_episodes = sum(1 for e in per_char.values() if e["episodes"] > 0)
+    med = _quantile(vals, 0.50)
+    p10 = _quantile(vals, 0.10)
+    return {
+        "rows": len(rows),
+        "expected_characters": int(expected_characters),
+        "characters_logged": len(per_char),
+        "characters_with_episodes": with_episodes,
+        "characters_covered": covered,
+        "coverage_ratio": round(covered / expected_characters, 4) if expected_characters > 0 else 0.0,
+        "perf_wave1_mean": round(sum(vals) / len(vals), 4) if vals else None,
+        "perf_wave1_median": round(med, 4) if med is not None else None,
+        "perf_wave1_p10": round(p10, 4) if p10 is not None else None,
+        "perf_wave1_min": round(vals[0], 4) if vals else None,
+        "perf_wave1_max": round(vals[-1], 4) if vals else None,
+        "bottom5": [_public_char(e) for e in with_perf_asc[:5]],
+        "top5": [_public_char(e) for e in with_perf_desc[:5]],
+    }
+
+
 def verify_checkpoint(
     puffer_dir: Path,
     ckpt_path: Path,
@@ -425,6 +981,7 @@ def build_smoke_report(
     max_curve_points: int,
     prev_report_path: Path | None,
     resumed_from: str = "",
+    chars_csv_path: Path | None = None,
 ) -> dict[str, Any]:
     layout = read_layout(puffer_dir)
     rows, resume_points = read_metrics_csv(csv_path)
@@ -438,6 +995,12 @@ def build_smoke_report(
     vram_vals: list[float] = []
     perf_curve: list[dict[str, float]] = []
     ret_vals: list[float] = []
+    sps_decisions_vals: list[float] = []
+    sps_frames_vals: list[float] = []
+    shop_budget_hit_vals: list[float] = []
+    rew_gold_vals: list[float] = []
+    rw_clamp_loss_vals: list[float] = []
+    rw_clamp_frac_vals: list[float] = []
 
     for idx, r in enumerate(rows):
         for k, v in r.items():
@@ -456,6 +1019,26 @@ def build_smoke_report(
         if sps > 0:
             sps_vals.append(sps)
         vram_vals.append(vram)
+
+        v_sd = _try_finite_float(r.get("sps_decisions"))
+        if v_sd is not None and v_sd > 0:
+            sps_decisions_vals.append(v_sd)
+        v_sf = _try_finite_float(r.get("sps_frames"))
+        if v_sf is not None and v_sf > 0:
+            sps_frames_vals.append(v_sf)
+        v_hit = _try_finite_float(r.get("shop_budget_hit_rate"))
+        if v_hit is not None:
+            shop_budget_hit_vals.append(v_hit)
+        v_gold = _try_finite_float(r.get("rew_gold"))
+        if v_gold is not None:
+            rew_gold_vals.append(v_gold)
+        v_closs = _try_finite_float(r.get("rw_clamp_loss"))
+        if v_closs is not None:
+            rw_clamp_loss_vals.append(v_closs)
+        v_cfrac = _try_finite_float(r.get("rw_clamp_frac"))
+        if v_cfrac is not None:
+            rw_clamp_frac_vals.append(v_cfrac)
+
         if env_n > 0:
             perf_curve.append({"step": step, "perf": round(perf, 4), "episode_return": round(ep_ret, 4)})
             ret_vals.append(ep_ret)
@@ -469,8 +1052,38 @@ def build_smoke_report(
     perf_last = perf_curve[-1]["perf"] if perf_curve else None
     perf_max = max((p["perf"] for p in perf_curve), default=None)
 
+    sd_mean, sd_max, sd_last = _summarize_optional_series(sps_decisions_vals, digits=2)
+    sf_mean, sf_max, sf_last = _summarize_optional_series(sps_frames_vals, digits=2)
+    hit_mean, hit_max, hit_last = _summarize_optional_series(shop_budget_hit_vals, digits=6)
+    gold_mean, gold_max, gold_last = _summarize_optional_series(rew_gold_vals, digits=6)
+    closs_mean, closs_max, closs_last = _summarize_optional_series(rw_clamp_loss_vals, digits=6)
+    cfrac_mean, cfrac_max, cfrac_last = _summarize_optional_series(rw_clamp_frac_vals, digits=6)
+
+    v3_cfg = is_v3_config(config_path)
+    clamp_warn = bool(v3_cfg and closs_max is not None and closs_max > V3_CLAMP_LOSS_WARN_THRESHOLD)
+    clamp_warn_msg = (
+        f"[WARN] v3 配置 ({config_path}) 检测到 [-1, 1] 奖励截断异常: "
+        f"rw_clamp_loss_max={closs_max:.6f}, rw_clamp_loss_last={closs_last:.6f}, "
+        f"rw_clamp_frac_max={cfrac_max if cfrac_max is not None else 0.0:.6f} "
+        f"(阈值 > {V3_CLAMP_LOSS_WARN_THRESHOLD})"
+        if clamp_warn
+        else None
+    )
+
+    multi_char_summary: dict[str, Any] | None = None
+    if chars_csv_path is not None and chars_csv_path.is_file() and chars_csv_path.stat().st_size > 0:
+        parsed_chars = summarize_chars_csv(chars_csv_path, expected_characters=int(layout["characters_count"]))
+        is_multi_hint = (
+            character.strip().lower() in ("all", "all74")
+            or "," in character
+            or "all74" in Path(config_path).name.lower()
+            or parsed_chars["characters_logged"] > 1
+        )
+        if is_multi_hint:
+            multi_char_summary = parsed_chars
+
     report: dict[str, Any] = {
-        "schema_version": 1,
+        "schema_version": 2,
         "run_id": run_id,
         "base_commit": layout["base_commit"],
         "obs_size": layout["obs_size"],
@@ -481,6 +1094,7 @@ def build_smoke_report(
         "gpu_name": gpu_name,
         "cuda_arch": cuda_arch,
         "config_path": config_path,
+        "is_v3_config": v3_cfg,
         "character": character,
         "starting_weapon": starting_weapon,
         "difficulty": difficulty,
@@ -495,6 +1109,27 @@ def build_smoke_report(
         "uptime_sec": round(float(rows[-1]["uptime"]), 2),
         "sps_mean": round(sum(sps_vals) / len(sps_vals), 2) if sps_vals else 0.0,
         "sps_max": round(max(sps_vals), 2) if sps_vals else 0.0,
+        "sps_decisions_mean": sd_mean,
+        "sps_decisions_max": sd_max,
+        "sps_decisions_last": sd_last,
+        "sps_frames_mean": sf_mean,
+        "sps_frames_max": sf_max,
+        "sps_frames_last": sf_last,
+        "shop_budget_hit_rate_mean": hit_mean,
+        "shop_budget_hit_rate_max": hit_max,
+        "shop_budget_hit_rate_last": hit_last,
+        "rew_gold_mean": gold_mean,
+        "rew_gold_max": gold_max,
+        "rew_gold_last": gold_last,
+        "rw_clamp_loss_mean": closs_mean,
+        "rw_clamp_loss_max": closs_max,
+        "rw_clamp_loss_last": closs_last,
+        "rw_clamp_frac_mean": cfrac_mean,
+        "rw_clamp_frac_max": cfrac_max,
+        "rw_clamp_frac_last": cfrac_last,
+        "rw_clamp_warning": clamp_warn,
+        "rw_clamp_warning_message": clamp_warn_msg,
+        "multi_character_summary": multi_char_summary,
         "vram_peak_gb": round(max(vram_vals), 3) if vram_vals else 0.0,
         "vram_total_gb": round(float(rows[-1]["vram_total_gb"]), 3),
         "perf_first": perf_first,
@@ -550,6 +1185,7 @@ def main() -> int:
 
     p_smoke = sub.add_parser("smoke-report", help="Generate smoke JSON report from metrics CSV")
     p_smoke.add_argument("--csv", required=True)
+    p_smoke.add_argument("--chars-csv", default="")
     p_smoke.add_argument("--out", required=True)
     p_smoke.add_argument("--run-id", required=True)
     p_smoke.add_argument("--gpu-name", required=True)
@@ -563,11 +1199,18 @@ def main() -> int:
     p_smoke.add_argument("--prev", default="")
     p_smoke.add_argument("--resumed-from", default="")
 
+    p_cfg = sub.add_parser("inspect-config", help="Resolve effective merged INI configuration")
+    p_cfg.add_argument("--config-path", required=True)
+
     args = parser.parse_args()
     puffer_dir = _puffer_root(args.puffer_dir)
 
     if args.cmd == "layout":
         print(json.dumps(read_layout(puffer_dir), indent=2, ensure_ascii=False))
+        return 0
+
+    if args.cmd == "inspect-config":
+        print(json.dumps(resolve_effective_config(puffer_dir, args.config_path), indent=2, ensure_ascii=False))
         return 0
 
     if args.cmd == "select-character":
@@ -599,6 +1242,7 @@ def main() -> int:
 
     if args.cmd == "smoke-report":
         prev = Path(args.prev) if args.prev else None
+        chars_csv = Path(args.chars_csv) if args.chars_csv else None
         report = build_smoke_report(
             puffer_dir=puffer_dir,
             csv_path=Path(args.csv),
@@ -613,11 +1257,15 @@ def main() -> int:
             max_curve_points=args.max_curve_points,
             prev_report_path=prev,
             resumed_from=args.resumed_from,
+            chars_csv_path=chars_csv,
         )
         out_path = Path(args.out)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         print(json.dumps(report, indent=2, ensure_ascii=False))
+        if report.get("rw_clamp_warning") and report.get("rw_clamp_warning_message"):
+            banner = "=" * 72
+            print(f"\n{banner}\n{report['rw_clamp_warning_message']}\n{banner}", file=sys.stderr)
         return 0
 
     return 1
