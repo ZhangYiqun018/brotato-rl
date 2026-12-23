@@ -2924,6 +2924,7 @@ int main(int argc, char **argv) {
         dict_set(dn, "rw_dmg_norm", 1.0);
         dict_set(dn, "rw_death", -0.70);
         dict_set(dn, "rw_terminal_phi_cap", 0.20);
+        dict_set(dn, "rw_concave", 1.0);
         dict_set(dn, "rw_hp", 0.080);
         dict_set(dn, "rw_harvest", 0.055);
         dict_set(dn, "rw_luck", 0.028);
@@ -2975,6 +2976,7 @@ int main(int argc, char **argv) {
             ndev[i].state.wave_ovr = 2.0f;
             require(feq(ndev[i].state.rew.gold, 0.0015f) &&
                     ndev[i].state.rew.dmg_norm == 1 &&
+                    ndev[i].state.rew.concave == 1 &&
                     feq(ndev[i].state.rew.wave_drip_max, 0.20f) &&
                     feq(ndev[i].state.rew.terminal_phi_cap, 0.20f) &&
                     feq(ndev[i].state.rew.item_w[0], 0.048f) &&
@@ -3081,6 +3083,197 @@ int main(int argc, char **argv) {
         dict_clear(dn); std::free(dn);
         std::printf("N. F20 v3 normalized rewards & clamp monitoring CPU/CUDA parity (%d steps, K=%d) PASS\n",
                     NSTEPS, repeat);
+    }
+
+    // O. F21 all-74 characters v3 concave shaping (K=2): deep-wave transitions, shop trades,
+    //    terminal death, zero [-1, 1] clamp loss across all 74 characters, CPU/CUDA bit-exact parity.
+    {
+        constexpr int N74 = BT_NCHARACTERS;
+        constexpr int OSTEPS = 160;
+        constexpr int OREP = 2;
+        Dict *d74 = make_kwargs(0, 1, "demon", "weapon_ghost_scepter", 1, 0, 0, 0, 0, 1, 0);
+        dict_set_str(d74, "characters", "all");
+        dict_set_str(d74, "starting_weapons", "");
+        dict_set_str(d74, "roster_weighting", "uniform");
+        dict_set_str(d74, "rw_guide_character", "demon");
+        dict_set(d74, "action_repeat", (double)OREP);
+        dict_set(d74, "difficulty", 6.0);
+        dict_set(d74, "shop_action_budget", 64.0);
+        dict_set(d74, "rw_buy", 0.0);
+        dict_set(d74, "rw_upgrade", 0.0);
+        dict_set(d74, "rw_regen", 0.0);
+        dict_set(d74, "rw_herd", 0.0);
+        dict_set(d74, "rw_dodge", 0.0);
+        dict_set(d74, "rw_win", 0.0);
+        dict_set(d74, "rw_scale", 1.0);
+        dict_set(d74, "rw_gamma", 0.9995);
+        dict_set(d74, "rw_wave", 0.45);
+        dict_set(d74, "rw_wave_scale", 1.78);
+        dict_set(d74, "rw_wave_drip_max", 0.20);
+        dict_set(d74, "rw_kill", 0.0020);
+        dict_set(d74, "rw_gold", 0.0015);
+        dict_set(d74, "rw_dmg", -0.08);
+        dict_set(d74, "rw_dmg_norm", 1.0);
+        dict_set(d74, "rw_death", -0.70);
+        dict_set(d74, "rw_terminal_phi_cap", 0.20);
+        dict_set(d74, "rw_concave", 1.0);
+        dict_set(d74, "rw_hp", 0.080);
+        dict_set(d74, "rw_harvest", 0.055);
+        dict_set(d74, "rw_luck", 0.028);
+        dict_set(d74, "rw_materials", 0.022);
+        dict_set(d74, "rw_late_wave", 12.0);
+        dict_set(d74, "rw_items", 0.045);
+        dict_set(d74, "rw_pivot", 0.060);
+        dict_set(d74, "rw_damage", 0.025);
+        dict_set(d74, "rw_auto_role", 0.05);
+        dict_set(d74, "rw_item_padding", 0.048);
+        dict_set(d74, "rw_item_spicy_sauce", 0.052);
+        dict_set(d74, "rw_item_tardigrade", 0.060);
+
+        obs_t *obs_d = nullptr;
+        float *act_d = nullptr, *rew_d = nullptr, *term_d = nullptr;
+        unsigned char *omask_d = nullptr;
+        ck(cudaMalloc(&obs_d, (size_t)N74 * BT_OBS_SIZE * sizeof(obs_t)), "o obs");
+        ck(cudaMalloc(&act_d, (size_t)N74 * NUM_ATNS * sizeof(float)), "o act");
+        ck(cudaMalloc(&rew_d, (size_t)N74 * sizeof(float)), "o rew");
+        ck(cudaMalloc(&term_d, (size_t)N74 * sizeof(float)), "o term");
+        ck(cudaMalloc(&omask_d, (size_t)N74 * BT_ACTIONS), "o mask");
+
+        Env *oenvs_d = puf_vec_create(N74, d74, obs_d, act_d, rew_d, term_d);
+        puf_bind_action_mask(omask_d, BT_ACTIONS);
+
+        std::vector<Env> odev(N74);
+        std::vector<BtState> ohost(N74);
+        std::vector<BtStepStats> ohsteps(N74);
+        for (int i = 0; i < N74; i++) std::memset(&ohsteps[i], 0, sizeof(BtStepStats));
+        std::vector<float> ohobs((size_t)N74 * BT_OBS_SIZE, 0.0f), odobs((size_t)N74 * BT_OBS_SIZE, 0.0f);
+        std::vector<float> ohrew(N74, 0.0f), odrew(N74, 0.0f), ohterm(N74, 0.0f), odterm(N74, 0.0f), oact(N74, 0.0f);
+        std::vector<unsigned char> ohmask((size_t)N74 * BT_ACTIONS), odmask((size_t)N74 * BT_ACTIONS);
+
+        ck(cudaMemcpy(odev.data(), oenvs_d, (size_t)N74 * sizeof(Env), cudaMemcpyDeviceToHost), "o d2h init");
+        for (int i = 0; i < N74; i++) {
+            require(odev[i].state.character == (unsigned short)i, "O env i assigned character i", i);
+            require(odev[i].state.rew.concave == 1 && odev[i].state.rew.guide_char == BT_CHARACTER_DEMON,
+                    "O CUDA init received rw_concave=1 and rw_guide_character=demon", i);
+            std::memset(&ohost[i], 0, sizeof(BtState));
+            bt_core_init_rng(&ohost[i], seed_for(i), 0, 1, odev[i].state.character,
+                             odev[i].state.starting_weapon, 0u);
+            ohost[i].particles_rng = 0;
+            ohost[i].invulnerable = 0;
+            ohost[i].endless = 1;
+            ohost[i].difficulty = 6;
+            ohost[i].shop_action_budget = 64;
+            ohost[i].wave_ovr = 1.5f;
+#if !defined(__CUDA_ARCH__)
+            bt_reward_cfg_init(&ohost[i], d74);
+#endif
+            bt_core_reset(&ohost[i]);
+            odev[i].state.wave_ovr = 1.5f;
+        }
+        ck(cudaMemcpy(oenvs_d, odev.data(), (size_t)N74 * sizeof(Env), cudaMemcpyHostToDevice), "o h2d ovr");
+        puf_reset(oenvs_d);
+        ck(cudaDeviceSynchronize(), "o reset");
+        ck(cudaMemcpy(odev.data(), oenvs_d, (size_t)N74 * sizeof(Env), cudaMemcpyDeviceToHost), "o d2h post-reset");
+
+        // Inject deep-wave high-stat & high-material states across all 74 characters.
+        for (int i = 0; i < N74; i++) {
+            auto inject_deep = [&](BtState &st) {
+                st.wave = (i % 3 == 0) ? 12 : ((i % 3 == 1) ? 21 : 25);
+                st.stat_raw[BT_RW_STAT_MAX_HP] += 200.0f;
+                st.p_max_hp = bt_maxf(st.p_max_hp, 200.0f);
+                st.max_hp = st.p_max_hp;
+                st.hp = st.p_max_hp;
+                st.stat_raw[BT_RW_STAT_HARVESTING] = 450.0f;
+                st.harvest = 450.0f;
+                st.stat_raw[BT_RW_STAT_LUCK] = 200.0f;
+                st.stat_raw[BT_RW_STAT_MELEE_DAMAGE] = 150.0f;
+                st.stat_raw[BT_RW_STAT_RANGED_DAMAGE] = 150.0f;
+                st.materials = 800.0f;
+                st.item_owned[BT_ITEM_IDX_PADDING] = (unsigned short)(i & 1);
+                st.matalive[0] = 1;
+                st.matcount = 1;
+                st.mat_used = 1;
+                st.matx[0] = st.px;
+                st.maty[0] = st.py;
+                st.matval[0] = 12;
+                st.mat_mob[0] = -1;
+                st.mat_by[0] = 0;
+                st.mat_attr[0] = 1;
+                st.mat_arc[0][BT_LOOT_ARC_MON] = 1.0f;
+                st.mat_rot[0] = 0.0f;
+            };
+            inject_deep(ohost[i]);
+            inject_deep(odev[i].state);
+        }
+        ck(cudaMemcpy(oenvs_d, odev.data(), (size_t)N74 * sizeof(Env), cudaMemcpyHostToDevice), "o h2d deep");
+
+        std::vector<int> died74(N74, 0);
+        for (int t = 0; t < OSTEPS; t++) {
+            // Trigger clean death near the end of rollout on envs still alive in combat.
+            if (t >= OSTEPS - 16) {
+                for (int i = 0; i < N74; i++) {
+                    if (!died74[i] && ohost[i].phase == 0 && !ohost[i].shop_go_pending) {
+                        ohost[i].hp = 0.0f;
+                        ck(cudaMemset(&oenvs_d[i].state.hp, 0, sizeof(float)), "o force death");
+                    }
+                }
+            }
+            for (int i = 0; i < N74; i++) {
+                int a = 1 + ((t + i * 3) / 6) % 8;
+                if (ohost[i].phase == 2) {
+                    a = (ohost[i].crate_kind != BT_SHOP_NONE) ? BT_ACT_CRATE_TAKE : 0;
+                } else if (ohost[i].phase == 1) {
+                    a = (ohost[i].shop_actions_used < 4) ? ohost[i].shop_actions_used : BT_ACT_SKIP;
+                }
+                oact[i] = (float)a;
+                float tm = 0.0f;
+                ohrew[i] = 0.0f;
+                int frames = bt_step_repeat(&ohost[i], a, &ohobs[(size_t)i * BT_OBS_SIZE], &ohrew[i], &tm, OREP);
+                bt_record_step(&ohsteps[i], frames, ohrew[i], tm);
+                ohterm[i] = tm;
+                if (tm != 0.0f) died74[i] = 1;
+                bt_action_mask(&ohost[i], ohmask.data() + (size_t)i * BT_ACTIONS);
+            }
+            ck(cudaMemcpy(act_d, oact.data(), (size_t)N74 * sizeof(float), cudaMemcpyHostToDevice), "o h2d act");
+            puf_step(oenvs_d);
+            ck(cudaDeviceSynchronize(), "o step");
+            ck(cudaMemcpy(odmask.data(), omask_d, odmask.size(), cudaMemcpyDeviceToHost), "o d2h mask");
+            ck(cudaMemcpy(odobs.data(), obs_d, odobs.size() * sizeof(float), cudaMemcpyDeviceToHost), "o d2h obs");
+            ck(cudaMemcpy(odterm.data(), term_d, (size_t)N74 * sizeof(float), cudaMemcpyDeviceToHost), "o d2h term");
+            ck(cudaMemcpy(odrew.data(), rew_d, (size_t)N74 * sizeof(float), cudaMemcpyDeviceToHost), "o d2h rew");
+            require(odmask == ohmask && odterm == ohterm, "O all74 mask and terminal parity", t);
+            require(!std::memcmp(odobs.data(), ohobs.data(), odobs.size() * sizeof(float)), "O all74 obs parity", t);
+            for (int i = 0; i < N74; i++) {
+                if (!feq(odrew[i], ohrew[i])) {
+                    fail("O all74 v3 reward CPU/CUDA mismatch at step " + std::to_string(t) +
+                         " dev=" + std::to_string(odrew[i]) + " host=" + std::to_string(ohrew[i]), i);
+                }
+            }
+        }
+        bt_gpu_layout_pack(oenvs_d, 0, N74);
+        ck(cudaMemcpy(odev.data(), oenvs_d, (size_t)N74 * sizeof(Env), cudaMemcpyDeviceToHost), "o d2h final");
+        for (int i = 0; i < N74; i++) {
+            require(feq(ohsteps[i].completed_clamp_loss, 0.0f) && feq(ohsteps[i].completed_clamp_frac, 0.0f),
+                    "O all74 zero completed clamp loss/frac", i);
+            require(feq(ohsteps[i].episode_clamp_sum, 0.0f) && ohsteps[i].episode_clamp_cnt == 0,
+                    "O all74 zero active clamp sum/cnt", i);
+            require(std::memcmp(&ohsteps[i], &odev[i].steps, sizeof(BtStepStats)) == 0,
+                    "O all74 BtStepStats CPU/CUDA bit-exact parity", i);
+            std::string bad = compare_state_bytes(ohost[i], odev[i].state, nullptr);
+            if (!bad.empty()) fail("O all74 v3 CPU/CUDA state parity: " + bad, i);
+        }
+        Dict oout = {0};
+        puf_vec_log_extra(oenvs_d, N74, &oout);
+        require(feq((float)dict_get(&oout, "rw_clamp_loss"), 0.0f), "O all74 CUDA rw_clamp_loss == 0");
+        require(feq((float)dict_get(&oout, "rw_clamp_frac"), 0.0f), "O all74 CUDA rw_clamp_frac == 0");
+        dict_clear(&oout);
+
+        puf_close(oenvs_d);
+        cudaFree(omask_d);
+        cudaFree(obs_d); cudaFree(act_d); cudaFree(rew_d); cudaFree(term_d);
+        dict_clear(d74); std::free(d74);
+        std::printf("O. F21 all-74 characters v3 concave shaping (K=%d, %d steps) CPU/CUDA bit-exact & 0-clamp PASS\n",
+                    OREP, OSTEPS);
     }
 
     std::printf("PASS: device kernel is bit-exact with the host core over every compared field\n");

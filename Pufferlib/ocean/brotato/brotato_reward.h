@@ -114,9 +114,36 @@ BT_HD static inline void bt_reward_set_train_step(BT_DEVICE BtState* s, bt_u64 s
     s->rew.decay_mult = bt_reward_decay_factor(step, s->rew.decay_steps);
 }
 
-BT_HD static float bt_reward_phi(BT_DEVICE BtState* s, BT_THREAD float* part) {
-    for (int i = 0; i < BT_RW_NTERMS; i++) part[i] = 0.0f;
-    if (!s->rew.on) return 0.0f;
+/* IEEE-correctly-rounded concave compression via bt_sqrtf (__fsqrt_rn on CUDA),
+ * preserving bit-exact CPU/CUDA reward parity without libm logf drift. */
+BT_HD static inline float bt_rw_concave(float x, float scale) {
+    return 2.0f * (bt_sqrtf(1.0f + bt_maxf(0.0f, x) * scale) - 1.0f);
+}
+
+BT_HD static inline float bt_rw_concave_signed(float x, float scale, float neg_scale,
+                                               float neg_floor) {
+    if (x >= 0.0f) return bt_rw_concave(x, scale);
+    return bt_maxf(neg_floor, x * neg_scale);
+}
+
+BT_HD static inline float bt_rw_weapon_tier_val(unsigned char tier) {
+    return 1.0f + 0.65f * (float)tier;
+}
+
+/* Read permanent + linked stat (excluding in-wave temp_stat) under concave shaping so
+ * transient wave-only modifiers (e.g. Cyborg half-wave conversion, Soldier/Statue
+ * stand-still buffs) do not create large spikes when TempStats resets at wave end. */
+BT_HD static inline float bt_rw_stat_perm(BT_DEVICE const BtState* s, int id) {
+    if (id < 0 || id >= BT_NSTATS) return 0.0f;
+    return (s->stat_raw[id] + s->link_stat[id]) * s->stat_gain[id];
+}
+
+/* Keep the full shaping body out of line on GPU backends so bt_gpu_step_kernel
+ * does not inline two copies (entry + exit) and inflate register/local spills. */
+#if defined(__METAL_VERSION__) || defined(__CUDACC__)
+__attribute__((noinline))
+#endif
+BT_HD static float bt_reward_phi_impl(BT_DEVICE BtState* s, BT_THREAD float* part) {
     float mult = s->rew.scale * s->rew.decay_mult;
     if (mult <= 0.0f) return 0.0f;
 
@@ -125,14 +152,37 @@ BT_HD static float bt_reward_phi(BT_DEVICE BtState* s, BT_THREAD float* part) {
         penalized = BT_CHAR_REWARDS[s->character].penalized_stat_mask;
     }
 
+    const int concave = (int)s->rew.concave;
+
     /* Layer 1: universal shaping terms. */
-    part[0] = s->rew.hp * bt_sqrtf(bt_maxf(0.0f, bt_core_stat_read(s, BT_RW_STAT_MAX_HP)));
+    float max_hp = concave ? bt_rw_stat_perm(s, BT_RW_STAT_MAX_HP)
+                           : bt_core_stat_read(s, BT_RW_STAT_MAX_HP);
+    part[0] = s->rew.hp * bt_sqrtf(bt_maxf(0.0f, max_hp));
     if ((s->rew.harvest_max_wave <= 0 || s->wave <= s->rew.harvest_max_wave) &&
         !(s->rew.auto_role > 0.0f && (penalized & (1u << BT_RW_STAT_HARVESTING)))) {
-        part[1] = s->rew.harvest * bt_core_stat_read(s, BT_RW_STAT_HARVESTING);
+        float harv = concave ? bt_rw_stat_perm(s, BT_RW_STAT_HARVESTING)
+                             : bt_core_stat_read(s, BT_RW_STAT_HARVESTING);
+        part[1] = concave
+            ? s->rew.harvest * bt_rw_concave_signed(harv, 0.05f, 0.01f, -2.0f)
+            : s->rew.harvest * harv;
     }
-    part[2] = s->rew.luck * bt_core_stat_read(s, BT_RW_STAT_LUCK);
-    if (s->wave >= s->rew.late_wave) part[3] = s->rew.materials * s->materials;
+    {
+        float luck = concave ? bt_rw_stat_perm(s, BT_RW_STAT_LUCK)
+                             : bt_core_stat_read(s, BT_RW_STAT_LUCK);
+        part[2] = concave
+            ? s->rew.luck * bt_rw_concave_signed(luck, 0.05f, 0.01f, -2.0f)
+            : s->rew.luck * luck;
+    }
+    if (s->wave >= s->rew.late_wave) {
+        if (concave) {
+            float mat = bt_maxf(0.0f, s->materials);
+            float eff_mat = (s->item_owned[BT_ITEM_IDX_PADDING] > 0)
+                ? mat : bt_minf(mat, 120.0f);
+            part[3] = s->rew.materials * bt_rw_concave(eff_mat, 0.004f);
+        } else {
+            part[3] = s->rew.materials * s->materials;
+        }
+    }
 
     if (s->rew.damage != 0.0f &&
         s->starting_weapon != BT_WEAPON_NONE &&
@@ -140,7 +190,11 @@ BT_HD static float bt_reward_phi(BT_DEVICE BtState* s, BT_THREAD float* part) {
         int dmg_stat = BT_WEAPONS[s->starting_weapon].kind == BT_WEAPON_KIND_RANGED
             ? BT_RW_STAT_RANGED_DAMAGE : BT_RW_STAT_MELEE_DAMAGE;
         if (!(s->rew.auto_role > 0.0f && (penalized & (1u << dmg_stat)))) {
-            part[6] = s->rew.damage * bt_core_stat_read(s, dmg_stat);
+            float dv = concave ? bt_rw_stat_perm(s, dmg_stat)
+                               : bt_core_stat_read(s, dmg_stat);
+            part[6] = concave
+                ? s->rew.damage * bt_rw_concave_signed(dv, 0.10f, 0.02f, -2.0f)
+                : s->rew.damage * dv;
         }
     }
 
@@ -153,20 +207,64 @@ BT_HD static float bt_reward_phi(BT_DEVICE BtState* s, BT_THREAD float* part) {
             unsigned short idx = BT_RW_ITEM_IDX[k];
             if (idx >= BT_NITEMS || s->item_owned[idx] == 0) continue;
             float w = s->rew.item_w[k] != 0.0f ? s->rew.item_w[k] : s->rew.items;
-            if (w != 0.0f) items += w * (float)s->item_owned[idx];
+            if (w != 0.0f) {
+                int owned = (int)s->item_owned[idx];
+                if (concave && owned > 8) owned = 8;
+                items += w * (float)owned;
+            }
         }
         part[4] = items;
 
         float pivot = 0.0f;
-        for (int w = 0; w < (int)s->wpn_count; w++) {
-            unsigned short id = s->wpn_id[w];
-            if (id == BT_WEAPON_NONE || id >= BT_NWEAPONS) continue;
-            unsigned short fam = BT_WEAPONS[id].family;
-            for (int k = 0; k < BT_RW_NPIVOT; k++) {
-                if (s->rew.pivot_family[k] == 0xFFFFu) continue;
-                if (s->rew.pivot_family[k] == fam)
-                    pivot += (float)(BT_WEAPONS[id].tier + 1);
+        if (!concave) {
+            for (int w = 0; w < (int)s->wpn_count; w++) {
+                unsigned short id = s->wpn_id[w];
+                if (id == BT_WEAPON_NONE || id >= BT_NWEAPONS) continue;
+                unsigned short fam = BT_WEAPONS[id].family;
+                for (int k = 0; k < BT_RW_NPIVOT; k++) {
+                    if (s->rew.pivot_family[k] == 0xFFFFu) continue;
+                    if (s->rew.pivot_family[k] == fam)
+                        pivot += (float)(BT_WEAPONS[id].tier + 1);
+                }
             }
+        } else if (s->weapon_slot_limit > 0) {
+            int pivot_ready = ((s->wave >= 25 && max_hp >= 400.0f) ||
+                               (s->wave >= 30 && max_hp >= 250.0f));
+            unsigned short scepter_fam = BT_WEAPONS[BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1].family;
+            unsigned short pruner_fam = BT_WEAPONS[BT_WEAPON_IDX_WEAPON_PRUNER_1].family;
+            unsigned short start_fam =
+                (s->starting_weapon != BT_WEAPON_NONE &&
+                 s->starting_weapon < (unsigned short)BT_NWEAPONS)
+                    ? BT_WEAPONS[s->starting_weapon].family
+                    : (unsigned short)BT_WEAPON_NONE;
+            int has_sauce = (s->item_owned[BT_ITEM_IDX_SPICY_SAUCE] > 0);
+            for (int w = 0; w < (int)s->wpn_count; w++) {
+                unsigned short id = s->wpn_id[w];
+                if (id == BT_WEAPON_NONE || id >= BT_NWEAPONS) continue;
+                BT_CONST_PTR(BtWeaponDef) def = &BT_WEAPONS[id];
+                unsigned short fam = def->family;
+                float tier_val = bt_rw_weapon_tier_val(def->tier);
+                int is_pivot = 0;
+                for (int k = 0; k < BT_RW_NPIVOT; k++) {
+                    if (s->rew.pivot_family[k] != 0xFFFFu &&
+                        s->rew.pivot_family[k] == fam) {
+                        is_pivot = 1;
+                        break;
+                    }
+                }
+                if (is_pivot) {
+                    if (fam == pruner_fam) {
+                        if (pivot_ready && has_sauce) pivot += 2.00f * tier_val;
+                        else if (pivot_ready || has_sauce) pivot += 1.40f * tier_val;
+                    } else {
+                        pivot += (pivot_ready ? 2.00f : 1.30f) * tier_val;
+                    }
+                } else if (fam == scepter_fam ||
+                           (start_fam != (unsigned short)BT_WEAPON_NONE && fam == start_fam)) {
+                    pivot += (pivot_ready ? 1.40f : 1.60f) * tier_val;
+                }
+            }
+            if (pivot > 36.0f) pivot = 36.0f + bt_rw_concave(pivot - 36.0f, 1.0f);
         }
         part[5] = s->rew.pivot * pivot;
     }
@@ -178,31 +276,81 @@ BT_HD static float bt_reward_phi(BT_DEVICE BtState* s, BT_THREAD float* part) {
         for (int sid = 0; sid < BT_CHAR_RW_NSTATS; sid++) {
             float sw = cr->stat_w[sid];
             if (sw > 0.0f) {
-                role_phi += sw * bt_core_stat_read(s, sid) * BT_RW_STAT_SCALE[sid];
+                float val = concave ? bt_rw_stat_perm(s, sid)
+                                    : bt_core_stat_read(s, sid);
+                float sc = BT_RW_STAT_SCALE[sid];
+                role_phi += concave
+                    ? sw * bt_rw_concave_signed(val, sc, sc * 0.2f, -2.0f)
+                    : sw * val * sc;
             }
         }
         for (int k = 0; k < (int)cr->item_count; k++) {
             BT_CONST_PTR(BtCharRwItem) entry = &BT_CHAR_RW_ITEMS[cr->item_first + k];
-            int owned = s->item_owned[entry->item];
-            if (owned > 0) role_phi += entry->weight * (float)owned;
+            int owned = (int)s->item_owned[entry->item];
+            if (owned > 0) {
+                if (concave && owned > 8) owned = 8;
+                role_phi += entry->weight * (float)owned;
+            }
         }
-        if (cr->weapon_class_w > 0.0f) {
-            for (int w = 0; w < (int)s->wpn_count; w++) {
-                unsigned short wid = s->wpn_id[w];
-                if (wid == BT_WEAPON_NONE || wid >= BT_NWEAPONS) continue;
-                BT_CONST_PTR(BtWeaponDef) def = &BT_WEAPONS[wid];
-                int match = 0;
-                if (cr->wanted_weapon_type_mask & (1u << def->kind)) match = 1;
-                if (!match && cr->wanted_set_mask != 0u) {
-                    for (int j = 0; j < (int)def->set_count; j++) {
-                        unsigned char sid = BT_WEAPON_SET_IDS[def->set_first + j];
-                        if (sid < 32 && (cr->wanted_set_mask & (1u << sid))) {
-                            match = 1;
-                            break;
+        if (!concave) {
+            if (cr->weapon_class_w > 0.0f) {
+                for (int w = 0; w < (int)s->wpn_count; w++) {
+                    unsigned short wid = s->wpn_id[w];
+                    if (wid == BT_WEAPON_NONE || wid >= BT_NWEAPONS) continue;
+                    BT_CONST_PTR(BtWeaponDef) def = &BT_WEAPONS[wid];
+                    int match = 0;
+                    if (cr->wanted_weapon_type_mask & (1u << def->kind)) match = 1;
+                    if (!match && cr->wanted_set_mask != 0u) {
+                        for (int j = 0; j < (int)def->set_count; j++) {
+                            unsigned char sid = BT_WEAPON_SET_IDS[def->set_first + j];
+                            if (sid < 32 && (cr->wanted_set_mask & (1u << sid))) {
+                                match = 1;
+                                break;
+                            }
                         }
                     }
+                    if (match) role_phi += cr->weapon_class_w * (float)(def->tier + 1);
                 }
-                if (match) role_phi += cr->weapon_class_w * (float)(def->tier + 1);
+            }
+        } else if (s->weapon_slot_limit > 0 &&
+                   s->scalar_effect[BT_ISTR_DESTROY_WEAPONS] <= 0.0f) {
+            /* Avoid double-counting Demon's starting weapon here because Layer 3 owns
+             * Demon's Ghost Scepter -> pivot transition weights. */
+            int allow_start_fam = !(guide_on && s->rew.pivot != 0.0f);
+            unsigned short start_fam =
+                (allow_start_fam &&
+                 s->starting_weapon != BT_WEAPON_NONE &&
+                 s->starting_weapon < (unsigned short)BT_NWEAPONS)
+                    ? BT_WEAPONS[s->starting_weapon].family
+                    : (unsigned short)BT_WEAPON_NONE;
+            if (cr->weapon_class_w > 0.0f || start_fam != (unsigned short)BT_WEAPON_NONE) {
+                float w_wpn = cr->weapon_class_w > 0.0f ? cr->weapon_class_w : 1.0f;
+                float wpn_phi = 0.0f;
+                for (int w = 0; w < (int)s->wpn_count; w++) {
+                    unsigned short wid = s->wpn_id[w];
+                    if (wid == BT_WEAPON_NONE || wid >= BT_NWEAPONS) continue;
+                    BT_CONST_PTR(BtWeaponDef) def = &BT_WEAPONS[wid];
+                    int match = 0;
+                    if (cr->weapon_class_w > 0.0f) {
+                        if (cr->wanted_weapon_type_mask & (1u << def->kind)) match = 1;
+                        if (!match && cr->wanted_set_mask != 0u) {
+                            for (int j = 0; j < (int)def->set_count; j++) {
+                                unsigned char sid = BT_WEAPON_SET_IDS[def->set_first + j];
+                                if (sid < 32 && (cr->wanted_set_mask & (1u << sid))) {
+                                    match = 1;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (!match && start_fam != (unsigned short)BT_WEAPON_NONE &&
+                        def->family == start_fam) {
+                        match = 1;
+                    }
+                    if (match) wpn_phi += w_wpn * bt_rw_weapon_tier_val(def->tier);
+                }
+                if (wpn_phi > 18.0f) wpn_phi = 18.0f + bt_rw_concave(wpn_phi - 18.0f, 1.0f);
+                role_phi += wpn_phi;
             }
         }
         part[7] = s->rew.auto_role * role_phi;
@@ -216,9 +364,17 @@ BT_HD static float bt_reward_phi(BT_DEVICE BtState* s, BT_THREAD float* part) {
     return phi;
 }
 
-BT_HD static float bt_reward_shaping(BT_DEVICE BtState* s, const BT_THREAD float* p0,
-                                     int terminal) {
+BT_HD static inline float bt_reward_phi(BT_DEVICE BtState* s, BT_THREAD float* part) {
+    for (int i = 0; i < BT_RW_NTERMS; i++) part[i] = 0.0f;
     if (!s->rew.on) return 0.0f;
+    return bt_reward_phi_impl(s, part);
+}
+
+#if defined(__METAL_VERSION__) || defined(__CUDACC__)
+__attribute__((noinline))
+#endif
+BT_HD static float bt_reward_shaping_impl(BT_DEVICE BtState* s, const BT_THREAD float* p0,
+                                          int terminal) {
     if (terminal && s->rew.terminal_phi_cap > 0.0f) {
         /* 对齐 brotato_fast_core.h:818-825：死亡终局限制势能回收上限，避免与 rw_death 叠加触发 [-1,1] 截断。 */
         float phi_prev = 0.0f;
@@ -245,6 +401,12 @@ BT_HD static float bt_reward_shaping(BT_DEVICE BtState* s, const BT_THREAD float
     s->log.rw_total += f;
     s->ep_rew_shaping += f;
     return f;
+}
+
+BT_HD static inline float bt_reward_shaping(BT_DEVICE BtState* s, const BT_THREAD float* p0,
+                                            int terminal) {
+    if (!s->rew.on) return 0.0f;
+    return bt_reward_shaping_impl(s, p0, terminal);
 }
 
 BT_HD static inline float bt_reward_drip_wave(BT_DEVICE BtState* s) {
@@ -291,6 +453,9 @@ BT_HD static void bt_reward_cfg_off(BT_DEVICE BtState* s) {
     s->rew.wave_drip_max = 0.0f;
     s->rew.terminal_phi_cap = 0.0f;
     s->rew.dmg_norm = 0;
+    s->rew.concave = 0;
+    s->rew.rw_pad[0] = 0;
+    s->rew.rw_pad[1] = 0;
     s->rew.decay_steps = (bt_u64)0;
     for (int k = 0; k < BT_RW_NITEMS; k++) s->rew.item_w[k] = 0.0f;
     for (int k = 0; k < BT_RW_NPIVOT; k++) s->rew.pivot_family[k] = 0xFFFFu;
@@ -332,6 +497,10 @@ BT_HOST_ONLY(static inline void bt_reward_cfg_init(BT_DEVICE BtState* s, Dict* k
     BT_RW_NUM(terminal_phi_cap, "rw_terminal_phi_cap", 0.0f);
     it = dict_find(kv, "rw_dmg_norm");
     s->rew.dmg_norm = (it != NULL && it->value != 0.0) ? 1 : 0;
+    it = dict_find(kv, "rw_concave");
+    s->rew.concave = (it != NULL && it->value != 0.0) ? 1 : 0;
+    s->rew.rw_pad[0] = 0;
+    s->rew.rw_pad[1] = 0;
     it = dict_find(kv, "rw_decay_steps");
     s->rew.decay_steps = (it != NULL && it->value > 0.0) ? (bt_u64)it->value : (bt_u64)0;
     s->rew.decay_mult = 1.0f;

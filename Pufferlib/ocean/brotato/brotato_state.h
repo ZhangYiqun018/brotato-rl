@@ -626,7 +626,9 @@ struct BtReward {
     float gold;
     float wave_drip_max;
     float terminal_phi_cap;
-    int dmg_norm;
+    unsigned char dmg_norm;
+    unsigned char concave;
+    unsigned char rw_pad[2];
     float gamma;
     float hp;
     float harvest;

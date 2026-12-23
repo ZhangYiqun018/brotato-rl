@@ -108,6 +108,7 @@ int main(void) {
     check_near(d5->base_inflation, 0.1f, 1e-6f, "d5 base_inflation == 0.1");
     check(d5->nm_bh_mask == 0u, "d5 does not schedule bullet_hell_event");
     check(d5->nm_fog_mask == 0u, "d5 does not schedule fog_of_war_event");
+    check(d5->rew.concave == 0, "default config/brotato.ini sets rw_concave == 0");
 
     // Verify Danger 6 + Jungle (--env.zone=2) via CLI override path.
     char arg_zone[] = "--env.zone=2";
@@ -239,6 +240,7 @@ int main(void) {
         check(s->rew.dmg_norm == 1, "v3 rw_dmg_norm == 1");
         check_near(s->rew.death, -0.70f, 1e-6f, "v3 rw_death == -0.70");
         check_near(s->rew.terminal_phi_cap, 0.20f, 1e-6f, "v3 rw_terminal_phi_cap == 0.20");
+        check(s->rew.concave == 1, "v3 rw_concave == 1");
         check_near(s->rew.hp, 0.080f, 1e-6f, "v3 rw_hp == 0.080");
         check_near(s->rew.harvest, 0.055f, 1e-6f, "v3 rw_harvest == 0.055");
         check_near(s->rew.luck, 0.028f, 1e-6f, "v3 rw_luck == 0.028");
@@ -353,6 +355,264 @@ int main(void) {
         check_near(v3_loss, 0.0f, 1e-6f, "v3 achieves rw_clamp_loss == 0.0 across pickup/hit/wave/shop/death");
         check_near(v3_frac, 0.0f, 1e-6f, "v3 achieves rw_clamp_frac == 0.0 across pickup/hit/wave/shop/death");
         check(v3_gold > 0.0f, "v3 exports positive rew_gold via puf_log");
+
+        // F21 Demon v3 deep-wave checks:
+        // (a) 6-slot Ghost Scepter T1->T4 strictly increasing; 2xT1 -> 1xT2 decreasing.
+        {
+            init_and_reset_from_ini("config/brotato_d6_endless_v3.ini", 0, NULL);
+            BtState* st = &g_env.state;
+            float part[BT_RW_NTERMS];
+            st->wpn_count = 2;
+            st->wpn_id[0] = st->wpn_id[1] = BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1;
+            float phi_2t1 = bt_reward_phi(st, part);
+            st->wpn_count = 1;
+            st->wpn_id[0] = BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_2;
+            float phi_1t2 = bt_reward_phi(st, part);
+            check(phi_2t1 > phi_1t2, "v3 Demon 2xT1 Ghost Scepter > 1xT2 (prevents premature combine)");
+
+            const unsigned short gs_tiers[4] = {
+                BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1,
+                BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_2,
+                BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_3,
+                BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_4,
+            };
+            st->wpn_count = 6;
+            for (int i = 0; i < 6; i++) st->wpn_id[i] = gs_tiers[0];
+            float prev = bt_reward_phi(st, part);
+            int strict_inc = 1;
+            for (int tier = 1; tier <= 3; tier++) {
+                for (int slot = 0; slot < 6; slot++) {
+                    st->wpn_id[slot] = gs_tiers[tier];
+                    float cur = bt_reward_phi(st, part);
+                    if (!(cur > prev)) strict_inc = 0;
+                    prev = cur;
+                }
+            }
+            check(strict_inc, "v3 Demon 6-slot Ghost Scepter T1->T4 strictly increasing");
+        }
+
+        // (b) Demon W11->W12 with 500 gold (without and with Padding) + W12 wave-end conversion:
+        //     net potential non-negative and zero clamp loss.
+        for (int has_pad = 0; has_pad <= 1; has_pad++) {
+            init_and_reset_from_ini("config/brotato_d6_endless_v3.ini", 0, NULL);
+            BtState* st = &g_env.state;
+            st->wave = 11;
+            st->stat_raw[BT_RW_STAT_MAX_HP] = 200.0f;
+            st->p_max_hp = 200.0f;
+            st->max_hp = 200.0f;
+            st->hp = 200.0f;
+            st->materials = 500.0f;
+            st->item_owned[BT_ITEM_IDX_PADDING] = (unsigned short)has_pad;
+            st->e_used = 0;
+            st->time_left = 0.0f;
+            for (int t = 0; t < 150 && st->phase == 0; t++) {
+                g_act[0] = (float)BT_ACT_HOLD;
+                puf_step(&g_env);
+            }
+            for (int t = 0; t < 16 && st->phase == 2; t++) {
+                g_act[0] = (st->crate_kind != BT_SHOP_NONE) ? (float)BT_ACT_CRATE_TAKE : 0.0f;
+                puf_step(&g_env);
+            }
+            if (st->phase == 1) {
+                g_act[0] = (float)BT_ACT_SKIP;
+                puf_step(&g_env);
+                for (int t = 0; t < 8 && st->shop_go_pending; t++) {
+                    g_act[0] = (float)BT_ACT_HOLD;
+                    puf_step(&g_env);
+                }
+            }
+            check(st->wave == 12, "v3 Demon transitioned W11 -> W12");
+            st->materials = 500.0f;
+            st->e_used = 0;
+            float p_before[BT_RW_NTERMS], p_after[BT_RW_NTERMS];
+            bt_reward_phi(st, p_before);
+            st->time_left = 0.0f;
+            for (int t = 0; t < 150 && st->phase == 0; t++) {
+                g_act[0] = (float)BT_ACT_HOLD;
+                puf_step(&g_env);
+            }
+            bt_reward_phi(st, p_after);
+            check((p_after[0] + p_after[3]) >= (p_before[0] + p_before[3]),
+                  "v3 Demon W12 wave-end 50% gold->HP conversion does not invert potential");
+            check_near(g_env.steps.episode_clamp_sum, 0.0f, 1e-6f,
+                       "v3 Demon W11->W12 & W12 conversion incurs rw_clamp_loss == 0.0");
+            check(g_env.steps.episode_clamp_cnt == 0,
+                  "v3 Demon W11->W12 & W12 conversion incurs rw_clamp_frac == 0.0");
+        }
+
+        // (c) Demon W20->W21 with 500 harvesting decaying 20%: rw_clamp_loss == 0.0.
+        {
+            init_and_reset_from_ini("config/brotato_d6_endless_v3.ini", 0, NULL);
+            BtState* st = &g_env.state;
+            st->wave = 21;
+            st->stat_raw[BT_RW_STAT_MAX_HP] = 300.0f;
+            st->p_max_hp = 300.0f;
+            st->max_hp = 300.0f;
+            st->hp = 300.0f;
+            st->stat_raw[BT_RW_STAT_HARVESTING] = 500.0f;
+            st->harvest = 500.0f;
+            st->e_used = 0;
+            st->time_left = 0.0f;
+            for (int t = 0; t < 150 && st->phase == 0; t++) {
+                g_act[0] = (float)BT_ACT_HOLD;
+                puf_step(&g_env);
+            }
+            check(st->harvest < 500.0f, "v3 Demon W21 harvesting decayed by 20%");
+            check_near(g_env.steps.episode_clamp_sum, 0.0f, 1e-6f,
+                       "v3 Demon W21 harvesting 500->400 decay incurs rw_clamp_loss == 0.0");
+            check(g_env.steps.episode_clamp_cnt == 0,
+                  "v3 Demon W21 harvesting 500->400 decay incurs rw_clamp_frac == 0.0");
+        }
+    }
+
+    // Verify config/brotato_d6_endless_all74_v3.ini across all 74 characters:
+    // config fields, combat kill/pickup, shop buy/combine, deep-wave injection, death,
+    // zero clamp loss/frac, and bounded |dPhi| < 0.4 on single-step shop trades.
+    {
+        Ini a74 = {0};
+        puf_ini_load_env_with_config(&a74, "brotato", "config/brotato_d6_endless_all74_v3.ini", 0, NULL);
+        Dict* env_sec = puf_ini_section(&a74, "env", 0);
+        check(std::strcmp(dict_get_str(env_sec, "characters"), "all") == 0,
+              "all74_v3 env.characters == all");
+        check(std::strcmp(dict_get_str(env_sec, "starting_weapons"), "auto") == 0,
+              "all74_v3 env.starting_weapons == auto");
+        check(std::strcmp(dict_get_str(env_sec, "roster_weighting"), "adaptive") == 0,
+              "all74_v3 env.roster_weighting == adaptive");
+        check(std::strcmp(dict_get_str(env_sec, "rw_guide_character"), "demon") == 0,
+              "all74_v3 env.rw_guide_character == demon");
+        check((int)puf_ini_get(&a74, "env", "rw_concave") == 1, "all74_v3 env.rw_concave == 1");
+        check_near((float)puf_ini_get(&a74, "env", "rw_auto_role"), 0.05f, 1e-6f,
+                   "all74_v3 env.rw_auto_role == 0.05");
+        check((int)puf_ini_get(&a74, "vec", "total_agents") == 8192, "all74_v3 vec.total_agents == 8192");
+        check_near((float)puf_ini_get(&a74, "train", "gamma"), 0.9995f, 1e-6f, "all74_v3 train.gamma == 0.9995");
+        check_near((float)puf_ini_get(&a74, "train", "learning_rate"), 0.0025f, 1e-6f, "all74_v3 train.learning_rate == 0.0025");
+        check_near((float)puf_ini_get(&a74, "train", "ent_coef"), 0.0008f, 1e-6f, "all74_v3 train.ent_coef == 0.0008");
+        puf_ini_free(&a74);
+
+        int all74_zero_clamp = 1;
+        int all74_shop_bound = 1;
+        int all74_died_clean = 1;
+        for (int cid = 0; cid < BT_NCHARACTERS; cid++) {
+            char arg_ch[96];
+            std::snprintf(arg_ch, sizeof(arg_ch), "--env.characters=%s", BT_CHARACTERS[cid].name);
+            char arg_rw[] = "--env.roster_weighting=uniform";
+            char* argv_c[] = { arg_ch, arg_rw };
+            init_and_reset_from_ini("config/brotato_d6_endless_all74_v3.ini", 2, argv_c);
+            BtState* st = &g_env.state;
+            if (st->character != (unsigned short)cid) {
+                all74_zero_clamp = 0;
+                break;
+            }
+            // Combat: floor gold pickup + low-HP enemy kill.
+            st->stat_raw[BT_RW_STAT_MAX_HP] += 120.0f;
+            st->p_max_hp = bt_maxf(st->p_max_hp, 120.0f);
+            st->max_hp = st->p_max_hp;
+            st->hp = st->p_max_hp;
+            st->e_used = 1;
+            bt_enemy_set_alive(st, 0, 1);
+            st->ex[0] = st->px + 180.0f;
+            st->ey[0] = st->py;
+            st->ehp[0] = 1.0;
+            st->emax[0] = 1.0;
+            st->matalive[0] = 1;
+            st->matcount = 1;
+            st->mat_used = 1;
+            st->matx[0] = st->px;
+            st->maty[0] = st->py;
+            st->matval[0] = 15;
+            st->mat_mob[0] = -1;
+            st->mat_by[0] = 0;
+            st->mat_attr[0] = 1;
+            st->mat_arc[0][BT_LOOT_ARC_MON] = 1.0f;
+            st->mat_rot[0] = 0.0f;
+            for (int t = 0; t < 6; t++) {
+                g_act[0] = (float)BT_ACT_HOLD;
+                puf_step(&g_env);
+            }
+            // Deep-wave state injection (W21 high stats + high materials) & wave clear into shop.
+            st->wave = 21;
+            st->stat_raw[BT_RW_STAT_HARVESTING] = 450.0f;
+            st->harvest = 450.0f;
+            st->stat_raw[BT_RW_STAT_LUCK] = 250.0f;
+            st->stat_raw[BT_RW_STAT_MELEE_DAMAGE] = 180.0f;
+            st->stat_raw[BT_RW_STAT_RANGED_DAMAGE] = 180.0f;
+            st->materials = 1200.0f;
+            st->e_used = 0;
+            st->time_left = 0.0f;
+            for (int t = 0; t < 150 && st->phase == 0; t++) {
+                g_act[0] = (float)BT_ACT_HOLD;
+                puf_step(&g_env);
+            }
+            for (int t = 0; t < 24 && st->phase == 2; t++) {
+                g_act[0] = (st->crate_kind != BT_SHOP_NONE) ? (float)BT_ACT_CRATE_TAKE : 0.0f;
+                puf_step(&g_env);
+            }
+            // Shop: inject high-tier matching weapon + high-value item trade and buy all 4 slots,
+            // checking single-step |dPhi| < 0.4 on every purchase.
+            if (st->phase == 1) {
+                st->shop_timer = 0;
+                st->materials = 2500.0f;
+                if (BT_CHARACTERS[cid].hp_shop) {
+                    st->stat_raw[BT_RW_STAT_MAX_HP] += 250.0f;
+                    st->p_max_hp += 250.0f;
+                    st->max_hp = st->p_max_hp;
+                    st->hp = st->p_max_hp;
+                }
+                if (st->weapon_slot_limit > 0 &&
+                    st->starting_weapon != BT_WEAPON_NONE &&
+                    st->starting_weapon < (unsigned short)BT_NWEAPONS) {
+                    unsigned short top_w = st->starting_weapon;
+                    while (BT_WEAPONS[top_w].upgrades_into != BT_WEAPON_NONE) {
+                        top_w = BT_WEAPONS[top_w].upgrades_into;
+                    }
+                    st->shop_kind[0] = BT_SHOP_WEAPON;
+                    st->shop_id[0] = top_w;
+                    st->shop_cursed[0] = 0;
+                    st->shop_price_wave[0] = st->wave;
+                }
+                st->shop_kind[1] = BT_SHOP_ITEM;
+                st->shop_id[1] = BT_ITEM_IDX_PADDING;
+                st->shop_cursed[1] = 0;
+                st->shop_price_wave[1] = st->wave;
+                for (int slot = 0; slot < 4; slot++) {
+                    if (st->phase != 1) break;
+                    float pt[BT_RW_NTERMS];
+                    float phi_before = bt_reward_phi(st, pt);
+                    g_act[0] = (float)(BT_ACT_BUY0 + slot);
+                    puf_step(&g_env);
+                    float phi_after = bt_reward_phi(st, pt);
+                    if (std::fabs(phi_after - phi_before) >= 0.4f) {
+                        std::printf("  char %s shop slot %d |dPhi|=%.4f >= 0.4\n",
+                                    BT_CHARACTERS[cid].name, slot, std::fabs(phi_after - phi_before));
+                        all74_shop_bound = 0;
+                    }
+                }
+                g_act[0] = (float)BT_ACT_SKIP;
+                puf_step(&g_env);
+                for (int t = 0; t < 8 && st->shop_go_pending; t++) {
+                    g_act[0] = (float)BT_ACT_HOLD;
+                    puf_step(&g_env);
+                }
+            }
+            // Terminal death step.
+            st->hp = 0.0f;
+            g_act[0] = (float)BT_ACT_HOLD;
+            puf_step(&g_env);
+            if (g_term[0] != 1.0f) all74_died_clean = 0;
+            Dict out = {0};
+            puf_vec_log_extra(&g_env, 1, &out);
+            float closs = (float)dict_get(&out, "rw_clamp_loss");
+            float cfrac = (float)dict_get(&out, "rw_clamp_frac");
+            dict_clear(&out);
+            if (!(std::fabs(closs) <= 1e-6f && std::fabs(cfrac) <= 1e-6f)) {
+                std::printf("  char %s clamp loss=%.6f frac=%.6f\n",
+                            BT_CHARACTERS[cid].name, closs, cfrac);
+                all74_zero_clamp = 0;
+            }
+        }
+        check(all74_died_clean, "all74_v3 all 74 characters reach terminal death cleanly");
+        check(all74_shop_bound, "all74_v3 all 74 characters keep single-step shop |dPhi| < 0.4");
+        check(all74_zero_clamp, "all74_v3 all 74 characters achieve rw_clamp_loss == 0.0 and rw_clamp_frac == 0.0");
     }
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

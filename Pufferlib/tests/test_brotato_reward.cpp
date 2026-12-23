@@ -511,6 +511,215 @@ int main(void) {
         check(st_k2.episode_clamp_cnt == 0 && st_k2.episode_decisions == 0, "episode_clamp_cnt/decisions reset after episode end");
     }
 
+    printf("[9] F21 rw_concave concave compression, monotonic weapon combines & 74-char bounds\n");
+    {
+        BtState* c = &g_scratch;
+        float part[BT_RW_NTERMS];
+
+        // (a) Demon monotonic Ghost Scepter combines & pivot gating under rw_concave=1.
+        memset(c, 0, sizeof(*c));
+        bt_core_init_rng(c, 201u, 0, 1, BT_CHARACTER_DEMON,
+                         (unsigned short)bt_weapon_id_from_name("weapon_ghost_scepter"), 0u);
+        c->particles_rng = 0;
+        c->endless = 1;
+        c->rew.on = 1;
+        c->rew.concave = 1;
+        c->rew.scale = 1.0f;
+        c->rew.gamma = 0.9995f;
+        c->rew.hp = 0.080f;
+        c->rew.harvest = 0.055f;
+        c->rew.luck = 0.028f;
+        c->rew.materials = 0.022f;
+        c->rew.late_wave = 12;
+        c->rew.items = 0.045f;
+        c->rew.pivot = 0.060f;
+        c->rew.damage = 0.025f;
+        c->rew.auto_role = 0.05f;
+        c->rew.guide_char = BT_CHARACTER_DEMON;
+        c->rew.pivot_family[0] = BT_WEAPONS[BT_WEAPON_IDX_WEAPON_PRUNER_1].family;
+        c->rew.pivot_family[1] = BT_WEAPONS[BT_WEAPON_IDX_WEAPON_POTATO_THROWER_2].family;
+        c->rew.pivot_family[2] = BT_WEAPONS[BT_WEAPON_IDX_WEAPON_EXCALIBUR_4].family;
+        bt_core_reset(c);
+
+        // 2x T1 Ghost Scepter -> early combine into 1x T2 must decrease part[5].
+        c->wpn_count = 2;
+        c->wpn_id[0] = BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1;
+        c->wpn_id[1] = BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1;
+        bt_reward_phi(c, part);
+        float p_2t1 = part[5];
+        c->wpn_count = 1;
+        c->wpn_id[0] = BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_2;
+        bt_reward_phi(c, part);
+        float p_1t2 = part[5];
+        check(p_2t1 > p_1t2 && p_1t2 > 0.0f, "concave Demon: 2xT1 Ghost Scepter > 1xT2 > 0");
+
+        // Full 6 slots combining monotonically from 6xT1 up to 6xT4.
+        const unsigned short scepter_tiers[4] = {
+            BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1,
+            BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_2,
+            BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_3,
+            BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_4,
+        };
+        c->wpn_count = 6;
+        for (int i = 0; i < 6; i++) c->wpn_id[i] = scepter_tiers[0];
+        bt_reward_phi(c, part);
+        float prev_wpn = part[5];
+        int mono_ok = 1;
+        for (int tier = 1; tier <= 3; tier++) {
+            for (int slot = 0; slot < 6; slot++) {
+                c->wpn_id[slot] = scepter_tiers[tier];
+                bt_reward_phi(c, part);
+                if (!(part[5] > prev_wpn)) mono_ok = 0;
+                prev_wpn = part[5];
+            }
+        }
+        check(mono_ok, "concave Demon: 6-slot Ghost Scepter T1->T4 upgrades strictly monotonic");
+
+        // Pre-pivot: Pruner without Spicy Sauce pays 0; with Spicy Sauce pays > 0.
+        c->wave = 10;
+        c->stat_raw[BT_RW_STAT_MAX_HP] = 100.0f;
+        c->wpn_count = 1;
+        c->wpn_id[0] = BT_WEAPON_IDX_WEAPON_PRUNER_4;
+        c->item_owned[BT_ITEM_IDX_SPICY_SAUCE] = 0;
+        bt_reward_phi(c, part);
+        check_near(part[5], 0.0f, 1e-6f, "concave Demon pre-pivot Pruner without Spicy Sauce pays 0");
+        c->item_owned[BT_ITEM_IDX_SPICY_SAUCE] = 1;
+        bt_reward_phi(c, part);
+        check(part[5] > 0.0f, "concave Demon pre-pivot Pruner with Spicy Sauce pays positive");
+
+        // Post-pivot (wave >= 25 && max_hp >= 400): T4 pivot > T4 scepter > T1 pruner.
+        c->wave = 25;
+        c->stat_raw[BT_RW_STAT_MAX_HP] = 420.0f;
+        c->wpn_id[0] = BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_4;
+        bt_reward_phi(c, part);
+        float p_scepter4_post = part[5];
+        c->wpn_id[0] = BT_WEAPON_IDX_WEAPON_POTATO_THROWER_4;
+        bt_reward_phi(c, part);
+        float p_potato4_post = part[5];
+        c->wpn_id[0] = BT_WEAPON_IDX_WEAPON_PRUNER_1;
+        bt_reward_phi(c, part);
+        float p_pruner1_post = part[5];
+        check(p_potato4_post > p_scepter4_post && p_scepter4_post > p_pruner1_post,
+              "concave Demon post-pivot: T4 Potato Thrower > T4 Scepter > T1 Pruner");
+
+        // (b) Materials 120 cap without Padding, uncapped with Padding, and non-negative Demon wave-end conversion.
+        c->wave = 12;
+        c->item_owned[BT_ITEM_IDX_PADDING] = 0;
+        c->materials = 120.0f;
+        bt_reward_phi(c, part);
+        float mat_120 = part[3];
+        c->materials = 500.0f;
+        bt_reward_phi(c, part);
+        check_near(part[3], mat_120, 1e-6f, "concave materials capped at 120 without Padding");
+        c->item_owned[BT_ITEM_IDX_PADDING] = 1;
+        bt_reward_phi(c, part);
+        check(part[3] > mat_120 && part[3] < 0.1f, "concave materials uncapped with Padding and bounded");
+
+        const float test_mats[] = { 100.0f, 120.0f, 200.0f, 300.0f, 500.0f, 1000.0f };
+        int conv_ok = 1;
+        for (int pad = 0; pad <= 1; pad++) {
+            for (int mi = 0; mi < 6; mi++) {
+                c->wave = 12;
+                c->stat_raw[BT_RW_STAT_MAX_HP] = 200.0f;
+                c->stat_gain[BT_RW_STAT_MAX_HP] = 1.0f;
+                c->item_owned[BT_ITEM_IDX_PADDING] = (unsigned short)pad;
+                c->materials = test_mats[mi];
+                float p0[BT_RW_NTERMS], p1[BT_RW_NTERMS];
+                bt_reward_phi(c, p0);
+                // demon_effect_1.tres: 50% materials -> +1 max_hp per 13 gold.
+                bt_character_convert_end_of_wave(c);
+                bt_reward_phi(c, p1);
+                float d_hp_mat = (p1[0] + p1[3]) - (p0[0] + p0[3]);
+                if (!(d_hp_mat >= 0.0f && d_hp_mat < 0.5f)) conv_ok = 0;
+            }
+        }
+        check(conv_ok, "concave Demon W12 gold->HP conversion net delta >= 0 for M=100..1000 with/without Padding");
+
+        // (c) Wave 21 harvesting 20% decay (run_data.gd:18 ENDLESS_HARVESTING_DECREASE = 20): |dPhi| <= 0.15.
+        c->wave = 21;
+        c->stat_raw[BT_RW_STAT_HARVESTING] = 500.0f;
+        c->harvest = 500.0f;
+        float ph0 = bt_reward_phi(c, part);
+        bt_progress_harvest_timer(c);
+        float ph1 = bt_reward_phi(c, part);
+        check(bt_fabsf(ph1 - ph0) <= 0.15f && ph1 < ph0,
+              "concave W21 harvesting 500->400 decay keeps |dPhi| <= 0.15");
+
+        // (d) 0-slot Bull, multi-slot Baby/Multitasker bounds, BT_CHAR_RW_ITEMS cap at 8, and generic starting_weapon combines.
+        memset(c, 0, sizeof(*c));
+        bt_core_init_rng(c, 202u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE, 0u);
+        c->rew.on = 1; c->rew.concave = 1; c->rew.scale = 1.0f; c->rew.auto_role = 0.05f;
+        c->rew.guide_char = BT_CHARACTER_DEMON;
+        bt_core_reset(c);
+        bt_reward_phi(c, part);
+        float bull_p7_0 = part[7];
+        c->item_owned[BT_CHAR_RW_ITEMS[BT_CHAR_REWARDS[BT_CHARACTER_BULL].item_first].item] = 8;
+        bt_reward_phi(c, part);
+        float bull_p7_8 = part[7];
+        c->item_owned[BT_CHAR_RW_ITEMS[BT_CHAR_REWARDS[BT_CHARACTER_BULL].item_first].item] = 20;
+        bt_reward_phi(c, part);
+        check(bull_p7_8 > bull_p7_0 && bt_fabsf(part[7] - bull_p7_8) <= 1e-6f,
+              "concave auto_role caps BT_CHAR_RW_ITEMS per-item count at 8");
+
+        // Baby 24 slots: monotonic and bounded.
+        memset(c, 0, sizeof(*c));
+        bt_core_init_rng(c, 203u, 0, 1, BT_CHARACTER_BABY,
+                         (unsigned short)bt_weapon_id_from_name("weapon_stick"), 0u);
+        c->rew.on = 1; c->rew.concave = 1; c->rew.scale = 1.0f; c->rew.auto_role = 0.05f;
+        c->rew.guide_char = BT_CHARACTER_DEMON;
+        bt_core_reset(c);
+        c->weapon_slot_limit = 24;
+        unsigned short stick4 = (unsigned short)bt_weapon_id_from_name("weapon_stick_4");
+        c->wpn_count = 24;
+        for (int i = 0; i < 24; i++) c->wpn_id[i] = stick4;
+        bt_reward_phi(c, part);
+        float baby_24 = part[7];
+        c->wpn_count = 23;
+        bt_reward_phi(c, part);
+        check(baby_24 > part[7] && baby_24 < 2.0f,
+              "concave Baby 24x T4 starting-family weapons stay monotonic and bounded");
+
+        // Well-Rounded starting_weapon combines: 2xT1 > 1xT2, 6xT1 < 5xT1+1xT2.
+        memset(c, 0, sizeof(*c));
+        bt_core_init_rng(c, 204u, 0, 1, BT_CHARACTER_WELL_ROUNDED,
+                         BT_WEAPON_IDX_WEAPON_PISTOL_1, 0u);
+        c->rew.on = 1; c->rew.concave = 1; c->rew.scale = 1.0f; c->rew.auto_role = 0.05f;
+        c->rew.guide_char = BT_CHARACTER_DEMON;
+        bt_core_reset(c);
+        c->wpn_count = 2;
+        c->wpn_id[0] = c->wpn_id[1] = BT_WEAPON_IDX_WEAPON_PISTOL_1;
+        bt_reward_phi(c, part);
+        float wr_2t1 = part[7];
+        c->wpn_count = 1;
+        c->wpn_id[0] = BT_WEAPON_IDX_WEAPON_PISTOL_2;
+        bt_reward_phi(c, part);
+        float wr_1t2 = part[7];
+        c->wpn_count = 6;
+        for (int i = 0; i < 6; i++) c->wpn_id[i] = BT_WEAPON_IDX_WEAPON_PISTOL_1;
+        bt_reward_phi(c, part);
+        float wr_6t1 = part[7];
+        c->wpn_id[0] = BT_WEAPON_IDX_WEAPON_PISTOL_2;
+        bt_reward_phi(c, part);
+        float wr_5t1_1t2 = part[7];
+        check(wr_2t1 > wr_1t2 && wr_5t1_1t2 > wr_6t1,
+              "concave Well-Rounded starting_weapon combines obey 2xT1 > 1xT2 and 5xT1+1xT2 > 6xT1");
+
+        // Cyborg half-wave temp_stat conversion must not perturb concave permanent-stat Phi.
+        memset(c, 0, sizeof(*c));
+        bt_core_init_rng(c, 205u, 0, 1, BT_CHARACTER_CYBORG,
+                         (unsigned short)bt_weapon_id_from_name("weapon_minigun"), 0u);
+        c->rew.on = 1; c->rew.concave = 1; c->rew.scale = 1.0f;
+        c->rew.damage = 0.025f; c->rew.auto_role = 0.05f;
+        c->rew.guide_char = BT_CHARACTER_DEMON;
+        bt_core_reset(c);
+        c->stat_raw[BT_RW_STAT_RANGED_DAMAGE] = 150.0f;
+        float cyb_before = bt_reward_phi(c, part);
+        bt_character_convert_half_wave(c);
+        float cyb_after = bt_reward_phi(c, part);
+        check_near(cyb_after, cyb_before, 1e-6f,
+                   "concave Cyborg half-wave temp_stat conversion leaves Phi invariant");
+    }
+
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures != 0;
 }

@@ -4027,6 +4027,9 @@ BT_HD void bt_core_configure(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sh
     s->rew.wave_drip_max = 0.0f;
     s->rew.terminal_phi_cap = 0.0f;
     s->rew.dmg_norm = 0;
+    s->rew.concave = 0;
+    s->rew.rw_pad[0] = 0;
+    s->rew.rw_pad[1] = 0;
     s->rew.decay_steps = (bt_u64)0;
     for (int k = 0; k < BT_RW_NITEMS; k++) s->rew.item_w[k] = 0.0f;
     for (int k = 0; k < BT_RW_NPIVOT; k++) s->rew.pivot_family[k] = 0xFFFFu;
