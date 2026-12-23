@@ -321,6 +321,7 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
      * (item_service.gd:227-231) counts the locked WEAPON offers. */
     unsigned char lk_kind[4], lk_cursed[4], lk_avail[4], lk_meca[4], lk_mstat[4][2];
     unsigned short lk_id[4], lk_wave[4];
+    unsigned char lk_toggles = 0;
     int lk_mval[4][2];
     int nl = 0, nb_locked_weapons = 0;
     /* Walk the DESTINATION slots and pick the offer that belongs in each: the
@@ -355,6 +356,7 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
         }
         if (src < 0) break;                  /* fewer than k + 1 locked slots */
         lk_kind[k] = s->shop_kind[src];
+        lk_toggles |= (unsigned char)(bt_wshop_lock_toggles(s, src) << (2 * k));
         lk_id[k] = s->shop_id[src];
         lk_wave[k] = s->shop_price_wave[src];
         lk_cursed[k] = s->shop_cursed[src];
@@ -373,6 +375,7 @@ BT_HD static void bt_progress_roll_shop(BT_DEVICE BtState* s, int increase_tier)
         s->shop_cursed[i] = 0;
     }
     s->shop_available = 0;
+    s->shop_lock_toggles = lk_toggles;
     for (int k = 0; k < nl; k++) {
         s->shop_kind[k] = lk_kind[k];
         s->shop_id[k] = lk_id[k];
@@ -477,6 +480,7 @@ BT_HD static void bt_progress_open_shop(BT_DEVICE BtState* s) {
     s->phase = 1;
     s->shop_timer = 0;
     s->shop_actions_used = 0;
+    s->shop_lock_toggles = 0;
     s->ep_shop_visits++;
     s->reroll_count = 0;
     s->paid_rerolls = 0;
@@ -904,6 +908,7 @@ BT_HD static void bt_progress_shop_go(BT_DEVICE BtState* s) {
     s->shop_go_pending = 0;
     s->phase = 0;
     s->shop_available = 0;
+    s->shop_lock_toggles = 0;
     bt_progress_curse_locks(s);
     for (int i = 0; i < 4; i++) {
         s->shop_carried[i] = s->shop_locked[i];

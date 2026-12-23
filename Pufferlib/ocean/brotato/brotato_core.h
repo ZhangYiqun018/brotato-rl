@@ -3938,6 +3938,7 @@ BT_HD void bt_core_configure(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sh
      * positive value overrides it. */
     s->shop_steps = shop_steps < 1 ? BT_SHOP_BUY_DELAY_TICKS : shop_steps;
     s->shop_action_budget = 0;
+    s->shop_lock_toggle_cap = 0;
     s->ban_mode = 1;   /* rl_env.gd:34 default_settings() forces
                         * ProgressData.settings.ban_mode_toggled = true for every RL
                         * run, and rl_run.gd:467 copies that into uses_ban, so the
@@ -4540,6 +4541,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     }
     s->shop_bought = 0; s->shop_timer = 0; s->reroll_count = 0;
     s->shop_actions_used = 0;
+    s->shop_lock_toggles = 0;
     s->ep_shop_actions = 0;
     s->ep_shop_visits = 0;
     s->ep_shop_budget_hits = 0;

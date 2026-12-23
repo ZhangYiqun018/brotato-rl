@@ -436,6 +436,7 @@ BT_HD static float bt_wshop_owned_action(BT_DEVICE BtState* s, int action) {
 
 /* Clear one offer slot (bought or emptied). */
 BT_HD static void bt_wshop_clear_offer(BT_DEVICE BtState* s, int slot) {
+    s->shop_lock_toggles &= (unsigned char)~(3u << (2 * slot));
     s->shop_kind[slot] = BT_SHOP_NONE;
     s->shop_id[slot] = 0;
     s->shop_meca[slot] = 0;
@@ -455,9 +456,17 @@ BT_HD static int bt_wshop_all_locked(BT_DEVICE BtState* s) {
     return s->shop_locked[0] && s->shop_locked[1] && s->shop_locked[2] && s->shop_locked[3];
 }
 
+BT_HD static unsigned int bt_wshop_lock_toggles(BT_DEVICE const BtState* s, int slot) {
+    return (s->shop_lock_toggles >> (2 * slot)) & 3u;
+}
+BT_HD static int bt_wshop_lock_cap_reached(BT_DEVICE const BtState* s, int slot) {
+    return s->shop_lock_toggle_cap && bt_wshop_lock_toggles(s, slot) >= s->shop_lock_toggle_cap;
+}
+
 /* base_shop.gd:267, shop_item.gd:130-137,332-336; item_parent_data.gd:17 */
 BT_HD static int bt_shop_offer_is_lockable(BT_DEVICE BtState* s, int slot) {
     if (slot < 0 || slot >= 4 || s->scalar_effect[BT_ISTR_DISABLE_ITEM_LOCKING] > 0.0f) return 0;
+    if (bt_wshop_lock_cap_reached(s, slot)) return 0;
     unsigned short id = s->shop_id[slot];
     if (s->shop_kind[slot] == BT_SHOP_WEAPON) return bt_weapon_valid(id);
     if (s->shop_kind[slot] != BT_SHOP_ITEM || id >= BT_NITEMS) return 0;
@@ -478,6 +487,8 @@ BT_HD static void bt_wshop_unlock_offer(BT_DEVICE BtState* s, int slot) {
 }
 BT_HD static void bt_wshop_toggle_lock(BT_DEVICE BtState* s, int slot) {
     if (!bt_shop_offer_is_lockable(s, slot) || !(s->shop_available & (1u << slot))) return;
+    if (bt_wshop_lock_toggles(s, slot) < 3u)
+        s->shop_lock_toggles += (unsigned char)(1u << (2 * slot));
     if (s->shop_locked[slot] == 0) {
         int rank = 0;
         for (int i = 0; i < 4; i++) if ((int)s->shop_locked[i] > rank) rank = (int)s->shop_locked[i];

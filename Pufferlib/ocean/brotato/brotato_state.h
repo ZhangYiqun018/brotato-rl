@@ -1818,6 +1818,8 @@ typedef struct BtState {
      * node is rebuilt every wave) and spent one charge per non-dodged hit
      * that reaches get_damage_value (tardigrade). */
     unsigned char hit_prot;
+    unsigned char shop_lock_toggle_cap;
+    unsigned char shop_lock_toggles;
     float crit_dmg, harvest;
     float proc_chance, proc_dmg;
     /* Current level-up offers, encoded as (BT_UPGRADES row + 1) so 0 means "no

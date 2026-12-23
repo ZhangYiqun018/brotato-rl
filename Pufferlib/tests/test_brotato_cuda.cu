@@ -1575,6 +1575,7 @@ int main(int argc, char **argv) {
         dict_set_str(kw, "roster_weighting", mode == 3 ? "adaptive" : "uniform");
         dict_set(kw, "roster_interval", 1);
         dict_set(kw, "shop_action_budget", 7);
+        dict_set(kw, "shop_lock_toggle_cap", 2);
         dict_set(kw, "rw_kill", 0.2);
         dict_set(kw, "rw_death", -15.0);
         dict_set(kw, "rw_buy", 0.0);
@@ -1598,6 +1599,7 @@ int main(int argc, char **argv) {
             bt_roster_select(s, &batch.config, &draws[i]);
             bt_core_init_rng(s, seed_for(i), ZONE, SHOP_STEPS, s->character, s->starting_weapon, 0);
             s->shop_action_budget = 7;
+            s->shop_lock_toggle_cap = 2;
             bt_reward_cfg_init(s, kw);
             bt_core_observe(s, expected.data() + i * BT_OBS_SIZE);
         }
@@ -1640,6 +1642,8 @@ int main(int argc, char **argv) {
                         const BtState& fresh = gpu[i].state;
                         require(fresh.shop_action_budget == 7 && !fresh.shop_actions_used,
                                 "D3 switched character retains shop budget", i);
+                        require(fresh.shop_lock_toggle_cap == 2 && !fresh.shop_lock_toggles,
+                                "D3 switched character retains lock cap", i);
                         require(fresh.rew.kill == 0.2f && fresh.rew.death == -15.0f &&
                                 !fresh.rew.buy && !fresh.rew.upgrade && !fresh.ep_rew_death,
                                 "D3 switched character retains v2 rewards and clears counters", i);
@@ -2009,6 +2013,7 @@ int main(int argc, char **argv) {
             Dict *dk = make_kwargs(ZONE, SHOP_STEPS, "demon", "weapon_ghost_scepter_1", 1, 0, 0, 0, 0, 1, 1);
             dict_set(dk, "snapshot_pool_size", (double)POOL_SZ);
             dict_set(dk, "shop_action_budget", 7);
+            dict_set(dk, "shop_lock_toggle_cap", 2);
             dict_set(dk, "rw_kill", 0.2);
             dict_set(dk, "rw_death", -15.0);
             dict_set(dk, "snapshot_min_wave", (double)MIN_W);
@@ -2138,6 +2143,8 @@ int main(int argc, char **argv) {
                 if (!bad.empty()) fail("I2 restored BtState CPU/CUDA parity: " + bad, i);
                 require(dev_envs[i].state.shop_action_budget == 7 && !dev_envs[i].state.shop_actions_used,
                         "I2 restored episode keeps shop budget and clears usage", i);
+                require(dev_envs[i].state.shop_lock_toggle_cap == 2 && !dev_envs[i].state.shop_lock_toggles,
+                        "I2 restored shop entry keeps lock cap", i);
                 const BtState& restored = dev_envs[i].state;
                 require(restored.rew.kill == 0.2f && restored.rew.death == -15.0f &&
                         !restored.ep_rew_kill && !restored.ep_rew_wave && !restored.ep_rew_death &&
@@ -2591,6 +2598,7 @@ int main(int argc, char **argv) {
         dict_set(dl, "action_repeat", repeat);
         dict_set(dl, "difficulty", 6.0);
         dict_set(dl, "shop_action_budget", 64.0);
+        dict_set(dl, "shop_lock_toggle_cap", 2.0);
         dict_set(dl, "rw_buy", 0.0);
         dict_set(dl, "rw_upgrade", 0.0);
         dict_set(dl, "rw_wave", 8.0);
@@ -2633,6 +2641,7 @@ int main(int argc, char **argv) {
             lhost[i].endless = 1;
             lhost[i].difficulty = 6;
             lhost[i].shop_action_budget = 64;
+            lhost[i].shop_lock_toggle_cap = 2;
             lhost[i].wave_ovr = 2.0f;
 #if !defined(__CUDA_ARCH__)
             bt_reward_cfg_init(&lhost[i], dl);
@@ -2652,14 +2661,18 @@ int main(int argc, char **argv) {
             ck(cudaMemset(&lenvs_d[0].state.hp, 0, sizeof(float)), "l first frame death");
         }
 
-        int saw_wave = 0, saw_shop_buy = 0;
+        int saw_wave = 0, saw_shop_buy = 0, saw_lock_cap = 0;
         for (int t = 0; t < LSTEPS; t++) {
+            bool shop_step = false;
             for (int i = 0; i < NL; i++) {
                 int a = 1 + ((t + i * 3) / 10) % 8;
                 if (lhost[i].phase == 2) {
                     a = (lhost[i].crate_kind != BT_SHOP_NONE) ? BT_ACT_CRATE_TAKE : 0;
                 } else if (lhost[i].phase == 1) {
-                    if (lhost[i].shop_actions_used < 2) { a = lhost[i].shop_actions_used; saw_shop_buy = 1; }
+                    shop_step = true;
+                    int used = lhost[i].shop_actions_used;
+                    if (used < 2) a = BT_ACT_LOCK0 + 3;
+                    else if (used < 4) { a = used - 2; saw_shop_buy = 1; }
                     else a = BT_ACT_SKIP;
                 }
                 lact[i] = (float)a;
@@ -2674,6 +2687,12 @@ int main(int argc, char **argv) {
                 }
                 lhterm[i] = tm;
                 bt_action_mask(&lhost[i], lhmask.data() + i * BT_ACTIONS);
+                if (lhost[i].phase == 1 && lhost[i].shop_actions_used == 2) {
+                    require(lhost[i].shop_lock_toggles == (2u << 6) &&
+                            !lhmask[i * BT_ACTIONS + BT_ACT_LOCK0 + 3] && lhmask[i * BT_ACTIONS + BT_ACT_LOCK0],
+                            "L lock cap masks only the toggled offer", i);
+                    saw_lock_cap = 1;
+                }
                 if (lhost[i].ep_rew_wave > 0.0f || lhost[i].log.rew_wave > 0.0f) saw_wave = 1;
             }
             ck(cudaMemcpy(act_d, lact.data(), (size_t)NL * sizeof(float), cudaMemcpyHostToDevice), "l h2d act");
@@ -2686,6 +2705,15 @@ int main(int argc, char **argv) {
             require(!memcmp(ldobs.data(), lhobs.data(), ldobs.size() * sizeof(float)), "L observation parity", t);
             if (repeat > 1 && t == 0) require(ldterm[0] == 1, "L first frame terminates repeat");
             ck(cudaMemcpy(ldrew.data(), rew_d, (size_t)NL * sizeof(float), cudaMemcpyDeviceToHost), "l d2h rew");
+            if (shop_step) {
+                require(!std::memcmp(ldrew.data(), lhrew.data(), NL * sizeof(float)), "L shop reward bits", t);
+                bt_gpu_layout_pack(lenvs_d, 0, NL);
+                ck(cudaMemcpy(ldev.data(), lenvs_d, NL * sizeof(Env), cudaMemcpyDeviceToHost), "l shop state");
+                for (int i = 0; i < NL; i++) {
+                    std::string bad = compare_state_bytes(lhost[i], ldev[i].state, nullptr);
+                    if (!bad.empty()) fail("L shop CPU/CUDA parity: " + bad, i);
+                }
+            }
             for (int i = 0; i < NL; i++) {
                 if (!feq(ldrew[i], lhrew[i])) {
                     fail("L v2 reward CPU/CUDA mismatch at step " + std::to_string(t) +
@@ -2696,6 +2724,7 @@ int main(int argc, char **argv) {
         bt_gpu_layout_pack(lenvs_d, 0, NL);
         ck(cudaMemcpy(ldev.data(), lenvs_d, (size_t)NL * sizeof(Env), cudaMemcpyDeviceToHost), "l d2h final");
         require(saw_wave == 1 && saw_shop_buy == 1, "L exercised wave clear and shop buy under v2 config");
+        require(saw_lock_cap == 1, "L exercised shop_lock_toggle_cap=2");
         for (int i = 0; i < NL; i++) {
             require(feq(lhost[i].ep_rew_buy, 0.0f) && feq(lhost[i].log.rew_buy, 0.0f),
                     "L v2 rw_buy=0 kept ep_rew_buy/log.rew_buy at 0", i);
