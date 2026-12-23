@@ -212,7 +212,7 @@ BT_HD static void bt_puddle_step(BT_DEVICE BtState* s, BT_THREAD float* r) {
             s->acid_tick_timer = (double)BT_ACID_TICK_INTERVAL;
             /* on_damage_effect(damage, armor_applied = true, dodgeable = false) */
             float taken = bt_player_damage(s, s->acid_damage_per_tick, 0, -1, r);
-            if (taken > 0.0f) *r += s->rew.dmg * taken;
+            if (taken > 0.0f) *r += bt_reward_dmg_penalty(s, taken);
         }
     }
     bt_player_update_petrol(s);

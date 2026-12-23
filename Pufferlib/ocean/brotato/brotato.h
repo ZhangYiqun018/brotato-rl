@@ -392,7 +392,7 @@ void add_log(Brotato* env) {
 }
 
 void puf_reset(Brotato* env) {
-    env->steps.episode_decisions = 0;
+    bt_reset_step_episode(&env->steps);
     bt_roster_reset(&env->state, &env->roster.config, &env->draw);
     if (env->snap_pool != NULL) {
         (void)bt_cpu_snap_try_load(env->snap_pool, &env->state, &env->snap_rng);
@@ -416,7 +416,7 @@ void puf_step(Brotato* env) {
     int action = actions ? (int)actions[0] : 0;
     int frames = bt_roster_step(&env->state, action, env->agents[0].observations,
                  env->agents[0].rewards, env->agents[0].terminals, &env->roster, &env->draw, env->action_repeat);
-    bt_record_step(&env->steps, frames, *env->agents[0].terminals);
+    bt_record_step(&env->steps, frames, *env->agents[0].rewards, *env->agents[0].terminals);
     if (env->curr_active) {
         float cur_fn = env->state.log.n - env->state.log.snapshot_starts;
         float cur_fp = env->state.log.perf - env->state.log.perf_snapshot;
@@ -815,6 +815,7 @@ void puf_log(Log* log, Dict* out) {
     dict_set(out, "rew_buy", log->rew_buy);
     dict_set(out, "rew_upgrade", log->rew_upgrade);
     dict_set(out, "rew_shaping", log->rew_shaping);
+    dict_set(out, "rew_gold", log->rew_gold);
     dict_set(out, "rw_total", log->rw_total);
     for (int i = 0; i < BT_RW_NTERMS; i++) dict_set(out, BT_RW_TERM_NAME[i], log->rw[i]);
 }
@@ -838,10 +839,13 @@ void puf_vec_log_extra(Env* envs, int count, Dict* out) {
     double start_wave_sum = 0.0;
     double diff_level_sum = 0.0;
     double frames = 0, decisions = 0, completed = 0;
+    double clamp_loss = 0.0, clamp_frac = 0.0;
     for (int i = 0; i < count; i++) {
         frames += envs[i].steps.frames;
         decisions += envs[i].steps.decisions;
         completed += envs[i].steps.completed_decisions;
+        clamp_loss += (double)envs[i].steps.completed_clamp_loss;
+        clamp_frac += (double)envs[i].steps.completed_clamp_frac;
         diff_level_sum += (double)envs[i].state.difficulty;
         float n = envs[i].log.n;
         if (n <= 0.0f) continue;
@@ -878,6 +882,8 @@ void puf_vec_log_extra(Env* envs, int count, Dict* out) {
     if (decisions > 0) dict_set(out, "frames_per_decision", frames / decisions);
     if (total_n > 0.0) {
         dict_set(out, "episode_length_decisions", completed / total_n);
+        dict_set(out, "rw_clamp_loss", (float)(clamp_loss / total_n));
+        dict_set(out, "rw_clamp_frac", (float)(clamp_frac / total_n));
         double fresh_n = total_n - snap_n;
         dict_set(out, "start_wave_mean", (float)(start_wave_sum / total_n));
         dict_set(out, "snapshot_starts", (float)snap_n);
@@ -911,6 +917,7 @@ void puf_clear_chars(Env* envs, int count) {
     for (int i = 0; i < count; i++) {
         BtStepStats* stats = &envs[i].steps;
         stats->frames = stats->decisions = stats->completed_decisions = 0;
+        stats->completed_clamp_loss = stats->completed_clamp_frac = 0.0f;
         if (envs->roster.config.adaptive)
             memset(envs[i].roster.stats, 0, sizeof(envs[i].roster.stats));
     }

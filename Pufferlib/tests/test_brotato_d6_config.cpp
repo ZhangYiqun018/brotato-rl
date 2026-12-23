@@ -194,6 +194,167 @@ int main(void) {
         check_near(g_env.state.rew.death, -25.0f, 1e-6f, "CLI --env.rw_death=-25 overrides v2");
     }
 
+    // Verify config/brotato_d6_endless_v3.ini: BF16-safe 10x normalized rewards, A6 hypers,
+    // all 16 guide item weights, and live v2 vs v3 clamp-loss comparison.
+    {
+        Ini v3 = {0};
+        puf_ini_load_env_with_config(&v3, "brotato", "config/brotato_d6_endless_v3.ini", 0, NULL);
+        check((int)puf_ini_get(&v3, "vec", "total_agents") == 8192, "v3 vec.total_agents == 8192");
+        check((int)puf_ini_get(&v3, "train", "horizon") == 128, "v3 train.horizon == 128");
+        check((int)puf_ini_get(&v3, "train", "minibatch_size") == 65536, "v3 train.minibatch_size == 65536");
+        check_near((float)puf_ini_get(&v3, "train", "gamma"), 0.9995f, 1e-6f, "v3 train.gamma == 0.9995");
+        check_near((float)puf_ini_get(&v3, "train", "gae_lambda"), 0.92f, 1e-6f, "v3 train.gae_lambda == 0.92");
+        check((int)puf_ini_get(&v3, "train", "vtrace") == 1, "v3 train.vtrace == 1");
+        check_near((float)puf_ini_get(&v3, "train", "learning_rate"), 0.0025f, 1e-6f, "v3 train.learning_rate == 0.0025");
+        check((int)puf_ini_get(&v3, "train", "anneal_lr") == 1, "v3 train.anneal_lr == 1");
+        check_near((float)puf_ini_get(&v3, "train", "min_lr_ratio"), 0.10f, 1e-6f, "v3 train.min_lr_ratio == 0.10");
+        check_near((float)puf_ini_get(&v3, "train", "ent_coef"), 0.0008f, 1e-6f, "v3 train.ent_coef == 0.0008");
+        check((int)puf_ini_get(&v3, "train", "anneal_ent_coef") == 1, "v3 train.anneal_ent_coef == 1");
+        check_near((float)puf_ini_get(&v3, "train", "min_ent_coef_ratio"), 0.20f, 1e-6f, "v3 train.min_ent_coef_ratio == 0.20");
+        check_near((float)puf_ini_get(&v3, "train", "clip_coef"), 0.20f, 1e-6f, "v3 train.clip_coef == 0.20");
+        check_near((float)puf_ini_get(&v3, "train", "vf_coef"), 1.0f, 1e-6f, "v3 train.vf_coef == 1.0");
+        check_near((float)puf_ini_get(&v3, "train", "vf_clip_coef"), 1.50f, 1e-6f, "v3 train.vf_clip_coef == 1.50");
+        check_near((float)puf_ini_get(&v3, "train", "max_grad_norm"), 0.50f, 1e-6f, "v3 train.max_grad_norm == 0.50");
+        puf_ini_free(&v3);
+
+        init_and_reset_from_ini("config/brotato_d6_endless_v3.ini", 0, NULL);
+        BtState* s = &g_env.state;
+        check(g_env.action_repeat == 2, "v3 action_repeat == 2");
+        check(s->difficulty == 6 && s->endless == 1 && s->shop_action_budget == 64 && s->shop_lock_toggle_cap == 2,
+              "v3 D6 endless, shop_action_budget == 64, shop_lock_toggle_cap == 2");
+        check_near(s->rew.buy, 0.0f, 1e-6f, "v3 rw_buy == 0.0");
+        check_near(s->rew.upgrade, 0.0f, 1e-6f, "v3 rw_upgrade == 0.0");
+        check_near(s->rew.regen, 0.0f, 1e-6f, "v3 rw_regen == 0.0");
+        check_near(s->rew.herd, 0.0f, 1e-6f, "v3 rw_herd == 0.0");
+        check_near(s->rew.dodge, 0.0f, 1e-6f, "v3 rw_dodge == 0.0");
+        check_near(s->rew.win, 0.0f, 1e-6f, "v3 rw_win == 0.0");
+        check_near(s->rew.scale, 1.0f, 1e-6f, "v3 rw_scale == 1.0");
+        check_near(s->rew.gamma, 0.9995f, 1e-6f, "v3 rw_gamma == 0.9995");
+        check_near(s->rew.wave, 0.45f, 1e-6f, "v3 rw_wave == 0.45");
+        check_near(s->rew.wave_scale, 1.78f, 1e-6f, "v3 rw_wave_scale == 1.78");
+        check_near(s->rew.wave_drip_max, 0.20f, 1e-6f, "v3 rw_wave_drip_max == 0.20");
+        check_near(s->rew.kill, 0.0020f, 1e-6f, "v3 rw_kill == 0.0020");
+        check_near(s->rew.gold, 0.0015f, 1e-6f, "v3 rw_gold == 0.0015");
+        check_near(s->rew.dmg, -0.08f, 1e-6f, "v3 rw_dmg == -0.08");
+        check(s->rew.dmg_norm == 1, "v3 rw_dmg_norm == 1");
+        check_near(s->rew.death, -0.70f, 1e-6f, "v3 rw_death == -0.70");
+        check_near(s->rew.terminal_phi_cap, 0.20f, 1e-6f, "v3 rw_terminal_phi_cap == 0.20");
+        check_near(s->rew.hp, 0.080f, 1e-6f, "v3 rw_hp == 0.080");
+        check_near(s->rew.harvest, 0.055f, 1e-6f, "v3 rw_harvest == 0.055");
+        check_near(s->rew.luck, 0.028f, 1e-6f, "v3 rw_luck == 0.028");
+        check_near(s->rew.materials, 0.022f, 1e-6f, "v3 rw_materials == 0.022");
+        check(s->rew.late_wave == 12, "v3 rw_late_wave == 12");
+        check_near(s->rew.items, 0.045f, 1e-6f, "v3 rw_items == 0.045");
+        check_near(s->rew.pivot, 0.060f, 1e-6f, "v3 rw_pivot == 0.060");
+        check_near(s->rew.damage, 0.025f, 1e-6f, "v3 rw_damage == 0.025");
+        check_near(s->rew.auto_role, 0.05f, 1e-6f, "v3 rw_auto_role == 0.05");
+        const float want_item_w[BT_RW_NITEMS] = {
+            0.048f, 0.052f, 0.036f, 0.028f,
+            0.026f, 0.026f, 0.018f, 0.032f,
+            0.060f, 0.030f, 0.020f, 0.020f,
+            0.022f, 0.016f, 0.020f, 0.020f,
+        };
+        int all_items_ok = 1;
+        for (int k = 0; k < BT_RW_NITEMS; k++) {
+            if (std::fabs(s->rew.item_w[k] - want_item_w[k]) > 1e-6f) all_items_ok = 0;
+        }
+        check(all_items_ok, "v3 loads all 16 rw_item_* weights into BtReward.item_w");
+
+        // Run an identical episode scenario under v2 vs v3:
+        // floor material pickup -> heavy hit -> wave clear -> buy guide item (Padding) -> death.
+        auto run_clamp_scenario = [&](const char* cfg_path, float* out_loss, float* out_frac, float* out_gold) {
+            init_and_reset_from_ini(cfg_path, 0, NULL);
+            BtState* st = &g_env.state;
+            st->e_used = 0;
+            // High max HP to expose unnormalized rw_dmg in v2.
+            st->stat_raw[BT_RW_STAT_MAX_HP] = 200.0f;
+            st->p_max_hp = 200.0f;
+            st->max_hp = 200.0f;
+            st->hp = 200.0f;
+            // Floor material pickup.
+            st->matalive[0] = 1;
+            st->matcount = 1;
+            st->mat_used = 1;
+            st->matx[0] = st->px;
+            st->maty[0] = st->py;
+            st->matval[0] = 12;
+            st->mat_mob[0] = -1;
+            st->mat_by[0] = 0;
+            st->mat_attr[0] = 1;
+            st->mat_arc[0][BT_LOOT_ARC_MON] = 1.0f;
+            st->mat_rot[0] = 0.0f;
+            g_act[0] = (float)BT_ACT_HOLD;
+            puf_step(&g_env);
+            // Heavy hit (60 dmg -> -4.8 in v2, -0.024 in v3).
+            st->e_used = 1;
+            bt_enemy_set_alive(st, 0, 1);
+            st->edmg[0] = 60.0f;
+            st->epend = 0;
+            st->iframe = 0.0f;
+            st->p_hurtbox_frames = 0.0f;
+            puf_step(&g_env);
+            // Wave clear.
+            st->e_used = 0;
+            st->time_left = 0.0f;
+            for (int t = 0; t < 150 && st->phase == 0; t++) {
+                g_act[0] = (float)BT_ACT_HOLD;
+                puf_step(&g_env);
+            }
+            // Resolve any level-ups and buy a guide staple item (Padding) in shop.
+            for (int t = 0; t < 16 && st->phase == 2; t++) {
+                g_act[0] = (st->crate_kind != BT_SHOP_NONE) ? (float)BT_ACT_CRATE_TAKE : 0.0f;
+                puf_step(&g_env);
+            }
+            if (st->phase == 1) {
+                st->shop_timer = 0;
+                st->shop_kind[0] = BT_SHOP_ITEM;
+                st->shop_id[0] = BT_ITEM_IDX_PADDING;
+                st->shop_cursed[0] = 0;
+                st->shop_price_wave[0] = st->wave;
+                st->materials = 500.0f;
+                g_act[0] = (float)BT_ACT_BUY0;
+                puf_step(&g_env);
+                g_act[0] = (float)BT_ACT_SKIP;
+                puf_step(&g_env);
+                if (st->shop_go_pending) {
+                    g_act[0] = (float)BT_ACT_HOLD;
+                    puf_step(&g_env);
+                }
+            }
+            // Lethal hit -> death.
+            st->e_used = 1;
+            bt_enemy_set_alive(st, 0, 1);
+            st->edmg[0] = 500.0f;
+            st->epend = 0;
+            st->iframe = 0.0f;
+            st->p_hurtbox_frames = 0.0f;
+            st->hp = 1.0f;
+            g_act[0] = (float)BT_ACT_HOLD;
+            puf_step(&g_env);
+            check(g_term[0] == 1.0f, "clamp comparison scenario reached death");
+            Dict out = {0};
+            Log avg = g_env.log;
+            float* acc = (float*)&avg;
+            for (size_t i = 0; i < sizeof(Log) / sizeof(float); i++) acc[i] /= g_env.log.n;
+            puf_log(&avg, &out);
+            puf_vec_log_extra(&g_env, 1, &out);
+            *out_loss = (float)dict_get(&out, "rw_clamp_loss");
+            *out_frac = (float)dict_get(&out, "rw_clamp_frac");
+            *out_gold = (float)dict_get(&out, "rew_gold");
+            dict_clear(&out);
+        };
+
+        float v2_loss = 0.0f, v2_frac = 0.0f, v2_gold = 0.0f;
+        float v3_loss = 0.0f, v3_frac = 0.0f, v3_gold = 0.0f;
+        run_clamp_scenario("config/brotato_d6_endless_v2.ini", &v2_loss, &v2_frac, &v2_gold);
+        run_clamp_scenario("config/brotato_d6_endless_v3.ini", &v3_loss, &v3_frac, &v3_gold);
+        check(v2_loss > 20.0f && v2_frac > 0.0f, "v2 incurs severe [-1, 1] clamp loss across hit/wave/death");
+        check_near(v2_gold, 0.0f, 1e-6f, "v2 rw_gold == 0 produces rew_gold == 0");
+        check_near(v3_loss, 0.0f, 1e-6f, "v3 achieves rw_clamp_loss == 0.0 across pickup/hit/wave/shop/death");
+        check_near(v3_frac, 0.0f, 1e-6f, "v3 achieves rw_clamp_frac == 0.0 across pickup/hit/wave/shop/death");
+        check(v3_gold > 0.0f, "v3 exports positive rew_gold via puf_log");
+    }
+
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

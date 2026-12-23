@@ -623,6 +623,10 @@ struct BtReward {
     float win;
     float buy;
     float upgrade;
+    float gold;
+    float wave_drip_max;
+    float terminal_phi_cap;
+    int dmg_norm;
     float gamma;
     float hp;
     float harvest;
@@ -682,6 +686,7 @@ struct Log {
     float rew_buy;
     float rew_upgrade;
     float rew_shaping;
+    float rew_gold;
 };
 
 /* gain_stat_for_every_stat_effect mechanics live in brotato_item_effects.h:
@@ -2008,6 +2013,7 @@ typedef struct BtState {
     bt_clock_t time_left;   /* engine Timer.time_left: binary64, advanced by the float32 delta */
     float spawn_timer, wave_duration, episode_return;
     float ep_rew_kill, ep_rew_wave, ep_rew_death, ep_rew_buy, ep_rew_upgrade, ep_rew_shaping;
+    float ep_rew_gold, pending_wave_rew;
     double dmg_taken;
 
     /* WaveTimer's own TickTimer (ui/hud/wave_timer.gd:14-17,31; its main.tscn

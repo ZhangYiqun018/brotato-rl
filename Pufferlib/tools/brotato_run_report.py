@@ -926,6 +926,8 @@ class ParsedMetrics:
     start_wave_mean: Series
     shop_actions: Series
     shop_budget_hit_rate: Series
+    rw_clamp_loss: Series
+    rw_clamp_frac: Series
     reward_breakdown: dict[str, Series]
     perf_difficulties: dict[str, Series]
     perf_characters: dict[str, Series]
@@ -938,6 +940,7 @@ _REWARD_BREAKDOWN_KEYS = (
     "rew_buy",
     "rew_upgrade",
     "rew_shaping",
+    "rew_gold",
 )
 
 
@@ -1051,6 +1054,8 @@ def parse_metrics_csv(
     col_start_wave = _pick_col(fieldnames, ("env/start_wave_mean", "start_wave_mean"))
     col_shop_actions = _pick_col(fieldnames, ("env/shop_actions", "shop_actions"))
     col_shop_budget_hit_rate = _pick_col(fieldnames, ("env/shop_budget_hit_rate", "shop_budget_hit_rate"))
+    col_rw_clamp_loss = _pick_col(fieldnames, ("env/rw_clamp_loss", "rw_clamp_loss"))
+    col_rw_clamp_frac = _pick_col(fieldnames, ("env/rw_clamp_frac", "rw_clamp_frac"))
     rew_cols = {
         k: _pick_col(fieldnames, (f"env/{k}", k))
         for k in _REWARD_BREAKDOWN_KEYS
@@ -1095,6 +1100,8 @@ def parse_metrics_csv(
     start_wave = Series(source="csv" if col_start_wave else "missing")
     shop_actions = Series(source="csv" if col_shop_actions else "missing")
     shop_budget_hit_rate = Series(source="csv" if col_shop_budget_hit_rate else "missing")
+    rw_clamp_loss = Series(source="csv" if col_rw_clamp_loss else "missing")
+    rw_clamp_frac = Series(source="csv" if col_rw_clamp_frac else "missing")
     reward_breakdown = {
         k: Series(source="csv" if rew_cols[k] else "missing")
         for k in _REWARD_BREAKDOWN_KEYS
@@ -1232,6 +1239,16 @@ def parse_metrics_csv(
                 if v is not None:
                     shop_budget_hit_rate.steps.append(step_val)
                     shop_budget_hit_rate.values.append(v)
+            if col_rw_clamp_loss:
+                v, _ = _try_float(row.get(col_rw_clamp_loss))
+                if v is not None:
+                    rw_clamp_loss.steps.append(step_val)
+                    rw_clamp_loss.values.append(v)
+            if col_rw_clamp_frac:
+                v, _ = _try_float(row.get(col_rw_clamp_frac))
+                if v is not None:
+                    rw_clamp_frac.steps.append(step_val)
+                    rw_clamp_frac.values.append(v)
             for rk, col in rew_cols.items():
                 if col:
                     v, _ = _try_float(row.get(col))
@@ -1332,6 +1349,10 @@ def parse_metrics_csv(
             shop_actions = _parse_ini_metric_series(ini, "env/shop_actions")
         if not shop_budget_hit_rate.values:
             shop_budget_hit_rate = _parse_ini_metric_series(ini, "env/shop_budget_hit_rate")
+        if not rw_clamp_loss.values:
+            rw_clamp_loss = _parse_ini_metric_series(ini, "env/rw_clamp_loss")
+        if not rw_clamp_frac.values:
+            rw_clamp_frac = _parse_ini_metric_series(ini, "env/rw_clamp_frac")
         for rk in _REWARD_BREAKDOWN_KEYS:
             if not reward_breakdown[rk].values:
                 reward_breakdown[rk] = _parse_ini_metric_series(ini, f"env/{rk}")
@@ -1387,6 +1408,8 @@ def parse_metrics_csv(
         start_wave_mean=start_wave,
         shop_actions=shop_actions,
         shop_budget_hit_rate=shop_budget_hit_rate,
+        rw_clamp_loss=rw_clamp_loss,
+        rw_clamp_frac=rw_clamp_frac,
         reward_breakdown=reward_breakdown,
         perf_difficulties=perf_diffs,
         perf_characters=perf_chars,
@@ -2142,6 +2165,10 @@ def render_single_markdown(
         breakdown_rows.append(("env/shop_actions", metrics.shop_actions))
     if metrics.shop_budget_hit_rate.values:
         breakdown_rows.append(("env/shop_budget_hit_rate", metrics.shop_budget_hit_rate))
+    if metrics.rw_clamp_loss.values:
+        breakdown_rows.append(("env/rw_clamp_loss", metrics.rw_clamp_loss))
+    if metrics.rw_clamp_frac.values:
+        breakdown_rows.append(("env/rw_clamp_frac", metrics.rw_clamp_frac))
     for rk in _REWARD_BREAKDOWN_KEYS:
         ser = metrics.reward_breakdown.get(rk)
         if ser and ser.values:
@@ -2446,6 +2473,16 @@ def run_show(
                 if (metrics and metrics.shop_budget_hit_rate.values)
                 else None
             ),
+            "rw_clamp_loss_last": (
+                metrics.rw_clamp_loss.values[-1]
+                if (metrics and metrics.rw_clamp_loss.values)
+                else None
+            ),
+            "rw_clamp_frac_last": (
+                metrics.rw_clamp_frac.values[-1]
+                if (metrics and metrics.rw_clamp_frac.values)
+                else None
+            ),
             "reward_breakdown_last": {
                 rk: (
                     metrics.reward_breakdown[rk].values[-1]
@@ -2469,6 +2506,8 @@ def run_show(
                 + (["env/snapshot_starts"] if metrics and metrics.snapshot_starts.values else [])
                 + (["env/shop_actions"] if metrics and metrics.shop_actions.values else [])
                 + (["env/shop_budget_hit_rate"] if metrics and metrics.shop_budget_hit_rate.values else [])
+                + (["env/rw_clamp_loss"] if metrics and metrics.rw_clamp_loss.values else [])
+                + (["env/rw_clamp_frac"] if metrics and metrics.rw_clamp_frac.values else [])
                 + [
                     f"env/{rk}"
                     for rk in _REWARD_BREAKDOWN_KEYS

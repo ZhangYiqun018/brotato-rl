@@ -219,6 +219,20 @@ BT_HD static float bt_reward_phi(BT_DEVICE BtState* s, BT_THREAD float* part) {
 BT_HD static float bt_reward_shaping(BT_DEVICE BtState* s, const BT_THREAD float* p0,
                                      int terminal) {
     if (!s->rew.on) return 0.0f;
+    if (terminal && s->rew.terminal_phi_cap > 0.0f) {
+        /* 对齐 brotato_fast_core.h:818-825：死亡终局限制势能回收上限，避免与 rw_death 叠加触发 [-1,1] 截断。 */
+        float phi_prev = 0.0f;
+        for (int i = 0; i < BT_RW_NTERMS; i++) phi_prev += p0[i];
+        float f = 0.0f;
+        if (s->hp <= 0.0f && phi_prev > 0.0f) {
+            f = -bt_clampf(0.15f * phi_prev, 0.0f, s->rew.terminal_phi_cap);
+            float ratio = f / phi_prev;
+            for (int i = 0; i < BT_RW_NTERMS; i++) s->log.rw[i] += p0[i] * ratio;
+        }
+        s->log.rw_total += f;
+        s->ep_rew_shaping += f;
+        return f;
+    }
     float p1[BT_RW_NTERMS];
     if (!terminal) (void)bt_reward_phi(s, p1);
     if (terminal) for (int i = 0; i < BT_RW_NTERMS; i++) p1[i] = 0.0f;
@@ -233,6 +247,19 @@ BT_HD static float bt_reward_shaping(BT_DEVICE BtState* s, const BT_THREAD float
     return f;
 }
 
+BT_HD static inline float bt_reward_drip_wave(BT_DEVICE BtState* s) {
+    float p = s->pending_wave_rew;
+    if (p <= 0.0f) return 0.0f;
+    float cap = s->rew.wave_drip_max;
+    if (cap <= 0.0f) return 0.0f;
+    float d = p > cap ? cap : p;
+    s->pending_wave_rew = p - d;
+    s->ep_rew_wave += d;
+    return d;
+}
+
+/* 无尽模式 W21+ 过波奖线性斜率为 rw_wave * rw_wave_scale * 0.1 / 波；
+ * 与 brotato_fast_core.h:2680（+0.08/波）对应关系：rw_wave=0.45 时 rw_wave_scale=1.78 -> +0.0801/波。 */
 BT_HD static float bt_reward_wave_bonus(BT_DEVICE BtState* s) {
     float w = (float)s->wave;
     float extra = s->rew.wave_scale;
@@ -260,6 +287,10 @@ BT_HD static void bt_reward_cfg_off(BT_DEVICE BtState* s) {
     s->rew.buy = R_BUY;
     s->rew.upgrade = R_UPGRADE;
     s->rew.dodge = R_DODGE;
+    s->rew.gold = 0.0f;
+    s->rew.wave_drip_max = 0.0f;
+    s->rew.terminal_phi_cap = 0.0f;
+    s->rew.dmg_norm = 0;
     s->rew.decay_steps = (bt_u64)0;
     for (int k = 0; k < BT_RW_NITEMS; k++) s->rew.item_w[k] = 0.0f;
     for (int k = 0; k < BT_RW_NPIVOT; k++) s->rew.pivot_family[k] = 0xFFFFu;
@@ -296,6 +327,11 @@ BT_HOST_ONLY(static inline void bt_reward_cfg_init(BT_DEVICE BtState* s, Dict* k
     BT_RW_NUM(buy, "rw_buy", R_BUY);
     BT_RW_NUM(upgrade, "rw_upgrade", R_UPGRADE);
     BT_RW_NUM(dodge, "rw_dodge", R_DODGE);
+    BT_RW_NUM(gold, "rw_gold", 0.0f);
+    BT_RW_NUM(wave_drip_max, "rw_wave_drip_max", 0.0f);
+    BT_RW_NUM(terminal_phi_cap, "rw_terminal_phi_cap", 0.0f);
+    it = dict_find(kv, "rw_dmg_norm");
+    s->rew.dmg_norm = (it != NULL && it->value != 0.0) ? 1 : 0;
     it = dict_find(kv, "rw_decay_steps");
     s->rew.decay_steps = (it != NULL && it->value > 0.0) ? (bt_u64)it->value : (bt_u64)0;
     s->rew.decay_mult = 1.0f;
@@ -317,9 +353,13 @@ BT_HOST_ONLY(static inline void bt_reward_cfg_init(BT_DEVICE BtState* s, Dict* k
         s->rew.guide_char = (unsigned short)BT_RW_GUIDE_ALL;
     }
 
-    for (int k = 0; k < BT_RW_NITEMS; k++)
-        s->rew.item_w[k] = ((it = dict_find(kv, BT_RW_ITEM_KEY[k])) != NULL)
-            ? (float)it->value : 0.0f;
+    for (int k = 0; k < BT_RW_NITEMS; k++) {
+        char key[48];
+        snprintf(key, sizeof(key), "rw_%s", BT_RW_ITEM_KEY[k]);
+        it = dict_find(kv, key);
+        if (it == NULL) it = dict_find(kv, BT_RW_ITEM_KEY[k]);
+        s->rew.item_w[k] = (it != NULL) ? (float)it->value : 0.0f;
+    }
     for (int k = 0; k < BT_RW_NPIVOT; k++) {
         char key[16];
         snprintf(key, sizeof(key), "rw_pivot_%d", k + 1);

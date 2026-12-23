@@ -4002,6 +4002,7 @@ BT_HD void bt_core_configure(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sh
     s->log.rew_buy = 0.0f;
     s->log.rew_upgrade = 0.0f;
     s->log.rew_shaping = 0.0f;
+    s->log.rew_gold = 0.0f;
     /* Keep rew fields deterministic across CPU/CUDA/Metal before any host
      * bt_reward_cfg_init runs; default scale 1.0 preserves bare-core tests. */
     s->rew.gamma = 0.99f;
@@ -4022,6 +4023,10 @@ BT_HD void bt_core_configure(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sh
     s->rew.buy = R_BUY;
     s->rew.upgrade = R_UPGRADE;
     s->rew.dodge = R_DODGE;
+    s->rew.gold = 0.0f;
+    s->rew.wave_drip_max = 0.0f;
+    s->rew.terminal_phi_cap = 0.0f;
+    s->rew.dmg_norm = 0;
     s->rew.decay_steps = (bt_u64)0;
     for (int k = 0; k < BT_RW_NITEMS; k++) s->rew.item_w[k] = 0.0f;
     for (int k = 0; k < BT_RW_NPIVOT; k++) s->rew.pivot_family[k] = 0xFFFFu;
@@ -4552,6 +4557,8 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->ep_rew_buy = 0.0f;
     s->ep_rew_upgrade = 0.0f;
     s->ep_rew_shaping = 0.0f;
+    s->ep_rew_gold = 0.0f;
+    s->pending_wave_rew = 0.0f;
     s->shop_go_pending = 0; s->shop_go_wave_reset = 0;
     s->paid_rerolls = 0; s->free_rerolls_remaining = 0;
     s->initial_free_rerolls = 0; s->has_bonus_free_reroll = 0;
@@ -4647,6 +4654,7 @@ BT_HD void bt_core_add_log(BT_DEVICE BtState* s) {
     s->log.rew_buy += s->ep_rew_buy;
     s->log.rew_upgrade += s->ep_rew_upgrade;
     s->log.rew_shaping += s->ep_rew_shaping;
+    s->log.rew_gold += s->ep_rew_gold;
 }
 /* spawner.gd:9-18: a spawner's death emits its child spawns (forward decl). */
 BT_HD static void bt_spawn_death_children(BT_DEVICE BtState* s, float x, float y, int kind, int src,
@@ -8421,6 +8429,15 @@ BT_HD static float bt_player_damage(BT_DEVICE BtState* s, double raw_dmg, int do
     return bt_player_take_damage(s, raw_dmg, dodgeable, 1, 0, attacker_slot, reward);
 }
 
+/* 对齐 brotato_fast_core.h:1314：rw_dmg_norm=1 时按 max_hp 归一化受击惩罚，防止高血量单步跌破 -1.0。 */
+BT_HD static inline float bt_reward_dmg_penalty(BT_DEVICE const BtState* s, float taken) {
+    if (taken <= 0.0f) return 0.0f;
+    if (s->rew.dmg_norm) {
+        return s->rew.dmg * bt_clampf(taken / bt_maxf(1.0f, s->p_max_hp), 0.08f, 1.0f);
+    }
+    return s->rew.dmg * taken;
+}
+
 #include "brotato_loot.h"
 /* Structure-item runtime (Garden's is_spawning turret): bt_structure_spawning_tick,
  * called from the pet block in bt_core_step.  Needs the loot consumable helpers. */
@@ -9262,13 +9279,13 @@ BT_HD static void bt_player_hitq_apply(BT_DEVICE BtState* s, BT_THREAD float* r)
             int src = (int)s->prsrc[i];
             dmg = bt_enemy_final_damage(s, s->prdmg[i], src < BT_MAX ? s->e_dmg_pct[src] : 0.0f);
             float taken_o = bt_player_damage(s, dmg, 1, src, r);
-            if (taken_o > 0.0f) *r += s->rew.dmg * taken_o;
+            if (taken_o > 0.0f) *r += bt_reward_dmg_penalty(s, taken_o);
             continue;
         }
         float taken = bt_player_damage(s, dmg, 1, (int)s->prsrc[i], r);
         s->pralive[i] = 0;             /* enemy_projectile.gd:12-13: stop on hit */
         bt_puddle_projectile(s, i);    /* enemy_projectile.gd:41-45 */
-        if (taken > 0.0f) *r += s->rew.dmg * taken;
+        if (taken > 0.0f) *r += bt_reward_dmg_penalty(s, taken);
     }
 }
 
@@ -9277,7 +9294,7 @@ BT_HD static void bt_player_contact_apply(BT_DEVICE BtState* s, BT_THREAD float*
     s->epend = -1;
     if (i >= 0 && i < BT_MAX && s->ealive[i]) {
         float taken = bt_player_damage(s, s->edmg[i], 1, i, r);
-        if (taken > 0.0f) *r += s->rew.dmg * taken;
+        if (taken > 0.0f) *r += bt_reward_dmg_penalty(s, taken);
     }
     /* The enemy-side aftermath runs for EVERY pair the flush reported, not only
      * the slot that dealt damage.  Retail's handler is deferred per reported
@@ -9613,14 +9630,14 @@ BT_HD static void bt_wave_tick_timer_step(BT_DEVICE BtState* s) {
  * A newly claimed item only homes on the NEXT walk. The pinned-engine moving
  * player/NPC oracles distinguish detection poses from callback-time Node poses.
  * Handler order here: player consumables, evil_mob gold, player gold, pet gold. */
-BT_HD static void bt_item_callback_pass(BT_DEVICE BtState* s) {
+BT_HD static int bt_item_callback_pass(BT_DEVICE BtState* s) {
     /* Non-combat core steps advance menu actions, not arena item physics.
      * The shop is a separate scene; upgrades are Main's UI after EndWaveTimer
      * (main.gd:1075-1125), not a separate Player-less scene. Do not turn retained
      * slot storage into fresh pickup callbacks during either menu phase.
      * A dead player's areas are disabled separately (player.gd:619-639), while
      * surviving mobs and pets can still receive their own area callbacks. */
-    if (s->phase != 0) return;
+    if (s->phase != 0) return 0;
     const int player_live = !bt_player_dead(s);
     if (s->end_wave_active) {
         /* The wave-end window's own flushed callbacks: the GoldBag's gold area and
@@ -9628,7 +9645,7 @@ BT_HD static void bt_item_callback_pass(BT_DEVICE BtState* s) {
          * to a live player.  Their flight is bt_loot_wave_end_step, later in the
          * frame. */
         bt_loot_wave_end_query(s, player_live);
-        return;
+        return 0;
     }
     /* After die() the player's two areas are inert (player.gd:619-639), so its own
      * claims and takes are skipped below -- but the evil_mobs' and the pets' own
@@ -9668,6 +9685,7 @@ BT_HD static void bt_item_callback_pass(BT_DEVICE BtState* s) {
      * gold (`attracted_by == null`, or an instant_gold_attracting drop which homes
      * from any distance), then the ItemPickupArea bank.  Gold/XP are 1:1
      * (main.gd:844-854). */
+    int gold_collected = 0;
     for (int m = 0; player_live && m < (int)s->mat_used; m++) {
         if (!s->matalive[m]) continue;
         if (s->mat_by[m] != 0 || s->mat_attr[m] == 2) continue;   /* a pet owns it */
@@ -9708,6 +9726,7 @@ BT_HD static void bt_item_callback_pass(BT_DEVICE BtState* s) {
             bt_drain_death_events(s);
             s->materials += (float)val;
             bt_progress_add_xp(s, (float)val);
+            if (val > 0) gold_collected += val;
             s->matalive[m] = 0;
             s->matcount--;
             s->mat_attr[m] = 0;
@@ -9717,7 +9736,8 @@ BT_HD static void bt_item_callback_pass(BT_DEVICE BtState* s) {
     }
 
     /* 4. pet gold areas (the Lootworm's own claim/eat plus the player's steal). */
-    bt_pet_gold_query(s, player_live);
+    gold_collected += bt_pet_gold_query(s, player_live);
+    return gold_collected;
 }
 
 BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
@@ -9806,8 +9826,11 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         BT_SERIAL({
             s->time_left -= (bt_clock_t)BT_DT;
             if (s->time_left < (bt_clock_t)0.0f) s->time_left = (bt_clock_t)0.0f;
-            *reward = bt_reward_shaping(s, rw_p0, 0);
-            s->episode_return += *reward;
+            float step_r = bt_reward_shaping(s, rw_p0, 0);
+            float drip = bt_reward_drip_wave(s);
+            if (drip != 0.0f) step_r += drip;
+            *reward = step_r;
+            s->episode_return += step_r;
             /* Same fail-closed latch as the shop and combat paths: the frame
              * that builds a new arena must not hide a capacity loss. */
             bt_capacity_latch_scan(s);
@@ -9828,8 +9851,11 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                                        : bt_progress_shop_action(s, action);
             if (was_upgrade) s->ep_rew_upgrade += base_r;
             else s->ep_rew_buy += base_r;
-            *reward = base_r + bt_reward_shaping(s, rw_p0, 0);
-            s->episode_return += *reward;
+            float step_r = base_r + bt_reward_shaping(s, rw_p0, 0);
+            float drip = bt_reward_drip_wave(s);
+            if (drip != 0.0f) step_r += drip;
+            *reward = step_r;
+            s->episode_return += step_r;
             /* Same fail-closed latch as the combat path below: a shop/level-up frame
              * must not be the one that hides a capacity loss. */
             bt_capacity_latch_scan(s);
@@ -10993,6 +11019,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             bt_combat_audio_run_lost(s);
             bt_combat_audio_end_wave(s);
             s->done = 1;
+            s->pending_wave_rew = 0.0f;
             s->ep_rew_death += s->rew.death;
         });
         r += s->rew.death;
@@ -11032,8 +11059,12 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         s->birth_audio_head = s->birth_audio_count = 0; /* main.gd:1078-1079 */
         s->main_audio_head = s->main_audio_count = 0;
         float wb = bt_reward_wave_bonus(s);
-        r += wb;
-        s->ep_rew_wave += wb;
+        if (s->rew.wave_drip_max > 0.0f) {
+            s->pending_wave_rew += wb;
+        } else {
+            r += wb;
+            s->ep_rew_wave += wb;
+        }
         if (s->wave == BT_WAVES && !s->endless) {
             s->cleared_game = 1;
             s->won = 1;
@@ -11045,7 +11076,11 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             bt_combat_audio_end_wave(s);
             bt_combat_audio_run_won(s);
             s->done = 1;
-            r += s->rew.win;
+            if (s->rew.wave_drip_max > 0.0f) {
+                if (s->rew.win != 0.0f) s->pending_wave_rew += s->rew.win;
+            } else {
+                r += s->rew.win;
+            }
         } else {
             /* Campaign waves 1..19, and (in endless) wave 20 and every wave past
              * it: main.gd:_set_run_states leaves _is_run_won false for an endless
@@ -11098,12 +11133,23 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
     /* Publish the next query flush in the returned snapshot: the bridge records
      * after that flush, before its next node walk. Detection uses this walk's
      * item/player poses and the NPC Area poses retained in ehx/pet_hx. */
-    BT_SERIAL( bt_item_callback_pass(s); );
+    BT_SERIAL({
+        int gold_collected = bt_item_callback_pass(s);
+        if (gold_collected > 0 && s->rew.gold != 0.0f) {
+            float gr = s->rew.gold * (float)gold_collected;
+            r += gr;
+            s->ep_rew_gold += gr;
+        }
+    });
     /* F = gamma*Phi(s') - Phi(s) for this transition (brotato_reward.h).  The
      * next statement's state is still the end-of-transition state: bt_core_reset
      * only runs below, so Phi(s') is read here.  On an episode end Phi is taken
      * as 0 (episodic convention) and the transition pays -Phi(s). */
     BT_SERIAL({
+        if (!s->done || !bt_player_dead(s)) {
+            float drip = bt_reward_drip_wave(s);
+            if (drip != 0.0f) r += drip;
+        }
         r += bt_reward_shaping(s, rw_p0, s->done);
         *reward = r;
         s->episode_return += r;

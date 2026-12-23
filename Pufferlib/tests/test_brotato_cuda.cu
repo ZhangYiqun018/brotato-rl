@@ -2677,14 +2677,8 @@ int main(int argc, char **argv) {
                 }
                 lact[i] = (float)a;
                 float tm = 0.0f;
-                int count = lhost[i].phase == 0 && !lhost[i].shop_go_pending ? repeat : 1;
-                lhrew[i] = 0;
-                for (int j = 0; j < count; j++) {
-                    float r;
-                    bt_core_step(&lhost[i], a, &lhobs[(size_t)i * BT_OBS_SIZE], &r, &tm);
-                    lhrew[i] += r;
-                    if (tm || lhost[i].phase != 0 || lhost[i].shop_go_pending) break;
-                }
+                lhrew[i] = 0.0f;
+                bt_step_repeat(&lhost[i], a, &lhobs[(size_t)i * BT_OBS_SIZE], &lhrew[i], &tm, repeat);
                 lhterm[i] = tm;
                 bt_action_mask(&lhost[i], lhmask.data() + i * BT_ACTIONS);
                 if (lhost[i].phase == 1 && lhost[i].shop_actions_used == 2) {
@@ -2752,6 +2746,12 @@ int main(int argc, char **argv) {
         require(feq((float)dict_get(&lout, "rew_buy"), 0.0f), "L CUDA puf_log rew_buy");
         require(feq((float)dict_get(&lout, "rew_upgrade"), 0.0f), "L CUDA puf_log rew_upgrade");
         require(feq((float)dict_get(&lout, "rew_shaping"), -0.45f), "L CUDA puf_log rew_shaping");
+        if (repeat > 1) {
+            puf_vec_log_extra(lenvs_d, NL, &lout);
+            require((float)dict_get(&lout, "rw_clamp_loss") > 0.0f &&
+                    (float)dict_get(&lout, "rw_clamp_frac") > 0.0f,
+                    "L CUDA v2 reports positive rw_clamp_loss and rw_clamp_frac");
+        }
         dict_clear(&lout);
 
         puf_close(lenvs_d);
@@ -2895,6 +2895,192 @@ int main(int argc, char **argv) {
         cudaFree(md); cudaFree(mobs_thread_d); cudaFree(mobs_warp_d);
         std::printf("M. v8 obs (%d floats) CPU vs GPU thread & GPU 32-lane warp bit-exact parity (%d envs) PASS\n",
                     (int)BT_OBS_SIZE, NM);
+    }
+
+    // N. F20 normalized rewards (rw_gold, rw_dmg_norm, rw_wave_drip_max, rw_terminal_phi_cap)
+    //    and [-1, 1] clamp monitoring (rw_clamp_loss, rw_clamp_frac): CPU/CUDA bit-exact parity
+    //    across K=1 and K=2, plus zero clamp loss verification under v3 profile.
+    for (int repeat : {1, 2}) {
+        constexpr int NN = 4;
+        constexpr int NSTEPS = 320;
+        Dict *dn = make_kwargs(0, 1, "demon", "weapon_ghost_scepter", 1, 0, 0, 0, 0, 1, 0);
+        dict_set(dn, "action_repeat", repeat);
+        dict_set(dn, "difficulty", 6.0);
+        dict_set(dn, "shop_action_budget", 64.0);
+        dict_set(dn, "rw_buy", 0.0);
+        dict_set(dn, "rw_upgrade", 0.0);
+        dict_set(dn, "rw_regen", 0.0);
+        dict_set(dn, "rw_herd", 0.0);
+        dict_set(dn, "rw_dodge", 0.0);
+        dict_set(dn, "rw_win", 0.0);
+        dict_set(dn, "rw_scale", 1.0);
+        dict_set(dn, "rw_gamma", 0.9995);
+        dict_set(dn, "rw_wave", 0.45);
+        dict_set(dn, "rw_wave_scale", 1.78);
+        dict_set(dn, "rw_wave_drip_max", 0.20);
+        dict_set(dn, "rw_kill", 0.0020);
+        dict_set(dn, "rw_gold", 0.0015);
+        dict_set(dn, "rw_dmg", -0.08);
+        dict_set(dn, "rw_dmg_norm", 1.0);
+        dict_set(dn, "rw_death", -0.70);
+        dict_set(dn, "rw_terminal_phi_cap", 0.20);
+        dict_set(dn, "rw_hp", 0.080);
+        dict_set(dn, "rw_harvest", 0.055);
+        dict_set(dn, "rw_luck", 0.028);
+        dict_set(dn, "rw_materials", 0.022);
+        dict_set(dn, "rw_late_wave", 12.0);
+        dict_set(dn, "rw_items", 0.045);
+        dict_set(dn, "rw_pivot", 0.060);
+        dict_set(dn, "rw_damage", 0.025);
+        dict_set(dn, "rw_auto_role", 0.05);
+        dict_set(dn, "rw_item_padding", 0.048);
+        dict_set(dn, "rw_item_tardigrade", 0.060);
+
+        obs_t *obs_d = nullptr;
+        float *act_d = nullptr, *rew_d = nullptr, *term_d = nullptr;
+        unsigned char *nmask_d = nullptr;
+        ck(cudaMalloc(&obs_d, (size_t)NN * BT_OBS_SIZE * sizeof(obs_t)), "n obs");
+        ck(cudaMalloc(&act_d, (size_t)NN * NUM_ATNS * sizeof(float)), "n act");
+        ck(cudaMalloc(&rew_d, (size_t)NN * sizeof(float)), "n rew");
+        ck(cudaMalloc(&term_d, (size_t)NN * sizeof(float)), "n term");
+        ck(cudaMalloc(&nmask_d, (size_t)NN * BT_ACTIONS), "n mask");
+
+        Env *nenvs_d = puf_vec_create(NN, dn, obs_d, act_d, rew_d, term_d);
+        puf_bind_action_mask(nmask_d, BT_ACTIONS);
+
+        std::vector<Env> ndev(NN);
+        std::vector<BtState> nhost(NN);
+        std::vector<BtStepStats> nhsteps(NN);
+        for (int i = 0; i < NN; i++) std::memset(&nhsteps[i], 0, sizeof(BtStepStats));
+        std::vector<float> nhobs((size_t)NN * BT_OBS_SIZE, 0.0f), ndobs((size_t)NN * BT_OBS_SIZE, 0.0f);
+        std::vector<float> nhrew(NN, 0.0f), ndrew(NN, 0.0f), nhterm(NN, 0.0f), ndterm(NN, 0.0f), nact(NN, 0.0f);
+        std::vector<unsigned char> nhmask((size_t)NN * BT_ACTIONS), ndmask((size_t)NN * BT_ACTIONS);
+
+        unsigned short nch = bt_character_id_from_name("demon");
+        unsigned short nwp = (unsigned short)bt_weapon_id_from_name("weapon_ghost_scepter");
+        ck(cudaMemcpy(ndev.data(), nenvs_d, (size_t)NN * sizeof(Env), cudaMemcpyDeviceToHost), "n d2h init");
+        for (int i = 0; i < NN; i++) {
+            std::memset(&nhost[i], 0, sizeof(BtState));
+            bt_core_init_rng(&nhost[i], seed_for(i), 0, 1, nch, nwp, 0u);
+            nhost[i].particles_rng = 0;
+            nhost[i].invulnerable = 0;
+            nhost[i].endless = 1;
+            nhost[i].difficulty = 6;
+            nhost[i].shop_action_budget = 64;
+            nhost[i].wave_ovr = 2.0f;
+#if !defined(__CUDA_ARCH__)
+            bt_reward_cfg_init(&nhost[i], dn);
+#endif
+            bt_core_reset(&nhost[i]);
+            ndev[i].state.wave_ovr = 2.0f;
+            require(feq(ndev[i].state.rew.gold, 0.0015f) &&
+                    ndev[i].state.rew.dmg_norm == 1 &&
+                    feq(ndev[i].state.rew.wave_drip_max, 0.20f) &&
+                    feq(ndev[i].state.rew.terminal_phi_cap, 0.20f) &&
+                    feq(ndev[i].state.rew.item_w[0], 0.048f) &&
+                    feq(ndev[i].state.rew.item_w[8], 0.060f),
+                    "N CUDA init received v3 BtReward weights", i);
+        }
+        ck(cudaMemcpy(nenvs_d, ndev.data(), (size_t)NN * sizeof(Env), cudaMemcpyHostToDevice), "n h2d ovr");
+        puf_reset(nenvs_d);
+        ck(cudaDeviceSynchronize(), "n reset");
+
+        // Place guaranteed floor gold on env 0..NN-1 so rw_gold fires deterministically on both CPU and GPU.
+        ck(cudaMemcpy(ndev.data(), nenvs_d, (size_t)NN * sizeof(Env), cudaMemcpyDeviceToHost), "n d2h post-reset");
+        for (int i = 0; i < NN; i++) {
+            auto seed_gold = [](BtState &st) {
+                st.matalive[0] = 1;
+                st.matcount = 1;
+                st.mat_used = 1;
+                st.matx[0] = st.px;
+                st.maty[0] = st.py;
+                st.matval[0] = 15;
+                st.mat_mob[0] = -1;
+                st.mat_by[0] = 0;
+                st.mat_attr[0] = 1;
+                st.mat_arc[0][BT_LOOT_ARC_MON] = 1.0f;
+                st.mat_rot[0] = 0.0f;
+            };
+            seed_gold(nhost[i]);
+            seed_gold(ndev[i].state);
+        }
+        ck(cudaMemcpy(nenvs_d, ndev.data(), (size_t)NN * sizeof(Env), cudaMemcpyHostToDevice), "n h2d gold");
+
+        int saw_gold = 0, saw_drip = 0, saw_death = 0;
+        for (int t = 0; t < NSTEPS; t++) {
+            // Force a clean death on env 0 once in combat after wave clear + drip to verify terminal_phi_cap.
+            if (!saw_death && t >= 260 && nhost[0].phase == 0 && !nhost[0].shop_go_pending) {
+                nhost[0].hp = 0.0f;
+                ck(cudaMemset(&nenvs_d[0].state.hp, 0, sizeof(float)), "n force death");
+            }
+            for (int i = 0; i < NN; i++) {
+                int a = 1 + ((t + i * 5) / 8) % 8;
+                if (nhost[i].phase == 2) {
+                    a = (nhost[i].crate_kind != BT_SHOP_NONE) ? BT_ACT_CRATE_TAKE : 0;
+                } else if (nhost[i].phase == 1) {
+                    a = (nhost[i].shop_actions_used < 2) ? nhost[i].shop_actions_used : BT_ACT_SKIP;
+                }
+                nact[i] = (float)a;
+                float tm = 0.0f;
+                nhrew[i] = 0.0f;
+                int frames = bt_step_repeat(&nhost[i], a, &nhobs[(size_t)i * BT_OBS_SIZE], &nhrew[i], &tm, repeat);
+                bt_record_step(&nhsteps[i], frames, nhrew[i], tm);
+                nhterm[i] = tm;
+                bt_action_mask(&nhost[i], nhmask.data() + (size_t)i * BT_ACTIONS);
+                if (nhost[i].ep_rew_gold > 0.0f || nhost[i].log.rew_gold > 0.0f) saw_gold = 1;
+                if (nhost[i].pending_wave_rew > 0.0f || nhost[i].ep_rew_wave > 0.0f || nhost[i].log.rew_wave > 0.0f) saw_drip = 1;
+                if (tm != 0.0f) saw_death = 1;
+            }
+            ck(cudaMemcpy(act_d, nact.data(), (size_t)NN * sizeof(float), cudaMemcpyHostToDevice), "n h2d act");
+            puf_step(nenvs_d);
+            ck(cudaDeviceSynchronize(), "n step");
+            ck(cudaMemcpy(ndmask.data(), nmask_d, ndmask.size(), cudaMemcpyDeviceToHost), "n d2h mask");
+            ck(cudaMemcpy(ndobs.data(), obs_d, ndobs.size() * sizeof(float), cudaMemcpyDeviceToHost), "n d2h obs");
+            ck(cudaMemcpy(ndterm.data(), term_d, (size_t)NN * sizeof(float), cudaMemcpyDeviceToHost), "n d2h term");
+            ck(cudaMemcpy(ndrew.data(), rew_d, (size_t)NN * sizeof(float), cudaMemcpyDeviceToHost), "n d2h rew");
+            require(ndmask == nhmask && ndterm == nhterm, "N mask and terminal parity", t);
+            require(!std::memcmp(ndobs.data(), nhobs.data(), ndobs.size() * sizeof(float)), "N obs parity", t);
+            for (int i = 0; i < NN; i++) {
+                if (!feq(ndrew[i], nhrew[i])) {
+                    fail("N v3 reward CPU/CUDA mismatch at step " + std::to_string(t) +
+                         " dev=" + std::to_string(ndrew[i]) + " host=" + std::to_string(nhrew[i]), i);
+                }
+            }
+        }
+        bt_gpu_layout_pack(nenvs_d, 0, NN);
+        ck(cudaMemcpy(ndev.data(), nenvs_d, (size_t)NN * sizeof(Env), cudaMemcpyDeviceToHost), "n d2h final");
+        require(saw_gold == 1 && saw_drip == 1 && saw_death == 1,
+                "N exercised rw_gold pickup, wave drip, and death under v3 config");
+        for (int i = 0; i < NN; i++) {
+            require(feq(nhsteps[i].completed_clamp_loss, 0.0f) && feq(nhsteps[i].completed_clamp_frac, 0.0f),
+                    "N v3 zero clamp loss/frac on completed episodes", i);
+            require(feq(nhsteps[i].episode_clamp_sum, 0.0f) && nhsteps[i].episode_clamp_cnt == 0,
+                    "N v3 zero clamp sum/cnt on active episode", i);
+            require(std::memcmp(&nhsteps[i], &ndev[i].steps, sizeof(BtStepStats)) == 0,
+                    "N v3 BtStepStats CPU/CUDA bit-exact parity", i);
+            std::string bad = compare_state_bytes(nhost[i], ndev[i].state, nullptr);
+            if (!bad.empty()) fail("N v3 reward CPU/CUDA state parity: " + bad, i);
+        }
+
+        // Verify CUDA puf_log + puf_vec_log_extra export rew_gold, rw_clamp_loss, rw_clamp_frac.
+        Log nlog;
+        std::memset(&nlog, 0, sizeof(nlog));
+        nlog.n = 1.0f;
+        nlog.rew_gold = 0.135f;
+        Dict nout = {0};
+        puf_log(&nlog, &nout);
+        puf_vec_log_extra(nenvs_d, NN, &nout);
+        require(feq((float)dict_get(&nout, "rew_gold"), 0.135f), "N CUDA puf_log rew_gold");
+        require(feq((float)dict_get(&nout, "rw_clamp_loss"), 0.0f), "N CUDA puf_vec_log_extra v3 rw_clamp_loss == 0");
+        require(feq((float)dict_get(&nout, "rw_clamp_frac"), 0.0f), "N CUDA puf_vec_log_extra v3 rw_clamp_frac == 0");
+        dict_clear(&nout);
+
+        puf_close(nenvs_d);
+        cudaFree(nmask_d);
+        cudaFree(obs_d); cudaFree(act_d); cudaFree(rew_d); cudaFree(term_d);
+        dict_clear(dn); std::free(dn);
+        std::printf("N. F20 v3 normalized rewards & clamp monitoring CPU/CUDA parity (%d steps, K=%d) PASS\n",
+                    NSTEPS, repeat);
     }
 
     std::printf("PASS: device kernel is bit-exact with the host core over every compared field\n");

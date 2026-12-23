@@ -188,7 +188,7 @@ __global__ void btfw_step_kernel(BtState* __restrict__ base, size_t stride,
         float r = 0.0f, t = 0.0f;
         int frames = bt_step_repeat(s, a, o, &r, &t, repeat);
         if (BTF_LANE32 == 0) {
-            if (stats) bt_record_step((BtStepStats*)((char*)stats + env * stride), frames, t);
+            if (stats) bt_record_step((BtStepStats*)((char*)stats + env * stride), frames, r, t);
             if (rewards) rewards[(size_t)h * (size_t)n + (size_t)env] = r;
             if (terminals) terminals[(size_t)h * (size_t)n + (size_t)env] = t;
             if (masks) btfw_write_mask(s, masks + (size_t)env * (size_t)mask_size, mask_size);

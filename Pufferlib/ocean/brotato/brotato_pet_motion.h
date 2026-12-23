@@ -545,9 +545,10 @@ BT_HD static void bt_pet_lootworm(BT_DEVICE BtState* s, int p, BT_CONST_PTR(BtPe
  * The item/player poses are current; pet_hx/pet_hy retain the Node/Area pose
  * tested by the physics step, one integration behind pet_x/pet_y.
  * Handler order: player's steal, pet's unclaimed-gold claim, then its eat. */
-BT_HD static void bt_pet_gold_query(BT_DEVICE BtState* s, int player_live) {
+BT_HD static int bt_pet_gold_query(BT_DEVICE BtState* s, int player_live) {
     int ai = bt_pet_ai_index(BT_ITEMEFF_LOOTWORM);
-    if (ai < 0) return;
+    if (ai < 0) return 0;
+    int collected = 0;
     BT_CONST_PTR(BtPetAI) A = &BT_PET_AI[ai];
     for (int m = 0; m < (int)s->mat_used; m++) {
         if (!s->matalive[m]) continue;
@@ -597,11 +598,13 @@ BT_HD static void bt_pet_gold_query(BT_DEVICE BtState* s, int player_live) {
             bt_drain_death_events(s);
             s->materials += (float)value;
             bt_progress_add_xp(s, (float)value);
+            if (value > 0) collected += value;
             s->matalive[m] = 0; s->matcount--;
             s->mat_by[m] = 0; s->mat_attr[m] = 0;
             break;
         }
     }
+    return collected;
 }
 
 /* The item.gd movement for gold the core's material pass skips: a pet-owned

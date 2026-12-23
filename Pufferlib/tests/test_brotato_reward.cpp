@@ -34,6 +34,7 @@
  */
 
 #include "../ocean/brotato/brotato_core.h"
+#include "../ocean/brotato/brotato_action_repeat.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -341,6 +342,173 @@ int main(void) {
         check_near(r, -15.0f, 1e-5f, "death pays rw_death == -15.0");
         check_near(c->log.rew_death, -15.0f, 1e-5f, "log.rew_death flushed == -15.0");
         check_near(c->ep_rew_death, 0.0f, 1e-6f, "ep_rew_death zeroed after autoreset");
+    }
+
+    printf("[8] F20 normalized rewards (rw_gold, rw_dmg_norm, rw_wave_drip_max, rw_terminal_phi_cap) & clamp tracking\n");
+    {
+        BtState* c = &g_scratch;
+
+        // (a) rw_gold: combat floor pickup pays rw_gold * collected; wave-end bag & shop recycle do not.
+        memset(c, 0, sizeof(*c));
+        bt_core_init_rng(c, 101u, 0, 1, BT_CHARACTER_DEMON,
+                         (unsigned short)bt_weapon_id_from_name("weapon_ghost_scepter"), 0u);
+        c->particles_rng = 0;
+        c->rew.regen = 0.0f;
+        c->rew.gold = 0.0015f;
+        bt_core_reset(c);
+        c->e_used = 0;
+        c->matalive[0] = 1;
+        c->matcount = 1;
+        c->mat_used = 1;
+        c->matx[0] = c->px;
+        c->maty[0] = c->py;
+        c->matval[0] = 10;
+        c->mat_mob[0] = -1;
+        c->mat_by[0] = 0;
+        c->mat_attr[0] = 1;
+        c->mat_arc[0][BT_LOOT_ARC_MON] = 1.0f;
+        c->mat_rot[0] = 0.0f;
+        float r = 0.0f, tm = 0.0f;
+        bt_core_step(c, BT_ACT_HOLD, g_obs, &r, &tm);
+        check_near(c->ep_rew_gold, 0.015f, 1e-6f, "combat floor material pickup pays rw_gold * 10 == 0.015");
+        check_near(r, 0.015f, 1e-6f, "step reward equals rw_gold * 10 when no other reward fires");
+
+        // Wave-end bag banking must not pay rw_gold.
+        c->end_wave_active = 1;
+        c->end_wave_timer = 10;
+        c->matalive[0] = 1;
+        c->matcount = 1;
+        c->mat_used = 1;
+        float bx = 0.0f, by = 0.0f;
+        bt_loot_bag_pos(c, &bx, &by);
+        c->matx[0] = bx;
+        c->maty[0] = by;
+        c->matval[0] = 20;
+        c->mat_arc[0][BT_LOOT_ARC_MON] = 1.0f;
+        c->mat_rot[0] = 0.0f;
+        float gold_before = c->ep_rew_gold;
+        bt_core_step(c, BT_ACT_HOLD, g_obs, &r, &tm);
+        check_near(c->ep_rew_gold, gold_before, 1e-6f, "wave-end bag banking does not pay rw_gold");
+
+        // Shop weapon recycle must not pay rw_gold.
+        c->phase = 1;
+        c->end_wave_active = 0;
+        c->rew.buy = 0.0f;
+        bt_core_step(c, BT_ACT_RECYCLE0, g_obs, &r, &tm);
+        check_near(c->ep_rew_gold, gold_before, 1e-6f, "shop weapon recycle does not pay rw_gold");
+
+        // (b) rw_dmg_norm: raw vs max_hp-normalized clamp [0.08, 1.0].
+        bt_core_reset(c);
+        c->p_max_hp = 500.0f;
+        c->rew.dmg = -0.08f;
+        c->rew.dmg_norm = 0;
+        check_near(bt_reward_dmg_penalty(c, 50.0f), -4.0f, 1e-6f, "rw_dmg_norm=0 uses raw taken * rw_dmg");
+        c->rew.dmg_norm = 1;
+        check_near(bt_reward_dmg_penalty(c, 1.0f), -0.08f * 0.08f, 1e-6f, "rw_dmg_norm=1 lower clamp at 0.08");
+        check_near(bt_reward_dmg_penalty(c, 250.0f), -0.08f * 0.50f, 1e-6f, "rw_dmg_norm=1 scales taken/max_hp");
+        check_near(bt_reward_dmg_penalty(c, 900.0f), -0.08f * 1.00f, 1e-6f, "rw_dmg_norm=1 upper clamp at 1.0");
+
+        // (c) rw_wave_drip_max: drips at most cap per frame, zeroed on death.
+        c->endless = 1;
+        c->rew.wave = 0.45f;
+        c->rew.wave_scale = 1.78f;
+        c->rew.wave_drip_max = 0.20f;
+        c->rew.regen = 0.0f;
+        c->rew.death = -0.70f;
+        bt_core_reset(c);
+        c->wave = 30;
+        check_near(bt_reward_wave_bonus(c), 0.45f * (1.0f + 1.78f * 1.0f), 1e-5f, "v3 wave 30 bonus == 1.251");
+        c->wave = 1;
+        c->time_left = 0.0f;
+        c->hp = c->p_max_hp;
+        c->e_used = 0;
+        bt_step_repeat(c, BT_ACT_HOLD, g_obs, &r, &tm, 1);
+        check_near(r, 0.20f, 1e-6f, "K=1 wave 1 clear drips 0.20 on first frame");
+        check_near(c->pending_wave_rew, 0.25f, 1e-6f, "K=1 pending_wave_rew == 0.25");
+        // Death before finishing drip clears pending_wave_rew and does not drip on death step.
+        c->hp = 0.0f;
+        bt_step_repeat(c, BT_ACT_HOLD, g_obs, &r, &tm, 2);
+        check(tm == 1.0f, "death terminates during pending wave drip");
+        check_near(r, -0.70f, 1e-6f, "death step pays -0.70 without dripping leftover wave bonus");
+        check_near(c->log.rew_wave, 0.20f, 1e-5f, "log.rew_wave equals actually dripped 0.20");
+        check_near(c->pending_wave_rew, 0.0f, 1e-6f, "pending_wave_rew zeroed after death");
+
+        // Wave 30 (1.251 bonus) under K=2 drips 0.20/frame = 0.40 per K=2 decision step (< 1.0).
+        bt_core_reset(c);
+        c->wave = 30;
+        c->time_left = 0.0f;
+        c->hp = c->p_max_hp;
+        c->e_used = 0;
+        bt_step_repeat(c, BT_ACT_HOLD, g_obs, &r, &tm, 2);
+        check_near(r, 0.40f, 1e-5f, "K=2 wave 30 drips 0.20 x 2 == 0.40");
+        check_near(c->pending_wave_rew, 1.251f - 0.40f, 1e-4f, "K=2 pending_wave_rew remaining == 0.851");
+
+        // Campaign wave-20 win with rw_wave_drip_max writes rw_wave + rw_win to pending_wave_rew and caps step at drip_max.
+        c->endless = 0;
+        c->rew.win = 5.0f;
+        bt_core_reset(c);
+        c->wave = BT_WAVES;
+        c->time_left = 0.0f;
+        c->hp = c->p_max_hp;
+        c->e_used = 0;
+        bt_step_repeat(c, BT_ACT_HOLD, g_obs, &r, &tm, 1);
+        check(tm == 1.0f, "campaign wave-20 win terminates");
+        check_near(r, 0.20f, 1e-6f, "campaign wave-20 win with drip caps final step reward at rw_wave_drip_max");
+
+        // (d) rw_terminal_phi_cap: death caps decay to -clamp(0.15*phi, 0, cap); non-death terminal is 0.
+        c->endless = 1;
+        c->rew.wave_drip_max = 0.0f;
+        c->rew.gamma = 0.9995f;
+        c->rew.scale = 1.0f;
+        c->rew.hp = 0.5f;
+        c->rew.on = 1;
+        c->rew.terminal_phi_cap = 0.20f;
+        bt_core_reset(c);
+        c->stat_raw[BT_RW_STAT_MAX_HP] = 100.0f; // sqrt(100)*0.5 = 5.0 -> 0.15*5 = 0.75 -> capped at 0.20
+        float p0[BT_RW_NTERMS];
+        float phi_large = bt_reward_phi(c, p0);
+        check_near(phi_large, 5.0f, 1e-5f, "phi_large == 5.0");
+        c->hp = 0.0f;
+        float f_death_cap = bt_reward_shaping(c, p0, 1);
+        check_near(f_death_cap, -0.20f, 1e-6f, "death terminal_phi_cap caps large phi decay at -0.20");
+        // Small phi below cap: 0.15 * 0.5 = 0.075.
+        c->stat_raw[BT_RW_STAT_MAX_HP] = 1.0f; // sqrt(1)*0.5 = 0.5 -> 0.15*0.5 = 0.075
+        float phi_small = bt_reward_phi(c, p0);
+        check_near(phi_small, 0.5f, 1e-5f, "phi_small == 0.5");
+        float f_death_small = bt_reward_shaping(c, p0, 1);
+        check_near(f_death_small, -0.075f, 1e-6f, "death terminal_phi_cap scales small phi as -0.15*phi");
+        // Non-death terminal (hp > 0) pays 0.0f.
+        c->hp = 10.0f;
+        float f_non_death = bt_reward_shaping(c, p0, 1);
+        check_near(f_non_death, 0.0f, 1e-6f, "non-death terminal with terminal_phi_cap pays 0.0");
+
+        // (e) rw_clamp_loss & rw_clamp_frac across K=1 and K=2 decision steps via BtStepStats.
+        memset(c, 0, sizeof(*c));
+        bt_core_init_rng(c, 102u, 0, 1, BT_CHARACTER_DEMON,
+                         (unsigned short)bt_weapon_id_from_name("weapon_ghost_scepter"), 0u);
+        c->particles_rng = 0;
+        c->endless = 1;
+        c->rew.regen = 0.60f; // hp < 0.85*max_hp pays +0.60/frame -> K=2 step pays +1.20 -> clamp loss 0.20!
+        c->rew.death = -0.50f;
+        bt_core_reset(c);
+        c->e_used = 0;
+        c->hp = c->p_max_hp * 0.5f;
+        BtStepStats st_k2 = {0};
+        // Decision 1 (K=2): 2 frames x 0.60 = 1.20 -> clamp loss +0.20, clamp cnt = 1.
+        int f1 = bt_step_repeat(c, BT_ACT_HOLD, g_obs, &r, &tm, 2);
+        bt_record_step(&st_k2, f1, r, tm);
+        check_near(r, 1.20f, 1e-5f, "K=2 sums two 0.60 frames to 1.20");
+        check_near(st_k2.episode_clamp_sum, 0.20f, 1e-5f, "K=2 tracks clamp loss 0.20 on combined decision reward");
+        check(st_k2.episode_clamp_cnt == 1 && st_k2.episode_decisions == 1, "K=2 records 1 clamped decision out of 1");
+        // Decision 2 (K=2, death on frame 1): regen 0.60 + death -0.50 = +0.10 (unclamped).
+        c->hp = 0.0f;
+        int f2 = bt_step_repeat(c, BT_ACT_HOLD, g_obs, &r, &tm, 2);
+        bt_record_step(&st_k2, f2, r, tm);
+        check(tm == 1.0f, "K=2 death terminates episode");
+        check_near(st_k2.completed_clamp_loss, 0.20f, 1e-5f, "completed_clamp_loss == 0.20");
+        check_near(st_k2.completed_clamp_frac, 0.50f, 1e-5f, "completed_clamp_frac == 1/2 == 0.50");
+        check_near(st_k2.episode_clamp_sum, 0.0f, 1e-6f, "episode_clamp_sum reset after episode end");
+        check(st_k2.episode_clamp_cnt == 0 && st_k2.episode_decisions == 0, "episode_clamp_cnt/decisions reset after episode end");
     }
 
     printf("%d checks, %d failures\n", g_checks, g_failures);

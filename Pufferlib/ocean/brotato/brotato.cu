@@ -264,7 +264,7 @@ __global__ void bt_gpu_reset_kernel(Env* __restrict__ envs,
         if (threadIdx.x != 0) return;
         if (redraw) bt_roster_configure(s, &roster->config, &draws[i], &run, order_hurts);
     }
-    envs[i].steps.episode_decisions = 0;
+    bt_reset_step_episode(&envs[i].steps);
     bt_core_reset(s);
     bt_core_observe(s, observations + (long)i * OBS_SIZE);
     if (rewards) {
@@ -314,7 +314,7 @@ __global__ void bt_gpu_step_kernel(Env* __restrict__ envs,
     if (defer_reset) envs[idx].state.defer_reset = 1;
     int frames = bt_step_repeat(&envs[idx].state, (int)action,
         observations + (long)idx * OBS_SIZE, rewards + idx, terminals + idx, repeat);
-    bt_record_step(&envs[idx].steps, frames, terminals[idx]);
+    bt_record_step(&envs[idx].steps, frames, rewards[idx], terminals[idx]);
     if (defer_reset) envs[idx].state.defer_reset = 0;
     if (curr_inbox != NULL) {
         float cur_fn = envs[idx].state.log.n - envs[idx].state.log.snapshot_starts;
@@ -543,6 +543,8 @@ __global__ void bt_gpu_char_log_reduce_kernel(const Env* __restrict__ envs, int 
     atomicAdd(&snap_log[8], (float)envs[i].steps.frames);
     atomicAdd(&snap_log[9], (float)envs[i].steps.decisions);
     atomicAdd(&snap_log[10], (float)envs[i].steps.completed_decisions);
+    atomicAdd(&snap_log[11], envs[i].steps.completed_clamp_loss);
+    atomicAdd(&snap_log[12], envs[i].steps.completed_clamp_frac);
     atomicAdd(&snap_log[5], (float)envs[i].state.difficulty);
     float n = envs[i].log.n;
     if (n <= 0.0f) return;
@@ -824,7 +826,7 @@ Env* puf_vec_create(int n, Dict* env_kwargs,
 
     bt_gpu_check(cudaMalloc((void**)&g_gpu.diff_perf_d, (size_t)BT_NDIFFICULTIES * sizeof(float)), "diff_perf_d");
     bt_gpu_check(cudaMalloc((void**)&g_gpu.diff_n_d, (size_t)BT_NDIFFICULTIES * sizeof(float)), "diff_n_d");
-    bt_gpu_check(cudaMalloc((void**)&g_gpu.snap_log_d, 11 * sizeof(float)), "snap_log_d");
+    bt_gpu_check(cudaMalloc((void**)&g_gpu.snap_log_d, 13 * sizeof(float)), "snap_log_d");
     g_gpu.decay_steps = rew_cfg.decay_steps;
 
     BtSnapConfig snap_cfg = {};
@@ -1146,6 +1148,7 @@ void puf_log(Log* log, Dict* out) {
     dict_set(out, "rew_buy", log->rew_buy);
     dict_set(out, "rew_upgrade", log->rew_upgrade);
     dict_set(out, "rew_shaping", log->rew_shaping);
+    dict_set(out, "rew_gold", log->rew_gold);
 #ifndef __CUDA_ARCH__
     dict_set(out, "rw_total", log->rw_total);
     for (int i = 0; i < BT_RW_NTERMS; i++) dict_set(out, BT_RW_TERM_NAME[i], log->rw[i]);
@@ -1163,7 +1166,7 @@ void puf_vec_log_extra(Env* envs, int count, Dict* out) {
                  "diff_perf_d memset");
     bt_gpu_check(cudaMemsetAsync(g_gpu.diff_n_d, 0, (size_t)BT_NDIFFICULTIES * sizeof(float), g_gpu.stream),
                  "diff_n_d memset");
-    bt_gpu_check(cudaMemsetAsync(g_gpu.snap_log_d, 0, 11 * sizeof(float), g_gpu.stream),
+    bt_gpu_check(cudaMemsetAsync(g_gpu.snap_log_d, 0, 13 * sizeof(float), g_gpu.stream),
                  "snap_log_d memset");
     bt_gpu_char_log_reduce_kernel<<<bt_gpu_grid(count), BT_GPU_BLOCK, 0, g_gpu.stream>>>(
         envs, count, g_gpu.roster_d,
@@ -1171,7 +1174,7 @@ void puf_vec_log_extra(Env* envs, int count, Dict* out) {
     bt_gpu_check(cudaGetLastError(), "char log reduce launch");
     float diff_perf_h[BT_NDIFFICULTIES];
     float diff_n_h[BT_NDIFFICULTIES];
-    float snap_log_h[11];
+    float snap_log_h[13];
     bt_gpu_check(cudaMemcpyAsync(g_gpu.roster.stats, g_gpu.roster_d->stats, sizeof(g_gpu.roster.stats),
                                  cudaMemcpyDeviceToHost, g_gpu.stream), "char stats D2H");
     bt_gpu_check(cudaMemcpyAsync(diff_perf_h, g_gpu.diff_perf_d, sizeof(diff_perf_h),
@@ -1185,6 +1188,8 @@ void puf_vec_log_extra(Env* envs, int count, Dict* out) {
     if (snap_log_h[9] > 0) dict_set(out, "frames_per_decision", snap_log_h[8] / snap_log_h[9]);
     if (total_n > 0.0f) {
         dict_set(out, "episode_length_decisions", snap_log_h[10] / total_n);
+        dict_set(out, "rw_clamp_loss", snap_log_h[11] / total_n);
+        dict_set(out, "rw_clamp_frac", snap_log_h[12] / total_n);
         float snap_n = snap_log_h[1];
         float fresh_n = total_n - snap_n;
         dict_set(out, "start_wave_mean", snap_log_h[4] / total_n);
@@ -1222,6 +1227,7 @@ __global__ void bt_clear_step_log(Env* envs, int count) {
     if (i >= count) return;
     BtStepStats* stats = &envs[i].steps;
     stats->frames = stats->decisions = stats->completed_decisions = 0;
+    stats->completed_clamp_loss = stats->completed_clamp_frac = 0.0f;
 }
 
 void puf_clear_chars(Env* envs, int count) {
