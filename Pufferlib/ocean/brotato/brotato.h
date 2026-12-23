@@ -1020,27 +1020,107 @@ void puf_on_step(Env* envs, int count, long global_step) {
 
 size_t puf_env_state_save(Env* envs, int count, void** out_buf) {
     *out_buf = NULL;
-    if (!bt_cpu_curr_ensure_init(envs, count, 1)) return 0;
-    return bt_curriculum_serialize(&g_cpu_curr.state, out_buf);
+    if (envs == NULL || count <= 0) return 0;
+    int has_curr = bt_cpu_curr_ensure_init(envs, count, 1);
+    int has_roster = (envs[0].roster.config.dynamic != 0);
+    if (!has_curr && !has_roster) return 0;
+
+    void* curr_buf = NULL;
+    size_t curr_bytes = 0;
+    if (has_curr) {
+        curr_bytes = bt_curriculum_serialize(&g_cpu_curr.state, &curr_buf);
+    }
+
+    void* roster_buf = NULL;
+    size_t roster_bytes = 0;
+    if (has_roster) {
+        BtCharStats inbox[BT_NCHARACTERS];
+        memset(inbox, 0, sizeof(inbox));
+        BtRosterDraw* draws = (BtRosterDraw*)malloc((size_t)count * sizeof(BtRosterDraw));
+        if (draws == NULL) {
+            fprintf(stderr, "brotato: failed to allocate CPU roster save buffer (%d envs)\n", count);
+            exit(1);
+        }
+        for (int i = 0; i < count; i++) {
+            draws[i] = envs[i].draw;
+            for (int c = 0; c < BT_NCHARACTERS; c++) {
+                inbox[c].episodes += envs[i].roster.inbox[c].episodes;
+                inbox[c].returns += envs[i].roster.inbox[c].returns;
+                inbox[c].wave1_n += envs[i].roster.inbox[c].wave1_n;
+                inbox[c].waves += envs[i].roster.inbox[c].waves;
+            }
+        }
+        roster_bytes = bt_roster_serialize(&envs[0].roster.config, &envs[0].roster_window,
+                                           inbox, draws, count, &roster_buf);
+        free(draws);
+    }
+
+    size_t total = bt_env_state_pack(curr_buf, curr_bytes, roster_buf, roster_bytes, out_buf);
+    free(curr_buf);
+    free(roster_buf);
+    return total;
 }
 
 void puf_env_state_load(Env* envs, int count, const void* buf, size_t nbytes) {
-    if (!bt_cpu_curr_ensure_init(envs, count, 0)) return;
-    if (!bt_curriculum_deserialize(&g_cpu_curr.state, buf, nbytes)) {
-        fprintf(stderr, "brotato: failed to restore CPU curriculum state (%zu bytes)\n", nbytes);
+    if (envs == NULL || count <= 0 || buf == NULL || nbytes == 0) return;
+    int has_curr = bt_cpu_curr_ensure_init(envs, count, 0);
+    int has_roster = (envs[0].roster.config.dynamic != 0);
+    if (!has_curr && !has_roster) return;
+
+    BtEnvStateView view;
+    if (!bt_env_state_unpack(buf, nbytes, &view)) {
+        fprintf(stderr, "brotato: failed to unpack CPU env state (%zu bytes)\n", nbytes);
         exit(1);
     }
-    for (int i = 0; i < count; i++) {
-        envs[i].state.difficulty = g_cpu_curr.state.env_diff[i];
-        envs[i].state.pending_difficulty = 0;
-        envs[i].curr_seen_fn = 0.0f;
-        envs[i].curr_seen_fp = 0.0f;
-        memset(envs[i].curr_inbox_perf, 0, sizeof(envs[i].curr_inbox_perf));
-        memset(envs[i].curr_inbox_n, 0, sizeof(envs[i].curr_inbox_n));
-        if (envs[i].agents[0].observations != NULL) {
-            puf_reset(&envs[i]);
-        } else {
-            bt_core_reset(&envs[i].state);
+
+    int restored = 0;
+    if (has_curr && view.has_curriculum) {
+        if (!bt_curriculum_deserialize(&g_cpu_curr.state, view.curr_buf, view.curr_bytes)) {
+            fprintf(stderr, "brotato: failed to restore CPU curriculum state (%zu bytes)\n", view.curr_bytes);
+            exit(1);
+        }
+        for (int i = 0; i < count; i++) {
+            envs[i].state.difficulty = g_cpu_curr.state.env_diff[i];
+            envs[i].state.pending_difficulty = 0;
+            envs[i].curr_seen_fn = 0.0f;
+            envs[i].curr_seen_fp = 0.0f;
+            memset(envs[i].curr_inbox_perf, 0, sizeof(envs[i].curr_inbox_perf));
+            memset(envs[i].curr_inbox_n, 0, sizeof(envs[i].curr_inbox_n));
+        }
+        restored = 1;
+    }
+
+    if (has_roster && view.has_roster) {
+        BtRosterDraw* draws = (BtRosterDraw*)malloc((size_t)count * sizeof(BtRosterDraw));
+        if (draws == NULL) {
+            fprintf(stderr, "brotato: failed to allocate CPU roster restore buffer (%d envs)\n", count);
+            exit(1);
+        }
+        if (!bt_roster_deserialize(&envs[0].roster.config, &envs[0].roster_window,
+                                   envs[0].roster.inbox, draws, count,
+                                   view.roster_buf, view.roster_bytes)) {
+            free(draws);
+            fprintf(stderr, "brotato: failed to restore CPU roster state (%zu bytes)\n", view.roster_bytes);
+            exit(1);
+        }
+        for (int i = 0; i < count; i++) {
+            if (i > 0) {
+                envs[i].roster.config = envs[0].roster.config;
+                memset(envs[i].roster.inbox, 0, sizeof(envs[i].roster.inbox));
+            }
+            envs[i].draw = draws[i];
+        }
+        free(draws);
+        restored = 1;
+    }
+
+    if (restored) {
+        for (int i = 0; i < count; i++) {
+            if (envs[i].agents[0].observations != NULL) {
+                puf_reset(&envs[i]);
+            } else {
+                bt_roster_reset(&envs[i].state, &envs[i].roster.config, &envs[i].draw);
+            }
         }
     }
 }

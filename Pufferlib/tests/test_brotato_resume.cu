@@ -429,8 +429,41 @@ static void run_curriculum_resume_test(const char* tmp_dir) {
 
     puf_save_weights(p_a, ckpt_path);
     puf_save_train_state(&ini_a, p_a, ckpt_path);
+    void* legacy_blob = NULL;
+    size_t legacy_bytes = 0;
+#if !defined(__CUDA_ARCH__)
+    legacy_bytes = bt_curriculum_serialize(&g_gpu.curriculum, &legacy_blob);
+#endif
+    unsigned int legacy_magic = 0u;
+    if (legacy_blob != NULL && legacy_bytes >= sizeof(unsigned int)) {
+        memcpy(&legacy_magic, legacy_blob, sizeof(legacy_magic));
+    }
+    check_cond(legacy_blob != NULL && legacy_magic == BT_CURRICULUM_BLOB_MAGIC,
+        "legacy curriculum blob carries BT_CURRICULUM_BLOB_MAGIC");
     close_pufferl(p_a);
     puf_ini_free(&ini_a);
+
+    // Legacy bare BT_CURRICULUM_BLOB_MAGIC payload backward compatibility on CUDA.
+    {
+        Ini ini_leg = {0};
+        configure_curr(&ini_leg, total_agents, 105);
+        PuffeRL* p_leg = create_pufferl(&ini_leg, &ctx);
+        puf_env_state_load(p_leg->vec->envs, total_agents, legacy_blob, legacy_bytes);
+        cudaDeviceSynchronize();
+        assert(cudaMemcpy(host_envs.data(), p_leg->vec->envs,
+            (size_t)total_agents * sizeof(Env), cudaMemcpyDeviceToHost) == cudaSuccess);
+        int l0 = 0, l1 = 0, l6 = 0;
+        for (int i = 0; i < total_agents; i++) {
+            if (host_envs[i].state.difficulty == 0) l0++;
+            else if (host_envs[i].state.difficulty == 1) l1++;
+            else if (host_envs[i].state.difficulty == 6) l6++;
+        }
+        check_cond(l1 == 6 && l0 == 6 && l6 == 4,
+            "legacy BT_CURRICULUM_BLOB_MAGIC payload restores 6 D1, 6 D0, 4 D6 directly via puf_env_state_load");
+        close_pufferl(p_leg);
+        puf_ini_free(&ini_leg);
+    }
+    free(legacy_blob);
 
     // Same-count resume (16 -> 16): 6 envs at D1 (0..5), 6 at D0 (6..11), 4 at D6 (12..15).
     Ini ini_b = {0};
@@ -545,6 +578,507 @@ static void run_legacy_hash_resume_test(const char* self_exe, const char* tmp_di
     }
 }
 
+static void init_all74_adaptive_ini(Ini* ini, int total_agents, int horizon, int minibatch_size,
+        int seed, const char* run_id, const char* layout_hash,
+        int roster_interval, int roster_window, const char* characters_override) {
+    memset(ini, 0, sizeof(*ini));
+    puf_ini_load_env_with_config(ini, "brotato", "config/brotato_d6_endless_all74_v3.ini", 0, NULL);
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%d", total_agents);
+    puf_ini_put(ini, "vec.total_agents", buf);
+    puf_ini_put(ini, "vec.num_buffers", "1");
+    puf_ini_put(ini, "vec.num_threads", "1");
+    snprintf(buf, sizeof(buf), "%d", horizon);
+    puf_ini_put(ini, "train.horizon", buf);
+    snprintf(buf, sizeof(buf), "%d", minibatch_size);
+    puf_ini_put(ini, "train.minibatch_size", buf);
+    puf_ini_put(ini, "train.total_timesteps", "8192");
+    puf_ini_put(ini, "policy.hidden_size", "64");
+    puf_ini_put(ini, "policy.num_layers", "2");
+    puf_ini_put(ini, "base.async", "0");
+    puf_ini_put(ini, "base.cudagraphs", "-1");
+    puf_ini_put(ini, "base.reset_every_horizon", "1");
+    puf_ini_put(ini, "base.run_id", run_id);
+    puf_ini_put(ini, "base.layout_hash", layout_hash);
+    puf_ini_put(ini, "base.git_commit", "test_f24_commit");
+    snprintf(buf, sizeof(buf), "%d", seed);
+    puf_ini_put(ini, "base.seed", buf);
+    puf_ini_put(ini, "env.characters", characters_override ? characters_override : "all");
+    puf_ini_put(ini, "env.starting_weapons", "auto");
+    puf_ini_put(ini, "env.roster_weighting", "adaptive");
+    snprintf(buf, sizeof(buf), "%d", roster_interval);
+    puf_ini_put(ini, "env.roster_interval", buf);
+    snprintf(buf, sizeof(buf), "%d", roster_window);
+    puf_ini_put(ini, "env.roster_window", buf);
+    puf_ini_put(ini, "env.curriculum", "off");
+    puf_ini_put(ini, "env.snapshot_pool_size", "0");
+}
+
+struct RosterEnvSample {
+    unsigned short character;
+    unsigned short starting_weapon;
+    bt_u64 seed;
+};
+
+static void capture_roster_samples(PuffeRL* p, std::vector<RosterEnvSample>& out) {
+    cudaDeviceSynchronize();
+    int n = p->hypers.total_agents;
+    std::vector<Env> host_envs((size_t)n);
+    assert(cudaMemcpy(host_envs.data(), p->vec->envs,
+        (size_t)n * sizeof(Env), cudaMemcpyDeviceToHost) == cudaSuccess);
+    out.resize((size_t)n);
+    for (int i = 0; i < n; i++) {
+        out[i].character = host_envs[i].state.character;
+        out[i].starting_weapon = host_envs[i].state.starting_weapon;
+        out[i].seed = host_envs[i].state.seed;
+    }
+}
+
+static RosterEnvSample predict_next_roster_draw(const BtEnvRoster* cfg, BtRosterDraw draw, int lock_default_items) {
+    bt_u64 lo = bt_rng_next(&draw.rng);
+    bt_u64 seed = ((bt_u64)bt_rng_next(&draw.rng) << 32) | lo;
+    int slot = bt_roster_slot(cfg, &draw);
+    unsigned short ch = cfg->chars[slot];
+    unsigned short wpn = (cfg->weapons[slot] == BT_ROSTER_AUTO)
+        ? bt_roster_weapon(&draw.rng, ch, lock_default_items)
+        : cfg->weapons[slot];
+    RosterEnvSample s = {ch, wpn, seed};
+    return s;
+}
+
+static void inject_nonuniform_roster_inbox(BtCharStats* host_inbox) {
+    memset(host_inbox, 0, BT_NCHARACTERS * sizeof(BtCharStats));
+    for (int c = 0; c < BT_NCHARACTERS; c++) {
+        host_inbox[c].wave1_n = 10.0;
+        if (c == 0) host_inbox[c].waves = 180.0;
+        else if (c < 37) host_inbox[c].waves = 80.0;
+        else host_inbox[c].waves = 10.0;
+    }
+}
+
+static int verify_chars_csv_weights(const char* path, const bt_u64 expected_cdf[BT_NCHARACTERS]) {
+    FILE* fp = fopen(path, "r");
+    if (!fp) return 0;
+    char line[512];
+    if (!fgets(line, sizeof(line), fp)) {
+        fclose(fp);
+        return 0;
+    }
+    int rows = 0;
+    double min_w = 1.0, max_w = 0.0;
+    int all_match = 1;
+    while (fgets(line, sizeof(line), fp)) {
+        char* cols[8] = {0};
+        int nc = 0;
+        char* p = line;
+        while (nc < 8) {
+            cols[nc++] = p;
+            char* comma = strchr(p, ',');
+            if (!comma) break;
+            *comma = '\0';
+            p = comma + 1;
+        }
+        if (nc < 8) {
+            all_match = 0;
+            break;
+        }
+        int cid = -1;
+#if !defined(__CUDA_ARCH__)
+        cid = bt_roster_find_char_strict(cols[2]);
+#endif
+        if (cid < 0 || cid >= BT_NCHARACTERS) {
+            all_match = 0;
+            break;
+        }
+        double got_w = strtod(cols[7], NULL);
+        bt_u64 mass = expected_cdf[cid] - (cid ? expected_cdf[cid - 1] : 0ull);
+        double want_w = (double)mass / 4294967296.0;
+        if (fabs(got_w - want_w) > 1e-8) all_match = 0;
+        if (got_w < min_w) min_w = got_w;
+        if (got_w > max_w) max_w = got_w;
+        rows++;
+    }
+    fclose(fp);
+    double uniform = 1.0 / (double)BT_NCHARACTERS;
+    return all_match && rows == BT_NCHARACTERS && max_w > uniform * 1.4 && min_w < uniform * 0.5;
+}
+
+static void run_all74_adaptive_resume_test(const char* self_exe, const char* tmp_dir) {
+    const int total_agents = 32;
+    const int horizon = 16;
+    const int minibatch_size = 512;
+    const int interval = 2;
+    const int window = 4;
+    const char* test_hash = "05fff4189455f74010c5de87b8c59f6581c9f51d5478cdf43d8f5fdcb3f532b8";
+
+    char ckpt_path[1024];
+    snprintf(ckpt_path, sizeof(ckpt_path), "%s/0000000000001536_all74.bin", tmp_dir);
+    TrainContext ctx = {.rank = 0, .world_size = 1, .gpu_id = 0, .artifact_owner = 1, .nccl_id = NULL};
+
+    // Capture step-0 baseline (character, starting_weapon, seed) sequence after one reset.
+    std::vector<RosterEnvSample> step0_samples;
+    {
+        Ini ini_ref = {0};
+        init_all74_adaptive_ini(&ini_ref, total_agents, horizon, minibatch_size, 11,
+            "resume_all74_ref", test_hash, interval, window, "all");
+        PuffeRL* p_ref = create_pufferl(&ini_ref, &ctx);
+        puf_reset(p_ref->vec->envs);
+        capture_roster_samples(p_ref, step0_samples);
+        close_pufferl(p_ref);
+        puf_ini_free(&ini_ref);
+    }
+
+    // Train 3 epochs on all-74 adaptive, inject non-uniform wave-1 stats before epoch 2's
+    // roster update so cdf strongly deviates from 1/74, then keep non-zero unflushed inbox
+    // and epochs == 1 at the save point.
+    Ini ini_a = {0};
+    init_all74_adaptive_ini(&ini_a, total_agents, horizon, minibatch_size, 11,
+        "resume_all74_test", test_hash, interval, window, "all");
+    PuffeRL* p_a = create_pufferl(&ini_a, &ctx);
+
+    rollouts(p_a);
+    train_impl(p_a, NULL);
+    rollouts(p_a);
+    train_impl(p_a, NULL);
+
+    BtCharStats seeded_inbox[BT_NCHARACTERS];
+    inject_nonuniform_roster_inbox(seeded_inbox);
+    assert(cudaMemcpy(g_gpu.roster_d->inbox, seeded_inbox, sizeof(seeded_inbox),
+        cudaMemcpyHostToDevice) == cudaSuccess);
+
+    // Epoch 2 rollout starts with global_step > 0 and triggers bt_roster_update (interval=2).
+    rollouts(p_a);
+    train_impl(p_a, NULL);
+
+    // Epoch 3 rollout advances roster_window.epochs from 0 -> 1 without flushing inbox yet.
+    rollouts(p_a);
+    train_impl(p_a, NULL);
+
+    BtCharStats unflushed_inbox[BT_NCHARACTERS];
+    memset(unflushed_inbox, 0, sizeof(unflushed_inbox));
+    unflushed_inbox[5].wave1_n = 7.0;
+    unflushed_inbox[5].waves = 42.0;
+    unflushed_inbox[61].wave1_n = 4.0;
+    unflushed_inbox[61].waves = 8.0;
+    assert(cudaMemcpy(g_gpu.roster_d->inbox, unflushed_inbox, sizeof(unflushed_inbox),
+        cudaMemcpyHostToDevice) == cudaSuccess);
+    cudaDeviceSynchronize();
+
+    bt_u64 saved_cdf[BT_NCHARACTERS];
+    memcpy(saved_cdf, g_gpu.roster.config.cdf, sizeof(saved_cdf));
+    bt_u64 saved_cdf_dev[BT_NCHARACTERS];
+    assert(cudaMemcpy(saved_cdf_dev, g_gpu.roster_d->config.cdf, sizeof(saved_cdf_dev),
+        cudaMemcpyDeviceToHost) == cudaSuccess);
+    check_bytes_equal(saved_cdf, saved_cdf_dev, sizeof(saved_cdf),
+        "all74 host and device cdf equal before save");
+
+    double w_strong = (double)saved_cdf[0] / 4294967296.0;
+    double w_weak = (double)(saved_cdf[73] - saved_cdf[72]) / 4294967296.0;
+    double uniform = 1.0 / (double)BT_NCHARACTERS;
+    check_cond(w_weak > uniform * 1.4 && w_strong < uniform * 0.5,
+        "all74 adaptive cdf strongly deviates from uniform 1/74 before save");
+    check_cond(g_gpu.roster_window.epochs == 1 && g_gpu.roster_window.next == 1 &&
+        g_gpu.roster_window.history != NULL,
+        "all74 roster_window has epochs=1, next=1, allocated history before save");
+
+    int saved_epochs = g_gpu.roster_window.epochs;
+    int saved_next = g_gpu.roster_window.next;
+    size_t hist_bytes = (size_t)window * BT_NCHARACTERS * sizeof(BtCharStats);
+    std::vector<unsigned char> saved_history(hist_bytes);
+    memcpy(saved_history.data(), g_gpu.roster_window.history, hist_bytes);
+
+    std::vector<BtRosterDraw> saved_draws((size_t)total_agents);
+    assert(cudaMemcpy(saved_draws.data(), g_gpu.draws_d,
+        (size_t)total_agents * sizeof(BtRosterDraw), cudaMemcpyDeviceToHost) == cudaSuccess);
+    std::vector<RosterEnvSample> expected_resumed_samples((size_t)total_agents);
+    for (int i = 0; i < total_agents; i++) {
+        expected_resumed_samples[i] = predict_next_roster_draw(&g_gpu.roster.config, saved_draws[i], 0);
+    }
+
+    puf_save_weights(p_a, ckpt_path);
+    puf_save_train_state(&ini_a, p_a, ckpt_path);
+    close_pufferl(p_a);
+    puf_ini_free(&ini_a);
+
+    // Same-count resume (32 -> 32) on a fresh PuffeRL instance.
+    Ini ini_b = {0};
+    init_all74_adaptive_ini(&ini_b, total_agents, horizon, minibatch_size, 99,
+        "resume_all74_test", test_hash, interval, window, "all");
+    PuffeRL* p_b = create_pufferl(&ini_b, &ctx);
+    check_cond(puf_resume_train_checkpoint(&ini_b, p_b, ckpt_path) == 1,
+        "all74 same-count (32->32) resume succeeded");
+
+    bt_u64 res_cdf_dev[BT_NCHARACTERS];
+    BtCharStats res_inbox_dev[BT_NCHARACTERS];
+    assert(cudaMemcpy(res_cdf_dev, g_gpu.roster_d->config.cdf, sizeof(res_cdf_dev),
+        cudaMemcpyDeviceToHost) == cudaSuccess);
+    assert(cudaMemcpy(res_inbox_dev, g_gpu.roster_d->inbox, sizeof(res_inbox_dev),
+        cudaMemcpyDeviceToHost) == cudaSuccess);
+
+    check_bytes_equal(saved_cdf, g_gpu.roster.config.cdf, sizeof(saved_cdf),
+        "all74 same-count host cdf byte-exact after resume");
+    check_bytes_equal(saved_cdf, res_cdf_dev, sizeof(saved_cdf),
+        "all74 same-count device cdf byte-exact after resume");
+    check_cond(g_gpu.roster_window.epochs == saved_epochs &&
+        g_gpu.roster_window.next == saved_next &&
+        g_gpu.roster_window.history != NULL,
+        "all74 same-count roster_window epochs/next/history pointer restored");
+    check_bytes_equal(saved_history.data(), g_gpu.roster_window.history, hist_bytes,
+        "all74 same-count roster_window history byte-exact");
+    check_bytes_equal(unflushed_inbox, res_inbox_dev, sizeof(unflushed_inbox),
+        "all74 same-count device inbox byte-exact");
+
+    std::vector<RosterEnvSample> resumed_samples;
+    capture_roster_samples(p_b, resumed_samples);
+    int matches_predicted = 1;
+    int differs_from_step0 = 0;
+    for (int i = 0; i < total_agents; i++) {
+        if (resumed_samples[i].character != expected_resumed_samples[i].character ||
+            resumed_samples[i].starting_weapon != expected_resumed_samples[i].starting_weapon ||
+            resumed_samples[i].seed != expected_resumed_samples[i].seed) {
+            matches_predicted = 0;
+        }
+        if (resumed_samples[i].character != step0_samples[i].character ||
+            resumed_samples[i].starting_weapon != step0_samples[i].starting_weapon ||
+            resumed_samples[i].seed != step0_samples[i].seed) {
+            differs_from_step0 = 1;
+        }
+    }
+    check_cond(matches_predicted == 1,
+        "all74 post-resume puf_reset matches saved draws + restored cdf exactly");
+    check_cond(differs_from_step0 == 1,
+        "all74 post-resume (character, starting_weapon, seed) did not reset to step-0 sequence");
+
+    char chars_csv[1024];
+    snprintf(chars_csv, sizeof(chars_csv), "%s/resume_all74_test_chars.csv", tmp_dir);
+    remove(chars_csv);
+    puf_write_chars(p_b->vec->envs, chars_csv, p_b->epoch, p_b->global_step);
+    check_cond(verify_chars_csv_weights(chars_csv, saved_cdf) == 1,
+        "all74 resumed <run_id>_chars.csv retains exact non-uniform adaptive weights");
+
+    close_pufferl(p_b);
+    puf_ini_free(&ini_b);
+
+    // Resuming with a resized roster_window (4 -> 8) keeps cdf and safely rebuilds window.
+    {
+        Ini ini_rw = {0};
+        init_all74_adaptive_ini(&ini_rw, total_agents, horizon, minibatch_size, 107,
+            "resume_all74_win", test_hash, interval, 8, "all");
+        PuffeRL* p_rw = create_pufferl(&ini_rw, &ctx);
+        check_cond(puf_resume_train_checkpoint(&ini_rw, p_rw, ckpt_path) == 1,
+            "all74 resized roster_window (4->8) resume succeeded");
+        check_bytes_equal(saved_cdf, g_gpu.roster.config.cdf, sizeof(saved_cdf),
+            "all74 resized roster_window preserved adaptive cdf");
+        check_cond(g_gpu.roster_window.history == NULL &&
+            g_gpu.roster_window.epochs == 0 && g_gpu.roster_window.next == 0,
+            "all74 resized roster_window safely rebuilt empty window");
+        rollouts(p_rw);
+        rollouts(p_rw);
+        check_cond(g_gpu.roster_window.history != NULL,
+            "all74 resized roster_window updates cleanly on subsequent rollouts");
+        close_pufferl(p_rw);
+        puf_ini_free(&ini_rw);
+    }
+
+    // Mismatched character roster must fail closed in subprocess.
+    {
+        char cmd[2048];
+        snprintf(cmd, sizeof(cmd), "'%s' --try-resume-roster '%s' '%s' 'demon,bull' >/dev/null 2>&1",
+            self_exe, ckpt_path, test_hash);
+        int rc = system(cmd);
+        check_cond(rc != 0, "all74 resume rejects incompatible character roster");
+    }
+
+    // Cross-agent-count resume (16 -> 32) on all-74 adaptive.
+    {
+        char ckpt_16[1024];
+        snprintf(ckpt_16, sizeof(ckpt_16), "%s/0000000000001024_all74_16.bin", tmp_dir);
+
+        Ini ini_16 = {0};
+        init_all74_adaptive_ini(&ini_16, 16, horizon, 256, 21,
+            "resume_all74_16", test_hash, interval, window, "all");
+        PuffeRL* p_16 = create_pufferl(&ini_16, &ctx);
+        rollouts(p_16);
+        train_impl(p_16, NULL);
+        rollouts(p_16);
+        train_impl(p_16, NULL);
+        assert(cudaMemcpy(g_gpu.roster_d->inbox, seeded_inbox, sizeof(seeded_inbox),
+            cudaMemcpyHostToDevice) == cudaSuccess);
+        rollouts(p_16);
+        train_impl(p_16, NULL);
+        rollouts(p_16);
+        train_impl(p_16, NULL);
+        assert(cudaMemcpy(g_gpu.roster_d->inbox, unflushed_inbox, sizeof(unflushed_inbox),
+            cudaMemcpyHostToDevice) == cudaSuccess);
+        cudaDeviceSynchronize();
+
+        bt_u64 cdf16[BT_NCHARACTERS];
+        memcpy(cdf16, g_gpu.roster.config.cdf, sizeof(cdf16));
+        std::vector<unsigned char> hist16(hist_bytes);
+        memcpy(hist16.data(), g_gpu.roster_window.history, hist_bytes);
+        int ep16 = g_gpu.roster_window.epochs;
+        int next16 = g_gpu.roster_window.next;
+        std::vector<BtRosterDraw> draws16(16);
+        assert(cudaMemcpy(draws16.data(), g_gpu.draws_d,
+            16 * sizeof(BtRosterDraw), cudaMemcpyDeviceToHost) == cudaSuccess);
+
+        std::vector<RosterEnvSample> want_wide(32);
+        for (int i = 0; i < 16; i++) {
+            want_wide[i] = predict_next_roster_draw(&g_gpu.roster.config, draws16[i], 0);
+        }
+        for (int i = 16; i < 32; i++) {
+            BtRosterDraw fresh_d;
+            bt_roster_seed(&fresh_d, (unsigned int)i);
+            want_wide[i] = predict_next_roster_draw(&g_gpu.roster.config, fresh_d, 0);
+        }
+
+        puf_save_weights(p_16, ckpt_16);
+        puf_save_train_state(&ini_16, p_16, ckpt_16);
+        close_pufferl(p_16);
+        puf_ini_free(&ini_16);
+
+        Ini ini_32 = {0};
+        init_all74_adaptive_ini(&ini_32, 32, horizon, 256, 22,
+            "resume_all74_16", test_hash, interval, window, "all");
+        PuffeRL* p_32 = create_pufferl(&ini_32, &ctx);
+        check_cond(puf_resume_train_checkpoint(&ini_32, p_32, ckpt_16) == 1,
+            "all74 cross-agent-count (16->32) resume succeeded");
+
+        bt_u64 cdf32_dev[BT_NCHARACTERS];
+        assert(cudaMemcpy(cdf32_dev, g_gpu.roster_d->config.cdf, sizeof(cdf32_dev),
+            cudaMemcpyDeviceToHost) == cudaSuccess);
+        check_bytes_equal(cdf16, g_gpu.roster.config.cdf, sizeof(cdf16),
+            "all74 cross-agent-count (16->32) host cdf byte-exact");
+        check_bytes_equal(cdf16, cdf32_dev, sizeof(cdf16),
+            "all74 cross-agent-count (16->32) device cdf byte-exact");
+        check_cond(g_gpu.roster_window.epochs == ep16 && g_gpu.roster_window.next == next16 &&
+            g_gpu.roster_window.history != NULL &&
+            memcmp(hist16.data(), g_gpu.roster_window.history, hist_bytes) == 0,
+            "all74 cross-agent-count (16->32) roster_window preserved");
+
+        std::vector<BtRosterDraw> draws32(32);
+        assert(cudaMemcpy(draws32.data(), g_gpu.draws_d,
+            32 * sizeof(BtRosterDraw), cudaMemcpyDeviceToHost) == cudaSuccess);
+        std::vector<RosterEnvSample> got_wide;
+        capture_roster_samples(p_32, got_wide);
+        int wide_ok = 1;
+        for (int i = 0; i < 32; i++) {
+            if (draws32[i].index != (unsigned int)i ||
+                got_wide[i].character >= (unsigned short)BT_NCHARACTERS ||
+                got_wide[i].character != want_wide[i].character ||
+                got_wide[i].starting_weapon != want_wide[i].starting_weapon ||
+                got_wide[i].seed != want_wide[i].seed) {
+                wide_ok = 0;
+            }
+        }
+        check_cond(wide_ok == 1,
+            "all74 cross-agent-count (16->32) draws[0..15] restored and draws[16..31] deterministically seeded");
+        rollouts(p_32);
+        train_impl(p_32, NULL);
+        close_pufferl(p_32);
+        puf_ini_free(&ini_32);
+    }
+}
+
+static void run_curriculum_and_roster_joint_resume_test(const char* tmp_dir) {
+    const int total_agents = 16;
+    const int horizon = 16;
+    const int minibatch_size = 256;
+    const int interval = 2;
+    const int window = 4;
+    const char* test_hash = "05fff4189455f74010c5de87b8c59f6581c9f51d5478cdf43d8f5fdcb3f532b8";
+
+    char ckpt_path[1024];
+    snprintf(ckpt_path, sizeof(ckpt_path), "%s/0000000000001024_joint.bin", tmp_dir);
+    TrainContext ctx = {.rank = 0, .world_size = 1, .gpu_id = 0, .artifact_owner = 1, .nccl_id = NULL};
+
+    auto configure_joint = [&](Ini* ini, int seed) {
+        init_all74_adaptive_ini(ini, total_agents, horizon, minibatch_size, seed,
+            "resume_joint_test", test_hash, interval, window, "all");
+        puf_ini_put(ini, "env.curriculum", "auto");
+        puf_ini_put(ini, "env.curriculum_start", "0");
+        puf_ini_put(ini, "env.curriculum_promote_wave", "8.0");
+        puf_ini_put(ini, "env.curriculum_keep_top", "0.25");
+        puf_ini_put(ini, "env.curriculum_promote_frac", "0.5");
+        puf_ini_put(ini, "env.curriculum_window", "4");
+    };
+
+    Ini ini_a = {0};
+    configure_joint(&ini_a, 31);
+    PuffeRL* p_a = create_pufferl(&ini_a, &ctx);
+
+    rollouts(p_a);
+    train_impl(p_a, NULL);
+    rollouts(p_a);
+    train_impl(p_a, NULL);
+
+    // Inject non-uniform roster stats AND 4 wave-1 D0 episodes at wave=10 to promote 6 envs D0->D1.
+    BtCharStats seeded_inbox[BT_NCHARACTERS];
+    inject_nonuniform_roster_inbox(seeded_inbox);
+    assert(cudaMemcpy(g_gpu.roster_d->inbox, seeded_inbox, sizeof(seeded_inbox),
+        cudaMemcpyHostToDevice) == cudaSuccess);
+
+    std::vector<Env> host_envs((size_t)total_agents);
+    assert(cudaMemcpy(host_envs.data(), p_a->vec->envs,
+        (size_t)total_agents * sizeof(Env), cudaMemcpyDeviceToHost) == cudaSuccess);
+    for (int i = 0; i < 4; i++) {
+        host_envs[i].state.ep_start_wave = 1;
+        host_envs[i].state.ep_from_snapshot = 0;
+        host_envs[i].state.wave = 10;
+        bt_core_add_log(&host_envs[i].state);
+    }
+    assert(cudaMemcpy(p_a->vec->envs, host_envs.data(),
+        (size_t)total_agents * sizeof(Env), cudaMemcpyHostToDevice) == cudaSuccess);
+
+    rollouts(p_a);
+    train_impl(p_a, NULL);
+    puf_reset(p_a->vec->envs);
+    cudaDeviceSynchronize();
+
+    bt_u64 saved_cdf[BT_NCHARACTERS];
+    memcpy(saved_cdf, g_gpu.roster.config.cdf, sizeof(saved_cdf));
+    double w_strong = (double)saved_cdf[0] / 4294967296.0;
+    double w_weak = (double)(saved_cdf[73] - saved_cdf[72]) / 4294967296.0;
+    double uniform = 1.0 / (double)BT_NCHARACTERS;
+    check_cond(w_weak > uniform * 1.4 && w_strong < uniform * 0.5,
+        "joint curriculum+all74 adaptive cdf non-uniform before save");
+
+    puf_save_weights(p_a, ckpt_path);
+    puf_save_train_state(&ini_a, p_a, ckpt_path);
+    close_pufferl(p_a);
+    puf_ini_free(&ini_a);
+
+    Ini ini_b = {0};
+    configure_joint(&ini_b, 32);
+    PuffeRL* p_b = create_pufferl(&ini_b, &ctx);
+    check_cond(puf_resume_train_checkpoint(&ini_b, p_b, ckpt_path) == 1,
+        "joint curriculum+all74 resume succeeded");
+
+    assert(cudaMemcpy(host_envs.data(), p_b->vec->envs,
+        (size_t)total_agents * sizeof(Env), cudaMemcpyDeviceToHost) == cudaSuccess);
+    int c0 = 0, c1 = 0, c6 = 0;
+    for (int i = 0; i < total_agents; i++) {
+        if (host_envs[i].state.difficulty == 0) c0++;
+        else if (host_envs[i].state.difficulty == 1) c1++;
+        else if (host_envs[i].state.difficulty == 6) c6++;
+    }
+    check_cond(c1 == 6 && c0 == 6 && c6 == 4,
+        "joint curriculum+all74 resume restored 6 D1, 6 D0, 4 D6");
+
+    bt_u64 res_cdf_dev[BT_NCHARACTERS];
+    assert(cudaMemcpy(res_cdf_dev, g_gpu.roster_d->config.cdf, sizeof(res_cdf_dev),
+        cudaMemcpyDeviceToHost) == cudaSuccess);
+    check_bytes_equal(saved_cdf, g_gpu.roster.config.cdf, sizeof(saved_cdf),
+        "joint curriculum+all74 resume restored host cdf byte-exact");
+    check_bytes_equal(saved_cdf, res_cdf_dev, sizeof(saved_cdf),
+        "joint curriculum+all74 resume restored device cdf byte-exact");
+
+    rollouts(p_b);
+    train_impl(p_b, NULL);
+    close_pufferl(p_b);
+    puf_ini_free(&ini_b);
+}
+
 int main(int argc, char** argv) {
     setbuf(stdout, NULL);
     if (argc == 4 && strcmp(argv[1], "--try-resume") == 0) {
@@ -557,8 +1091,21 @@ int main(int argc, char** argv) {
         puf_ini_free(&ini);
         return 0;
     }
+    if (argc == 5 && strcmp(argv[1], "--try-resume-roster") == 0) {
+        TrainContext ctx = {.rank = 0, .world_size = 1, .gpu_id = 0, .artifact_owner = 1, .nccl_id = NULL};
+        Ini ini = {0};
+        init_all74_adaptive_ini(&ini, 32, 16, 512, 78, "resume_try_roster", argv[3], 2, 4, argv[4]);
+        PuffeRL* p = create_pufferl(&ini, &ctx);
+        puf_resume_train_checkpoint(&ini, p, argv[2]);
+        close_pufferl(p);
+        puf_ini_free(&ini);
+        return 0;
+    }
 
-    char tmpl[] = "/tmp/brotato_resume_test_XXXXXX";
+    const char* tmp_base = getenv("TMPDIR");
+    if (tmp_base == NULL || tmp_base[0] == '\0') tmp_base = "/tmp";
+    char tmpl[1024];
+    snprintf(tmpl, sizeof(tmpl), "%s/brotato_resume_test_XXXXXX", tmp_base);
     char* tmp_dir = mkdtemp(tmpl);
     assert(tmp_dir && "mkdtemp failed");
     printf("Running test_brotato_resume in %s\n", tmp_dir);
@@ -566,6 +1113,8 @@ int main(int argc, char** argv) {
     run_exact_resume_test(tmp_dir);
     run_curriculum_resume_test(tmp_dir);
     run_legacy_hash_resume_test(argv[0], tmp_dir);
+    run_all74_adaptive_resume_test(argv[0], tmp_dir);
+    run_curriculum_and_roster_joint_resume_test(tmp_dir);
 
     printf("test_brotato_resume: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

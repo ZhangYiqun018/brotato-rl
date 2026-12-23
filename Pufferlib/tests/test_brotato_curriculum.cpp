@@ -453,8 +453,16 @@ int main(void) {
 
         void* blob = NULL;
         size_t blob_bytes = puf_env_state_save(g_envs, N1, &blob);
-        check(blob != NULL && blob_bytes == sizeof(BtCurriculumBlobHeader) + (size_t)N1,
-              "puf_env_state_save produces exact curriculum blob size");
+        check(blob != NULL && blob_bytes == sizeof(BtEnvStateBlobHeader) + sizeof(BtCurriculumBlobHeader) + (size_t)N1,
+              "puf_env_state_save produces exact compound curriculum blob size");
+        void* legacy_blob = NULL;
+        size_t legacy_bytes = bt_curriculum_serialize(&g_cpu_curr.state, &legacy_blob);
+        unsigned int legacy_magic = 0u;
+        if (legacy_blob != NULL && legacy_bytes >= sizeof(unsigned int)) {
+            std::memcpy(&legacy_magic, legacy_blob, sizeof(legacy_magic));
+        }
+        check(legacy_blob != NULL && legacy_magic == BT_CURRICULUM_BLOB_MAGIC,
+              "bt_curriculum_serialize produces legacy BT_CURRICULUM_BLOB_MAGIC payload");
         unsigned long long saved_promos = g_cpu_curr.state.total_promotions;
         unsigned long long saved_ep_d0 = g_cpu_curr.state.ep_since_promote[0];
         double saved_eff_perf_d0 = g_cpu_curr.state.eff_perf[0];
@@ -497,6 +505,19 @@ int main(void) {
               count_at_diff(g_envs, N2, 6) == 4,
               "cross-agent-count resume (10->20) preserves exact proportional difficulty distribution");
         for (int i = 0; i < N2; i++) puf_close(&g_envs[i]);
+
+        /* Legacy bare BT_CURRICULUM_BLOB_MAGIC payload backward compatibility. */
+        for (int i = 0; i < N1; i++) {
+            bind_and_init(i, ek, (unsigned int)i);
+            puf_reset(&g_envs[i]);
+        }
+        puf_env_state_load(g_envs, N1, legacy_blob, legacy_bytes);
+        check(count_at_diff(g_envs, N1, 1) == 4 && count_at_diff(g_envs, N1, 0) == 4 &&
+              count_at_diff(g_envs, N1, 6) == 2,
+              "legacy BT_CURRICULUM_BLOB_MAGIC blob restores exact per-env difficulties");
+        for (int i = 0; i < N1; i++) puf_close(&g_envs[i]);
+
+        std::free(legacy_blob);
         std::free(blob);
         puf_ini_free(&ini);
     }
@@ -538,6 +559,72 @@ int main(void) {
 
         puf_close(&g_envs[0]);
         puf_close(&g_envs[1]);
+        puf_ini_free(&ini);
+    }
+
+    std::printf("[7] CPU all-74 adaptive roster state serialize/deserialize and compatibility guards\n");
+    {
+        Ini ini = {0};
+        char a1[] = "--env.characters=all";
+        char a2[] = "--env.starting_weapons=auto";
+        char a3[] = "--env.roster_weighting=adaptive";
+        char a4[] = "--env.roster_interval=2";
+        char a5[] = "--env.roster_window=4";
+        char* argv[] = { a1, a2, a3, a4, a5 };
+        puf_ini_load_env_with_config(&ini, "brotato", "config/brotato_d6_endless.ini", 5, argv);
+        Dict* ek = puf_ini_section(&ini, "env", 0);
+
+        const int N = 4;
+        for (int i = 0; i < N; i++) {
+            bind_and_init(i, ek, (unsigned int)i);
+            puf_reset(&g_envs[i]);
+        }
+        g_envs[0].roster.inbox[0].wave1_n = 10.0;
+        g_envs[0].roster.inbox[0].waves = 180.0;
+        g_envs[1].roster.inbox[1].wave1_n = 10.0;
+        g_envs[1].roster.inbox[1].waves = 10.0;
+        puf_on_step(g_envs, N, 128);
+        puf_on_step(g_envs, N, 256); /* triggers bt_roster_update */
+        g_envs[0].roster.inbox[2].wave1_n = 3.0;
+        g_envs[0].roster.inbox[2].waves = 15.0;
+        puf_on_step(g_envs, N, 384); /* epochs -> 1, inbox still unflushed */
+
+        bt_u64 saved_cdf[BT_NCHARACTERS];
+        std::memcpy(saved_cdf, g_envs[0].roster.config.cdf, sizeof(saved_cdf));
+        void* rblob = NULL;
+        size_t rbytes = puf_env_state_save(g_envs, N, &rblob);
+        check(rblob != NULL && rbytes > sizeof(BtEnvStateBlobHeader),
+              "CPU all74 adaptive puf_env_state_save emits non-empty compound blob");
+        for (int i = 0; i < N; i++) puf_close(&g_envs[i]);
+
+        for (int i = 0; i < N; i++) {
+            bind_and_init(i, ek, (unsigned int)i);
+            puf_reset(&g_envs[i]);
+        }
+        puf_env_state_load(g_envs, N, rblob, rbytes);
+        check(std::memcmp(g_envs[0].roster.config.cdf, saved_cdf, sizeof(saved_cdf)) == 0,
+              "CPU all74 adaptive resume restores exact non-uniform cdf");
+        check(g_envs[0].roster_window.epochs == 1 && g_envs[0].roster_window.next == 1 &&
+              g_envs[0].roster_window.history != NULL,
+              "CPU all74 adaptive resume restores window epochs/next/history");
+        check_near((float)g_envs[0].roster.inbox[2].waves, 15.0f, 1e-6f,
+                   "CPU all74 adaptive resume restores unflushed inbox");
+
+        /* Incompatible character roster must be rejected without modifying cdf. */
+        BtEnvRoster mismatch_cfg = g_envs[0].roster.config;
+        mismatch_cfg.count = 2;
+        BtRosterWindow mismatch_win = {0, 0, NULL};
+        BtCharStats mismatch_inbox[BT_NCHARACTERS] = {};
+        BtRosterDraw mismatch_draws[N];
+        BtEnvStateView view = {};
+        check(bt_env_state_unpack(rblob, rbytes, &view) == 1 && view.has_roster == 1,
+              "bt_env_state_unpack locates roster section");
+        check(bt_roster_deserialize(&mismatch_cfg, &mismatch_win, mismatch_inbox,
+                                    mismatch_draws, N, view.roster_buf, view.roster_bytes) == 0,
+              "bt_roster_deserialize rejects mismatched roster count");
+
+        for (int i = 0; i < N; i++) puf_close(&g_envs[i]);
+        std::free(rblob);
         puf_ini_free(&ini);
     }
 

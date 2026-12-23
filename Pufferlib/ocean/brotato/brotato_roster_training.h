@@ -4,7 +4,19 @@
 #include "brotato_env_roster.h"
 #include "brotato_snapshot_pool.h"
 
+#include <stdint.h>
+
 #define PUF_HAS_CHAR_LOG 1
+
+#define BT_ENV_STATE_BLOB_MAGIC        0x42544553u /* "BTES" */
+#define BT_ENV_STATE_BLOB_VERSION      1u
+#define BT_ENV_STATE_LEGACY_CURR_MAGIC 0x42544355u /* "BTCU" */
+#define BT_ENV_STATE_SEC_CURRICULUM    (1u << 0)
+#define BT_ENV_STATE_SEC_ROSTER        (1u << 1)
+#define BT_ENV_STATE_SEC_KNOWN         (BT_ENV_STATE_SEC_CURRICULUM | BT_ENV_STATE_SEC_ROSTER)
+
+#define BT_ROSTER_BLOB_MAGIC           0x42545253u /* "BTRS" */
+#define BT_ROSTER_BLOB_VERSION         1u
 
 typedef struct BtCharStats {
     double episodes, returns, wave1_n, waves;
@@ -218,5 +230,318 @@ static inline void bt_append_chars_csv(const char* path, const BtEnvRoster* cfg,
     }
     int failed = ferror(file);
     if (fclose(file) || failed) { perror(path); exit(1); }
+}
+
+typedef struct BtEnvStateBlobHeader {
+    unsigned int magic;
+    unsigned int version;
+    unsigned int sections;
+    unsigned int reserved;
+    unsigned long long curr_bytes;
+    unsigned long long roster_bytes;
+} BtEnvStateBlobHeader;
+
+typedef struct BtEnvStateView {
+    int legacy_curriculum;
+    int has_curriculum;
+    const void* curr_buf;
+    size_t curr_bytes;
+    int has_roster;
+    const void* roster_buf;
+    size_t roster_bytes;
+} BtEnvStateView;
+
+typedef struct BtRosterBlobHeader {
+    unsigned int magic;
+    unsigned int version;
+    int count;
+    int adaptive;
+    int interval;
+    int window;
+    int win_epochs;
+    int win_next;
+    int has_history;
+    int num_envs;
+    bt_u64 cdf[BT_NCHARACTERS];
+    BtCharStats inbox[BT_NCHARACTERS];
+} BtRosterBlobHeader;
+
+static inline size_t bt_env_state_pack(
+        const void* curr_buf, size_t curr_bytes,
+        const void* roster_buf, size_t roster_bytes,
+        void** out_buf) {
+    *out_buf = NULL;
+    unsigned int sections = 0u;
+    if (curr_buf != NULL && curr_bytes > 0) sections |= BT_ENV_STATE_SEC_CURRICULUM;
+    else curr_bytes = 0;
+    if (roster_buf != NULL && roster_bytes > 0) sections |= BT_ENV_STATE_SEC_ROSTER;
+    else roster_bytes = 0;
+    if (sections == 0u) return 0;
+
+    BtEnvStateBlobHeader hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.magic = BT_ENV_STATE_BLOB_MAGIC;
+    hdr.version = BT_ENV_STATE_BLOB_VERSION;
+    hdr.sections = sections;
+    hdr.curr_bytes = (unsigned long long)curr_bytes;
+    hdr.roster_bytes = (unsigned long long)roster_bytes;
+
+    size_t total = sizeof(hdr) + curr_bytes + roster_bytes;
+    unsigned char* buf = (unsigned char*)malloc(total);
+    if (buf == NULL) {
+        fprintf(stderr, "brotato: failed to allocate env state serialize buffer (%zu bytes)\n", total);
+        exit(1);
+    }
+    memcpy(buf, &hdr, sizeof(hdr));
+    size_t off = sizeof(hdr);
+    if (curr_bytes > 0) {
+        memcpy(buf + off, curr_buf, curr_bytes);
+        off += curr_bytes;
+    }
+    if (roster_bytes > 0) {
+        memcpy(buf + off, roster_buf, roster_bytes);
+    }
+    *out_buf = buf;
+    return total;
+}
+
+static inline int bt_env_state_unpack(const void* buf, size_t nbytes, BtEnvStateView* out) {
+    if (out == NULL) return 0;
+    memset(out, 0, sizeof(*out));
+    if (buf == NULL || nbytes < sizeof(unsigned int)) return 0;
+
+    unsigned int magic = 0u;
+    memcpy(&magic, buf, sizeof(magic));
+    if (magic == BT_ENV_STATE_LEGACY_CURR_MAGIC) {
+        out->legacy_curriculum = 1;
+        out->has_curriculum = 1;
+        out->curr_buf = buf;
+        out->curr_bytes = nbytes;
+        return 1;
+    }
+    if (magic != BT_ENV_STATE_BLOB_MAGIC || nbytes < sizeof(BtEnvStateBlobHeader)) {
+        return 0;
+    }
+
+    BtEnvStateBlobHeader hdr;
+    memcpy(&hdr, buf, sizeof(hdr));
+    if (hdr.version != BT_ENV_STATE_BLOB_VERSION ||
+        hdr.sections == 0u ||
+        (hdr.sections & ~BT_ENV_STATE_SEC_KNOWN) != 0u) {
+        return 0;
+    }
+    int want_curr = (hdr.sections & BT_ENV_STATE_SEC_CURRICULUM) != 0u;
+    int want_roster = (hdr.sections & BT_ENV_STATE_SEC_ROSTER) != 0u;
+    if ((want_curr && hdr.curr_bytes == 0) || (!want_curr && hdr.curr_bytes != 0)) return 0;
+    if ((want_roster && hdr.roster_bytes == 0) || (!want_roster && hdr.roster_bytes != 0)) return 0;
+
+    size_t body = nbytes - sizeof(hdr);
+    if (hdr.curr_bytes > (unsigned long long)body) return 0;
+    if (hdr.roster_bytes != (unsigned long long)(body - (size_t)hdr.curr_bytes)) return 0;
+
+    const unsigned char* p = (const unsigned char*)buf + sizeof(hdr);
+    if (want_curr) {
+        out->has_curriculum = 1;
+        out->curr_buf = p;
+        out->curr_bytes = (size_t)hdr.curr_bytes;
+        p += (size_t)hdr.curr_bytes;
+    }
+    if (want_roster) {
+        out->has_roster = 1;
+        out->roster_buf = p;
+        out->roster_bytes = (size_t)hdr.roster_bytes;
+    }
+    return 1;
+}
+
+static inline size_t bt_roster_serialize(
+        const BtEnvRoster* cfg, const BtRosterWindow* w,
+        const BtCharStats* inbox, const BtRosterDraw* draws, int num_envs,
+        void** out_buf) {
+    *out_buf = NULL;
+    if (cfg == NULL || !cfg->dynamic || cfg->count <= 0 || cfg->count > BT_NCHARACTERS || num_envs < 0) {
+        return 0;
+    }
+
+    int has_history = (cfg->adaptive && w != NULL && w->history != NULL && cfg->window > 0) ? 1 : 0;
+    BtRosterBlobHeader hdr;
+    memset(&hdr, 0, sizeof(hdr));
+    hdr.magic = BT_ROSTER_BLOB_MAGIC;
+    hdr.version = BT_ROSTER_BLOB_VERSION;
+    hdr.count = cfg->count;
+    hdr.adaptive = cfg->adaptive ? 1 : 0;
+    hdr.interval = cfg->interval;
+    hdr.window = cfg->window;
+    hdr.win_epochs = (w != NULL) ? w->epochs : 0;
+    hdr.win_next = (w != NULL) ? w->next : 0;
+    hdr.has_history = has_history;
+    hdr.num_envs = num_envs;
+    memcpy(hdr.cdf, cfg->cdf, sizeof(hdr.cdf));
+    if (inbox != NULL) {
+        memcpy(hdr.inbox, inbox, sizeof(hdr.inbox));
+    }
+
+    size_t chars_bytes = (size_t)cfg->count * sizeof(unsigned short);
+    size_t hist_bytes = has_history
+        ? (size_t)cfg->window * (size_t)BT_NCHARACTERS * sizeof(BtCharStats)
+        : 0;
+    size_t draws_bytes = (size_t)num_envs * sizeof(BtRosterDraw);
+    size_t total = sizeof(hdr) + chars_bytes + hist_bytes + draws_bytes;
+
+    unsigned char* buf = (unsigned char*)malloc(total);
+    if (buf == NULL) {
+        fprintf(stderr, "brotato: failed to allocate roster serialize buffer (%zu bytes)\n", total);
+        exit(1);
+    }
+    size_t off = 0;
+    memcpy(buf + off, &hdr, sizeof(hdr));
+    off += sizeof(hdr);
+    memcpy(buf + off, cfg->chars, chars_bytes);
+    off += chars_bytes;
+    if (has_history) {
+        memcpy(buf + off, w->history, hist_bytes);
+        off += hist_bytes;
+    }
+    if (draws_bytes > 0) {
+        if (draws != NULL) {
+            memcpy(buf + off, draws, draws_bytes);
+        } else {
+            memset(buf + off, 0, draws_bytes);
+        }
+    }
+    *out_buf = buf;
+    return total;
+}
+
+static inline int bt_roster_deserialize(
+        BtEnvRoster* cfg, BtRosterWindow* w, BtCharStats* inbox_out,
+        BtRosterDraw* draws_out, int num_envs,
+        const void* buf, size_t nbytes) {
+    if (cfg == NULL || w == NULL || inbox_out == NULL || buf == NULL ||
+        num_envs < 0 || (num_envs > 0 && draws_out == NULL) ||
+        nbytes < sizeof(BtRosterBlobHeader)) {
+        fprintf(stderr, "brotato: invalid roster checkpoint payload (%zu bytes)\n", nbytes);
+        return 0;
+    }
+
+    BtRosterBlobHeader hdr;
+    memcpy(&hdr, buf, sizeof(hdr));
+    if (hdr.magic != BT_ROSTER_BLOB_MAGIC || hdr.version != BT_ROSTER_BLOB_VERSION) {
+        fprintf(stderr, "brotato: unsupported roster checkpoint header (magic=0x%08x version=%u)\n",
+                hdr.magic, hdr.version);
+        return 0;
+    }
+    if (hdr.count <= 0 || hdr.count > BT_NCHARACTERS ||
+        (hdr.adaptive != 0 && hdr.adaptive != 1) ||
+        (hdr.has_history != 0 && hdr.has_history != 1) ||
+        hdr.num_envs < 0 || hdr.win_epochs < 0 || hdr.win_next < 0) {
+        fprintf(stderr, "brotato: corrupted roster checkpoint metadata\n");
+        return 0;
+    }
+    if (hdr.has_history) {
+        if (hdr.window < 1 || hdr.win_next >= hdr.window) {
+            fprintf(stderr, "brotato: corrupted roster checkpoint window (window=%d next=%d)\n",
+                    hdr.window, hdr.win_next);
+            return 0;
+        }
+        if ((size_t)hdr.window > (SIZE_MAX / (size_t)BT_NCHARACTERS) / sizeof(BtCharStats)) {
+            fprintf(stderr, "brotato: roster checkpoint history size overflow\n");
+            return 0;
+        }
+    } else if (hdr.window < 0) {
+        fprintf(stderr, "brotato: corrupted roster checkpoint window (%d)\n", hdr.window);
+        return 0;
+    }
+    if ((size_t)hdr.num_envs > SIZE_MAX / sizeof(BtRosterDraw)) {
+        fprintf(stderr, "brotato: roster checkpoint draws size overflow\n");
+        return 0;
+    }
+
+    size_t chars_bytes = (size_t)hdr.count * sizeof(unsigned short);
+    size_t hist_bytes = hdr.has_history
+        ? (size_t)hdr.window * (size_t)BT_NCHARACTERS * sizeof(BtCharStats)
+        : 0;
+    size_t draws_bytes = (size_t)hdr.num_envs * sizeof(BtRosterDraw);
+    size_t rem = nbytes - sizeof(hdr);
+    if (chars_bytes > rem || hist_bytes > rem - chars_bytes ||
+        draws_bytes != rem - chars_bytes - hist_bytes) {
+        fprintf(stderr, "brotato: truncated or mismatched roster checkpoint size (%zu bytes)\n", nbytes);
+        return 0;
+    }
+
+    const unsigned char* p = (const unsigned char*)buf + sizeof(hdr);
+    unsigned short saved_chars[BT_NCHARACTERS];
+    memcpy(saved_chars, p, chars_bytes);
+    p += chars_bytes;
+    const unsigned char* p_hist = p;
+    p += hist_bytes;
+    const unsigned char* p_draws = p;
+
+    for (int i = 0; i < hdr.count; i++) {
+        if (saved_chars[i] >= (unsigned short)BT_NCHARACTERS) {
+            fprintf(stderr, "brotato: invalid character id %u in roster checkpoint\n",
+                    (unsigned)saved_chars[i]);
+            return 0;
+        }
+    }
+    if (hdr.count != cfg->count) {
+        fprintf(stderr, "brotato: roster checkpoint character count mismatch (checkpoint=%d, current=%d)\n",
+                hdr.count, cfg->count);
+        return 0;
+    }
+    for (int i = 0; i < cfg->count; i++) {
+        if (saved_chars[i] != cfg->chars[i]) {
+            fprintf(stderr, "brotato: roster checkpoint character mismatch at slot %d (checkpoint=%u, current=%u)\n",
+                    i, (unsigned)saved_chars[i], (unsigned)cfg->chars[i]);
+            return 0;
+        }
+    }
+
+    if (hdr.cdf[0] == 0 || hdr.cdf[hdr.count - 1] != ((bt_u64)1 << 32)) {
+        fprintf(stderr, "brotato: invalid roster checkpoint cdf bounds\n");
+        return 0;
+    }
+    for (int i = 1; i < hdr.count; i++) {
+        if (hdr.cdf[i] <= hdr.cdf[i - 1]) {
+            fprintf(stderr, "brotato: non-monotonic roster checkpoint cdf at slot %d\n", i);
+            return 0;
+        }
+    }
+
+    free(w->history);
+    w->history = NULL;
+    w->epochs = 0;
+    w->next = 0;
+
+    if (cfg->adaptive) {
+        memcpy(cfg->cdf, hdr.cdf, sizeof(cfg->cdf));
+        memcpy(inbox_out, hdr.inbox, BT_NCHARACTERS * sizeof(BtCharStats));
+        if (hdr.window == cfg->window && cfg->window > 0) {
+            w->epochs = hdr.win_epochs;
+            w->next = (hdr.win_next < cfg->window) ? hdr.win_next : 0;
+            if (hdr.has_history) {
+                w->history = (BtCharStats*)calloc((size_t)cfg->window * BT_NCHARACTERS, sizeof(BtCharStats));
+                if (w->history == NULL) {
+                    fprintf(stderr, "brotato: failed to allocate roster window history\n");
+                    exit(1);
+                }
+                memcpy(w->history, p_hist, hist_bytes);
+            }
+        }
+    } else {
+        memset(inbox_out, 0, BT_NCHARACTERS * sizeof(BtCharStats));
+    }
+
+    int copy_n = hdr.num_envs < num_envs ? hdr.num_envs : num_envs;
+    if (copy_n > 0) {
+        memcpy(draws_out, p_draws, (size_t)copy_n * sizeof(BtRosterDraw));
+        for (int i = 0; i < copy_n; i++) {
+            draws_out[i].index = (unsigned int)i;
+        }
+    }
+    for (int i = copy_n; i < num_envs; i++) {
+        bt_roster_seed(&draws_out[i], (unsigned int)i);
+    }
+    return 1;
 }
 #endif

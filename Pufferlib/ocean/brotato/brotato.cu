@@ -701,6 +701,8 @@ Env* puf_vec_create(int n, Dict* env_kwargs,
 #endif
     memset(&g_gpu.roster, 0, sizeof(g_gpu.roster));
     g_gpu.roster.config = roster;
+    free(g_gpu.roster_window.history);
+    memset(&g_gpu.roster_window, 0, sizeof(g_gpu.roster_window));
     bt_gpu_check(cudaMalloc((void**)&g_gpu.draws_d, (size_t)n * sizeof(BtRosterDraw)), "roster streams");
     bt_gpu_check(cudaMalloc((void**)&g_gpu.roster_d, sizeof(g_gpu.roster)), "roster alloc");
     bt_gpu_check(cudaMemcpy(g_gpu.roster_d, &g_gpu.roster, sizeof(g_gpu.roster),
@@ -1290,35 +1292,111 @@ void puf_on_step(Env* envs, int count, long global_step) {
 }
 
 size_t puf_env_state_save(Env* envs, int count, void** out_buf) {
-    (void)envs; (void)count;
     *out_buf = NULL;
 #if !defined(__CUDA_ARCH__)
-    if (!g_gpu.curriculum_on) return 0;
-    return bt_curriculum_serialize(&g_gpu.curriculum, out_buf);
+    if (envs == NULL || count <= 0) return 0;
+    int has_curr = (g_gpu.curriculum_on != 0);
+    int has_roster = (g_gpu.roster.config.dynamic != 0);
+    if (!has_curr && !has_roster) return 0;
+
+    void* curr_buf = NULL;
+    size_t curr_bytes = 0;
+    if (has_curr) {
+        curr_bytes = bt_curriculum_serialize(&g_gpu.curriculum, &curr_buf);
+    }
+
+    void* roster_buf = NULL;
+    size_t roster_bytes = 0;
+    if (has_roster && g_gpu.roster_d != NULL && g_gpu.draws_d != NULL) {
+        BtCharStats inbox_h[BT_NCHARACTERS];
+        BtRosterDraw* draws_h = (BtRosterDraw*)malloc((size_t)count * sizeof(BtRosterDraw));
+        if (draws_h == NULL) {
+            fprintf(stderr, "brotato: failed to allocate CUDA roster save buffer (%d envs)\n", count);
+            exit(1);
+        }
+        bt_gpu_check(cudaMemcpyAsync(inbox_h, g_gpu.roster_d->inbox, sizeof(inbox_h),
+                                     cudaMemcpyDeviceToHost, g_gpu.stream), "roster save inbox D2H");
+        bt_gpu_check(cudaMemcpyAsync(draws_h, g_gpu.draws_d, (size_t)count * sizeof(BtRosterDraw),
+                                     cudaMemcpyDeviceToHost, g_gpu.stream), "roster save draws D2H");
+        bt_gpu_check(cudaStreamSynchronize(g_gpu.stream), "roster save sync");
+        roster_bytes = bt_roster_serialize(&g_gpu.roster.config, &g_gpu.roster_window,
+                                           inbox_h, draws_h, count, &roster_buf);
+        free(draws_h);
+    }
+
+    size_t total = bt_env_state_pack(curr_buf, curr_bytes, roster_buf, roster_bytes, out_buf);
+    free(curr_buf);
+    free(roster_buf);
+    return total;
 #else
+    (void)envs; (void)count;
     return 0;
 #endif
 }
 
 void puf_env_state_load(Env* envs, int count, const void* buf, size_t nbytes) {
 #if !defined(__CUDA_ARCH__)
-    if (!g_gpu.curriculum_on || envs == NULL || count <= 0 || g_gpu.curr_diff_d == NULL) return;
-    if (!bt_curriculum_deserialize(&g_gpu.curriculum, buf, nbytes)) {
-        fprintf(stderr, "brotato: failed to restore CUDA curriculum state (%zu bytes)\n", nbytes);
+    if (envs == NULL || count <= 0 || buf == NULL || nbytes == 0) return;
+    int has_curr = (g_gpu.curriculum_on != 0 && g_gpu.curr_diff_d != NULL);
+    int has_roster = (g_gpu.roster.config.dynamic != 0 && g_gpu.roster_d != NULL && g_gpu.draws_d != NULL);
+    if (!has_curr && !has_roster) return;
+
+    BtEnvStateView view;
+    if (!bt_env_state_unpack(buf, nbytes, &view)) {
+        fprintf(stderr, "brotato: failed to unpack CUDA env state (%zu bytes)\n", nbytes);
         exit(1);
     }
-    bt_gpu_check(cudaMemcpyAsync(g_gpu.curr_diff_d, g_gpu.curriculum.env_diff,
-                                 (size_t)count * sizeof(unsigned char),
-                                 cudaMemcpyHostToDevice, g_gpu.stream), "curr_diff restore H2D");
-    bt_gpu_apply_diff_immediate_kernel<<<bt_gpu_grid(count), BT_GPU_BLOCK, 0, g_gpu.stream>>>(
-        envs, count, g_gpu.curr_diff_d);
-    bt_gpu_check(cudaGetLastError(), "apply diff immediate launch");
-    if (g_gpu.curr_inbox_d != NULL) {
-        bt_gpu_check(cudaMemsetAsync(g_gpu.curr_inbox_d, 0,
-                                     (size_t)(BT_NDIFFICULTIES * 2) * sizeof(float),
-                                     g_gpu.stream), "curr_inbox restore zero");
+
+    int restored = 0;
+    if (has_curr && view.has_curriculum) {
+        if (!bt_curriculum_deserialize(&g_gpu.curriculum, view.curr_buf, view.curr_bytes)) {
+            fprintf(stderr, "brotato: failed to restore CUDA curriculum state (%zu bytes)\n", view.curr_bytes);
+            exit(1);
+        }
+        bt_gpu_check(cudaMemcpyAsync(g_gpu.curr_diff_d, g_gpu.curriculum.env_diff,
+                                     (size_t)count * sizeof(unsigned char),
+                                     cudaMemcpyHostToDevice, g_gpu.stream), "curr_diff restore H2D");
+        bt_gpu_apply_diff_immediate_kernel<<<bt_gpu_grid(count), BT_GPU_BLOCK, 0, g_gpu.stream>>>(
+            envs, count, g_gpu.curr_diff_d);
+        bt_gpu_check(cudaGetLastError(), "apply diff immediate launch");
+        if (g_gpu.curr_inbox_d != NULL) {
+            bt_gpu_check(cudaMemsetAsync(g_gpu.curr_inbox_d, 0,
+                                         (size_t)(BT_NDIFFICULTIES * 2) * sizeof(float),
+                                         g_gpu.stream), "curr_inbox restore zero");
+        }
+        restored = 1;
     }
-    puf_reset(envs);
+
+    if (has_roster && view.has_roster) {
+        BtRosterDraw* draws_h = (BtRosterDraw*)malloc((size_t)count * sizeof(BtRosterDraw));
+        if (draws_h == NULL) {
+            fprintf(stderr, "brotato: failed to allocate CUDA roster restore buffer (%d envs)\n", count);
+            exit(1);
+        }
+        if (!bt_roster_deserialize(&g_gpu.roster.config, &g_gpu.roster_window,
+                                   g_gpu.roster.inbox, draws_h, count,
+                                   view.roster_buf, view.roster_bytes)) {
+            free(draws_h);
+            fprintf(stderr, "brotato: failed to restore CUDA roster state (%zu bytes)\n", view.roster_bytes);
+            exit(1);
+        }
+        bt_gpu_check(cudaMemcpyAsync(g_gpu.roster_d->config.cdf, g_gpu.roster.config.cdf,
+                                     sizeof(g_gpu.roster.config.cdf),
+                                     cudaMemcpyHostToDevice, g_gpu.stream), "roster cdf restore H2D");
+        bt_gpu_check(cudaMemcpyAsync(g_gpu.roster_d->inbox, g_gpu.roster.inbox,
+                                     sizeof(g_gpu.roster.inbox),
+                                     cudaMemcpyHostToDevice, g_gpu.stream), "roster inbox restore H2D");
+        bt_gpu_check(cudaMemcpyAsync(g_gpu.draws_d, draws_h,
+                                     (size_t)count * sizeof(BtRosterDraw),
+                                     cudaMemcpyHostToDevice, g_gpu.stream), "roster draws restore H2D");
+        bt_gpu_check(cudaStreamSynchronize(g_gpu.stream), "roster restore sync");
+        free(draws_h);
+        restored = 1;
+    }
+
+    if (restored) {
+        puf_reset(envs);
+    }
 #else
     (void)envs; (void)count; (void)buf; (void)nbytes;
 #endif

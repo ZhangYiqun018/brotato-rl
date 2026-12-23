@@ -3621,6 +3621,9 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     p->start_time = now - hdr.elapsed_sec;
 
     puf_sync_schedules(p, p->default_stream);
+    // Sync train step before restoring env state so roster_window is not stepped twice
+    // while bt_restore_run_config preserves decay_mult across the post-load reset.
+    puf_sync_env_step(p);
 #ifdef PUF_HAS_ENV_STATE_HOOK
     if (env_state_buf != NULL && env_state_bytes > 0) {
         if (PUF_BACKEND == PUF_GPU && p->streams != NULL) {
@@ -3632,7 +3635,6 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     }
 #endif
     free(env_state_buf);
-    puf_sync_env_step(p);
     cudaDeviceSynchronize();
 
     printf("Resumed full train state from %s (v%u step=%ld epoch=%ld elapsed=%.1fs rng=%s obs=%d act=%d layout_hash=%s commit=%s)\n",
