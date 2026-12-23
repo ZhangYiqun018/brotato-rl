@@ -120,15 +120,15 @@
  * (boss.gd:81) and never pool. See brotato_enemy_pool.h. */
 #define BT_POOL_DEATH_FRAMES 60
 
-/* A death the engine registers from its IDLE pass stays observable ONE frame
- * longer than a physics-pass kill.  entity.gd:88-100's death animation is
+/* A death the engine registers from its IDLE pass retains its node ONE frame
+ * longer than a physics-pass kill.  entity.gd:72-80's death animation is
  * advanced once per IDLE frame (AnimationPlayer playback_process_mode IDLE is
  * the engine default, animation_player.cpp:1709) and the frame the die() ran in
  * counts too whenever the die() ran BEFORE that frame's idle pass -- i.e. for
  * every weapon/contact hit, whose call_deferred("die") is flushed at the end of
  * SceneTree::iteration's physics pass (scene_tree.cpp:609), which precedes
  * Main::iteration's idle pass (main.cpp:2394 then 2424).  main.gd's
- * clean_up_room (main.gd:1232) instead runs from _on_WaveTimer_timeout, i.e.
+ * clean_up_room (main.gd:1595) instead runs from _on_WaveTimer_timeout, i.e.
  * from the WaveTimer's `timeout` inside that same IDLE pass; SceneTree walks a
  * process group in scene-tree order (scene_tree.cpp:219-237 sorts by
  * Node::is_greater_than, node.cpp:1574-1627), and main.tscn declares WaveTimer
@@ -1142,23 +1142,12 @@ typedef struct BtState {
     float ecd[BT_MAX], espd[BT_MAX];
     float espeed_rand[BT_MAX]; /* Unit._speed_rand_value, retained across boosts */
     float ekbx[BT_MAX], ekby[BT_MAX];        /* stored Unit knockback vector */
-    /* A killed unit's NODE outlives its `enemies`-list entry.  entity.gd:88-100
-     * plays entity.tscn's `death` animation (length 1.05 s, its method key calls
-     * death_animation_finished at t = 1.0 s = BT_POOL_DEATH_FRAMES ticks of the
-     * animation) and only then free_entity() -> main.gd:1678-1690
-     * _add_node_to_pool, whose remove_child takes the node OUT of the tree.  The
-     * observer sees it for BT_POOL_DEATH_FRAMES rows after the kill row, or one
-     * row more when the engine registered that die() from its IDLE pass
-     * (BT_POOL_DEATH_IDLE_EXTRA: the WaveTimer-timeout clean_up_room path, which
-     * misses the kill frame's own AnimationPlayer advance).  Until that frame
-     * rl_obs.gd:417-425 `_collect` still walks the scene tree and reports the
-     * NODE in the nearest-enemy slots: health 0 (so ehp/emax = 0), its stats
-     * unchanged, drifting on the death knockback (unit.gd:230-239
-     * get_next_knockback_value + unit.gd:344-352 die()'s stored vector).  Its
-     * Area2D Hurtbox/CollisionShape are disabled (:527-531) and dead=true stops
-     * Enemy._physics_process (:89), so it neither collides nor fights.
+    /* entity.gd:72-80 marks the node dead before playing the death clip.
+     * rl_obs.gd excludes it immediately, while pool release waits for the
+     * animation callback (entity.gd:111-121). With collisions and the hurtbox
+     * disabled (unit.gd:652-658), drift is integrated outside the contact world.
      *   edying[slot] > 0 = frames this dying node has left in the slot
-     *   (0 = none); it is the OBSERVABLE-frame countdown of the `death` clip
+     *   (0 = none); it is the frame countdown of the `death` clip
      *   (edpos/edspd below), so it is rescaled whenever the clip's
      *   playback_speed changes; edkx/edky = its stored knockback_vector;
      *   edvx/edvy = the
@@ -2489,7 +2478,7 @@ BT_HD static unsigned char bt_enemy_set_dying(BT_DEVICE BtState* s, int slot,
     if (slot >= (int)s->e_used) s->e_used = (unsigned short)(slot + 1);
     return s->edying[slot] = value;
 }
-/* modes: 1 = live, 2 = dying, 3 = scene-tree nodes (observation), with 4 added
+/* modes: 1 = live, 2 = dying, 3 = scene-tree nodes, with 4 added
  * = drop hidden units (BT_ENEMY_SCAN_HITTABLE). Re-read the
  * current word after each slot: callbacks can spawn/kill a later slot while a
  * scan is running, and that must remain visible in this same ordered pass. */

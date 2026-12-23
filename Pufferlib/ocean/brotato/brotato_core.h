@@ -3019,7 +3019,6 @@ BT_HD static inline float bt_obs_v7_enemy_ext(BT_DEVICE BtState* s, int e, int f
     if (f == 2) return s->eburn[e] > 0.0f ? 1.0f : 0.0f;
     if (f == 3) return s->eevo[e] == 1 ? 1.0f : (s->eevo[e] == 2 ? -1.0f : 0.0f);
     if (f == 4) return s->edecay[e] < (bt_decay_t)0.0 ? 1.0f : 0.0f;
-    if (!s->ealive[e]) return (f == 5 ? s->edvx[e] : s->edvy[e]) / 500.0f;
     float v = f == 5 ? s->e_cmdvx[e] : s->e_cmdvy[e];
     /* enemy.gd:157-162: a hit can change time after movement. Only rescale
      * the movement component, never knockback or an already scaled command. */
@@ -3167,7 +3166,7 @@ BT_HD static inline float bt_obs_health(BT_DEVICE BtState* s) {
 }
 
 BT_HD static inline int bt_obs_enemy(BT_DEVICE BtState* s, int i) {
-    return (s->ealive[i] || s->edying[i]) && !s->eneutral[i] && !s->e_charmed[i];
+    return s->ealive[i] && !s->eneutral[i] && !s->e_charmed[i];
 }
 
 BT_HD static inline int bt_obs_key_less(float d1, int p1, float d2, int p2) {
@@ -3375,11 +3374,7 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
     float cd[BT_MAX];
     int ci[BT_MAX];
     int n = 0;
-    for (int i = bt_enemy_next(s, 0, 3); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, 3)) {
-        /* rl_obs.gd:417-425 `_collect` walks the SCENE TREE, so a node whose
-         * death animation is still playing (health 0, still drifting) is
-         * reported exactly like a live one: its ratio reads 0 and the enemy
-         * count feature below counts it too (the trace's `enemy_nodes`). */
+    for (int i = bt_enemy_next(s, 0, 1); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, 1)) {
         if (!bt_obs_enemy(s, i)) continue;
         float dx = s->ex[i] - s->px, dy = s->ey[i] - s->py;
         cd[n] = dx * dx + dy * dy; ci[n] = i; n++;
@@ -3603,7 +3598,7 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
             int best = -1, best_pr = 2;
             float bd = 1e18f;
             for (int i = bt_enemy_next(s, 0, 1); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, 1)) {
-                if (i == chosen0 || s->eneutral[i] || s->e_charmed[i]) continue;
+                if (i == chosen0 || !bt_obs_enemy(s, i)) continue;
                 unsigned char el = s->eelite[i];
                 if (el != 1u && el != 2u) continue;
                 int pr = el == 2u ? 0 : 1;
@@ -3715,7 +3710,7 @@ BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
                 tcnt++;
                 float d = dx * dx + dy * dy;
                 if (tbest < 0 || bt_obs_key_less(d, i, tbd, tbest)) { tbest = i; tbd = d; }
-            } else if (!s->e_charmed[i]) {
+            } else if (bt_obs_enemy(s, i)) {
                 sec[bt_obs_v7_sector(dx, dy)]++;
             } else {
                 ccnt++;
@@ -5043,31 +5038,10 @@ BT_HD static void bt_resolve_enemy_death(BT_DEVICE BtState* s, int j, int allow_
     }
 }
 
-/* entity_spawner.gd:580-608 clean_up_room's kill pass, run from main.gd's
- * clean_up_room (_entity_spawner.clean_up_room()) BEFORE the next wave is built:
- * every live enemy/neutral dies with the spawner's `cleaning_up` die-args.  That
- * path (enemy.gd:224-229) runs the base Unit.die, disables the hitbox and then
- * RETURNS -- no reward, no kill credit, no loot -- and the spawner's own
- * _cleaning_up gates (entity_spawner.gd:118/148/259/322/434-449) discard any
- * child or queued spawn the deaths would have made.  The NODE itself stays in the
- * scene for the death animation (entity.gd's `death` key at 1.0 s), so
- * BtState.ecount -- the living count, which is what the trace's `enemies` field
- * carries -- snaps to 0 on this frame, while the observation still reports the
- * dying nodes (BtState.edying, obs[35..64] and obs[67]) for
- * BT_POOL_DEATH_FRAMES + BT_POOL_DEATH_IDLE_EXTRA frames.
- *
- * That extra frame is the whole reason this pass cannot reuse a hit kill's
- * edying: the game registers these deaths from the IDLE pass (the WaveTimer's
- * `timeout`, see BT_POOL_DEATH_IDLE_EXTRA in brotato_state.h), one idle frame
- * after the kill frame's own AnimationPlayer advance, while a weapon/contact hit
- * is registered at the end of the physics pass and therefore still catches it.
- * The game shows both windows exactly: a wave-end expiry keeps `enemy_nodes` /
- * obs[67] at the killed count for 61 rows (v4_demon_s1's 11 expired waves: kill
- * row 179 -> last node row 239, gone 240; 488 -> 549; 797 -> 858; 1106 -> 1167;
- * 1415 -> 1476; 1724 -> 1785; 2033 -> 2094; 2342 -> 2403; 2651 -> 2712; 2960 ->
- * 3021; 3269 -> 3330; the same 61 on probe_s1 and on deep-start rows 239/600/
- * 1680), while a weapon kill keeps its node 60 rows (norm_ref row 163 -> the
- * count drops on 223; match41 rows 321/427/544/665/784/871/1103 -> +60 each). */
+/* entity_spawner.gd:683-705 sets cleaning_up before killing the room, so
+ * dead enemies can remain in the spawner arrays (lines 498-509). rl_obs.gd
+ * excludes them immediately. Only slot reuse waits for the death animation
+ * (entity.gd:72-80,111-121). */
 BT_HD static void bt_enemy_clean_up_room(BT_DEVICE BtState* s) {
     s->bh_active = 0;   /* main.gd:1226 frees _enemy_projectiles with the BulletHell */
     int kills0 = s->kills;
@@ -5077,7 +5051,7 @@ BT_HD static void bt_enemy_clean_up_room(BT_DEVICE BtState* s) {
         if (!s->ealive[i]) continue;
         bt_mark_enemy_dead(s, i, 0, 1);
         /* this death came from the idle pass: its node misses the kill frame's
-         * AnimationPlayer advance and stays observable one frame longer. */
+         * AnimationPlayer advance and retains its slot one frame longer. */
         if (s->edying[i] == (unsigned char)BT_POOL_DEATH_FRAMES) {
             bt_enemy_set_dying(s, i, (unsigned char)(BT_POOL_DEATH_FRAMES + BT_POOL_DEATH_IDLE_EXTRA));
             /* play("death") ran in the WaveTimer's `timeout`, i.e. AFTER this
@@ -9417,7 +9391,7 @@ BT_HD static int bt_death_frames_left(float pos, float speed) {
  * * cd.speed_scale, next_pos = pos + delta, clamped to the length), and the
  * method key at t=1.0 fires on the first frame whose advance reaches the
  * length, in that same idle pass's deferred flush.  `edying` is the resulting
- * OBSERVABLE-frame countdown (it already carries the kill-path offset), so
+ * remaining animation countdown (it already carries the kill-path offset), so
  * edpos/edspd only have to answer "when does the window END": the position is
  * advanced with the current speed, and a writer that changes that speed in this
  * frame rescales the countdown from the position reached.  Only one writer can

@@ -453,14 +453,8 @@ int main() {
         check(near(state.xp_need, 25.0f), "the next threshold is the integer curve again");
     }
 
-    /* main.gd:1232 clean_up_room -> entity_spawner.gd:580-608: the wave end kills
-     * every live enemy with the spawner's cleaning_up die-args, so the LIVING
-     * count snaps to 0 on the expiry frame while the NODES stay observable for the
-     * death animation.  That is the game's own window (v4_demon_s1 wave 1:
-     * `enemies` 5 -> 0 and `living_enemies` 5 -> 0 on the expiry tick, `enemy_nodes`
-     * 5 / obs[67] 0.05 on rows 179..239 and 0 from row 240: 61 rows, one more than
-     * a weapon kill's 60 because this die() runs from the engine's IDLE pass --
-     * see BT_POOL_DEATH_IDLE_EXTRA). */
+    /* main.gd:1352 -> entity_spawner.gd:683-705 kills every enemy at expiry.
+     * rl_obs.gd:_observation_enemies excludes them before the nodes are freed. */
     reset();
     state.wave = 3;
     {
@@ -478,19 +472,19 @@ int main() {
         check(state.kills == kills0, "cleaning_up credits no kill");
         check(state.matcount == 0, "cleaning_up spawns no loot");
         bt_core_observe(&state, obs);
-        check(near(obs[67], 2.0f * BT_ENEMY_COUNT_SCALE),
-              "the dying nodes are still observable (obs[67] counts nodes, not the living)");
+        check(near(obs[67], 0.0f), "the expiry frame excludes both dying nodes");
         check(state.edying[0] == BT_POOL_DEATH_FRAMES + BT_POOL_DEATH_IDLE_EXTRA &&
               state.edying[1] == BT_POOL_DEATH_FRAMES + BT_POOL_DEATH_IDLE_EXTRA,
               "the killed nodes entered the idle-pass death animation (one row longer)");
         for (int t = 0; t < BT_POOL_DEATH_FRAMES + BT_POOL_DEATH_IDLE_EXTRA - 1; t++)
             window_frame();
         bt_core_observe(&state, obs);
-        check(near(obs[67], 2.0f * BT_ENEMY_COUNT_SCALE),
-              "the nodes stay observable through the whole window");
+        check(state.edying[0] == 1 && state.edying[1] == 1, "both death clips reach the last frame");
+        check(near(obs[67], 0.0f), "the last animation frame excludes both nodes");
         window_frame();
         bt_core_observe(&state, obs);
-        check(near(obs[67], 0.0f), "the nodes are freed when the death animation ends");
+        check(!state.edying[0] && !state.edying[1], "the death animations end together");
+        check(near(obs[67], 0.0f), "the enemy count stays zero after pool release");
         check(state.ecount == 0, "the living count stays 0 through the window");
     }
 

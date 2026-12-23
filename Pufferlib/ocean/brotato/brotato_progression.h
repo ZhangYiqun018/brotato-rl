@@ -1245,7 +1245,7 @@ BT_HD static void bt_progress_end_wave(BT_DEVICE BtState* s) {
      * of 13 (bt_character_convert_end_of_wave; a no-op for Bull/Knight). */
     bt_character_convert_end_of_wave(s);
     bt_progress_harvest(s);
-    /* main.gd:1232 clean_up_room(): runs after manage_harvesting and before
+    /* main.gd:1595 clean_up_room(): runs after manage_harvesting and before
      * TempStats.reset().  Order inside it: _end_wave_timer.start() (the
      * shop/level-up transition happens at ITS timeout, not here), then
      * RunData.init_elites_spawn(current_wave + 10, 0.0) for
@@ -1257,12 +1257,10 @@ BT_HD static void bt_progress_end_wave(BT_DEVICE BtState* s) {
     if (s->wave % 10 == 0 && s->wave >= 10)
         bt_schedule_elites_endless(s, s->wave + 10, 0.0f);
     bt_combat_audio_end_wave(s);        /* main.gd:958 end_wave_sounds pick */
-    /* _entity_spawner.clean_up_room (entity_spawner.gd:580-608) + the
+    /* _entity_spawner.clean_up_room (entity_spawner.gd:683-705) + the
      * wave_manager clean-up: stop the spawner, drop every queue and kill every
      * live enemy/neutral with cleaning_up = true -- no loot, no reward, no kill
-     * credit -- while the killed NODES stay observable for their death animation,
-     * which is what the game shows (living 0 / enemy_nodes 5 for ~64 ticks).  The
-     * room is empty of spawns from this frame on. */
+     * credit. Death animations retain their slots outside the observation. */
     s->n_pend_enemy = 0; s->n_pend_tree = 0; s->n_pend_boss = 0; s->n_pend_summons = 0;
     s->n_births = 0;
     s->cur_spawn_delay = 0;

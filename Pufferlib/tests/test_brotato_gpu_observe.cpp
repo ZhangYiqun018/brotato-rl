@@ -275,8 +275,6 @@ static void randomize(BtState* s, int allow_ties) {
     /* enemies */
     for (int i = 0; i < BT_MAX; i++) {
         bt_enemy_set_alive(s, i, (rnd() & 1u) ? 1 : 0);
-        /* a dying slot (death animation still playing) is an observe candidate
-         * even when ealive == 0 */
         bt_enemy_set_dying(s, i, (rnd() & 1u)
             ? (unsigned char)rndi(BT_POOL_DEATH_FRAMES + 1) : 0);
         s->ekind[i] = (unsigned char)rndi(BT_NKINDS);
@@ -468,7 +466,6 @@ static void randomize(BtState* s, int allow_ties) {
 static void force_ties(BtState* s) {
     for (int i = 0; i < BT_MAX; i++) {
         bt_enemy_set_alive(s, i, (unsigned char)(i < 40 ? 1 : 0));
-        /* slots 40..49 are dying-but-not-alive: still candidates */
         bt_enemy_set_dying(s, i, (unsigned char)((i >= 40 && i < 50) ? 5 : (i % 7 == 3 ? 3 : 0)));
         s->ehp[i] = s->ealive[i] ? 50.0f : 0.0f;
         s->ex[i] = s->px + (float)((i % 5) - 2);
@@ -555,35 +552,40 @@ int main(void) {
         check(pad_zero, "enemy pad slots (slots >= alive count) are 0.0");
     }
 
-    /* B2b. A dying unit (ealive == 0, edying > 0) is a nearest-enemy candidate
-     * AND is counted by the enemy-count feature: one alive + three dying must
-     * report n = 4 with the dying slots' 0.0 hp ratio. */
-    {
+    /* B2b. rl_obs.gd:_observation_enemies excludes dead nodes before ranking.
+     * Demon seed 3: first kill at tick 138, six live candidates at tick 312. */
+    const int live_counts[] = {1, 6};
+    for (int live : live_counts) {
         BtState s;
         memset(&s, 0, sizeof(s));
-        s.e_used = 4;
+        s.e_used = 3 + live;
         s.px = 1024.0f; s.py = 768.0f;
         s.hp = 10.0f; s.max_hp = 10.0f; s.xp_need = 1; s.wave = 1;
         s.wave_duration = 90.0f; s.time_left = 90.0f;
-        for (int i = 0; i < 3; i++) {                 /* dying, nearest */
-            bt_enemy_set_alive(&s, i, 0); bt_enemy_set_dying(&s, i, 10); s.ehp[i] = 0.0f; s.emax[i] = 100.0f;
+        for (int i = 0; i < s.e_used; i++) {
             s.ex[i] = s.px + (float)(i + 1); s.ey[i] = s.py;
+            s.emax[i] = 100.0f;
+            if (i < 3) {
+                bt_enemy_set_dying(&s, i, 10);
+                s.eelite[i] = 2;
+                continue;
+            }
+            bt_enemy_set_alive(&s, i, 1);
+            s.ehp[i] = 50.0f;
         }
-        bt_enemy_set_alive(&s, 3, 1); bt_enemy_set_dying(&s, 3, 0);             /* alive, farthest */
-        s.ehp[3] = 50.0f; s.emax[3] = 100.0f;
-        s.ex[3] = s.px + 8.0f; s.ey[3] = s.py;
-        float ref2[BT_OBS_SIZE];
-        bt_core_observe(&s, ref2);
-        int nfeat = (int)(ref2[BT_OBS_PLAYER + BT_OBS_ITEMS + BT_OBS_UPGRADES +
-                              BT_OBS_ENEMIES + 2] / BT_ENEMY_COUNT_SCALE + 0.5f);
-        int okd = (nfeat == 4);
-        for (int j = 0; j < 3; j++)
-            if (!(ref2[BT_OBS_PLAYER + BT_OBS_ITEMS + BT_OBS_UPGRADES + 5 * j + 2] == 0.0f))
-                okd = 0;
-        check(okd, "dying units are observe candidates (n = 4, hp ratio 0.0)");
-        okB &= parity(&s, "dying-candidates", 0);
-        check(okB, "dying-candidate state bit-exact");
-        printf("B2b: dying candidates counted n=%d (expect 4)\n", nfeat);
+        check(parity(&s, "dying-excluded", live), "dying-excluded state bit-exact");
+        check(g_obs_ref[67] == (float)live / 100.0f, "only live enemies count (rl_obs.gd:170)");
+        for (int j = 0; j < live; j++) {
+            check(g_obs_ref[35 + 5 * j] == (float)(j + 4) / 2048.0f &&
+                  g_obs_ref[37 + 5 * j] == 0.5f, "nearer dead nodes never displace live enemies");
+            check(g_obs_ref[BT_OBS_V8_ENEXT_BASE + 2 * j + 1] == 50.0f / 150.0f,
+                  "v8 hp squash follows the live enemy slot");
+        }
+        for (int i = 0; i < 3; i++) bt_enemy_set_dying(&s, i, 0);
+        float pooled[BT_OBS_SIZE];
+        bt_core_observe(&s, pooled);
+        check(memcmp(g_obs_ref, pooled, sizeof(pooled)) == 0,
+              "pooling dead bosses leaves every observation field unchanged");
     }
 
     /* B3. Action-mask contract, asserted against bt_action_mask on crafted

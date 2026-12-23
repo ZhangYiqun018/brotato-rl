@@ -550,6 +550,27 @@ func _collect(node: Node, kind: String, out: Array, depth: int = 0) -> void:
 		_collect(child, kind, out, depth + 1)
 
 
+func _observation_enemies(scene: Node, spawner: Node) -> Array:
+	var enemies := []
+	if scene == null:
+		return enemies
+	var regular = spawner.get("enemies") if is_instance_valid(spawner) else null
+	if typeof(regular) != TYPE_ARRAY:
+		# mod_main.gd diagnostics still need every node from _collect.
+		regular = []
+		_collect(scene, "enemy", regular)
+	else:
+		var bosses = spawner.get("bosses")
+		if typeof(bosses) == TYPE_ARRAY:
+			for boss in bosses:
+				if is_instance_valid(boss) and boss is Enemy and not _bool_field(boss, "dead"):
+					enemies.push_back(boss)
+	for enemy in regular:
+		if is_instance_valid(enemy) and enemy is Enemy and not _bool_field(enemy, "dead"):
+			enemies.push_back(enemy)
+	return enemies
+
+
 func _container(scene: Node, name: String) -> Node:
 	if scene == null:
 		return null
@@ -1902,21 +1923,8 @@ func observe(tree: SceneTree, player, phase: int, wave_timer, fallback_position 
 			b += 1
 
 	# --- enemies (both regular enemies AND bosses/elites on EntitySpawner!) ---
-	var enemies: Array = []
-	if scene != null:
-		var sp_node = scene.get_node_or_null("EntitySpawner")
-		var sp_en = sp_node.get("enemies") if sp_node != null and is_instance_valid(sp_node) else null
-		var sp_bs = sp_node.get("bosses") if sp_node != null and is_instance_valid(sp_node) else null
-		if typeof(sp_en) == TYPE_ARRAY:
-			if typeof(sp_bs) == TYPE_ARRAY:
-				for bs in sp_bs:
-					if bs != null and is_instance_valid(bs) and bs is Enemy and not _bool_field(bs, "dead"):
-						enemies.push_back(bs)
-			for en in sp_en:
-				if en != null and is_instance_valid(en) and en is Enemy and not _bool_field(en, "dead"):
-					enemies.push_back(en)
-		else:
-			_collect(scene, "enemy", enemies)
+	var enemy_spawner = scene.get_node_or_null("EntitySpawner") if scene != null else null
+	var enemies := _observation_enemies(scene, enemy_spawner)
 	var enemy_res := enemy_features_with_ext(enemies, px, py)
 	var enemy_features: Array = enemy_res["base"]
 	var enemy_ext_v7: Array = enemy_res["ext"]
@@ -3389,23 +3397,8 @@ func observe_v44(tree: SceneTree, player, phase: int, wave_timer, fallback_posit
 	for rk in range(V44_RAD_SIZE):
 		rad[rk] = 0.0
 
-	var enemies: Array = []
 	var sp_node = scene.get_node_or_null("EntitySpawner") if scene != null else null
-	if sp_node != null and is_instance_valid(sp_node):
-		var sp_bs = sp_node.get("bosses")
-		var sp_en = sp_node.get("enemies")
-		if typeof(sp_en) == TYPE_ARRAY:
-			if typeof(sp_bs) == TYPE_ARRAY:
-				for bs in sp_bs:
-					if bs != null and is_instance_valid(bs) and bs is Enemy and not _bool_field(bs, "dead"):
-						enemies.push_back(bs)
-			for en in sp_en:
-				if en != null and is_instance_valid(en) and en is Enemy and not _bool_field(en, "dead"):
-					enemies.push_back(en)
-		else:
-			_collect(scene, "enemy", enemies)
-	elif scene != null:
-		_collect(scene, "enemy", enemies)
+	var enemies := _observation_enemies(scene, sp_node)
 
 	var sp_keys := []
 	var sp_rows := []
@@ -4028,23 +4021,8 @@ func observe_clean_192(tree: SceneTree, player, phase: int, wave_timer, fallback
 	var inv_cell: float = 1.0 / FAST_GRID_CELL
 	var plane: int = FAST_GRID_N * FAST_GRID_N
 
-	var enemies: Array = []
 	var sp_node = scene.get_node_or_null("EntitySpawner") if scene != null else null
-	if sp_node != null and is_instance_valid(sp_node):
-		var sp_bs = sp_node.get("bosses")
-		var sp_en = sp_node.get("enemies")
-		if typeof(sp_en) == TYPE_ARRAY:
-			if typeof(sp_bs) == TYPE_ARRAY:
-				for bs in sp_bs:
-					if bs != null and is_instance_valid(bs) and bs is Enemy and not _bool_field(bs, "dead"):
-						enemies.push_back(bs)
-			for en in sp_en:
-				if en != null and is_instance_valid(en) and en is Enemy and not _bool_field(en, "dead"):
-					enemies.push_back(en)
-		else:
-			_collect(scene, "enemy", enemies)
-	elif scene != null:
-		_collect(scene, "enemy", enemies)
+	var enemies := _observation_enemies(scene, sp_node)
 
 	var e_best = null
 	var e_best_dx := 0.0

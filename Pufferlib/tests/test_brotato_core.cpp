@@ -2340,11 +2340,10 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
 
     printf("[53] a killed enemy's node outlives its `enemies` entry (death animation)\n");
     {
-        /* entity.gd:88-100: die() plays entity.tscn's `death` animation and only
+        /* entity.gd:72-80,111-121: die() plays entity.tscn's `death` animation and only
          * free_entity()/add_node_to_pool (its method key at t = 1.0 s =
-         * BT_POOL_DEATH_FRAMES ticks) removes the node from the tree.  Until then
-         * rl_obs.gd:417-425 `_collect` still reports it in the nearest-enemy
-         * slots (health 0, drifting on the death knockback). */
+         * BT_POOL_DEATH_FRAMES ticks) removes the node from the tree.
+         * rl_obs.gd:_observation_enemies excludes it as soon as dead is set. */
         int chaser = find_kind("chaser");
         check(chaser >= 0, "chaser kind found");
         bt_core_init(&A, 99u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
@@ -2390,37 +2389,28 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
         step1(&A, 0, obs, &rew, &term);
         check(A.edying[slot] == BT_POOL_DEATH_FRAMES - 1, "one animation frame elapsed");
         check_near(A.ex[slot], want, 2e-3f, "the node keeps the death frame's cached velocity");
-        check_near(obs[37], 0.0f, 1e-6f, "the dying node's observed health ratio is 0");
-        check_near(obs[35], (A.ex[slot] - A.px) / BT_ARENA_W, 1e-6f,
-                   "the dying node fills the nearest-enemy slot");
-        check_near(obs[67], 1.0f * BT_ENEMY_COUNT_SCALE, 1e-6f,
-                   "the enemy-count feature still counts the dying node");
-        int drift_ok = 1, seen_ok = 1;
+        check_near(obs[35], 0.0f, 0.0f, "the dying node leaves the nearest slot empty");
+        check_near(obs[67], 0.0f, 0.0f, "the enemy count excludes the dying node");
+        int drift_ok = 1, excluded = 1;
         float disp = 0.9f;   /* frame 2's knockback step: 0.9^1 * kb * scale * dt */
         for (int f = 2; f <= BT_POOL_DEATH_FRAMES; f++) {
             want += 0.6f * 100.0f * BT_DT * disp;
             disp *= 0.9f;
             step1(&A, 0, obs, &rew, &term);
             if (bt_absf(A.ex[slot] - want) > 3e-2f) drift_ok = 0;
-            if (A.edying[slot] > 0) {
-                if (bt_absf(obs[37]) > 1e-6f ||
-                    bt_absf(obs[35] - (A.ex[slot] - A.px) / BT_ARENA_W) > 1e-6f) seen_ok = 0;
-            }
+            if (obs[35] != 0.0f || obs[67] != 0.0f) excluded = 0;
         }
         check(drift_ok, "the death knockback decays x0.9 per frame while the node lives");
-        check(seen_ok, "the observation follows the drifting node for its whole life");
+        check(excluded, "the drifting node stays out of observation");
         check(A.edying[slot] == 0, "the node is pooled after 60 frames");
         check(A.phase == 0, "the wave is still running");
         check_near(obs[35], 0.0f, 0.0f, "the enemy slot is zeroed once the node is gone");
         check_near(obs[67], 0.0f, 0.0f, "the count feature drops the pooled node");
 
         /* The WAVE-EXPIRY kill is registered from the engine's IDLE pass (the
-         * WaveTimer's `timeout` -> main.gd:1232 clean_up_room), so its die() misses
+         * WaveTimer's `timeout` -> main.gd:1595 clean_up_room), so its die() misses
          * the kill frame's own AnimationPlayer advance and its node outlives the
-         * physics-kill window by exactly one row: 61, not 60.  The game shows both:
-         * v4_demon_s1 keeps `enemy_nodes`/obs[67] for 61 rows on all 11 of its
-         * expired waves (kill row 179 -> last node row 239, gone 240), a weapon
-         * kill for 60 (norm_ref row 163 -> 223).  Drive the real per-frame path
+         * physics-kill window by exactly one row. Drive the real per-frame path
          * (bt_core_step) here so a second bt_enemy_dying_step inside the wave-end
          * window -- which halved the window and doubled the death drift -- cannot
          * come back. */
@@ -2441,18 +2431,15 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
                   "the expiry frame kills it and arms the 2 s wave-end window");
             check(A.edying[0] == WINDOW,
                   "an idle-pass kill enters the one-row-longer death animation");
-            check_near(obs[67], 1.0f * BT_ENEMY_COUNT_SCALE, 1e-6f,
-                       "the kill row itself still reports the node");
-            int rows_with_node = 1, counter_ok = 1;
+            check_near(obs[67], 0.0f, 0.0f, "the expiry frame excludes dead nodes");
+            int counter_ok = 1, excluded_all = 1;
             for (int t = 1; t <= WINDOW; t++) {
                 step1(&A, 0, obs, &rew, &term);
-                if (obs[67] > 0.0f) rows_with_node++;
+                if (obs[67] != 0.0f) excluded_all = 0;
                 if (A.edying[0] != (unsigned char)(WINDOW - t)) counter_ok = 0;
             }
             check(counter_ok, "the window advances exactly one death-animation frame per row");
-            check(rows_with_node == WINDOW,
-                  "the expiry node stays observable for 61 rows (a weapon kill's 60 + 1)");
-            check_near(obs[67], 0.0f, 0.0f, "and is gone on the row after the window");
+            check(excluded_all, "the expiry node stays out of observation through pool release");
             check(A.ecount == 0, "the living count stays 0 through the whole window");
         }
 
@@ -2501,13 +2488,13 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
             float pos = 0.0f;             /* clip position after E speeds-1 advances */
             for (int i = 1; i <= E; i++) pos = pos + 1.0f * BT_DT;
             int m = bt_death_frames_left(pos, A.edidl[0]);
-            int expect = E + m;           /* observable rows including the kill row */
+            int expect = E + m;           /* animation frames including the kill row */
             check(expect < BT_POOL_DEATH_FRAMES + BT_POOL_DEATH_IDLE_EXTRA,
                   "a running unlock Timer shortens the death window");
             int rows_with_node = 1, switch_ok = 1, rescale_ok = 1;
             for (int t = 1; t <= expect + 2; t++) {
                 step1(&A, 0, obs, &rew, &term);
-                if (obs[67] > 0.0f) rows_with_node++;
+                if (A.edying[0]) rows_with_node++;
                 if (t == E) {
                     if (A.edspd[0] != A.edidl[0]) switch_ok = 0;
                     if (A.edying[0] != (unsigned char)m) rescale_ok = 0;
@@ -2516,7 +2503,7 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
             check(switch_ok, "the unlock Timer re-writes the clip's playback_speed on timeout");
             check(rescale_ok, "and the frames left are rescaled from the position reached");
             check(rows_with_node == expect,
-                  "the dasher's node stays observable E + rescaled frames, not 61");
+                  "the dasher retains its slot for E + rescaled frames");
             check(A.edying[0] == 0, "and it is gone after the rescaled window");
 
             /* (b) the same kill without a running Timer keeps the base window. */
@@ -2536,10 +2523,10 @@ check(c59 == 1, "the 1 s StructureTimer tick queues the structure");
             int quiet_rows = 1;
             for (int t = 1; t <= BT_POOL_DEATH_FRAMES + BT_POOL_DEATH_IDLE_EXTRA + 2; t++) {
                 step1(&A, 0, obs, &rew, &term);
-                if (obs[67] > 0.0f) quiet_rows++;
+                if (A.edying[0]) quiet_rows++;
             }
             check(quiet_rows == BT_POOL_DEATH_FRAMES + BT_POOL_DEATH_IDLE_EXTRA,
-                  "and the node is observable for exactly 61 rows");
+                  "the node retains its slot for exactly 61 frames");
         }
     }
 

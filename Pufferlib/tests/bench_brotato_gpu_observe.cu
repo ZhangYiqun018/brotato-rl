@@ -75,7 +75,6 @@ static void force_ties(BtState* s) {
     s->e_used = BT_MAX; s->pr_used = BT_MAX_PROJ; s->con_used = BT_MAX_CONS;
     for (int i = 0; i < BT_MAX; i++) {
         bt_enemy_set_alive(s, i, (unsigned char)(i < 40 ? 1 : 0));
-        /* slots 40..49 are dying-but-not-alive: still observe candidates */
         bt_enemy_set_dying(s, i, (unsigned char)((i >= 40 && i < 50) ? 5 : (i % 7 == 3 ? 3 : 0)));
         s->eelite[i] = (unsigned char)(i & 1);
         s->ehp[i] = s->ealive[i] ? 30.0f + (float)i : 0.0f;
@@ -154,8 +153,6 @@ static void randomize_bounded(BtState* s) {
     for (int i = 0; i < BT_NITEMS; i++) s->item_owned[i] = (unsigned short)rndi(7);
     for (int i = 0; i < BT_MAX; i++) {
         bt_enemy_set_alive(s, i, (rnd() & 1u) ? 1 : 0);
-        /* a dying slot (death animation still playing) is an observe candidate
-         * even when ealive == 0 */
         bt_enemy_set_dying(s, i, (rnd() & 1u)
             ? (unsigned char)rndi(BT_POOL_DEATH_FRAMES + 1) : 0);
         s->eelite[i] = (unsigned char)rndi(2);

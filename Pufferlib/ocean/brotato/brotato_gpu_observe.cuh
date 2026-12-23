@@ -202,13 +202,8 @@ typedef struct BtgoScratch {
 // ---------------------------------------------------------------------------
 BT_HD static void btgo_observe_enemies(BT_DEVICE BtState* s, BT_DEVICE float* o,
         BtgoScratch* scr, int mem, int lane, int bp) {
-    // Compact nearest-enemy candidates into ci[] (ascending) with cd[] (same
-    // order). A slot is a candidate while it is alive OR its death animation is
-    // still playing (edying > 0): rl_obs.gd:417-425 `_collect` walks the SCENE
-    // TREE, so a still-parented dying node is reported exactly like a live one
-    // (ehp/emax reads 0, its stats are unchanged, and the count feature below
-    // counts it). Contiguous chunks per member in member order -> ascending
-    // output.
+    // Keep live hostiles in slot order so ties match the CPU selection.
+    // rl_obs.gd excludes dead nodes even while their animations are playing.
     int chunk = (BT_MAX + bp - 1) / bp;
     int lo = mem * chunk, hi = lo + chunk;
     if (hi > BT_MAX) hi = BT_MAX;
@@ -369,7 +364,7 @@ BT_HD static void btgo_observe_v7_sectors_trees(BT_DEVICE BtState* s, BT_DEVICE 
             tcnt++;
             float d = dx * dx + dy * dy;
             if (tbpos == 0x7fffffff || btgo_key_less(d, i, tbd, tbpos)) { tbd = d; tbpos = i; }
-        } else if (!s->e_charmed[i]) {
+        } else if (bt_obs_enemy(s, i)) {
             sec[bt_obs_v7_sector(dx, dy)]++;
         } else {
             ccnt++;
@@ -419,7 +414,7 @@ BT_HD static void btgo_observe_bosses(BT_DEVICE BtState* s, BT_DEVICE float* o,
         int bpr = 2, bpos = 0x7fffffff;
         float bd = 1e18f;
         for (int i = mem; i < BT_MAX; i += bp) {
-            if (i == chosen0 || !s->ealive[i] || s->eneutral[i] || s->e_charmed[i]) continue;
+            if (i == chosen0 || !bt_obs_enemy(s, i)) continue;
             unsigned char el = s->eelite[i];
             if (el != 1u && el != 2u) continue;
             int pr = el == 2u ? 0 : 1;
