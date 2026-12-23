@@ -1,0 +1,48 @@
+结构	字段	原比较	现比较	验证
+BtCharacterDef	id	是	直接	Godot character.my_id 与仿真角色索引反查
+BtCharacterDef	name	否	直接	角色配置名取 my_id 去掉 character_ 前缀
+BtCharacterDef	complete	否	内部	Godot 无提取器标志，所有可选角色必须完整
+BtCharacterDef	oracle_supported	是	内部	Godot 无支持标志，双侧角色集合相同且均支持
+BtCharacterDef	weapon_slots	是	直接	weapon_slot 原始效果
+BtCharacterDef	no_melee_weapons no_ranged_weapons min_weapon_tier max_weapon_tier hp_shop next_level_xp_pct	否	直接	restrictions、实际经验阈值、第一波价格和候选池
+BtCharacterDef	explode_on_hit explode_scale_missing_hp explode_damage explode_range explode_chance explode_scale explode_crit_chance explode_crit_damage explode_dmg_scale	否	直接	explode_on_hit 资源与爆炸属性
+BtCharacterDef	link_target link_source link_perm_only link_value link_nb	否	直接	首个基础属性关联及全部 stat_links
+BtCharacterDef	convert_from convert_to convert_pct convert_value convert_to_value half_convert_from half_convert_to half_convert_pct half_convert_value half_convert_to_value	否	直接	波末及半波转换资源的来源、目标、比例、单位
+BtCharacterDef	stat_first stat_count effect_first effect_count	否	展开	Godot 无数组偏移，逐项核对属性修改与效果行及应用结果
+BtCharacterDef	ban_group_mask ban_first ban_count want_first want_count ban_consumables ban_meca_stats	否	展开	字符标识集合与实际商店候选池，升级另核对全部四级候选
+BtCharacterDef	start_first start_count	否	展开	get_ordered_starting_weapons 返回的标识、类型与顺序
+BtCharacterDef	start_item_first start_item_count start_item_cursed_first start_item_cursed_count start_effect_weapon_first start_effect_weapon_count	否	展开	起始效果清单、数量、诅咒与最终背包
+BtState	character starting_weapon	部分	直接	角色名、手选武器和最终装备
+BtState	weapon_slot_limit	是	直接	初始值、空槽、Baby 升级及 Multitasker 和 Survivor 加武器轨迹
+BtState	wpn_count wpn_id wpn_tier item_owned	是	直接	按序比较实际武器和等级，按标识及数量比较道具
+BtState	wpn_cursed wpn_meca item_cursed_owned item_mutant_owned curse_maxmod	否	直接	起始物品与武器标志、诅咒系数及 64 个种子的鱼钩锁定概率
+BtState	wpn_melee_atk wpn_set_tier	否	直接	近战攻击类型与 active_set_effects 所属套装档位
+BtState	wpn_cd	否	范围	weapon.gd:200,354–371 首次冷却由随机数决定，比较 Godot 冷却范围并允许首帧消耗一帧
+BtState	wpn_uid wpn_uid_next wpn_dirty	否	替代	Godot 节点实例编号和缓存生命周期不同，核对装备顺序、攻击类型、套装、冷却及 test_brotato_weapon_inventory
+BtState	stat_raw stat_gain temp_stat link_stat stat_cap	部分	直接	原比较最终值，现比较各层、增益、上限和截断结果
+BtState	scalar_effect	部分	直接	原只比较 xp_gain、explosion_damage 等有效值，现逐键比较非零标量和默认值，雾视野取战斗首帧
+BtState	gain_explosion_damage gain_piercing_damage gain_bounce_damage gain_damage_against_bosses	否	直接	gain_ 改变量与百分比乘数换算
+BtState	character_xp_gain_link character_explosion_size_link character_structure_attack_speed_link structure_attack_speed	否	直接	LinkedStats、基础效果与派生结构攻速
+BtState	hp max_hp regen armor speed_pct dodge dmg_pct melee ranged elemental dmg_stat crit crit_dmg luck harvest curse accuracy attack_speed engineering lifesteal range_stat	否	直接	原只比较属性查询，新增字段缓存、基础暴击参数和玩家状态
+BtState	p_max_hp p_speed_pct p_armor p_dodge regen_timer hit_prot	否	直接	战斗场景首帧玩家属性、速度、恢复计时与剩余护盾
+BtState	materials level xp_need	否	直接	玩家金币、等级、下级经验
+BtState	burn_chance burn_dmg burn_dur character_burn_primitive_bonus character_burning_target_bonus character_fire_puddle_chance character_fire_puddle_burning	否	直接	燃烧资源、计算后伤害、原始武器及燃烧目标加成、火池概率与行索引指向的伤害
+BtState	n_summon_fx summon_fx	否	展开	召唤效果数量、结构及宠物场景路径，行为另见 test_brotato_summons_oracle
+BtState	n_sip sip_key sip_val guaranteed_bait_count remove_shop_tag_count remove_shop_tags	否	展开	单项价格、保底和移除标签，另核对全价格表及抽样
+BtState	n_wcb wcb_set wcb_key wcb_val n_wtb wtb_type wtb_key wtb_val n_wss wss_key wss_pct	否	展开	武器套装、类型与属性缩放条目，含水手对诅咒敌人的加成
+BtState	n_iwb iwb_bucket iwb_key iwb_val iwb_count n_iwb_app iwb_app_key iwb_app_delta	否	展开	四种武器数量、声明效果及应用列表
+BtState	gold_step_count gold_step_interval gold_step_value bonus_gold_convert_row bonus_gold_total	否	直接	步数、材料增量及间隔、额外材料转换与累计值
+BtState	n_gwb gwb_id gwb_count gwb_row gwb_every gwb_gain gwb_limit gwb_kills gwb_grants	否	展开	区域击杀效果及两个计数器，行号由属性和阈值验证
+BtState	meca_parts pending_mutations evo_mut_misses evo_meca_misses curse_locked_shop_items_pity	否	直接	机械材料、待变异数、掉落和锁定保底计数
+BtState	bk_count bk_active n_bk_active lk_count	否	展开	事件效果和关联属性实际条目，魅惑与击杀分支另见 test_brotato_characters
+BtState	nvar rvar rvar_cap rvar_off rvar_used	否	替代	Godot 使用资源实例，无连续数组容量与偏移，按实际注册值和重数核对，另见 test_brotato_scalar_events
+BtState	generation dig_site_n poacher_zone_n	否	直接	地图宽高、树木、挖掘点、偷猎区及材料修正
+BtState	dig_sites poacher_zones	否	替代	随机坐标不逐点对齐，比较实际生成数量和区域规则，距离与边界见 test_brotato_generation
+BtState	wave_fog time_shifter_wave_mapping	否	规则	战斗场景雾状态及视野，波序比较首尾、置换、互换数量与最大距离
+BtState	elite_wave elite_type elite_kind boss_kind nm_bh_mask nm_fog_mask	否	替代	全局随机消耗不同，独立固定种子的 test_schedule_matches_engine 比较精英、首领和梦魇
+BtState	wave_bullet_hell bh_active bh_damage bh_scene bh_spawn_rate bh_speed bh_wait	否	替代	由随机事件和常驻雾决定，test_brotato_character_waves 与 test_brotato_bullet_hell 验证触发及参数
+BtState	live_group n_live_groups lg_dynamic lg_timing	否	替代	动态刷怪组依赖波序及随机生成，test_brotato_character_waves 与 test_brotato_characters 覆盖波序和鱼饵分支
+BtState	rng utils_rng	否	替代	全局抽样顺序不同，按每角色 96 个固定种子比较商店分布，另见 test_brotato_rng
+BtState	lvl_prev lvl_offers	否	规则	新局排除列表、四档候选池及 Baby 特例，随机顺序不逐项比较
+BtState	phase wave shop_available shop_locked shop_item_steals shop_reroll_price free_rerolls_remaining ban_tokens	否	直接	第一波实际商店、可用槽位、锁定权限、偷窃、重掷和禁用次数
+BtState	shop_kind shop_id shop_cursed shop_meca	否	分布	首屏类别、完整候选、每角色及总体标识、档位与词缀频数

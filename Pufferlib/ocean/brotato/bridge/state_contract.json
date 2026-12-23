@@ -1,13 +1,13 @@
 {
  "contract": "brotato-rl-full-state",
- "contract_version": 7,
+ "contract_version": 8,
  "full_contract_compatible": true,
- "document": "Trace contract for the Brotato RL bridge. Observation schema v7 (final frozen): 489 v6 features plus the 248-float completeness block (H1..H13 + P1 + DLC2 Meca P12/SH11/W13/U07), 737 floats total; 56 actions (all 56 action legality conditions observed). Older checkpoints and traces are incompatible.",
+ "document": "Trace contract for the Brotato RL bridge. Observation schema v8: 737 v7 features plus the 138-float v8 block (M1..M5 + P8 12-proj/bullet-hell + compact M6..M9), 875 floats total; 56 actions (all 56 action legality conditions observed). Older checkpoints and traces are incompatible.",
  "artifacts": {
   "full": {
    "path": "<BROTATO_RL_TRACE>, default user://rl_trace.jsonl; smoke default $BROTATO_RUN_DIR/rl_out/rl_trace.<tag>.jsonl",
    "first_line": "a data record (no header line)",
-   "obs": "737 floats, core schema v7, obs_complete = 1, obs_version = 7",
+   "obs": "875 floats, core schema v8, obs_complete = 1, obs_version = 8",
    "consumed_by": "tests/brotato_trace_compare.py and ocean/brotato/bridge/parse_trace.py"
   },
   "partial": {
@@ -25,7 +25,7 @@
   "required": {
    "tick": "int, strictly increasing; the physics step the record describes",
    "action": "int; the action injected for that step, -1 when no action was ever injected",
-   "obs": "array of 737 finite numbers (partial mode: 6)",
+   "obs": "array of 875 finite numbers (partial mode: 6)",
    "hp": "number; RunData.get_player_current_health(0)",
    "wave": "int; RunData.current_wave",
    "enemies": "int; RunData.current_living_enemies",
@@ -87,7 +87,18 @@
     "654-655": "v7 DLC2 P12: player.meca_parts/10, player.pending_mutations/5",
     "656-683": "v7 DLC2 SH11: 4 shop offers x 7 (zero outside shop/non-meca): is_meca, dismantle_price/100, can_dismantle, mopt0_stat+1/20, mopt0_val/20, mopt1_stat+1/20, mopt1_val/20",
     "684-731": "v7 DLC2 W13: 6 weapon slots x 8: is_meca, meca_rank/8, meca_power/20, can_mechanize, mopt0_stat+1/20, mopt0_val/20, mopt1_stat+1/20, mopt1_val/20",
-    "732-736": "v7 DLC2 U07: crate.can_take_opt1 (BT_ACT_CRATE_TAKE_OPT1 legality) + 4 crate meca EffectOption preview fields (0 in sim while BtState has no crate_meca roll)"
+    "732-736": "v7 DLC2 U07: crate.can_take_opt1 (BT_ACT_CRATE_TAKE_OPT1 legality) + 4 crate meca EffectOption preview fields (0 in sim while BtState has no crate_meca roll)",
+    "737-758": "v8 M1 structures (22): total/20, turrets/12, gardens/8, traps/12; nearest 4 structures x 4 (type 1 atk_turret / 2 heal_turret / 3 garden / 4 trap, dx/2048, dy/1536, cd_frac); structure_attack_speed/100, structure_range/200",
+    "759-770": "v8 M2 economy & difficulty (12): bonus_gold/100, wave_time_left_s/60, xp_gain/100, gain_pct_gold_start_wave/100, gold_drops/100, recycling_gains/100, items_price/100, weapons_price/100, enemy_health/100, enemy_damage/100, enemy_speed/100, number_of_enemies/100",
+    "771-788": "v8 M3 enemy ext & time shift (18): 6 nearest hostiles x 2 (vuln_pct/300, hp/(hp+100)); charmed allies summary (present, count/10, nearest dx/2048, nearest dy/1536); enemy_time_factor, enemy_slow_frames/300",
+    "789-794": "v8 M4 stance & survival (6): moving_active, not_moving_active, materials_as_health (1 Droid, 0.5 Failsafe, 0 normal), real_hp_ratio (hp/max_hp in all phases), half_wave_converted, gold_step_progress",
+    "795-805": "v8 M5 weapon summary & extra slots 7..24 (11): unique_families/6, tier1_count/6, tier4_count/6, free_slots/6, active_set_tier_sum/12; extra 7..24 count/18, avg_tier/4, melee_count/18, ranged_count/18, cursed_count/18, dps_proxy/100",
+    "806-854": "v8 P8 extended enemy projectiles & bullet hell (49): 9 extra enemy shots (slots 3..11) x 5 (dx/2048, dy/1536, vx/500, vy/500, dmg/10) ordered by squared distance after v7 slots 0..2 without 70000 cutoff; bh_active, enemy_proj_count/50, bh_proj_count/50, bh_intensity",
+    "855-858": "v8 M6 compact pets (4): live_pets/10, nearest dx/2048, nearest dy/1536, state (fruits_eaten/20 or hp_ratio or cd_frac)",
+    "859-862": "v8 M7a compact dig sites (4): remaining/4, nearest dx/2048, nearest dy/1536, progress/dig_time",
+    "863-866": "v8 M7b compact poacher zones (4): zone_state (0 none, 0.5 outside, 1 inside), nearest dx/2048, nearest dy/1536, kill_progress",
+    "867-870": "v8 M8 DLC2 mutation summary (4): tumor_mutations/20, mutated_items/20, mutatable_copies/20, evo_camp_lock (+1 meca, -1 mutant, 0.5 dual, 0 normal)",
+    "871-874": "v8 M9 compact special counters (4): pending_steal_elites/4, mapped_cur_wave/20, map_size_scale (1+map_size/100), next_wave_extra_groups/10"
    },
    "enemy_stats": "enemy.current_stats.health / max_stats.health / current_stats.damage; elite via the enemy's is_elite property",
    "projectile_damage": "Projectile.get_damage()",
@@ -195,8 +206,8 @@
   "launcher": "bash ocean/brotato/bridge/run_game.sh (canonical, parent-owned; the former brotato_run/smoke.sh was moved into the repo). Unique runs: BROTATO_RUN_DIR + BROTATO_TAG + BROTATO_ISO_HOME."
  },
  "observation": {
-  "size": 737,
-  "source": "bt_core_observe v7 final: 489 v6 features + 248 v7 completeness features (H1..H13 + W12/E10/T01/U05/U06/S10 + P12/SH11/W13/U07)",
+  "size": 875,
+  "source": "bt_core_observe v8: 737 v7 features + 138 v8 features (M1..M5 + P8 12-proj/bullet-hell + compact M6..M9)",
   "partial_size": 6,
   "note": "ranges under record.observer_fields.obs are documentation; this field is the authoritative width",
   "scale": {

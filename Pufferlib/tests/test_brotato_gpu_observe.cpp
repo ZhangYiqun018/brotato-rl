@@ -176,7 +176,41 @@ static void randomize(BtState* s, int allow_ties) {
     s->weapon_slot_limit = (unsigned char)rndi(BT_WEAPON_CAPACITY + 1);
     s->scalar_effect[BT_ISTR_WEAPON_SLOT] = s->weapon_slot_limit;
     s->scalar_effect[BT_ISTR_MATERIALS_AS_HEALTH] = (float)rndi(2);
+    s->scalar_effect[BT_ISTR_DAMAGE_TAKEN_ON_MATERIALS] = (float)rndi(2);
+    s->scalar_effect[BT_ISTR_XP_GAIN] = rndf(-50.0f, 150.0f);
+    s->scalar_effect[BT_ISTR_GAIN_PCT_GOLD_START_WAVE] = rndf(-100.0f, 50.0f);
+    s->scalar_effect[BT_ISTR_GOLD_DROPS] = rndf(-50.0f, 200.0f);
+    s->scalar_effect[BT_ISTR_WEAPONS_PRICE] = rndf(-95.0f, 50.0f);
+    s->scalar_effect[BT_ISTR_ENEMY_HEALTH] = rndf(-50.0f, 200.0f);
+    s->scalar_effect[BT_ISTR_ENEMY_DAMAGE] = rndf(-50.0f, 150.0f);
+    s->scalar_effect[BT_ISTR_ENEMY_SPEED] = rndf(-25.0f, 50.0f);
+    s->scalar_effect[BT_ISTR_NUMBER_OF_ENEMIES] = rndf(-70.0f, 100.0f);
+    s->scalar_effect[BT_ISTR_STRUCTURE_RANGE] = rndf(-50.0f, 250.0f);
+    s->scalar_effect[BT_ISTR_MECA_ONLY] = (float)(rndi(5) == 0);
+    s->scalar_effect[BT_ISTR_MUTANT_ONLY] = (float)(rndi(5) == 0);
+    s->scalar_effect[BT_ISTR_DUAL_EVOLUTION] = (float)(rndi(5) == 0);
+    s->bonus_gold = rndi(400);
+    s->structure_attack_speed = rndf(-50.0f, 200.0f);
+    s->character_structure_attack_speed_link = rndf(0.0f, 100.0f);
     s->enemy_time_factor = rndi(2) ? 1.0f : 0.25f;
+    s->enemy_slow_frames = rndi(320);
+    s->moving_bonuses_applied = (unsigned char)rndi(2);
+    s->not_moving_bonuses_applied = (unsigned char)rndi(2);
+    s->half_wave_converted = (unsigned char)rndi(2);
+    s->gold_step_interval = (rnd() & 1u) ? (10 + rndi(70)) : 0;
+    s->gold_step_count = s->gold_step_interval > 0 ? rndi(s->gold_step_interval) : 0;
+    s->tumor_mutations = rndi(25);
+    s->generation.map_size = rndi(3) == 0 ? 33 : (rndi(2) ? -33 : 0);
+    for (int w = 0; w < BT_WAVES; w++)
+        s->time_shifter_wave_mapping[w] = (unsigned char)(rndi(BT_WAVES + 1));
+    s->n_exg_active = rndi(6);
+    for (int a = 0; a < s->n_exg_active; a++) {
+        unsigned short row = (unsigned short)rndi(BT_NITEM_EFF_ROWS);
+        s->exg_active[a] = row;
+        s->exg_count[row] = rndi(5);
+    }
+    for (int k = 0; k < BT_NWEAPON_SETS; k++)
+        s->wpn_set_tier[k] = (unsigned char)((rnd() & 3u) == 0 ? rndi(5) : BT_WEAPON_SET_TIER_NONE);
     s->wpn_count = (unsigned char)rndi(s->weapon_slot_limit + 1);
     for (int i = 0; i < BT_WEAPON_CAPACITY; i++) {
         s->wpn_id[i] = (rnd() & 7u) == 0 ? BT_WEAPON_NONE
@@ -232,7 +266,11 @@ static void randomize(BtState* s, int allow_ties) {
     s->paid_rerolls = rndi(5);
     s->free_rerolls_remaining = rndi(3);
     s->has_bonus_free_reroll = (unsigned char)rndi(2);
-    for (int i = 0; i < BT_NITEMS; i++) s->item_owned[i] = (unsigned short)rndi(7);
+    for (int i = 0; i < BT_NITEMS; i++) {
+        s->item_owned[i] = (unsigned short)rndi(7);
+        s->item_cursed_owned[i] = (unsigned short)(s->item_owned[i] > 0 ? rndi(s->item_owned[i] + 1) : 0);
+        s->item_mutant_owned[i] = (rnd() & 7u) == 0 ? rndi(4) : 0;
+    }
 
     /* enemies */
     for (int i = 0; i < BT_MAX; i++) {
@@ -257,6 +295,7 @@ static void randomize(BtState* s, int allow_ties) {
         s->ehp[i] = s->edying[i] != 0 ? 0.0f : rndf(0.0f, 500.0f);
         s->emax[i] = rndf(50.0f, 500.0f);       /* > 0: keep ehp/emax finite */
         s->edmg[i] = rndf(0.0f, 50.0f);
+        s->ehitfx.total[i] = (rnd() & 3u) == 0 ? rndi(450) : 0;
         if (allow_ties) {
             static const float off[7] = { -3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f };
             s->ex[i] = s->px + off[rndi(7)];
@@ -266,11 +305,16 @@ static void randomize(BtState* s, int allow_ties) {
             s->ey[i] = rndf(0.0f, BT_ARENA_H);
         }
     }
-    /* enemy projectiles */
+    /* enemy projectiles + bullet hell */
+    s->pr_used = (unsigned short)((rnd() & 1u) ? rndi(64) : BT_MAX_PROJ);
+    s->bh_active = (unsigned char)rndi(2);
+    s->bh_n = (unsigned char)rndi(16);
+    s->bh_spawn_rate = (rnd() & 3u) ? (double)rndf(0.2f, 2.0f) : 0.0;
     for (int i = 0; i < BT_MAX_PROJ; i++) {
         s->pralive[i] = (unsigned char)((rnd() & 3u) ? 1 : 0);
         s->prfriendly[i] = (unsigned char)rndi(2);
         s->prsrc[i] = (rnd() & 3u) == 0 ? 0xFFFFu : (unsigned short)rndi(BT_MAX);
+        s->pr_bhgen[i] = (unsigned char)((rnd() & 3u) == 0 ? rndi(10) : BT_BH_NOT_HELL);
         s->prdmg[i] = rndf(0.0f, 40.0f);
         s->prvx[i] = rndf(-800.0f, 800.0f);
         s->prvy[i] = rndf(-800.0f, 800.0f);
@@ -352,6 +396,70 @@ static void randomize(BtState* s, int allow_ties) {
             }
         }
     }
+    /* v8 M1 structures + M6 pets */
+    s->pet_n = rndi(24);
+    for (int p = 0; p < s->pet_n; p++) {
+        s->pet_alive[p] = (unsigned char)rndi(2);
+        s->pet_isstruct[p] = (unsigned char)rndi(2);
+        s->pet_pool_pending[p] = (unsigned char)(rndi(5) == 0);
+        static const unsigned char struct_ops[4] = {
+            BT_ITEMEFF_TURRET, BT_ITEMEFF_BUILDER_TURRET, BT_ITEMEFF_STRUCTURE, BT_ITEMEFF_DART_TRAP
+        };
+        static const unsigned char pet_ops[4] = {
+            BT_ITEMEFF_LOOTWORM, BT_ITEMEFF_HUNGRY_HUNGRY_DINOSAUR, BT_ITEMEFF_SCAPEGOAT, BT_ITEMEFF_CATLING_GUN
+        };
+        s->pet_opcode[p] = s->pet_isstruct[p] ? struct_ops[rndi(4)] : pet_ops[rndi(4)];
+        static const unsigned short struct_rows[4] = { 189, 440, 441, 245 };
+        s->pet_row[p] = s->pet_isstruct[p] ? struct_rows[rndi(4)] : (unsigned short)rndi(BT_NITEM_EFF_ROWS);
+        s->pet_cd[p] = (rnd() & 3u) ? rndf(0.2f, 10.0f) : 1.0e9f;
+        s->pet_timer[p] = rndf(-1.0f, 12.0f);
+        s->pet_dead[p] = (unsigned char)rndi(2);
+        s->pet_maxhp[p] = rndf(0.0f, 100.0f);
+        s->pet_hp[p] = rndf(0.0f, 100.0f);
+        s->pet_fx[p] = (unsigned short)rndi(BT_MAX_SUMMON_FX);
+        if (s->pet_fx[p] < BT_MAX_SUMMON_FX) s->summon_fx[s->pet_fx[p]].fruits_eaten = (unsigned int)rndi(25);
+        if (allow_ties) {
+            static const float off[7] = { -3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f };
+            s->pet_x[p] = s->px + off[rndi(7)];
+            s->pet_y[p] = s->py + off[rndi(7)];
+        } else {
+            s->pet_x[p] = rndf(0.0f, BT_ARENA_W);
+            s->pet_y[p] = rndf(0.0f, BT_ARENA_H);
+        }
+    }
+    /* v8 M7a dig sites + M7b poacher zones */
+    s->dig_site_n = (unsigned char)rndi(8);
+    for (int i = 0; i < (int)s->dig_site_n; i++) {
+        s->dig_sites[i].active = (unsigned char)rndi(2);
+        s->dig_sites[i].dug_up = (unsigned char)rndi(2);
+        s->dig_sites[i].dig_time = rndf(0.0f, 6.0f);
+        s->dig_sites[i].progress = rndf(0.0f, 7.0f);
+        if (allow_ties) {
+            static const float off[7] = { -3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f };
+            s->dig_sites[i].x = s->px + off[rndi(7)];
+            s->dig_sites[i].y = s->py + off[rndi(7)];
+        } else {
+            s->dig_sites[i].x = rndf(0.0f, BT_ARENA_W);
+            s->dig_sites[i].y = rndf(0.0f, BT_ARENA_H);
+        }
+    }
+    s->poacher_zone_n = (unsigned char)rndi(6);
+    for (int i = 0; i < (int)s->poacher_zone_n; i++) {
+        s->poacher_zones[i].active = (unsigned char)rndi(2);
+        if (allow_ties) {
+            static const float off[7] = { -3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f };
+            s->poacher_zones[i].x = s->px + off[rndi(7)];
+            s->poacher_zones[i].y = s->py + off[rndi(7)];
+        } else {
+            s->poacher_zones[i].x = rndf(0.0f, BT_ARENA_W);
+            s->poacher_zones[i].y = rndf(0.0f, BT_ARENA_H);
+        }
+    }
+    s->n_gwb = rndi(4);
+    for (int g = 0; g < s->n_gwb; g++) {
+        s->gwb_every[g] = rndi(6);
+        s->gwb_kills[g] = rndi(10);
+    }
 }
 
 /* Force the tie-heavy selection geometry: >BT_SLOTS alive enemies on a small
@@ -384,7 +492,7 @@ static BtState g_live;
 static float g_live_obs[BT_OBS_SIZE];
 
 int main(void) {
-    check(BT_OBS_SIZE == 737, "BT_OBS_SIZE is 737");
+    check(BT_OBS_SIZE == 875, "BT_OBS_SIZE is 875");
 
     /* A. randomized synthetic states */
     int okA = 1;

@@ -232,7 +232,8 @@ int main(void) {
             (unsigned short)bt_weapon_id_from_name("weapon_pistol"), 0, 1, 6.0f, 3000);
         uint64_t h_bull = run_digest(19ull, BT_CHARACTER_BULL, BT_WEAPON_NONE, 3, 1, 6.0f, 3000);
         check(h_demon == 0xd5c4fec9a235e696ull, "demon_d6_short reward stream bit-exact with 68df911");
-        check(h_wr == 0x912abecf4afc2060ull, "well_rounded_d0 reward stream bit-exact with 68df911");
+        // player.gd:384、live_stats.gd:4，68df911 仅按整数移速重放 3000 步，与合入 F17 前的 e1feefb 一致。
+        check(h_wr == 0x7224c5a65eda7f6dull, "well_rounded_d0 奖励序列与 e1feefb 逐位一致");
         check(h_bull == 0xec59c734cf7a931bull, "bull_d3 reward stream bit-exact with 68df911");
     }
 

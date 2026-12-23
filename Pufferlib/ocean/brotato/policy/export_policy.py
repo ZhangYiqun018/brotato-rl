@@ -1207,7 +1207,7 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
                 "BT_OBS_T_STATS", "BT_OBS_T_LOCKS", "BT_OBS_T_CRATE",
                 "BT_OBS_T_LVLRR", "BT_OBS_T_ITEMS", "BT_OBS_T_BAN",
                 "BT_OBS_T_LVLOFF", "BT_OBS_T_ID_HI", "BT_OBS_T_STEAL",
-                "BT_OBS_T_V7", "BT_OBS_SIZE_PINNED")
+                "BT_OBS_T_V7", "BT_OBS_T_V8", "BT_OBS_SIZE_PINNED")
     absent = [name for name in required if name not in defined]
     if absent:
         raise ExportError(
@@ -1286,13 +1286,15 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
     t_id_hi = int(defined["BT_OBS_T_ID_HI"])
     t_steal = int(defined["BT_OBS_T_STEAL"])
     t_v7 = int(defined["BT_OBS_T_V7"])
+    t_v8 = int(defined["BT_OBS_T_V8"])
     if (t_stats != 4 or t_lvlrr != 1 or t_crate != 4 or t_ban != 1
-            or t_lvloff != 4 or t_id_hi != 11 or t_steal != 5 or t_v7 != 248):
+            or t_lvloff != 4 or t_id_hi != 11 or t_steal != 5 or t_v7 != 248
+            or t_v8 != 138):
         raise ExportError(
-            "the v7 target block changed shape (stats=%d, crate=%d, "
-            "level-up reroll=%d, ban=%d, level-up offers=%d, id_hi=%d, steal=%d, v7=%d); "
+            "the v8 target block changed shape (stats=%d, crate=%d, "
+            "level-up reroll=%d, ban=%d, level-up offers=%d, id_hi=%d, steal=%d, v7=%d, v8=%d); "
             "the schema mapping needs updating"
-            % (t_stats, t_crate, t_lvlrr, t_ban, t_lvloff, t_id_hi, t_steal, t_v7))
+            % (t_stats, t_crate, t_lvlrr, t_ban, t_lvloff, t_id_hi, t_steal, t_v7, t_v8))
     fields += ["target.harvesting/100", "target.luck/100",
                "target.endless_factor_squashed", "target.wave/50"]
     for i in range(t_locks):
@@ -1422,6 +1424,69 @@ def read_core_schema(core_dir=None, legacy_obs_size=None) -> CoreSchema:
         "crate.can_take_opt1",
         "crate.mopt0_stat/20", "crate.mopt0_val/20",
         "crate.mopt1_stat/20", "crate.mopt1_val/20",
+    ]
+    # v8 observation extension (+138 floats: M1..M5 + P8 12-proj/bh + compact M6..M9)
+    fields += [
+        "struct.total/20", "struct.turrets/12", "struct.gardens/8", "struct.traps/12",
+    ]
+    for i in range(4):
+        fields += [
+            "struct%d.type" % i,
+            "struct%d.dx/%s" % (i, _fmt_num(aw)),
+            "struct%d.dy/%s" % (i, _fmt_num(ah)),
+            "struct%d.cd_frac" % i,
+        ]
+    fields += [
+        "struct.attack_speed/100", "struct.range/200",
+        "econ.bonus_gold/100", "wave.time_left_s/60",
+        "econ.xp_gain/100", "econ.gain_pct_gold_start_wave/100",
+        "econ.gold_drops/100", "econ.recycling_gains/100",
+        "econ.items_price/100", "econ.weapons_price/100",
+        "diff.enemy_health/100", "diff.enemy_damage/100",
+        "diff.enemy_speed/100", "diff.number_of_enemies/100",
+    ]
+    for i in range(slots):
+        fields += ["enemy%d.vuln_pct/300" % i, "enemy%d.hp_squash" % i]
+    fields += [
+        "charmed.present", "charmed.count/10",
+        "charmed.nearest_dx/%s" % _fmt_num(aw),
+        "charmed.nearest_dy/%s" % _fmt_num(ah),
+        "time_shift.factor", "time_shift.rem_s/5",
+        "player.moving_active", "player.not_moving_active",
+        "player.materials_as_health", "player.real_hp_ratio",
+        "player.half_wave_converted", "player.gold_step_progress",
+        "wpn_sum.unique_count/6", "wpn_sum.tier1_count/6", "wpn_sum.tier4_count/6",
+        "wpn_sum.free_slots/6", "wpn_sum.active_set_tier_sum/12",
+        "extra_wpn.count/18", "extra_wpn.avg_tier/4",
+        "extra_wpn.melee_count/18", "extra_wpn.ranged_count/18",
+        "extra_wpn.cursed_count/18", "extra_wpn.dps_proxy/100",
+    ]
+    for i in range(3, 12):
+        fields += [
+            "proj%d.dx/%s" % (i, _fmt_num(aw)),
+            "proj%d.dy/%s" % (i, _fmt_num(ah)),
+            "proj%d.vx/500" % i,
+            "proj%d.vy/500" % i,
+            "proj%d.dmg*0.1" % i,
+        ]
+    fields += [
+        "bh.active", "bh.enemy_proj_count/50", "bh.bh_proj_count/50", "bh.intensity",
+        "pet.count/10",
+        "pet.nearest_dx/%s" % _fmt_num(aw),
+        "pet.nearest_dy/%s" % _fmt_num(ah),
+        "pet.nearest_state",
+        "dig.remaining/4",
+        "dig.nearest_dx/%s" % _fmt_num(aw),
+        "dig.nearest_dy/%s" % _fmt_num(ah),
+        "dig.nearest_progress",
+        "poacher.zone_state",
+        "poacher.nearest_dx/%s" % _fmt_num(aw),
+        "poacher.nearest_dy/%s" % _fmt_num(ah),
+        "poacher.kill_progress",
+        "evo.tumor_mutations/20", "evo.mutated_items/20",
+        "evo.mutatable_copies/20", "evo.camp_lock",
+        "spec.pending_steal_elites/4", "spec.mapped_cur_wave/%s" % _fmt_num(waves),
+        "spec.map_size_scale", "spec.next_wave_extra_groups/10",
     ]
 
     if is_fast and "BT_OBS_FAST_EXT" in defined:

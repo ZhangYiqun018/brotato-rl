@@ -22,6 +22,7 @@
 #include "../ocean/brotato/brotato_core.h"
 #include "../ocean/brotato/brotato_character_runtime.h"
 
+#include <initializer_list>
 #include <stdio.h>
 #include <string.h>
 
@@ -1065,8 +1066,19 @@ int main(void) {
         A.hp = A.max_hp;
         float wounded_reward = 0.0f;
         bt_player_damage(&A, 1.0f, 0, -1, &wounded_reward);
-        check_near(A.hp, 0.0f, 0.0f,
-                   "Wounded die_in_one_hit consumes all HP");
+        // wounded_effect_2.tres:7–11，player.gd:132,329–332,583–584。
+        check(A.hit_prot == 0 && A.hp == A.max_hp, "受伤者首次命中消耗水熊虫护盾");
+        bt_player_damage(&A, 1.0f, 0, -1, &wounded_reward);
+        check(A.hp == 0, "失去护盾后下一次命中致死");
+        bt_core_reset(&A);
+        check(A.hit_prot == 1, "重开后恢复一层水熊虫护盾");
+        check_near(bt_player_move_speed(&A), 472, 0, "live_stats.gd:4，速度 450 × 1.05 截断为整数");
+        // upgrades_ui_player_container.gd:71–82，重建界面时旧选项为空。
+        bt_progress_roll_upgrade(&A);
+        check(A.lvl_prev[0] != 0, "升级后记录上一轮选项");
+        bt_core_reset(&A);
+        for (int slot = 0; slot < 4; ++slot)
+            check(A.lvl_prev[slot] == 0, "新局清除已选属性的排除记录");
 
         init(BT_CHARACTER_BUCCANEER);
         check_near(A.scalar_effect[BT_ISTR_INCREASE_MATERIAL_VALUE], 100.0f, 0.0f,
@@ -1158,15 +1170,20 @@ int main(void) {
         check_near(A.harvest - fisherman_harvest, 6.0f, 0.0f,
                    "Fisherman gains 2 harvesting per bait");
 
-        check(A.guaranteed_bait_count == 2,
-              "Fisherman starts with two guaranteed bait shop entries (fisherman_effect_1.tres:7-19; item_service.gd:371,408-410)");
+        check(A.guaranteed_bait_count == 1,
+              "Fisherman starts with one guaranteed bait shop entry (fisherman_effect_1.tres:7-19; item_service.gd:371,408-410)");
         check_near(bt_shop_price_at(&A, 5, BT_ITEM_IDX_BAIT), 1.0f, 0.0f,
                    "Fisherman bait price applies -100 percent specific item price (fisherman_effect_2.tres:7-10; item_service.gd:1083-1089)");
-        A.wave = 5;
-        bt_progress_roll_shop(&A, 0);
-        check(A.shop_kind[0] == BT_SHOP_ITEM && A.shop_id[0] == BT_ITEM_IDX_BAIT &&
-                  A.shop_kind[1] == BT_SHOP_ITEM && A.shop_id[1] == BT_ITEM_IDX_BAIT,
-              "Fisherman shop consumes two bait guarantees before random item selection (item_service.gd:393-410)");
+        // item_service.gd:371–410，每次填充都保留一次保证，前两波优先生成武器。
+        for (int wave : {1, 5}) {
+            A.wave = wave;
+            for (int roll = 0; roll < 3; ++roll) {
+                bt_progress_roll_shop(&A, 0);
+                int slot = wave == 1 ? 2 : 0;
+                check(A.shop_kind[slot] == BT_SHOP_ITEM && A.shop_id[slot] == BT_ITEM_IDX_BAIT &&
+                      A.guaranteed_bait_count == 1, "渔夫每次刷新首个道具槽均为鱼饵");
+            }
+        }
 
         init(BT_CHARACTER_BULL);
         A.item_owned[BT_ITEM_IDX_BAIT] = 10;
@@ -1194,6 +1211,39 @@ int main(void) {
         check(A.item_owned[BT_ITEM_IDX_FISH_HOOK] == 1 &&
                   A.item_cursed_owned[BT_ITEM_IDX_FISH_HOOK] == 1,
               "Creature receives one cursed fish hook at run start (creature_effect_2a.tres:7-12; run_data.gd:2397-2405)");
+
+        // run_data.gd:2404，dlc_1_data.gd:416–420，开局诅咒关闭随机修正。
+        check(A.scalar_effect[BT_ISTR_CURSE_LOCKED_ITEMS] == 28, "开局鱼钩锁定诅咒概率为 28%");
+        init(BT_CHARACTER_CHEF);
+        bt_core_reset(&A);
+        check(A.character_burning_target_bonus == 200, "厨师重开后燃烧伤害加成仅应用一次");
+        init(BT_CHARACTER_CAVEMAN);
+        init(BT_CHARACTER_ARSONIST);
+        check(!A.character_burn_primitive_bonus && !A.character_burning_target_bonus,
+              "更换角色时清除原始武器和燃烧目标加成");
+        init(BT_CHARACTER_ROMANTIC);
+        check(!A.character_fire_puddle_chance && !A.character_fire_puddle_burning,
+              "更换角色时清除火池效果");
+        // charm_enemy_effect_behavior.gd:47–56，romantic_effect_0.tres:7–14，生命比例须严格小于阈值。
+        A.emax[0] = 100;
+        A.ehp[0] = 25;
+        bt_core_stat_add(&A, 0, 200);
+        check(!bt_wfx_charm_roll(&A, 0, 0, 5, nullptr, 0, 1), "生命正好 25% 时不触发魅惑");
+        A.ehp[0] = 24;
+        check(bt_wfx_charm_roll(&A, 0, 0, 5, nullptr, 0, 1), "生命低于 25% 时按最大生命值计算魅惑");
+        check(!bt_wfx_charm_roll(&A, 0, 5, 5, nullptr, 0, 1), "达到魅惑数量上限后停止触发");
+        // hammer_2_effect_0.tres:7–11，run_data.gd:1605。
+        bt_core_init(&A, 1, 0, 1, BT_CHARACTER_DWARF, BT_WEAPON_IDX_WEAPON_HAMMER_2);
+        check(A.scalar_effect[BT_ISTR_KNOCKBACK] == 2, "二级锤子增加 2 点击退");
+        bt_weapon_remove_all(&A);
+        check(A.scalar_effect[BT_ISTR_KNOCKBACK] == 0, "移除锤子时撤销击退加成");
+        // renegade_effect_5.tres:7–15，one_arm_effect_2.tres:7–15。
+        init(BT_CHARACTER_RENEGADE);
+        check_near(A.gain_explosion_damage, 0.2f, 1e-6f, "叛徒爆炸伤害增益降低 80%");
+        check(A.gain_piercing_damage == 1, "叛徒穿透伤害增益保持原值");
+        init(BT_CHARACTER_ONE_ARM);
+        check(A.gain_bounce_damage == 2 && A.gain_damage_against_bosses == 2,
+              "独臂的弹射伤害与首领伤害增益翻倍");
 
         BtPlayerWeaponStats bull_weapon, romantic_weapon;
         init_weapon(BT_CHARACTER_BULL, 0);

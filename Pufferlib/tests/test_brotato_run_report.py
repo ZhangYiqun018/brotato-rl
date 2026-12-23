@@ -169,7 +169,7 @@ def _build_fixture_drive(root: Path) -> None:
         elapsed_sec=3600.0,
         base_commit=commit_a,
         layout_hash=hash_a,
-        obs_size=737,
+        obs_size=875,
         actions=56,
     )
 

@@ -42,8 +42,8 @@ static void tiers(BtState* s, istream& in) {
         for (double x : probs) values[key].push_back(bits(x));
     int offered = 0;
     for (int i = 0; i < 4; ++i) {
-        bool low = bt_progress_shop_kind(s, offered, 0) == BT_SHOP_WEAPON;
-        bool high = bt_progress_shop_kind(s, offered, 1) == BT_SHOP_WEAPON;
+        bool low = bt_progress_shop_kind(s, offered, 0, s->guaranteed_bait_count) == BT_SHOP_WEAPON;
+        bool high = bt_progress_shop_kind(s, offered, 1, s->guaranteed_bait_count) == BT_SHOP_WEAPON;
         double p = low == high ? double(low) : BT_WSHOP_CHANCE_WEAPON;
         auto& row = values["slot" + to_string(i)];
         row.push_back(bits(p));
