@@ -88,6 +88,8 @@ typedef struct {
     float          delay;           /* DelayedPlayerProjectile.delay scene override (0 = runtime rand_range) */
     float          slow_rad;        /* optional SlowHitbox Area2D circle radius (0 if none) */
     float          slow_amt;        /* slow hitbox add_decaying_speed amount (0 if none) */
+    float          slow_x;          /* SlowHitbox centre (scene-root frame) */
+    float          slow_y;          /* SlowHitbox centre (scene-root frame) */
 } BtWeaponProjSpec;
 
 /* Resolved ProjectilesOnHitEffect child (WeaponStats fills at runtime). */

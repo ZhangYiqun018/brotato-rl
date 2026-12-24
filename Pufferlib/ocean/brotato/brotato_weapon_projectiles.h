@@ -288,8 +288,12 @@ BT_HD static float bt_wproj_range_time(float max_range, float speed) {
 /* Forward declarations for the deferred-pair helpers (defined below, after the
  * overlap predicate they share).  A single TU, so a declaration + static inline
  * definition pair is all the CUDA/MSL backends need. */
-BT_HD static void bt_wproj_enqueue_hit(BT_DEVICE BtState* s, int i, int j);
+BT_HD static void bt_wproj_enqueue_pair(BT_DEVICE BtState* s, int i, int j, int slow);
+BT_HD static void bt_wproj_enqueue_hit(BT_DEVICE BtState* s, int i, int j) {
+    bt_wproj_enqueue_pair(s, i, j, 0);
+}
 BT_HD static void bt_wproj_detect(BT_DEVICE BtState* s, int i, int first_hit_slot);
+BT_HD static void bt_wproj_slow(BT_DEVICE BtState* s, int i);
 BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
                                      BT_THREAD float* reward, BT_THREAD int* killed_total);
 
@@ -449,6 +453,8 @@ BT_HD static int bt_wproj_spawn_impl(BT_DEVICE BtState* s, BtWProjArgs a,
         return i;
     }
     bt_wproj_detect(s, i, 0);
+    // bullet_harpoon.gd:7-18，副碰撞区随发射启用，首帧耗尽穿透时也会减速。
+    if (p->flags & BT_WPROJ_F_SLOW) bt_wproj_slow(s, i);
     return i;
 }
 
@@ -523,12 +529,14 @@ BT_HD static void bt_wproj_knockback(BT_DEVICE BtState* s, int i, int j) {
     BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, j);
     float res = G->knockback_resistance;
     if (amount < 0.0f) {
+        // unit.gd:419-420,492-525 牵引距离取自攻击者节点，命中后同步更新速度。
         amount = bt_pull_knockback_amount(amount,
                                           victim, G->hurt_radius,
                                           s->espd[j], s->phys.bodies[j].vel,
-                                          bt_v2(p->x, p->y), p->rad,
-                                          p->speed, bt_v2(p->vx, p->vy),
+                                          bt_v2(s->px, s->py), BT_PLAYER_HURT_R,
+                                          bt_player_live_speed(s->p_speed_pct), bt_v2(s->p_cmd_vx, s->p_cmd_vy),
                                           p->kb_pierce, res);
+        s->edecay[j] = bt_add_decaying_speed_amt(-amount, s->espd[j], s->edecay[j]);
     } else if (p->kb_pierce > 0.0f) {
         amount = bt_piercing_knockback_amount(amount, p->kb_pierce, res);
     }
@@ -786,7 +794,10 @@ BT_HD static void bt_wproj_spawn_onhit(BT_DEVICE BtState* s, int pi, float x, fl
 BT_HD static void bt_wproj_slow(BT_DEVICE BtState* s, int i) {
     BT_DEVICE BtWProj* p = &s->wproj.p[i];
     if (!(p->flags & BT_WPROJ_F_SLOW)) return;
-    float cx = p->x, cy = p->y;
+    BT_CONST_PTR(BtWeaponProjSpec) spec = bt_weapon_proj_spec(s->wproj.cache_scene[i]);
+    float c = bt_cosf(p->rot), sn = bt_sinf(p->rot);
+    float cx = p->x + c * spec->slow_x - sn * spec->slow_y;
+    float cy = p->y + sn * spec->slow_x + c * spec->slow_y;
     for (int j = bt_enemy_next(s, 0, BT_ENEMY_SCAN_HITTABLE); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, BT_ENEMY_SCAN_HITTABLE)) {
         if (!s->ealive[j]) continue;
         BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, j);
@@ -794,8 +805,8 @@ BT_HD static void bt_wproj_slow(BT_DEVICE BtState* s, int i) {
         float rr = p->slow_rad + G->hurt_radius;
         if (dx * dx + dy * dy > rr * rr) continue;
         if (!bt_wproj_mark_target(s, p, bt_wproj_eid(s, j), 1)) continue;
-        /* thing_hit.add_decaying_speed(-200 / -400) */
-        s->edecay[j] = bt_add_decaying_speed(bt_float_to_int(p->slow_amt), s->espd[j], s->edecay[j]);
+        // unit.gd:752-755 两个碰撞区分别发送延迟信号，次帧才改变移速。
+        bt_wproj_enqueue_pair(s, i, j, 1);
     }
 }
 
@@ -1182,14 +1193,14 @@ BT_HD static void bt_wproj_detect(BT_DEVICE BtState* s, int i, int first_hit_slo
 
 /* Queue a pair for the next frame's flush.  Bounded and fail-closed: a pair that
  * does not fit is DROPPED and BT_CAP_HITQ latches (no silent reordering). */
-BT_HD static void bt_wproj_enqueue_hit(BT_DEVICE BtState* s, int i, int j) {
+BT_HD static void bt_wproj_enqueue_pair(BT_DEVICE BtState* s, int i, int j, int slow) {
     if ((int)s->hitq.n >= BT_HITQ_CAP) {
         s->hitq.overflow = 1;
         BT_CAP_LATCH(s, BT_CAP_HITQ);
         return;
     }
     int q = (int)s->hitq.n++;
-    s->hitq.a[q] = (short)i;
+    s->hitq.a[q] = (short)(slow ? ~i : i);
     s->hitq.a_uid[q] = s->wproj.p[i].owner_uid;
     s->hitq.a_cre[q] = s->wproj.cre[i];
     s->hitq.b[q] = (short)j;
@@ -1270,8 +1281,15 @@ BT_HD static int bt_wproj_flush_hits(BT_DEVICE BtState* s, BT_THREAD float* rewa
     }
     for (int q = 0; q < qn; ++q) {
         int hi = s->hitq.a[q], hj = s->hitq.b[q];
-        if (hi < 0 || hi >= BT_MAX_WPROJ || hj < 0 || hj >= BT_MAX) continue;
-        if (!s->ealive[hj] || bt_wproj_eid(s, hj) != s->hitq.b_uid[q]) continue;
+        if (hj < 0 || hj >= BT_MAX || !s->ealive[hj] || bt_wproj_eid(s, hj) != s->hitq.b_uid[q]) continue;
+        if (hi < 0) {
+            // bullet_harpoon.gd:12-18 副碰撞区的回调在主投射物归还对象池后仍可执行。
+            if (~hi >= BT_MAX_WPROJ) continue;
+            int slow = bt_float_to_int(s->wproj.p[~hi].slow_amt);
+            s->edecay[hj] = bt_add_decaying_speed(slow, s->espd[hj], s->edecay[hj]);
+            continue;
+        }
+        if (hi >= BT_MAX_WPROJ) continue;
         BT_DEVICE BtWProj* p = &s->wproj.p[hi];
         if (p->alive && !(p->flags & BT_WPROJ_F_STOPPING) && p->owner_uid == s->hitq.a_uid[q])
             bt_wproj_apply_hit(s, hi, hj, reward, &killed_total);
@@ -1324,7 +1342,6 @@ BT_HD static int bt_wproj_step_hint(BT_DEVICE BtState* s, BT_THREAD float* rewar
          * this frame's step and runs its own _physics_process here. */
         if (!p->armed) {
             p->armed = 1;
-            if (p->flags & BT_WPROJ_F_SLOW) bt_wproj_slow(s, i);
             continue;
         }
         if ((p->flags & BT_WPROJ_F_GRENADE) && !(p->flags & BT_WPROJ_F_STOPPING)) {

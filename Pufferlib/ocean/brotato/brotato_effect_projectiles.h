@@ -23,6 +23,25 @@ BT_HD static int bt_effect_shot(BT_DEVICE BtState* s, float x, float y, float an
     return bt_wproj_spawn(s, a);
 }
 
+// flame_turret_stats.tres:38 和 player_projectile.gd:103-116，穿透弹要逐目标去重并按射程停止。
+BT_HD static void bt_flame_turret_shot(BT_DEVICE BtState* s, int p, float x, float y, float angle) {
+    unsigned short row = BT_ITEM_EFF_ROWS[s->pet_row[p]].stats;
+    BT_CONST_PTR(BtItemWeaponStats) w = &BT_ITEM_WSTATS[row];
+    BtPlayerWeaponStats st = {};
+    st.damage = (int)s->pet_dmg[p];
+    st.projectile_speed = (int)s->pet_pspeed[p];
+    st.max_range = (int)s->pet_range[p];
+    st.crit_chance = s->pet_crit_chance[p];
+    st.crit_damage = s->pet_crit_dmg[p];
+    st.burn_chance = s->pet_burn_chance[p];
+    st.burn_dmg = s->pet_burn_dmg[p];
+    st.burn_dur = (int)s->pet_burn_dur[p];
+    st.piercing = w->piercing;
+    st.piercing_dmg_reduction = w->piercing_dmg_reduction;
+    st.projectile_scene = w->projectile_scene;
+    bt_effect_shot(s, x, y, angle, row, &st, 0x80000000u + (unsigned int)p, BT_WEAPON_NONE);
+}
+
 BT_HD static int bt_dart_overlap(BT_DEVICE BtState* s, int p, int target) {
     float x = s->px, y = s->py + BT_PLAYER_BODY_Y, radius = BT_PLAYER_BODY_R;
     if (target >= 0) {

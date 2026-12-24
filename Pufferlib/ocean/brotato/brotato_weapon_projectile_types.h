@@ -76,7 +76,7 @@ typedef struct {
 
 BT_HD static inline int bt_uidpair_has(BT_DEVICE const BtUidPairSet* s, unsigned int word, unsigned int bit) {
     for (int i = 0; i < (int)s->n; i++)
-        if (s->word[i] == word) return (int)((s->ign[i] | s->slow[i]) & bit);
+        if (s->word[i] == word) return (int)(s->ign[i] & bit);
     return 0;
 }
 /* 1 = bit newly set, 0 = already present, -1 = touched-word capacity exhausted. */
@@ -318,7 +318,7 @@ typedef struct {
     unsigned short n;                /* player-shot -> enemy Hurtbox pairs      */
     unsigned short np;               /* enemy/neutral shot -> PLAYER pairs      */
     unsigned char overflow;          /* either section refused an entry         */
-    short a[BT_HITQ_CAP];            /* player-projectile slot                  */
+    short a[BT_HITQ_CAP];            /* 主碰撞区存槽位 i，减速区存 ~i */
     unsigned int a_uid[BT_HITQ_CAP]; /* the shot's identity (owner_uid)         */
     short b[BT_HITQ_CAP];            /* enemy slot of the target Hurtbox         */
     unsigned int b_uid[BT_HITQ_CAP]; /* the target's source-object token        */

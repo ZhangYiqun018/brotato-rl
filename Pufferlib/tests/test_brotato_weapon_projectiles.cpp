@@ -611,6 +611,43 @@ int main(void) {
         check(s->wproj.p[i].slow_rad == 250.0f, "slow radius retained");
     }
 
+    {
+        // bullet_harpoon.tscn:9-10,22-30 副碰撞中心 (1,4)，enemy.tscn:40,65-71 受击中心 (0,-9)，半径之和 95.0714。
+        fresh(&A, 2109);
+        int kind = 0;
+        while (kind < BT_NKINDS && strcmp(BT_KIND_ID[kind], "chaser") != 0) ++kind;
+        check(kind < BT_NKINDS, "追击者资源存在");
+        if (kind >= BT_NKINDS) return 1;
+        int main = place_enemy_kind(&A, kind, 1000, 700);
+        int inside = place_enemy_kind(&A, kind, 1001, 807);
+        int outside = place_enemy_kind(&A, kind, 1001, 809);
+        A.espd[main] = A.espd[inside] = A.espd[outside] = 380;
+        BtWProjArgs a = base_args(1000, 700, 0, 3000, 1);
+        a.scene_istr = BT_ISTR_RES___PROJECTILES_BULLET_HARPOON_BULLET_HARPOON_TSCN;
+        const auto* spec = bt_weapon_proj_spec(a.scene_istr);
+        a.rad = spec->hit_radius;
+        a.slow_rad = spec->slow_rad;
+        a.slow_amt = spec->slow_amt;
+        int i = bt_wproj_spawn(&A, a);
+        float reward = 0;
+        check(A.edecay[main] == 0 && A.edecay[inside] == 0, "碰撞报告与延迟回调分帧执行");
+        bt_wproj_step(&A, &reward);
+        // bullet_harpoon.gd:7-18、chaser_stats.tres:10、unit.gd:930-943，-400 限制在 -380 × 0.9。
+        check(!A.wproj.p[i].alive && A.edecay[main] == -342, "首帧耗尽穿透时仍作用于命中目标");
+        check(A.edecay[inside] == -342 && A.ehp[inside] == 100000, "副碰撞区单独减速");
+        check(A.edecay[outside] == 0, "副碰撞区外不减速");
+
+        // 真机种子 2109 第 132 帧先减速，第 133 帧命中；player_projectile.gd:103-110 仅主碰撞区登记忽略目标。
+        fresh(&A, 2109);
+        int target = place_enemy_kind(&A, kind, 1094, 709);
+        A.espd[target] = 380;
+        bt_wproj_spawn(&A, a);
+        bt_wproj_step(&A, &reward);
+        check(A.edecay[target] == -342 && A.ehp[target] == 100000, "先进入减速区");
+        bt_wproj_step(&A, &reward);
+        check(A.ehp[target] == 99999 && A.edecay[target] == -342, "同一发投射物随后命中，减速仅生效一次");
+    }
+
     /* ------------------------------------------- knockback + speed_pct */
     printf("[9] knockback (unit.gd:281-282,333) + speed_percent_modifier (unit.gd:606)\n");
     {
@@ -641,6 +678,28 @@ int main(void) {
               "and NOT the raw hitbox direction (unit.gd:333)");
         float want = bt_add_decaying_speed_amt(s->espd[j] * -50.0f * 0.01f, s->espd[j], 0.0f);
         check_near(s->edecay[j], want, 1e-4f, "speed_percent_modifier decay");
+    }
+
+    // unit.gd:419-424,492-525，harpoon_gun_2_stats.tres:18。近距离无牵引空间，远距离保留全部牵引。
+    const struct { float distance, pull; } pulls[] = {{10, 0}, {1000, 30}};
+    for (auto [distance, pull] : pulls) {
+        BtState* s = &A;
+        fresh(s, 38);
+        s->px = 200;
+        s->py = 400;
+        int j = place_enemy(s, s->px + distance, s->py);
+        s->ehx[j] = s->ex[j];
+        s->ehy[j] = s->ey[j];
+        BtWProjArgs a = base_args(s->ex[j], s->ey[j], 0, 3000, 1);
+        a.knockback = -30;
+        a.rad = 44;
+        bt_wproj_spawn(s, a);
+        float reward = 0;
+        bt_wproj_step(s, &reward);
+        bt_wproj_step(s, &reward);
+        check(s->ehp[j] < 100000, "近远两次投射物都命中");
+        check_near(s->ekbx[j], -pull, 1e-5f, "牵引距离以玩家位置计算");
+        check_near(s->edecay[j], pull, 1e-5f, "牵引修正目标的衰减速度");
     }
 
     /* --------------------------------------------- crit -> pierce charge */
