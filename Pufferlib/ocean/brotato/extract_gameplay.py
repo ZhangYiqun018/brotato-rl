@@ -1943,6 +1943,14 @@ def parse_self_boost(resolver, table, scene):
         return None
     if base and "func boost_self(" not in text:
         raise ExtractError("%s: %s defines no boost_self" % (scene, script[1]))
+    # pursuer.gd:50-52 relies on BoostTimer's timeout signal; scenes without that
+    # connection (velociraptor.tscn) never boost in retail, while Pursuer subclasses
+    # calling boost_self() directly from _physics_process (anglerfish.gd) still read
+    # their boost exports from BT_KIND_SELFBOOST.
+    self_driven = (not base) and ("boost_self(" in text)
+    if not self_driven and not physics.scene_has_connection(
+            resolver, scene, "timeout", "BoostTimer", ".", "_on_BoostTimer_timeout"):
+        return None
     timer = table.get("BoostTimer")
     if timer is None:
         raise ExtractError("%s: pursuer.gd without a BoostTimer node" % scene)

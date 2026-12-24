@@ -74,6 +74,7 @@ def report_gaps(tool):
 _EXT_RE = re.compile(r'^\[ext_resource\s+(.*)\]\s*$')
 _SUB_RE = re.compile(r'^\[sub_resource\s+(.*)\]\s*$')
 _NODE_RE = re.compile(r'^\[node\s+(.*)\]\s*$')
+_CONN_RE = re.compile(r'^\[connection\s+(.*)\]\s*$')
 _RES_RE = re.compile(r'^\[resource\]\s*$')
 _ATTR_RE = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?:"([^"]*)"|([^\s\]]+))')
 _INSTANCE_RE = re.compile(r'instance\s*=\s*ExtResource\(\s*(\d+)\s*\)')
@@ -97,6 +98,7 @@ class ParsedFile(object):
         self.ext = {}             # id -> (res_path, type)
         self.subs = {}            # id -> {"type": str, "props": {str: str}}
         self.nodes = []           # [{"name","type","parent","index","instance","props"}]
+        self.connections = []     # [{"signal","from","to","method",...}]
         self.root_props = {}      # for .tres: the [resource] block
 
     def ext_path(self, eid):
@@ -145,6 +147,8 @@ def parse_file(path):
             i = _read_props(lines, i + 1, node["props"])
             parsed.nodes.append(node)
             continue
+        elif _CONN_RE.match(line):
+            parsed.connections.append(_attrs(_CONN_RE.match(line).group(1)))
         elif _RES_RE.match(line):
             i = _read_props(lines, i + 1, parsed.root_props)
             continue
@@ -214,6 +218,28 @@ def _join(prefix, suffix):
     if prefix == ".":
         return suffix
     return prefix + "/" + suffix
+
+
+def scene_has_connection(resolver, scene_res, signal, from_node, to_node, method):
+    """Return True if ``scene_res`` or any inherited base scene declares the signal connection."""
+    seen = set()
+    cur = scene_res
+    while cur is not None:
+        parsed = resolver.parse(cur)
+        if parsed.path in seen:
+            break
+        seen.add(parsed.path)
+        for conn in parsed.connections:
+            if (conn.get("signal") == signal and conn.get("from") == from_node
+                    and conn.get("to") == to_node and conn.get("method") == method):
+                return True
+        root = None
+        for node in parsed.nodes:
+            if node["parent"] is None:
+                root = node
+                break
+        cur = parsed.ext_path(root["instance"]) if (root and root["instance"] is not None) else None
+    return False
 
 
 def flatten_scene(resolver, scene_res, cache):

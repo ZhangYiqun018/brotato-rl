@@ -465,6 +465,7 @@ BT_HD int bt_weapon_observe_append(BT_DEVICE BtState* s, BT_DEVICE float* o, int
 /* defined later; wave start clears the structure/pet entities and restarts the
  * entity_spawner StructureTimer lifecycle flags */
 BT_HD static void bt_clear_wave_summons(BT_DEVICE BtState* s);
+BT_HD static void bt_clear_enemy_projectiles(BT_DEVICE BtState* s);
 BT_HD static void bt_restrict_turret_count(BT_DEVICE BtState* s);
 /* curse helpers (defined with the curse block, used earlier by pets/burning) */
 BT_HD static float bt_curse_modifier(BT_DEVICE BtState* s);
@@ -4187,6 +4188,7 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
     s->n_births = 0;
     s->cur_spawn_delay = 0;
     bt_clear_wave_summons(s);
+    bt_clear_enemy_projectiles(s);
     bt_restrict_turret_count(s);
     bt_zero_u8(s->ealive, s->e_used);
     s->enemies_removed_for_perf = 0;
@@ -6200,6 +6202,20 @@ BT_HD static void bt_clear_wave_summons(BT_DEVICE BtState* s) {
     for (int r = 0; r < BT_POOL_DEATH_FRAMES; r++) s->ndly_n[r] = 0;
     bt_zero_u8(s->pet_lm_pressed, BT_MAX_PET);
     bt_pet_world_init(s);
+}
+
+/* main.gd:1226 clean_up_room(): _enemy_projectiles.queue_free() destroys every
+ * enemy projectile and the BulletHell child at wave end; also called from
+ * bt_enter_wave as a safeguard without altering overflow/truncation counters. */
+BT_HD static void bt_clear_enemy_projectiles(BT_DEVICE BtState* s) {
+    bt_zero_u8(s->pralive, s->pr_used);
+    bt_zero_u8(s->prfriendly, s->pr_used);
+    bt_zero_u8(s->pr_pet, s->pr_used);
+    s->pr_used = 0;
+    s->hitq.np = 0;
+    s->bh_active = 0;
+    s->bh_n = 0;
+    s->bh_wait = 0;
 }
 
 /* Merge one acquired item's BurningData into the player's global burning bucket.
@@ -9122,7 +9138,14 @@ BT_HD static void bt_eproj_phase(BT_DEVICE BtState* s, BT_THREAD float* r,
         s->prage[i] += dt;
         int sh = (int)s->prshape[i];
         float tstop = bt_proj_shape_stop(sh);
-        if (tstop >= 0.0f && s->prage[i] >= tstop) { s->pralive[i] = 0; continue; }
+        if (tstop >= 0.0f && s->prage[i] >= tstop) {
+            s->pralive[i] = 0;
+            /* enemy_projectile.gd:41-45 stop(from_screen_border = false) spawns an
+             * evolution puddle when pillar/slash animations end; EnemyLaser extends
+             * Projectile directly and does not spawn evolution puddles. */
+            if (!s->prfriendly[i] && !BT_SHAPE_IS_LASER(sh)) bt_puddle_projectile(s, i);
+            continue;
+        }
         /* projectile.gd:43-44 destroy_on_leaving_screen tests
          * ZoneService.current_zone_max_camera_rect.has_point(position), i.e.
          * Rect2(-96,-192,2240,1824) for the campaign zone -- NOT the
@@ -10638,9 +10661,11 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
      * see the block just before the death check. */
 
     /* --- projectiles (projectile.gd:28-64; shapes from the attack table) --- */
-    BT_SERIAL( bt_orbit_step(s); );
-    BT_COOP( BT_EPROJ_PHASE(s, &r); );
-    BT_SERIAL( bt_bullet_hell_step(s); );
+    if (!s->end_wave_active) {
+        BT_SERIAL( bt_orbit_step(s); );
+        BT_COOP( BT_EPROJ_PHASE(s, &r); );
+        BT_SERIAL( bt_bullet_hell_step(s); );
+    }
 
     /* --- consumables: the Item lifecycle + pickup (consumable.gd extends Item) ---
      * During the wave-end window the attraction/pickup is driven by

@@ -155,6 +155,69 @@ int main(void) {
         check(!A.bh_active, "a plain wave starts none");
     }
 
+    printf("[5] cross-wave cleanup (main.gd:1226 clean_up_room / bt_end_wave / bt_enter_wave)\n");
+    {
+        float obs[BT_OBS_SIZE], rew = 0.0f, term = 0.0f;
+        bt_core_init(&A, 901u, 2, 1, BT_CHARACTER_DEMON, BT_WEAPON_NONE);
+        A.difficulty = 6;
+        A.endless = 1;
+        A.invulnerable = 1;
+        A.wave_ovr = 3.0f;
+        bt_core_reset(&A);
+        /* Force W1 to run a BulletHell and W2 to be a plain wave. */
+        A.nm_origin = 0;
+        A.nm_fog_mask = 0u;
+        A.nm_bh_mask = 1u << 1;
+        bt_enter_wave(&A, 1);
+        check(A.wave_bullet_hell && A.bh_active, "W1 starts BulletHell under D6");
+        int saw_bh_shots = 0;
+        int guard = 0;
+        while (!A.end_wave_active && guard++ < 400) {
+            bt_core_step(&A, 0, obs, &rew, &term);
+            if (A.pr_used > 0 && live_shots() > 0) saw_bh_shots = 1;
+        }
+        check(saw_bh_shots, "W1 spawned live BulletHell projectiles before wave end");
+        check(A.end_wave_active == 1, "W1 entered end_wave_active window");
+        check(A.pr_used == 0 && live_shots() == 0 && A.bh_active == 0 && A.bh_n == 0 && A.bh_wait == 0,
+              "bt_end_wave clears enemy projectiles and BulletHell state (main.gd:1226)");
+        check(obs[BT_OBS_V8_PROJ_BASE + 45] == 0.0f &&
+              obs[BT_OBS_V8_PROJ_BASE + 46] == 0.0f &&
+              obs[BT_OBS_V8_PROJ_BASE + 47] == 0.0f,
+              "obs[851..853] report zero BH active / enemy proj / BH proj on wave end");
+        /* During the 2 s end_wave_active window no enemy projectiles or BH ticks advance. */
+        int leaked_during_end = 0;
+        guard = 0;
+        while (A.phase == 0 && guard++ < 200) {
+            bt_core_step(&A, 0, obs, &rew, &term);
+            if (A.phase == 0 && (A.pr_used != 0 || A.bh_active != 0 || live_shots() != 0))
+                leaked_during_end = 1;
+        }
+        check(!leaked_during_end, "no enemy projectile or BulletHell spawns/steps during end_wave_active");
+        /* Skip level-up/shop to reach W2 combat frame 1. */
+        guard = 0;
+        while (A.phase != 0 && guard++ < 64) {
+            int act = (A.phase == 2 && A.crate_kind != BT_SHOP_NONE) ? BT_ACT_CRATE_TAKE :
+                      (A.phase == 2) ? 0 : BT_ACT_SKIP;
+            bt_core_step(&A, act, obs, &rew, &term);
+        }
+        check(A.phase == 0 && A.wave == 2, "transitioned cleanly to W2 combat");
+        bt_core_step(&A, 0, obs, &rew, &term);
+        check(A.pr_used == 0 && A.bh_active == 0 && live_shots() == 0,
+              "W2 first combat frame has zero leaked projectiles and bh_active == 0");
+        check(obs[BT_OBS_V8_PROJ_BASE + 46] == 0.0f && obs[BT_OBS_V8_PROJ_BASE + 47] == 0.0f,
+              "W2 first combat frame obs[852] == 0 and obs[853] == 0");
+
+        /* Direct bt_enter_wave safeguard: clears stale projectile/BH state. */
+        start_scene(find_hell("BulletHell_Top"));
+        int pj = bt_spawn_projectile(&A, 500.0f, 500.0f, 0.0f, 100.0f, 5.0,
+                                     BT_SHAPE_CIRCLE, 10.0f, 0.0f, 0.0f, 0.0f, 0);
+        check(pj >= 0 && A.pr_used > 0 && A.bh_active == 1, "seeded stale projectile and BH before bt_enter_wave");
+        A.nm_bh_mask = 0u;
+        bt_enter_wave(&A, 2);
+        check(A.pr_used == 0 && A.pralive[pj] == 0 && A.bh_active == 0 && A.bh_n == 0 && A.bh_wait == 0,
+              "bt_enter_wave clears stale enemy projectiles and BulletHell emitters");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -3288,6 +3288,125 @@ int main(int argc, char **argv) {
                     OREP, OSTEPS);
     }
 
+    // P. F26 Danger-6 BulletHell cross-wave cleanup CPU/CUDA bit-exact parity (serial + warp when armed).
+    for (int mode = 0; mode < 2; mode++) {
+        int use_warp = mode;
+#ifndef BTFW_EXPERIMENTAL_LANE_SCHED
+        if (use_warp) continue;
+#endif
+        constexpr int PN = 4;
+        constexpr int PSTEPS = 380;
+        Dict *dp = make_kwargs(2, 1, "demon", "weapon_ghost_scepter", 1, 0, 0, 0, use_warp, 1, 1);
+        dict_set(dp, "difficulty", 6.0);
+        dict_set(dp, "action_repeat", 1.0);
+
+        obs_t *obs_d = nullptr;
+        float *act_d = nullptr, *rew_d = nullptr, *term_d = nullptr;
+        unsigned char *pmask_d = nullptr;
+        ck(cudaMalloc(&obs_d, (size_t)PN * BT_OBS_SIZE * sizeof(obs_t)), "p obs");
+        ck(cudaMalloc(&act_d, (size_t)PN * NUM_ATNS * sizeof(float)), "p act");
+        ck(cudaMalloc(&rew_d, (size_t)PN * sizeof(float)), "p rew");
+        ck(cudaMalloc(&term_d, (size_t)PN * sizeof(float)), "p term");
+        ck(cudaMalloc(&pmask_d, (size_t)PN * BT_ACTIONS), "p mask");
+
+        Env *penvs_d = puf_vec_create(PN, dp, obs_d, act_d, rew_d, term_d);
+        puf_bind_action_mask(pmask_d, BT_ACTIONS);
+
+        std::vector<Env> pdev(PN);
+        std::vector<BtState> phost(PN);
+        std::vector<float> phobs((size_t)PN * BT_OBS_SIZE, 0.0f), pdobs((size_t)PN * BT_OBS_SIZE, 0.0f);
+        std::vector<float> phrew(PN, 0.0f), pdrew(PN, 0.0f), phterm(PN, 0.0f), pdterm(PN, 0.0f), pact(PN, 0.0f);
+
+        ck(cudaMemcpy(pdev.data(), penvs_d, (size_t)PN * sizeof(Env), cudaMemcpyDeviceToHost), "p d2h init");
+        for (int i = 0; i < PN; i++) {
+            std::memset(&phost[i], 0, sizeof(BtState));
+            bt_core_init_rng(&phost[i], seed_for(i), 2, 1, pdev[i].state.character,
+                             pdev[i].state.starting_weapon, 0u);
+            phost[i].particles_rng = 0;
+            phost[i].invulnerable = 1;
+            phost[i].endless = 1;
+            phost[i].difficulty = 6;
+            phost[i].wave_ovr = 3.0f;
+#if !defined(__CUDA_ARCH__)
+            bt_reward_cfg_init(&phost[i], dp);
+#endif
+            bt_core_reset(&phost[i]);
+            pdev[i].state.wave_ovr = 3.0f;
+        }
+        ck(cudaMemcpy(penvs_d, pdev.data(), (size_t)PN * sizeof(Env), cudaMemcpyHostToDevice), "p h2d ovr");
+        puf_reset(penvs_d);
+        ck(cudaDeviceSynchronize(), "p reset");
+        ck(cudaMemcpy(pdev.data(), penvs_d, (size_t)PN * sizeof(Env), cudaMemcpyDeviceToHost), "p d2h post-reset");
+        for (int i = 0; i < PN; i++) {
+            auto force_bh_w1 = [](BtState &st) {
+                st.nm_origin = 0;
+                st.nm_fog_mask = 0u;
+                st.nm_bh_mask = 1u << 1;
+                bt_enter_wave(&st, 1);
+            };
+            force_bh_w1(phost[i]);
+            force_bh_w1(pdev[i].state);
+        }
+        ck(cudaMemcpy(penvs_d, pdev.data(), (size_t)PN * sizeof(Env), cudaMemcpyHostToDevice), "p h2d bh");
+
+        std::vector<int> saw_bh_live(PN, 0), saw_end_clean(PN, 0), saw_w2_clean(PN, 0);
+        for (int t = 0; t < PSTEPS; t++) {
+            for (int i = 0; i < PN; i++) {
+                int a = 0;
+                if (phost[i].phase == 2) a = (phost[i].crate_kind != BT_SHOP_NONE) ? BT_ACT_CRATE_TAKE : 0;
+                else if (phost[i].phase == 1) a = BT_ACT_SKIP;
+                pact[i] = (float)a;
+                float tm = 0.0f;
+                phrew[i] = 0.0f;
+                bt_core_step(&phost[i], a, &phobs[(size_t)i * BT_OBS_SIZE], &phrew[i], &tm);
+                phterm[i] = tm;
+            }
+            ck(cudaMemcpy(act_d, pact.data(), (size_t)PN * sizeof(float), cudaMemcpyHostToDevice), "p h2d act");
+            puf_step(penvs_d);
+            ck(cudaDeviceSynchronize(), "p step");
+            ck(cudaMemcpy(pdobs.data(), obs_d, pdobs.size() * sizeof(float), cudaMemcpyDeviceToHost), "p d2h obs");
+            ck(cudaMemcpy(pdterm.data(), term_d, (size_t)PN * sizeof(float), cudaMemcpyDeviceToHost), "p d2h term");
+            ck(cudaMemcpy(pdrew.data(), rew_d, (size_t)PN * sizeof(float), cudaMemcpyDeviceToHost), "p d2h rew");
+            require(!std::memcmp(pdobs.data(), phobs.data(), pdobs.size() * sizeof(float)), "P BH obs parity", t);
+            require(!std::memcmp(pdrew.data(), phrew.data(), pdrew.size() * sizeof(float)), "P BH rew parity", t);
+            require(!std::memcmp(pdterm.data(), phterm.data(), pdterm.size() * sizeof(float)), "P BH term parity", t);
+            for (int i = 0; i < PN; i++) {
+                const float *o = &pdobs[(size_t)i * BT_OBS_SIZE];
+                if (phost[i].wave == 1 && phost[i].phase == 0 && !phost[i].end_wave_active &&
+                    phost[i].pr_used > 0 && o[BT_OBS_V8_PROJ_BASE + 47] > 0.0f) {
+                    saw_bh_live[i] = 1;
+                }
+                if (phost[i].wave == 1 && phost[i].end_wave_active) {
+                    require(phost[i].pr_used == 0 && phost[i].bh_active == 0 &&
+                            feq(o[BT_OBS_V8_PROJ_BASE + 46], 0.0f) && feq(o[BT_OBS_V8_PROJ_BASE + 47], 0.0f),
+                            "P end_wave_active has zero enemy/BH projectiles", i);
+                    saw_end_clean[i] = 1;
+                }
+                if (phost[i].wave == 2 && phost[i].phase == 0 && !saw_w2_clean[i]) {
+                    require(phost[i].pr_used == 0 && phost[i].bh_active == 0 &&
+                            feq(o[BT_OBS_V8_PROJ_BASE + 46], 0.0f) && feq(o[BT_OBS_V8_PROJ_BASE + 47], 0.0f),
+                            "P W2 frame 1 has zero leaked projectiles and bh_active == 0", i);
+                    saw_w2_clean[i] = 1;
+                }
+            }
+        }
+        bt_gpu_layout_pack(penvs_d, 0, PN);
+        ck(cudaMemcpy(pdev.data(), penvs_d, (size_t)PN * sizeof(Env), cudaMemcpyDeviceToHost), "p d2h final");
+        for (int i = 0; i < PN; i++) {
+            require(saw_bh_live[i] && saw_end_clean[i] && saw_w2_clean[i],
+                    "P exercised W1 BH live -> end_wave cleanup -> W2 frame 1 clean", i);
+            std::string bad = compare_state_bytes(phost[i], pdev[i].state, nullptr);
+            if (!bad.empty()) fail("P F26 BH cleanup CPU/CUDA state parity: " + bad, i);
+        }
+
+        puf_close(penvs_d);
+        cudaFree(pmask_d);
+        cudaFree(obs_d); cudaFree(act_d); cudaFree(rew_d); cudaFree(term_d);
+        dict_clear(dp); std::free(dp);
+        std::printf("P. F26 D6 BulletHell cross-wave cleanup CPU/CUDA parity (mode=%s, %d steps) PASS\n",
+                    use_warp ? "warp" : "serial", PSTEPS);
+    }
+
     std::printf("PASS: device kernel is bit-exact with the host core over every compared field\n");
     return 0;
 }

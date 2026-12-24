@@ -217,6 +217,75 @@ int main(void) {
         check(!A.puddle_bonus_on && bt_core_stat_read(&A, 5) == pd0, "removed on leaving");
     }
 
+    printf("[8] timed enemy projectile tstop evolution puddles (enemy_projectile.gd:41-45)\n");
+    {
+        float r = 0.0f;
+        /* Mutant pillar_projectile reaching BT_PILLAR_STOP spawns a small acid puddle. */
+        reset_arena(71u);
+        int pj = bt_spawn_projectile(&A, 420.0f, 520.0f, 0.0f, 0.0f, 5.0,
+                                     BT_SHAPE_PILLAR, 30.0f, 0.0f, 0.0f, 0.0f, 0);
+        A.pr_evo[pj] = BT_EVO_MUTANT;
+        A.prage[pj] = BT_PILLAR_STOP - 0.5f * BT_DT;
+        bt_eproj_phase(&A, &r, 0);
+        check(!A.pralive[pj], "mutant pillar stops at tstop");
+        check(live(BT_PUDDLE_ACID) == 1 && live(BT_PUDDLE_PETROL) == 0,
+              "mutant pillar spawns an acid puddle on tstop expiry");
+        int found_small_acid = 0;
+        for (int k = 0; k < BT_PUDDLE_SLOTS; k++)
+            if (A.pud_state[BT_PUDDLE_ACID][k] == 1 && A.pud_small[BT_PUDDLE_ACID][k] == 1 &&
+                A.pud_x[BT_PUDDLE_ACID][k] == 420.0f && A.pud_y[BT_PUDDLE_ACID][k] == 520.0f)
+                found_small_acid = 1;
+        check(found_small_acid, "acid puddle is small and positioned at the expired pillar");
+
+        /* Meca pillar_projectile reaching BT_PILLAR_STOP spawns a small petrol puddle. */
+        reset_arena(72u);
+        pj = bt_spawn_projectile(&A, 610.0f, 390.0f, 0.0f, 0.0f, 5.0,
+                                 BT_SHAPE_PILLAR, 30.0f, 0.0f, 0.0f, 0.0f, 0);
+        A.pr_evo[pj] = BT_EVO_MECA;
+        A.prage[pj] = BT_PILLAR_STOP - 0.5f * BT_DT;
+        bt_eproj_phase(&A, &r, 0);
+        check(!A.pralive[pj] && live(BT_PUDDLE_PETROL) == 1 && live(BT_PUDDLE_ACID) == 0,
+              "meca pillar spawns a petrol puddle on tstop expiry");
+
+        /* Plain (non-evolved) pillar spawns nothing on tstop. */
+        reset_arena(73u);
+        pj = bt_spawn_projectile(&A, 500.0f, 500.0f, 0.0f, 0.0f, 5.0,
+                                 BT_SHAPE_PILLAR, 30.0f, 0.0f, 0.0f, 0.0f, 0);
+        A.prage[pj] = BT_PILLAR_STOP - 0.5f * BT_DT;
+        bt_eproj_phase(&A, &r, 0);
+        check(!A.pralive[pj] && live(BT_PUDDLE_ACID) == 0 && live(BT_PUDDLE_PETROL) == 0,
+              "non-evolved pillar spawns no puddle on tstop");
+
+        /* Friendly timed projectile never spawns an enemy evolution puddle. */
+        reset_arena(74u);
+        pj = bt_spawn_projectile(&A, 500.0f, 500.0f, 0.0f, 0.0f, 5.0,
+                                 BT_SHAPE_PILLAR, 30.0f, 0.0f, 0.0f, 0.0f, 1);
+        A.pr_evo[pj] = BT_EVO_MUTANT;
+        A.prage[pj] = BT_PILLAR_STOP - 0.5f * BT_DT;
+        bt_eproj_phase(&A, &r, 0);
+        check(!A.pralive[pj] && live(BT_PUDDLE_ACID) == 0,
+              "friendly timed projectile spawns no puddle");
+
+        /* EnemyLaser extends Projectile (not EnemyProjectile) and spawns no puddle. */
+        reset_arena(75u);
+        pj = bt_spawn_projectile(&A, 500.0f, 500.0f, 0.0f, 0.0f, 5.0,
+                                 BT_SHAPE_LASER, 20.0f, 200.0f, 15.0f, 0.0f, 0);
+        A.pr_evo[pj] = BT_EVO_MUTANT;
+        A.prage[pj] = bt_proj_shape_stop(BT_SHAPE_LASER) - 0.5f * BT_DT;
+        bt_eproj_phase(&A, &r, 0);
+        check(!A.pralive[pj] && live(BT_PUDDLE_ACID) == 0,
+              "EnemyLaser spawns no puddle on tstop");
+
+        /* Leaving screen border passes from_screen_border=true: no puddle (enemy_projectile.gd:43). */
+        reset_arena(76u);
+        pj = bt_spawn_projectile(&A, -200.0f, -300.0f, 0.0f, 0.0f, 5.0,
+                                 BT_SHAPE_CIRCLE, 10.0f, 0.0f, 0.0f, 0.0f, 0);
+        A.pr_evo[pj] = BT_EVO_MUTANT;
+        bt_eproj_phase(&A, &r, 0);
+        check(!A.pralive[pj] && live(BT_PUDDLE_ACID) == 0,
+              "screen-border stop spawns no puddle");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

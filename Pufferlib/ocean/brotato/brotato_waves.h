@@ -1587,7 +1587,7 @@ BT_TABLE BtSelfBoost BT_KIND_SELFBOOST[BT_NSELFBOOST] = {
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* stegosaurus */
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* stintaosaurus */
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* triceratops */
-    { 1.0f, 1.0f, 45.0f, 10, 0, 1, 0.0f, -1, 0.0f },  /* velociraptor */
+    { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* velociraptor */
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* brachiosaurus_foot */
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* bat */
     { 0.0f, 0.0f, 0.0f, 0, 0, 0, 0.0f, -1, 0.0f },  /* giant */

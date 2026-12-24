@@ -2436,6 +2436,14 @@ func v8_features(phase: int, scene: Node, player: Node, px: float, py: float,
 	var ex_ranged := 0
 	var ex_cursed := 0
 	var ex_dps := 0.0
+	var valid_wpns := 0
+	for wi in range(pweapons.size()):
+		if pweapons[wi] != null:
+			valid_wpns += 1
+	var set_counts := {}
+	var set_nb_tiers := {}
+	var all_for_sets := bool(RunData.get_player_effect_bool(Keys.all_weapons_count_for_sets_hash, 0))
+	var set_bonus := int(_numeric(RunData.get_player_effect(Keys.weapon_set_bonus_hash, 0), 0.0, "weapon_set_bonus"))
 	for wi in range(pweapons.size()):
 		var wd = pweapons[wi]
 		if wd == null:
@@ -2447,6 +2455,23 @@ func v8_features(phase: int, scene: Node, player: Node, px: float, py: float,
 			t1 += 1
 		if wt >= 3:
 			t4 += 1
+		var wsets = wd.get("sets")
+		if wsets is Array:
+			for wset in wsets:
+				if wset == null:
+					continue
+				var sid = wset.get("my_id_hash")
+				if sid == null:
+					sid = str(wset.get("my_id"))
+				if all_for_sets:
+					set_counts[sid] = valid_wpns
+				elif set_counts.has(sid):
+					set_counts[sid] = int(set_counts[sid]) + 1
+				else:
+					set_counts[sid] = 1
+				if not set_nb_tiers.has(sid):
+					var bonuses = wset.get("set_bonuses")
+					set_nb_tiers[sid] = bonuses.size() if (bonuses is Array) else 0
 		if wi >= SLOTS:
 			ex_cnt += 1
 			ex_tier += wt
@@ -2463,13 +2488,24 @@ func v8_features(phase: int, scene: Node, player: Node, px: float, py: float,
 				var wcd := float(wrow.get("cooldown", 0))
 				if wcd > 0.0:
 					ex_dps += (float(wrow.get("damage", 0)) * 60.0) / wcd
+	# run_data.gd:1748-1767 / brotato_weapon_set_runtime.h:69-111 / brotato_weapon_observe.h:283-292
+	var set_sum := 0
+	for sid in set_counts.keys():
+		var c := int(set_counts[sid]) + set_bonus
+		if c < 2:
+			continue
+		var nb := int(set_nb_tiers.get(sid, 0))
+		if nb <= 0:
+			continue
+		var tier := int(min(c - 2, nb - 1))
+		set_sum += tier + 1
 	var slot_cap := int(_numeric(RunData.get_player_effect(Keys.weapon_slot_hash, 0), 6.0, "weapon_slot"))
 	var free_slots := int(max(0, slot_cap - pweapons.size()))
 	out.push_back(float(uniq.size()) / 6.0)
 	out.push_back(float(t1) / 6.0)
 	out.push_back(float(t4) / 6.0)
 	out.push_back(float(free_slots) / 6.0)
-	out.push_back(0.0)
+	out.push_back(float(set_sum) / 12.0)
 	out.push_back(float(ex_cnt) / 18.0)
 	out.push_back((float(ex_tier) / (4.0 * float(ex_cnt))) if ex_cnt > 0 else 0.0)
 	out.push_back(float(ex_melee) / 18.0)

@@ -1272,6 +1272,7 @@ BT_HD static void bt_progress_end_wave(BT_DEVICE BtState* s) {
     bt_enemy_clean_up_room(s);
     s->epend = -1;
     bt_clear_wave_summons(s);
+    bt_clear_enemy_projectiles(s);
     /* main.gd:963-1010: arm the wave-end attraction (gold -> the GoldBag,
      * consumables -> the player).  The items fly and are resolved frame by frame
      * inside the 2 s window (bt_loot_wave_end_step), so the consumable pickup

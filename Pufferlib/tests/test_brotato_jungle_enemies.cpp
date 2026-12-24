@@ -1004,6 +1004,48 @@ int main(void) {
         check_near(A.e_bank_cd[0][BT_TREX_ROOT], laser_cd - 2.0f, 1e-3f, "the laser's clock freezes when it is left");
     }
 
+    printf("[15] velociraptor BoostTimer disconnected vs connected Pursuer enemies\n");
+    {
+        /* velociraptor.tscn:74 defines BoostTimer(autostart=true) with no timeout
+         * connection, whereas pursuer.tscn:113, baby_trex.tscn:56, viperfish.tscn:58
+         * connect timeout -> _on_BoostTimer_timeout and anglerfish.gd:60 drives
+         * boost_self() from _physics_process. */
+        int velo = find_kind("velociraptor");
+        int purs = find_kind("pursuer");
+        int trex = find_kind("baby_trex");
+        int vipe = find_kind("viperfish");
+        int angl = find_kind("anglerfish");
+        check(velo >= 0 && BT_KIND_SELFBOOST[velo].max_boosts == 0 && BT_KIND_SELFBOOST[velo].speed == 0.0f,
+              "velociraptor.tscn has no BoostTimer timeout connection: self-boost disabled");
+        check(purs >= 0 && BT_KIND_SELFBOOST[purs].max_boosts == 10 && BT_KIND_SELFBOOST[purs].speed == 45.0f,
+              "pursuer.tscn keeps self-boost (max_boosts=10, speed=45)");
+        check(trex >= 0 && BT_KIND_SELFBOOST[trex].max_boosts == 2 && BT_KIND_SELFBOOST[trex].speed == 20.0f,
+              "baby_trex.tscn keeps self-boost (max_boosts=2, speed=20)");
+        check(vipe >= 0 && BT_KIND_SELFBOOST[vipe].max_boosts == 3 && BT_KIND_SELFBOOST[vipe].speed == 30.0f,
+              "viperfish.tscn keeps self-boost (max_boosts=3, speed=30)");
+        check(angl >= 0 && BT_KIND_SELFBOOST[angl].max_boosts == 10 && BT_KIND_SELFBOOST[angl].speed == 20.0f,
+              "anglerfish.gd keeps self-boost exports for its own state machine");
+
+        float obs[BT_OBS_SIZE], rew = 0.0f, term = 0.0f;
+        reset_arena(210u);
+        A.invulnerable = 1;
+        A.px = 1800.0f; A.py = 700.0f;
+        bt_spawn_kind_at(&A, 0, velo, 300.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        for (int f = 0; f < 180; f++) bt_core_step(&A, 0, obs, &rew, &term);
+        check(A.enboost[0] == 0 && A.ebonus[0] == 0.0f,
+              "velociraptor never self-boosts over 3 s of combat");
+
+        reset_arena(211u);
+        A.invulnerable = 1;
+        A.px = 1800.0f; A.py = 700.0f;
+        bt_spawn_kind_at(&A, 0, purs, 300.0f, 700.0f, 0);
+        A.e_hold_tick[0] = -1;
+        for (int f = 0; f < 180; f++) bt_core_step(&A, 0, obs, &rew, &term);
+        check(A.enboost[0] >= 2 && A.ebonus[0] >= 90.0f,
+              "pursuer still self-boosts over 3 s of combat");
+    }
+
     printf("\n%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

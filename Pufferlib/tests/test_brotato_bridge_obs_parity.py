@@ -342,6 +342,9 @@ def test_gdscript_syntax_check_if_godot_available():
     # Guard against GDScript 3 parse error: `:=` on untyped autoload return.
     assert "var owned := RunData.get_nb_item" not in rl_obs_src
     assert "var owned = RunData.get_nb_item(item_id_hashes[i], 0)" in rl_obs_src
+    assert "out.push_back(float(set_sum) / 12.0)" in rl_obs_src
+    assert "Keys.all_weapons_count_for_sets_hash" in rl_obs_src
+    assert "Keys.weapon_set_bonus_hash" in rl_obs_src
 
 
 def test_eval_game_multi_character_roster_resolution(tmp_path):
