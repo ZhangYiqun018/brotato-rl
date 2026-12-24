@@ -618,6 +618,7 @@ struct RosterEnvSample {
     unsigned short character;
     unsigned short starting_weapon;
     bt_u64 seed;
+    int zone;
 };
 
 static void capture_roster_samples(PuffeRL* p, std::vector<RosterEnvSample>& out) {
@@ -631,6 +632,7 @@ static void capture_roster_samples(PuffeRL* p, std::vector<RosterEnvSample>& out
         out[i].character = host_envs[i].state.character;
         out[i].starting_weapon = host_envs[i].state.starting_weapon;
         out[i].seed = host_envs[i].state.seed;
+        out[i].zone = host_envs[i].state.zone;
     }
 }
 
@@ -642,7 +644,7 @@ static RosterEnvSample predict_next_roster_draw(const BtEnvRoster* cfg, BtRoster
     unsigned short wpn = (cfg->weapons[slot] == BT_ROSTER_AUTO)
         ? bt_roster_weapon(&draw.rng, ch, lock_default_items)
         : cfg->weapons[slot];
-    RosterEnvSample s = {ch, wpn, seed};
+    RosterEnvSample s = {ch, wpn, seed, 0};
     return s;
 }
 
@@ -1079,6 +1081,141 @@ static void run_curriculum_and_roster_joint_resume_test(const char* tmp_dir) {
     puf_ini_free(&ini_b);
 }
 
+static void run_allzones_resume_test(const char* tmp_dir) {
+    const int total_agents = 32;
+    const int horizon = 16;
+    const int minibatch_size = 512;
+    const int interval = 2;
+    const int window = 4;
+    const char* test_hash = "05fff4189455f74010c5de87b8c59f6581c9f51d5478cdf43d8f5fdcb3f532b8";
+    TrainContext ctx = {.rank = 0, .world_size = 1, .gpu_id = 0, .artifact_owner = 1, .nccl_id = NULL};
+
+    // Part 1: Hot-start compatibility: zone=0 single-zone all74 .state -> zones=all all74 config.
+    char ckpt_z0[1024];
+    snprintf(ckpt_z0, sizeof(ckpt_z0), "%s/0000000000001024_z0_to_allzones.bin", tmp_dir);
+    bt_u64 saved_z0_cdf[BT_NCHARACTERS];
+    {
+        Ini ini_z0 = {0};
+        init_all74_adaptive_ini(&ini_z0, total_agents, horizon, minibatch_size, 41,
+            "resume_z0_hotstart", test_hash, interval, window, "all");
+        puf_ini_put(&ini_z0, "env.zone", "0");
+        puf_ini_put(&ini_z0, "env.zones", "");
+        PuffeRL* p_z0 = create_pufferl(&ini_z0, &ctx);
+        rollouts(p_z0);
+        train_impl(p_z0, NULL);
+        BtCharStats seeded_inbox[BT_NCHARACTERS];
+        inject_nonuniform_roster_inbox(seeded_inbox);
+        assert(cudaMemcpy(g_gpu.roster_d->inbox, seeded_inbox, sizeof(seeded_inbox),
+            cudaMemcpyHostToDevice) == cudaSuccess);
+        rollouts(p_z0);
+        train_impl(p_z0, NULL);
+        cudaDeviceSynchronize();
+        memcpy(saved_z0_cdf, g_gpu.roster.config.cdf, sizeof(saved_z0_cdf));
+        puf_save_weights(p_z0, ckpt_z0);
+        puf_save_train_state(&ini_z0, p_z0, ckpt_z0);
+        close_pufferl(p_z0);
+        puf_ini_free(&ini_z0);
+    }
+    {
+        Ini ini_hot = {0};
+        init_all74_adaptive_ini(&ini_hot, total_agents, horizon, minibatch_size, 42,
+            "resume_z0_hotstart", test_hash, interval, window, "all");
+        puf_ini_put(&ini_hot, "env.zone", "0");
+        puf_ini_put(&ini_hot, "env.zones", "all");
+        PuffeRL* p_hot = create_pufferl(&ini_hot, &ctx);
+        check_cond(puf_resume_train_checkpoint(&ini_hot, p_hot, ckpt_z0) == 1,
+            "zone=0 legacy v1 .state hot-start into all74 + zones=all succeeded");
+        check_bytes_equal(saved_z0_cdf, g_gpu.roster.config.cdf, sizeof(saved_z0_cdf),
+            "zone=0 hot-start into zones=all preserved adaptive cdf");
+
+        std::vector<RosterEnvSample> samples;
+        capture_roster_samples(p_hot, samples);
+        int zc[BT_ZONES] = {0, 0, 0};
+        for (int i = 0; i < total_agents; i++) {
+            assert(samples[i].zone >= 0 && samples[i].zone < BT_ZONES);
+            zc[samples[i].zone]++;
+        }
+        check_cond(zc[0] > 0 && zc[1] > 0 && zc[2] > 0,
+            "zone=0 hot-start into zones=all populated all 3 zones on post-resume reset");
+        rollouts(p_hot);
+        train_impl(p_hot, NULL);
+        close_pufferl(p_hot);
+        puf_ini_free(&ini_hot);
+    }
+
+    // Part 2: Exact cross-session resume for all74 + zones=all (same-count 32->32 & cross-count 16->32).
+    char ckpt_az[1024];
+    snprintf(ckpt_az, sizeof(ckpt_az), "%s/0000000000001024_allzones.bin", tmp_dir);
+    std::vector<BtZoneDraw> saved_zdraws((size_t)total_agents);
+    std::vector<RosterEnvSample> want_az((size_t)total_agents);
+    bt_u64 saved_az_cdf[BT_NCHARACTERS];
+    {
+        Ini ini_az = {0};
+        init_all74_adaptive_ini(&ini_az, total_agents, horizon, minibatch_size, 51,
+            "resume_allzones_exact", test_hash, interval, window, "all");
+        puf_ini_put(&ini_az, "env.zone", "0");
+        puf_ini_put(&ini_az, "env.zones", "all");
+        PuffeRL* p_az = create_pufferl(&ini_az, &ctx);
+        rollouts(p_az);
+        train_impl(p_az, NULL);
+        BtCharStats seeded_inbox[BT_NCHARACTERS];
+        inject_nonuniform_roster_inbox(seeded_inbox);
+        assert(cudaMemcpy(g_gpu.roster_d->inbox, seeded_inbox, sizeof(seeded_inbox),
+            cudaMemcpyHostToDevice) == cudaSuccess);
+        rollouts(p_az);
+        train_impl(p_az, NULL);
+        puf_reset(p_az->vec->envs);
+        cudaDeviceSynchronize();
+
+        memcpy(saved_az_cdf, g_gpu.roster.config.cdf, sizeof(saved_az_cdf));
+        std::vector<BtRosterDraw> rdraws((size_t)total_agents);
+        assert(cudaMemcpy(rdraws.data(), g_gpu.draws_d,
+            (size_t)total_agents * sizeof(BtRosterDraw), cudaMemcpyDeviceToHost) == cudaSuccess);
+        assert(cudaMemcpy(saved_zdraws.data(), g_gpu.zone_draws_d,
+            (size_t)total_agents * sizeof(BtZoneDraw), cudaMemcpyDeviceToHost) == cudaSuccess);
+        for (int i = 0; i < total_agents; i++) {
+            want_az[i] = predict_next_roster_draw(&g_gpu.roster.config, rdraws[i], 0);
+            BtZoneDraw zp = saved_zdraws[i];
+            want_az[i].zone = bt_zone_pick(&g_gpu.zones, &zp);
+        }
+
+        puf_save_weights(p_az, ckpt_az);
+        puf_save_train_state(&ini_az, p_az, ckpt_az);
+        close_pufferl(p_az);
+        puf_ini_free(&ini_az);
+    }
+    {
+        Ini ini_az2 = {0};
+        init_all74_adaptive_ini(&ini_az2, total_agents, horizon, minibatch_size, 52,
+            "resume_allzones_exact", test_hash, interval, window, "all");
+        puf_ini_put(&ini_az2, "env.zone", "0");
+        puf_ini_put(&ini_az2, "env.zones", "all");
+        PuffeRL* p_az2 = create_pufferl(&ini_az2, &ctx);
+        check_cond(puf_resume_train_checkpoint(&ini_az2, p_az2, ckpt_az) == 1,
+            "all74 + zones=all same-count (32->32) resume succeeded");
+        check_bytes_equal(saved_az_cdf, g_gpu.roster.config.cdf, sizeof(saved_az_cdf),
+            "all74 + zones=all resume preserved cdf byte-exact");
+
+        std::vector<RosterEnvSample> got_az;
+        capture_roster_samples(p_az2, got_az);
+        int exact_ok = 1;
+        for (int i = 0; i < total_agents; i++) {
+            if (got_az[i].character != want_az[i].character ||
+                got_az[i].starting_weapon != want_az[i].starting_weapon ||
+                got_az[i].seed != want_az[i].seed ||
+                got_az[i].zone != want_az[i].zone) {
+                exact_ok = 0;
+            }
+        }
+        check_cond(exact_ok == 1,
+            "all74 + zones=all post-resume (character, starting_weapon, seed, zone) exact match");
+        rollouts(p_az2);
+        train_impl(p_az2, NULL);
+        close_pufferl(p_az2);
+        puf_ini_free(&ini_az2);
+    }
+}
+
 int main(int argc, char** argv) {
     setbuf(stdout, NULL);
     if (argc == 4 && strcmp(argv[1], "--try-resume") == 0) {
@@ -1115,6 +1252,7 @@ int main(int argc, char** argv) {
     run_legacy_hash_resume_test(argv[0], tmp_dir);
     run_all74_adaptive_resume_test(argv[0], tmp_dir);
     run_curriculum_and_roster_joint_resume_test(tmp_dir);
+    run_allzones_resume_test(tmp_dir);
 
     printf("test_brotato_resume: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

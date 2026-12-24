@@ -2378,6 +2378,8 @@ BT_HD static int bt_boss_count(int difficulty) {
 }
 
 BT_HD static void bt_schedule_bosses(BT_DEVICE BtState* s) {
+    s->boss_kind[0] = 0;
+    s->boss_kind[1] = 0;
     unsigned short available[BT_MAX_BOSSES];
     int remaining = (int)BT_ZONE_NBOSSES[s->zone];
     for (int i = 0; i < remaining; i++) available[i] = BT_ZONE_BOSSES[s->zone][i];
@@ -2670,6 +2672,8 @@ BT_HD static void bt_phys_holes(BT_DEVICE BtState* s) {
         s->phys.bodies[BT_MAX + 4 + k] = bt_phys_body_capsule(bt_v2(s->hole_x[k], s->hole_y[k]),
                                                               BT_HOLE_RADIUS, BT_HOLE_HEIGHT,
                                                               BT_LAYER_HOLE, BT_MASK_HOLE);
+    for (int k = (int)s->hole_n; k < BT_MAX_HOLES; k++)
+        s->phys.bodies[BT_MAX + 4 + k] = bt_phys_body_zero();
     s->phys.body_count = BT_MAX + 4 + (int)s->hole_n;
     bt_pet_world_holes(s);
 }
@@ -2802,6 +2806,8 @@ BT_HD static void bt_orbit_step(BT_DEVICE BtState* s) {
  * (gpe_spawner.gd:151-163, one pick_random) whose Holes register their circles. */
 BT_HD static void bt_wave_holes(BT_DEVICE BtState* s) {
     s->hole_n = 0;
+    s->hole_layout = 0;
+    s->hole_overflow = 0;
     int wi = bt_wave_resource_index(s);
     if (BT_ZONE_WAVES[s->zone][wi].spawn_holes) {
         int set = s->generation.map_size == 33 ? 2 : (s->generation.map_size != 0 ? 1 : 0);
@@ -2815,6 +2821,10 @@ BT_HD static void bt_wave_holes(BT_DEVICE BtState* s) {
         }
         s->hole_n = (unsigned char)n;
         s->hole_layout = (unsigned char)lay;
+    }
+    for (int k = (int)s->hole_n; k < BT_MAX_HOLES; k++) {
+        s->hole_x[k] = 0.0f;
+        s->hole_y[k] = 0.0f;
     }
     bt_rebuild_valid_cells(s);
     bt_phys_holes(s);
@@ -4206,6 +4216,7 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
     bt_zero_u8(s->eneutral, s->e_used);
     bt_zero_u8(s->ehit, s->e_used);
     bt_zero_u8(s->ecurse, s->e_used);
+    bt_zero_u8(s->eevo, s->e_used);
     s->epend = -1;                     /* no deferred contact survives a reset */
     bt_zero_u8(s->e_contact, s->e_used); /* nor a reported-contact set */
     bt_zero_u8(s->wrng_pend, BT_WEAPON_CAPACITY);  /* nor a decided-but-unfired shot */
@@ -4213,6 +4224,7 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
     for (int i = 0; i < (int)s->e_used; i++) {
         s->phys.bodies[i].active = 0;
         s->e_hold_tick[i] = -1;   /* no newborn hold (see e_hold_tick) */
+        s->e_acid_pud[i] = -1;
         /* the old arena's enemies are freed with their `_burning` state, so no
          * burn may leak into a reused slot (unit.gd:618-646) */
         s->eburn_spread[i] = 0;
@@ -4338,6 +4350,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     bt_zero_u8(s->prfriendly, s->pr_used);
     s->bh_active = 0; s->bh_n = 0; s->bh_wait = 0; s->bh_overflow = 0;
     bt_zero_u8(s->pr_pet, s->pr_used);
+    bt_zero_u8(s->pr_evo, s->pr_used);
     s->pr_overflow = 0;
     s->pr_dropped = 0;
     for (int i = 0; i < (int)s->pr_used; i++) {
@@ -4435,6 +4448,15 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     if ((int)BT_ISTR_CAN_BURN_ENEMIES < BT_NITEM_STRS)
         s->scalar_effect[BT_ISTR_CAN_BURN_ENEMIES] = 1.0f;
     s->player_facing = 1;
+    s->disabled_shop_dlcs = 0;
+    s->spawn_evo = 0;
+    s->wave_elite_camp = 0;
+    s->all_last_wave_bosses_killed = 0;
+    s->generation.dig_period_n = 0;
+    for (int i = 0; i < BT_MAX_DIG_PERIODS; i++) {
+        s->generation.dig_period_count[i] = 0;
+        s->generation.dig_period_wave[i] = 0;
+    }
     bt_character_apply(s);
     bt_character_generation_apply(s);
     bt_recompute_links(s);
@@ -4589,6 +4611,9 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->bag_zoom = BT_LOOT_BAG_ZOOM;
     s->bag_hud_x = BT_LOOT_BAG_HUD_X; s->bag_hud_y = BT_LOOT_BAG_HUD_Y;
 
+    s->hole_n = 0;
+    s->hole_layout = 0;
+    s->hole_overflow = 0;
     bt_phys_world_init(&s->phys, BT_DT, BT_PHYS_SOLVER_ITERATIONS);
     bt_phys_walls(s);
     s->phys.gap_end = BT_MAX;
@@ -6211,6 +6236,7 @@ BT_HD static void bt_clear_enemy_projectiles(BT_DEVICE BtState* s) {
     bt_zero_u8(s->pralive, s->pr_used);
     bt_zero_u8(s->prfriendly, s->pr_used);
     bt_zero_u8(s->pr_pet, s->pr_used);
+    bt_zero_u8(s->pr_evo, s->pr_used);
     s->pr_used = 0;
     s->hitq.np = 0;
     s->bh_active = 0;

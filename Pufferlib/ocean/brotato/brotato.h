@@ -96,6 +96,8 @@ typedef struct Env {
     BtRosterBatch roster;
     BtRosterWindow roster_window;
     BtRosterDraw draw;
+    BtZoneRoster zones;
+    BtZoneDraw zone_draw;
     BtCharStats report[BT_NCHARACTERS];
     BtRng snap_rng;
     BtCpuSnapshotPool* snap_pool;
@@ -393,6 +395,9 @@ void add_log(Brotato* env) {
 
 void puf_reset(Brotato* env) {
     bt_reset_step_episode(&env->steps);
+    if (env->zones.dynamic) {
+        env->state.zone = bt_zone_pick(&env->zones, &env->zone_draw);
+    }
     bt_roster_reset(&env->state, &env->roster.config, &env->draw);
     if (env->snap_pool != NULL) {
         (void)bt_cpu_snap_try_load(env->snap_pool, &env->state, &env->snap_rng);
@@ -414,8 +419,9 @@ void puf_step(Brotato* env) {
     }
     float* actions = env->agents[0].actions;
     int action = actions ? (int)actions[0] : 0;
-    int frames = bt_roster_step(&env->state, action, env->agents[0].observations,
-                 env->agents[0].rewards, env->agents[0].terminals, &env->roster, &env->draw, env->action_repeat);
+    int frames = bt_roster_step_zones(&env->state, action, env->agents[0].observations,
+                 env->agents[0].rewards, env->agents[0].terminals, &env->roster, &env->draw,
+                 &env->zones, &env->zone_draw, env->action_repeat);
     bt_record_step(&env->steps, frames, *env->agents[0].rewards, *env->agents[0].terminals);
     if (env->curr_active) {
         float cur_fn = env->state.log.n - env->state.log.snapshot_starts;
@@ -1023,7 +1029,8 @@ size_t puf_env_state_save(Env* envs, int count, void** out_buf) {
     if (envs == NULL || count <= 0) return 0;
     int has_curr = bt_cpu_curr_ensure_init(envs, count, 1);
     int has_roster = (envs[0].roster.config.dynamic != 0);
-    if (!has_curr && !has_roster) return 0;
+    int has_zones = (envs[0].zones.dynamic != 0);
+    if (!has_curr && !has_roster && !has_zones) return 0;
 
     void* curr_buf = NULL;
     size_t curr_bytes = 0;
@@ -1055,9 +1062,26 @@ size_t puf_env_state_save(Env* envs, int count, void** out_buf) {
         free(draws);
     }
 
-    size_t total = bt_env_state_pack(curr_buf, curr_bytes, roster_buf, roster_bytes, out_buf);
+    void* zones_buf = NULL;
+    size_t zones_bytes = 0;
+    if (has_zones) {
+        BtZoneDraw* zdraws = (BtZoneDraw*)malloc((size_t)count * sizeof(BtZoneDraw));
+        if (zdraws == NULL) {
+            fprintf(stderr, "brotato: failed to allocate CPU zones save buffer (%d envs)\n", count);
+            exit(1);
+        }
+        for (int i = 0; i < count; i++) {
+            zdraws[i] = envs[i].zone_draw;
+        }
+        zones_bytes = bt_zones_serialize(&envs[0].zones, zdraws, count, &zones_buf);
+        free(zdraws);
+    }
+
+    size_t total = bt_env_state_pack_ex(curr_buf, curr_bytes, roster_buf, roster_bytes,
+                                        zones_buf, zones_bytes, out_buf);
     free(curr_buf);
     free(roster_buf);
+    free(zones_buf);
     return total;
 }
 
@@ -1065,7 +1089,8 @@ void puf_env_state_load(Env* envs, int count, const void* buf, size_t nbytes) {
     if (envs == NULL || count <= 0 || buf == NULL || nbytes == 0) return;
     int has_curr = bt_cpu_curr_ensure_init(envs, count, 0);
     int has_roster = (envs[0].roster.config.dynamic != 0);
-    if (!has_curr && !has_roster) return;
+    int has_zones = (envs[0].zones.dynamic != 0);
+    if (!has_curr && !has_roster && !has_zones) return;
 
     BtEnvStateView view;
     if (!bt_env_state_unpack(buf, nbytes, &view)) {
@@ -1114,11 +1139,40 @@ void puf_env_state_load(Env* envs, int count, const void* buf, size_t nbytes) {
         restored = 1;
     }
 
+    if (has_zones) {
+        if (view.has_zones) {
+            BtZoneDraw* zdraws = (BtZoneDraw*)malloc((size_t)count * sizeof(BtZoneDraw));
+            if (zdraws == NULL) {
+                fprintf(stderr, "brotato: failed to allocate CPU zones restore buffer (%d envs)\n", count);
+                exit(1);
+            }
+            if (!bt_zones_deserialize(&envs[0].zones, zdraws, count,
+                                      view.zones_buf, view.zones_bytes)) {
+                free(zdraws);
+                fprintf(stderr, "brotato: failed to restore CPU zones state (%zu bytes)\n", view.zones_bytes);
+                exit(1);
+            }
+            for (int i = 0; i < count; i++) {
+                envs[i].zone_draw = zdraws[i];
+            }
+            free(zdraws);
+            restored = 1;
+        } else {
+            /* Legacy single-zone .state without SEC_ZONES: seed fresh multi-zone draws gracefully. */
+            for (int i = 0; i < count; i++) {
+                bt_zone_seed(&envs[i].zone_draw, (unsigned int)i);
+            }
+        }
+    }
+
     if (restored) {
         for (int i = 0; i < count; i++) {
             if (envs[i].agents[0].observations != NULL) {
                 puf_reset(&envs[i]);
             } else {
+                if (envs[i].zones.dynamic) {
+                    envs[i].state.zone = bt_zone_pick(&envs[i].zones, &envs[i].zone_draw);
+                }
                 bt_roster_reset(&envs[i].state, &envs[i].roster.config, &envs[i].draw);
             }
         }
@@ -1145,8 +1199,18 @@ void puf_init(Env* env, Dict* kwargs) {
     unsigned int env_idx = env->rng;
     memset(&env->roster, 0, sizeof(env->roster));
     memset(&env->roster_window, 0, sizeof(env->roster_window));
+    memset(&env->zones, 0, sizeof(env->zones));
+    memset(&env->zone_draw, 0, sizeof(env->zone_draw));
     bt_env_roster_resolve(kwargs, &env->roster.config);
+    bt_zone_roster_resolve(kwargs, &env->zones);
     bt_roster_seed(&env->draw, env_idx);
+    int env_zone = zone;
+    if (env->zones.dynamic) {
+        bt_zone_seed(&env->zone_draw, env_idx);
+        env_zone = bt_zone_pick(&env->zones, &env->zone_draw);
+    } else if (env->zones.count > 0) {
+        env_zone = (int)env->zones.zones[0];
+    }
     DictItem* it_unlock = dict_find(kwargs, "unlock_all");
     env->state.lock_default_items = it_unlock && it_unlock->value == 0;
     bt_roster_select(&env->state, &env->roster.config, &env->draw);
@@ -1188,7 +1252,7 @@ void puf_init(Env* env, Dict* kwargs) {
         bt_snap_env_rng_init(&env->snap_rng, (bt_u64)snap_seed);
         env->snap_pool = bt_cpu_snap_pool_acquire(&snap_cfg);
     }
-    bt_core_init_rng(&env->state, (bt_u64)env->rng, zone, shop_steps, env->state.character, env->state.starting_weapon,
+    bt_core_init_rng(&env->state, (bt_u64)env->rng, env_zone, shop_steps, env->state.character, env->state.starting_weapon,
                  (unsigned char)audio_rng);
     env->state.shop_action_budget = shop_action_budget;
     env->state.shop_lock_toggle_cap = bt_shop_lock_toggle_cap(kwargs);

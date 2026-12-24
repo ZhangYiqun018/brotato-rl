@@ -153,7 +153,10 @@ BT_HD static inline void bt_restore_run_config(BT_DEVICE BtState* s, const BtSna
 
 BT_HD static inline void bt_snap_post_restore(BT_DEVICE BtState* s,
         const BtSnapPreserve* p, BT_DEVICE BtRng* env_snap_rng) {
+    /* Multi-zone training preserves the snapshot's own zone (map/elites/bosses). */
+    int snap_zone = s->zone;
     bt_restore_run_config(s, p);
+    s->zone = snap_zone;
     /* Derive independent seeds for both streams from this env's own RNG so
      * repeated reuse of the same snapshot produces distinct trajectories. */
     bt_u64 rng_lo = (bt_u64)bt_rng_next(env_snap_rng);

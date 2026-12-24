@@ -241,7 +241,8 @@ __global__ void bt_gpu_reset_kernel(Env* __restrict__ envs,
         float* __restrict__ terminals, unsigned char* __restrict__ masks,
         int mask_size, int num_envs,
         unsigned char* __restrict__ want_save, unsigned char* __restrict__ want_load,
-        BtRosterBatch* roster, BtRosterDraw* draws) {
+        BtRosterBatch* roster, BtRosterDraw* draws,
+        BtZoneRoster zones, BtZoneDraw* zone_draws) {
     int i = roster ? blockIdx.x : blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= num_envs || (!rewards && terminals[i] == 0.0f)) return;
     BtState* s = &envs[i].state;
@@ -253,6 +254,7 @@ __global__ void bt_gpu_reset_kernel(Env* __restrict__ envs,
         if (redraw) {
             if (threadIdx.x == 0) {
                 if (!rewards) bt_roster_record(s, roster);
+                if (zones.dynamic) s->zone = bt_zone_pick(&zones, &zone_draws[i]);
                 bt_snap_capture_preserve(s, &run);
                 order_hurts = s->order_hurts;
             }
@@ -262,7 +264,13 @@ __global__ void bt_gpu_reset_kernel(Env* __restrict__ envs,
             __syncthreads();
         }
         if (threadIdx.x != 0) return;
-        if (redraw) bt_roster_configure(s, &roster->config, &draws[i], &run, order_hurts);
+        if (redraw) {
+            bt_roster_configure(s, &roster->config, &draws[i], &run, order_hurts);
+        } else if (zones.dynamic) {
+            s->zone = bt_zone_pick(&zones, &zone_draws[i]);
+        }
+    } else if (zones.dynamic) {
+        s->zone = bt_zone_pick(&zones, &zone_draws[i]);
     }
     bt_reset_step_episode(&envs[i].steps);
     bt_core_reset(s);
@@ -490,6 +498,7 @@ static int bt_gpu_step_block(int n) {
 __global__ void bt_gpu_init_kernel(Env* __restrict__ envs, int num_envs,
         int zone, int shop_steps, int shop_action_budget, unsigned char shop_lock_toggle_cap,
         BtEnvRoster roster, BtRosterDraw* draws,
+        BtZoneRoster zones, BtZoneDraw* zone_draws,
         int audio_rng, int particles_rng, int invulnerable, unsigned short start_wave, struct BtReward rew_cfg, obs_t* __restrict__ observations,
         float* __restrict__ rewards, float* __restrict__ terminals,
         int endless, int unlock_all, BtDiffRoster diff_roster,
@@ -514,9 +523,16 @@ __global__ void bt_gpu_init_kernel(Env* __restrict__ envs, int num_envs,
     e->agents[0].policy = 0;
     if (e->rng == 0) e->rng = 1u + (unsigned int)e->tag;
     bt_roster_seed(&draws[i], (unsigned int)i);
+    int env_zone = zone;
+    if (zones.dynamic) {
+        bt_zone_seed(&zone_draws[i], (unsigned int)i);
+        env_zone = bt_zone_pick(&zones, &zone_draws[i]);
+    } else if (zones.count > 0) {
+        env_zone = (int)zones.zones[0];
+    }
     e->state.lock_default_items = (unsigned char)(unlock_all ? 0 : 1);
     bt_roster_select(&e->state, &roster, &draws[i]);
-    bt_core_init_rng(&e->state, (bt_u64)e->rng, zone, shop_steps, e->state.character, e->state.starting_weapon,
+    bt_core_init_rng(&e->state, (bt_u64)e->rng, env_zone, shop_steps, e->state.character, e->state.starting_weapon,
                  (unsigned char)(audio_rng ? 1 : 0));
     e->state.shop_action_budget = shop_action_budget;
     e->state.shop_lock_toggle_cap = shop_lock_toggle_cap;
@@ -639,6 +655,8 @@ static struct {
     BtRosterBatch* roster_d;
     BtRosterDraw* draws_d;
     BtRosterWindow roster_window;
+    BtZoneRoster zones;
+    BtZoneDraw* zone_draws_d;
     float* diff_perf_d;
     float* diff_n_d;
     float* snap_log_d;
@@ -695,19 +713,27 @@ Env* puf_vec_create(int n, Dict* env_kwargs,
             shop_action_budget = (int)it_budget->value;
     }
     BtEnvRoster roster;
+    BtZoneRoster zones;
 #if defined(__CUDA_ARCH__)
     roster = (BtEnvRoster){};
+    zones = (BtZoneRoster){};
 #else
     bt_env_roster_resolve(env_kwargs, &roster);
+    bt_zone_roster_resolve(env_kwargs, &zones);
 #endif
     memset(&g_gpu.roster, 0, sizeof(g_gpu.roster));
     g_gpu.roster.config = roster;
+    g_gpu.zones = zones;
+    g_gpu.zone_draws_d = NULL;
     free(g_gpu.roster_window.history);
     memset(&g_gpu.roster_window, 0, sizeof(g_gpu.roster_window));
     bt_gpu_check(cudaMalloc((void**)&g_gpu.draws_d, (size_t)n * sizeof(BtRosterDraw)), "roster streams");
     bt_gpu_check(cudaMalloc((void**)&g_gpu.roster_d, sizeof(g_gpu.roster)), "roster alloc");
     bt_gpu_check(cudaMemcpy(g_gpu.roster_d, &g_gpu.roster, sizeof(g_gpu.roster),
                             cudaMemcpyHostToDevice), "roster init");
+    if (zones.dynamic) {
+        bt_gpu_check(cudaMalloc((void**)&g_gpu.zone_draws_d, (size_t)n * sizeof(BtZoneDraw)), "zone streams");
+    }
     unsigned short start_wave = 1;
     DictItem* it_start_wave = dict_find(env_kwargs, "start_wave");
     if (it_start_wave != NULL && it_start_wave->value >= 1.0)
@@ -788,7 +814,7 @@ Env* puf_vec_create(int n, Dict* env_kwargs,
     g_gpu.warp_scratch_bytes = 0;
 #endif
 
-    if (roster.dynamic) g_gpu.use_warp = 0;
+    if (roster.dynamic || zones.dynamic) g_gpu.use_warp = 0;
     Env* envs = NULL;
     bt_gpu_check(cudaMalloc((void**)&envs, (size_t)n * sizeof(Env)), "cudaMalloc(envs)");
     // Every byte a backend leaves untouched is zero in the CPU environment
@@ -820,7 +846,7 @@ Env* puf_vec_create(int n, Dict* env_kwargs,
      * (..., character, starting_weapon, audio_rng, particles_rng, invulnerable, start_wave, rew_cfg, ...). */
     bt_gpu_cap_reset();   // clean latch before the init kernels write it
     bt_gpu_init_kernel<<<bt_gpu_grid(n), BT_GPU_BLOCK>>>(envs, n, zone, shop_steps, shop_action_budget,
-            bt_shop_lock_toggle_cap(env_kwargs), roster, g_gpu.draws_d,
+            bt_shop_lock_toggle_cap(env_kwargs), roster, g_gpu.draws_d, zones, g_gpu.zone_draws_d,
         audio_rng, particles_rng, invulnerable, start_wave, rew_cfg, observations, rewards,
         terminals, endless, unlock_all, diff_roster, g_gpu.curr_diff_d);
     bt_gpu_check(cudaGetLastError(), "init kernel launch");
@@ -963,7 +989,8 @@ void puf_reset(Env* env) {
         g_gpu.envs, g_gpu.observations, g_gpu.rewards, g_gpu.terminals,
         g_gpu.action_mask, g_gpu.mask_size, g_gpu.n,
         snap_on ? g_gpu.snap_want_save_d : NULL,
-        snap_on ? g_gpu.snap_want_load_d : NULL, dynamic ? g_gpu.roster_d : NULL, g_gpu.draws_d);
+        snap_on ? g_gpu.snap_want_load_d : NULL, dynamic ? g_gpu.roster_d : NULL, g_gpu.draws_d,
+        g_gpu.zones, g_gpu.zone_draws_d);
     bt_gpu_check(cudaGetLastError(), "reset kernel launch");
     if (snap_on) {
         bt_gpu_snap_plan_kernel<<<1, 1, 0, g_gpu.stream>>>(
@@ -1004,17 +1031,21 @@ void puf_step(Env* env) {
 #endif  /* BTFW_EXPERIMENTAL_LANE_SCHED */
     {
         int block = g_gpu.step_block;
+        int need_defer = (g_gpu.roster.config.dynamic != 0 || g_gpu.zones.dynamic != 0);
         bt_gpu_step_kernel<<<(g_gpu.n + block - 1) / block, block, 0, g_gpu.stream>>>(
             g_gpu.envs, g_gpu.actions, g_gpu.observations,
             g_gpu.rewards, g_gpu.terminals, g_gpu.action_mask, g_gpu.mask_size, 0, g_gpu.n,
             snap_on ? g_gpu.snap_want_save_d : NULL,
             snap_on ? g_gpu.snap_want_load_d : NULL,
             g_gpu.snap_cfg.min_wave, g_gpu.snap_cfg.max_wave, g_gpu.snap_cfg.every_waves,
-            g_gpu.curriculum_on ? g_gpu.curr_inbox_d : NULL, g_gpu.roster.config.dynamic, g_gpu.action_repeat);
-        if (g_gpu.roster.config.dynamic) {
-            bt_gpu_reset_kernel<<<g_gpu.n, BT_GPU_BLOCK, 0, g_gpu.stream>>>(
+            g_gpu.curriculum_on ? g_gpu.curr_inbox_d : NULL, need_defer, g_gpu.action_repeat);
+        if (need_defer) {
+            int blocks = g_gpu.roster.config.dynamic ? g_gpu.n : bt_gpu_grid(g_gpu.n);
+            bt_gpu_reset_kernel<<<blocks, BT_GPU_BLOCK, 0, g_gpu.stream>>>(
                 g_gpu.envs, g_gpu.observations, NULL, g_gpu.terminals,
-                g_gpu.action_mask, g_gpu.mask_size, g_gpu.n, NULL, NULL, g_gpu.roster_d, g_gpu.draws_d);
+                g_gpu.action_mask, g_gpu.mask_size, g_gpu.n, NULL, NULL,
+                g_gpu.roster.config.dynamic ? g_gpu.roster_d : NULL, g_gpu.draws_d,
+                g_gpu.zones, g_gpu.zone_draws_d);
         }
         if (snap_on) {
             bt_gpu_snap_plan_kernel<<<1, 1, 0, g_gpu.stream>>>(
@@ -1046,6 +1077,9 @@ void puf_close(Env* env) {
     }
     if (g_gpu.draws_d) cudaFree(g_gpu.draws_d);
     g_gpu.draws_d = NULL;
+    if (g_gpu.zone_draws_d) cudaFree(g_gpu.zone_draws_d);
+    g_gpu.zone_draws_d = NULL;
+    memset(&g_gpu.zones, 0, sizeof(g_gpu.zones));
     if (g_gpu.roster_d) cudaFree(g_gpu.roster_d);
     g_gpu.roster_d = NULL;
     free(g_gpu.roster_window.history);
@@ -1298,7 +1332,8 @@ size_t puf_env_state_save(Env* envs, int count, void** out_buf) {
     if (envs == NULL || count <= 0) return 0;
     int has_curr = (g_gpu.curriculum_on != 0);
     int has_roster = (g_gpu.roster.config.dynamic != 0);
-    if (!has_curr && !has_roster) return 0;
+    int has_zones = (g_gpu.zones.dynamic != 0 && g_gpu.zone_draws_d != NULL);
+    if (!has_curr && !has_roster && !has_zones) return 0;
 
     void* curr_buf = NULL;
     size_t curr_bytes = 0;
@@ -1325,9 +1360,26 @@ size_t puf_env_state_save(Env* envs, int count, void** out_buf) {
         free(draws_h);
     }
 
-    size_t total = bt_env_state_pack(curr_buf, curr_bytes, roster_buf, roster_bytes, out_buf);
+    void* zones_buf = NULL;
+    size_t zones_bytes = 0;
+    if (has_zones) {
+        BtZoneDraw* zdraws_h = (BtZoneDraw*)malloc((size_t)count * sizeof(BtZoneDraw));
+        if (zdraws_h == NULL) {
+            fprintf(stderr, "brotato: failed to allocate CUDA zones save buffer (%d envs)\n", count);
+            exit(1);
+        }
+        bt_gpu_check(cudaMemcpyAsync(zdraws_h, g_gpu.zone_draws_d, (size_t)count * sizeof(BtZoneDraw),
+                                     cudaMemcpyDeviceToHost, g_gpu.stream), "zones save draws D2H");
+        bt_gpu_check(cudaStreamSynchronize(g_gpu.stream), "zones save sync");
+        zones_bytes = bt_zones_serialize(&g_gpu.zones, zdraws_h, count, &zones_buf);
+        free(zdraws_h);
+    }
+
+    size_t total = bt_env_state_pack_ex(curr_buf, curr_bytes, roster_buf, roster_bytes,
+                                        zones_buf, zones_bytes, out_buf);
     free(curr_buf);
     free(roster_buf);
+    free(zones_buf);
     return total;
 #else
     (void)envs; (void)count;
@@ -1340,7 +1392,8 @@ void puf_env_state_load(Env* envs, int count, const void* buf, size_t nbytes) {
     if (envs == NULL || count <= 0 || buf == NULL || nbytes == 0) return;
     int has_curr = (g_gpu.curriculum_on != 0 && g_gpu.curr_diff_d != NULL);
     int has_roster = (g_gpu.roster.config.dynamic != 0 && g_gpu.roster_d != NULL && g_gpu.draws_d != NULL);
-    if (!has_curr && !has_roster) return;
+    int has_zones = (g_gpu.zones.dynamic != 0 && g_gpu.zone_draws_d != NULL);
+    if (!has_curr && !has_roster && !has_zones) return;
 
     BtEnvStateView view;
     if (!bt_env_state_unpack(buf, nbytes, &view)) {
@@ -1393,6 +1446,33 @@ void puf_env_state_load(Env* envs, int count, const void* buf, size_t nbytes) {
         bt_gpu_check(cudaStreamSynchronize(g_gpu.stream), "roster restore sync");
         free(draws_h);
         restored = 1;
+    }
+
+    if (has_zones) {
+        BtZoneDraw* zdraws_h = (BtZoneDraw*)malloc((size_t)count * sizeof(BtZoneDraw));
+        if (zdraws_h == NULL) {
+            fprintf(stderr, "brotato: failed to allocate CUDA zones restore buffer (%d envs)\n", count);
+            exit(1);
+        }
+        if (view.has_zones) {
+            if (!bt_zones_deserialize(&g_gpu.zones, zdraws_h, count,
+                                      view.zones_buf, view.zones_bytes)) {
+                free(zdraws_h);
+                fprintf(stderr, "brotato: failed to restore CUDA zones state (%zu bytes)\n", view.zones_bytes);
+                exit(1);
+            }
+            restored = 1;
+        } else {
+            /* Legacy single-zone .state without SEC_ZONES: seed fresh multi-zone draws gracefully. */
+            for (int i = 0; i < count; i++) {
+                bt_zone_seed(&zdraws_h[i], (unsigned int)i);
+            }
+        }
+        bt_gpu_check(cudaMemcpyAsync(g_gpu.zone_draws_d, zdraws_h,
+                                     (size_t)count * sizeof(BtZoneDraw),
+                                     cudaMemcpyHostToDevice, g_gpu.stream), "zones draws restore H2D");
+        bt_gpu_check(cudaStreamSynchronize(g_gpu.stream), "zones restore sync");
+        free(zdraws_h);
     }
 
     if (restored) {

@@ -77,6 +77,7 @@ class TestBrotatoColabNotebook(unittest.TestCase):
         self.assertIsInstance(presets, dict)
         self.assertEqual(presets["demon_v3"], "config/brotato_d6_endless_v3.ini")
         self.assertEqual(presets["all74_v3"], "config/brotato_d6_endless_all74_v3.ini")
+        self.assertEqual(presets["all74_allzones_v3"], "config/brotato_d6_endless_all74_allzones_v3.ini")
         self.assertEqual(presets["demon_v2"], "config/brotato_d6_endless_v2.ini")
         for cfg_rel in presets.values():
             self.assertTrue((PUFFER_DIR / cfg_rel).is_file(), f"missing preset config: {cfg_rel}")
@@ -84,6 +85,7 @@ class TestBrotatoColabNotebook(unittest.TestCase):
         self.assertEqual(param_ns["CHARACTER_MODE"], "config")
         for opt_key in (
             "ZONE",
+            "ZONES",
             "ACTION_REPEAT",
             "SHOP_ACTION_BUDGET",
             "SHOP_LOCK_TOGGLE_CAP",
@@ -156,6 +158,27 @@ class TestBrotatoColabNotebook(unittest.TestCase):
         self.assertAlmostEqual(all74["ent_coef"], 0.0005, places=6)
         self.assertAlmostEqual(all74["min_ent_coef_ratio"], 0.25, places=6)
         self.assertEqual(all74["rw_anchor_init"], 1)
+        self.assertFalse(all74["is_multi_zone"])
+        self.assertEqual(all74["zones"], [0])
+
+        allzones = brotato_train_meta.resolve_effective_config(
+            PUFFER_DIR, "config/brotato_d6_endless_all74_allzones_v3.ini"
+        )
+        self.assertTrue(allzones["is_v3"])
+        self.assertTrue(allzones["is_multi_character"])
+        self.assertEqual(len(allzones["roster_characters"]), 74)
+        self.assertTrue(allzones["is_multi_zone"])
+        self.assertEqual(allzones["zones_raw"], "all")
+        self.assertEqual(allzones["zones"], [0, 1, 2])
+        self.assertEqual(allzones["roster_weighting"], "adaptive")
+        self.assertEqual(allzones["action_repeat"], 2)
+        self.assertEqual(allzones["rw_anchor_init"], 1)
+
+        with tempfile.TemporaryDirectory(prefix="bt_f30_zones_cfg_") as td:
+            bad_cfg = Path(td) / "bad_zones.ini"
+            bad_cfg.write_text("[env]\nzones = 0,3\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                brotato_train_meta.resolve_effective_config(PUFFER_DIR, str(bad_cfg))
 
         v2 = brotato_train_meta.resolve_effective_config(PUFFER_DIR, "config/brotato_d6_endless_v2.ini")
         self.assertFalse(v2["is_v3"])
@@ -188,6 +211,18 @@ class TestBrotatoColabNotebook(unittest.TestCase):
         self.assertEqual(
             brotato_train_meta.build_train_overrides(all74, empty_overrides, character_mode="config"),
             [],
+        )
+        self.assertEqual(
+            brotato_train_meta.build_train_overrides(allzones, {**empty_overrides, "zones": None}, character_mode="config"),
+            [],
+        )
+        self.assertEqual(
+            brotato_train_meta.build_train_overrides(allzones, {**empty_overrides, "zone": 1, "zones": None}, character_mode="config"),
+            ["--env.zone=1", "--env.zones="],
+        )
+        self.assertEqual(
+            brotato_train_meta.build_train_overrides(all74, {**empty_overrides, "zones": "0,2"}, character_mode="config"),
+            ["--env.zones=0,2"],
         )
 
         explicit_args = brotato_train_meta.build_train_overrides(

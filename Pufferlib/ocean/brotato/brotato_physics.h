@@ -484,6 +484,30 @@ BT_HD static inline BtPhysicsBody bt_phys_body_capsule(BtVec2 center, float radi
     return b;
 }
 
+BT_HD static inline BtPhysicsBody bt_phys_body_zero(void) {
+    BtPhysicsBody b;
+    b.pos = bt_v2zero();
+    b.vel = bt_v2zero();
+    b.bias_vel = bt_v2zero();
+    b.prev_vel = bt_v2zero();
+    b.offset = bt_v2zero();
+    b.radius = 0.0f;
+    b.hx = 0.0f;
+    b.hy = 0.0f;
+    b.mass = 0.0f;
+    b.inv_mass = 0.0f;
+    b.friction = 0.0f;
+    b.bounce = 0.0f;
+    b.inv_inertia = 0.0f;
+    b.layer = 0u;
+    b.mask = 0u;
+    b.shape = 0;
+    b.mode = 0;
+    b.active = 0;
+    b.pad = 0;
+    return b;
+}
+
 BT_HD static inline BtVec2 bt_phys_capsule_e0(float rotation) {
     return bt_v2(cosf(rotation), sinf(rotation));
 }

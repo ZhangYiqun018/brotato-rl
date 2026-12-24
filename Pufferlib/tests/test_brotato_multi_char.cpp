@@ -16,10 +16,20 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 
 #include "ini.h"
 #include "brotato.h"
+
+typedef struct {
+    const char* name;
+    size_t off;
+    size_t size;
+} BtField;
+
+#include "brotato_state_fields.inc"
 
 static int g_checks = 0;
 static int g_failures = 0;
@@ -59,8 +69,20 @@ static void init_env(Env* env, int idx, Dict* kwargs) {
     env->agents[0].action_mask = g_mask_buf[idx];
 }
 
-int main(void) {
+int main(int argc, char** argv) {
     std::setbuf(stdout, NULL);
+    if (argc == 3 && std::strcmp(argv[1], "--try-invalid-zones") == 0) {
+        Ini ini = {0};
+        char arg[128];
+        std::snprintf(arg, sizeof(arg), "--env.zones=%s", argv[2]);
+        char* av[] = { arg };
+        puf_ini_load_env_with_config(&ini, "brotato", NULL, 1, av);
+        Dict* ek = puf_ini_section(&ini, "env", 0);
+        BtZoneRoster zr;
+        bt_zone_roster_resolve(ek, &zr);
+        puf_ini_free(&ini);
+        return 0;
+    }
 
     printf("[1] multi-character roster assignment, starting weapons, reset persistence\n");
     {
@@ -409,6 +431,337 @@ int main(void) {
         dict_clear(&log);
         puf_close(env);
         puf_ini_free(&ini);
+    }
+
+    printf("[7] cross-zone bt_core_reset purity (zone 2 -> 0 -> 1 -> 2 -> 0)\n");
+    {
+        auto find_hole_wave = [](int z) -> int {
+            for (int w = 1; w <= BT_WAVES; w++) {
+                if (BT_ZONE_WAVES[z][w - 1].spawn_holes) return w;
+            }
+            return -1;
+        };
+        int z2_hole_wave = find_hole_wave(2);
+        check(z2_hole_wave >= 1, "zone 2 has a spawn_holes wave");
+
+        static BtState dirty;
+        static BtState fresh;
+        std::memset(&dirty, 0, sizeof(dirty));
+        bt_core_init_rng(&dirty, 777ull, 2, 1, BT_CHARACTER_DEMON,
+                         (unsigned short)bt_weapon_id_from_name("weapon_ghost_scepter"), 0u);
+        dirty.particles_rng = 0;
+        dirty.difficulty = 6;
+        dirty.endless = 1;
+
+        auto pollute_zone2 = [&](BtState& s) {
+            s.zone = 2;
+            bt_enter_wave(&s, z2_hole_wave);
+            check(s.hole_n > 0, "zone 2 hole wave spawns holes");
+            check(s.phys.body_count == BT_MAX + 4 + (int)s.hole_n, "zone 2 phys registers hole capsules");
+            check(s.phys.bodies[BT_MAX + 4].active == 1, "zone 2 phys hole body 0 active");
+            check(s.phys_pet.bodies[BT_PET_HOLE_BASE].active == 1, "zone 2 phys_pet hole body 0 active");
+            (void)bt_puddle_spawn(&s, BT_PUDDLE_ACID, s.px, s.py + BT_PLAYER_BODY_Y, 0);
+            (void)bt_puddle_spawn(&s, BT_PUDDLE_PETROL, s.px, s.py + BT_PLAYER_BODY_Y, 1);
+            float r = 0.0f;
+            bt_puddle_step(&s, &r);
+            check(s.acid_in_puddle == 1 && s.petrol_in_puddle == 1 && s.petrol_malus == 1.0f,
+                  "zone 2 puddles activate acid DOT and petrol malus");
+            s.puddle_bonus_on = 1;
+            s.hole_overflow = 1;
+            s.pud_overflow = 1;
+            s.all_last_wave_bosses_killed = 1;
+            s.spawn_evo = 2;
+            s.wave_elite_camp = 2;
+            bt_generation_add_periodic_dig_sites(&s, 2, 3);
+            bt_enemy_set_alive(&s, 0, 1);
+            s.eevo[0] = BT_EVO_MUTANT;
+            s.ecurse[0] = 1;
+            s.e_acid_pud[0] = 0;
+            s.pralive[0] = 1;
+            s.pr_evo[0] = BT_EVO_MECA;
+            if (s.pr_used < 1) s.pr_used = 1;
+            float obs_tmp[OBS_SIZE], rew_tmp = 0.0f, term_tmp = 0.0f;
+            for (int t = 0; t < 10; t++) bt_core_step(&s, t % 9, obs_tmp, &rew_tmp, &term_tmp);
+        };
+
+        auto assert_clean_zone0 = [&](BtState& s, const char* tag) {
+            s.zone = 0;
+            s.rng_ready = 0;
+            s.seed = 424242ull;
+            bt_core_reset(&s);
+
+            std::memset(&fresh, 0, sizeof(fresh));
+            bt_core_init_rng(&fresh, 424242ull, 0, 1, BT_CHARACTER_DEMON,
+                             (unsigned short)bt_weapon_id_from_name("weapon_ghost_scepter"), 0u);
+            fresh.particles_rng = 0;
+            fresh.difficulty = 6;
+            fresh.endless = 1;
+            fresh.rng_ready = 0;
+            bt_core_reset(&fresh);
+
+            check(s.zone == 0, tag);
+            check(s.hole_n == 0 && s.hole_layout == 0 && s.hole_overflow == 0,
+                  "zone 0 reset clears hole_n, hole_layout, hole_overflow");
+            check(s.valid_cells_n == (unsigned short)(BT_CELLS_X * BT_CELLS_Y),
+                  "zone 0 reset restores full 768 valid sampling cells");
+            check(s.phys.body_count == BT_MAX + 4, "zone 0 reset restores phys.body_count == BT_MAX + 4");
+            int hole_bodies_clean = 1;
+            for (int k = 0; k < BT_MAX_HOLES; k++) {
+                if (s.hole_x[k] != 0.0f || s.hole_y[k] != 0.0f ||
+                    s.phys.bodies[BT_MAX + 4 + k].active != 0 ||
+                    s.phys.bodies[BT_MAX + 4 + k].shape != 0 ||
+                    s.phys_pet.bodies[BT_PET_HOLE_BASE + k].active != 0) {
+                    hole_bodies_clean = 0;
+                }
+            }
+            check(hole_bodies_clean == 1, "zone 0 reset zeroes all hole coords and phys/pet hole bodies");
+            int pud_clean = (s.pud_seq_next == 0u && s.pud_overflow == 0 &&
+                             s.acid_dot_active == 0 && s.acid_in_puddle == 0 &&
+                             s.petrol_in_puddle == 0 && s.petrol_malus == 0.0f &&
+                             s.puddle_bonus_on == 0);
+            for (int t = 0; t < 2; t++) {
+                for (int k = 0; k < BT_PUDDLE_SLOTS; k++) {
+                    if (s.pud_state[t][k] != 0 || s.pud_in[t][k] != 0 || s.pud_owner[t][k] != -1 ||
+                        s.pud_x[t][k] != 0.0f || s.pud_y[t][k] != 0.0f || s.pud_seq[t][k] != 0u) {
+                        pud_clean = 0;
+                    }
+                }
+            }
+            check(pud_clean == 1, "zone 0 reset clears all acid/petrol puddle state and flags");
+            check(s.all_last_wave_bosses_killed == 0 && s.spawn_evo == 0 &&
+                  s.wave_elite_camp == 0 && s.generation.dig_period_n == 0,
+                  "zone 0 reset clears evolution, endless boss flag, and periodic dig sites");
+            check(s.boss_kind[0] == fresh.boss_kind[0] && s.boss_kind[1] == fresh.boss_kind[1],
+                  "zone 0 reset rebuilds zone 0 boss schedule identically to fresh init");
+            int elites_match = 1;
+            for (int e = 0; e < BT_ELITE_EVENTS; e++) {
+                if (s.elite_wave[e] != fresh.elite_wave[e] ||
+                    s.elite_type[e] != fresh.elite_type[e] ||
+                    s.elite_kind[e] != fresh.elite_kind[e]) elites_match = 0;
+            }
+            check(elites_match == 1, "zone 0 reset rebuilds zone 0 elite schedule identically to fresh init");
+
+            float o_dirty[OBS_SIZE], o_fresh[OBS_SIZE];
+            bt_core_observe(&s, o_dirty);
+            bt_core_observe(&fresh, o_fresh);
+            check(std::memcmp(o_dirty, o_fresh, sizeof(o_dirty)) == 0,
+                  "zone 0 reset observation is bit-exact with fresh zone 0 init");
+
+            float rew_a = 0.0f, term_a = 0.0f, rew_b = 0.0f, term_b = 0.0f;
+            int step_exact = 1;
+            for (int t = 0; t < 60; t++) {
+                bt_core_step(&s, (t % 8) + 1, o_dirty, &rew_a, &term_a);
+                bt_core_step(&fresh, (t % 8) + 1, o_fresh, &rew_b, &term_b);
+                if (std::memcmp(o_dirty, o_fresh, sizeof(o_dirty)) != 0 ||
+                    std::memcmp(&rew_a, &rew_b, sizeof(float)) != 0 ||
+                    term_a != term_b) {
+                    step_exact = 0;
+                    break;
+                }
+            }
+            check(step_exact == 1, "60 post-reset steps on zone 0 stay bit-exact with fresh zone 0 init");
+        };
+
+        /* Cycle: 2 -> 0 -> 1 -> 2 -> 0 */
+        pollute_zone2(dirty);
+        assert_clean_zone0(dirty, "switch 2 -> 0 resets cleanly");
+
+        dirty.zone = 1;
+        bt_core_reset(&dirty);
+        check(dirty.zone == 1 && dirty.hole_n == 0, "switch 0 -> 1 enters Abyss cleanly");
+        float obs_z1[OBS_SIZE], rew_z1 = 0.0f, term_z1 = 0.0f;
+        for (int t = 0; t < 40; t++) bt_core_step(&dirty, (t % 8) + 1, obs_z1, &rew_z1, &term_z1);
+
+        pollute_zone2(dirty);
+        assert_clean_zone0(dirty, "switch 2 -> 0 -> 1 -> 2 -> 0 resets cleanly");
+    }
+
+    printf("[8] zones config parsing, uniformity, rw_clamp_loss == 0, and fail-closed validation\n");
+    {
+        /* Default empty zones degrades to scalar zone and saves 0 env-state bytes. */
+        Ini ini_def = {0};
+        puf_ini_load_env_with_config(&ini_def, "brotato", "config/brotato_d6_endless.ini", 0, NULL);
+        Dict* ek_def = puf_ini_section(&ini_def, "env", 0);
+        init_env(&g_envs[0], 0, ek_def);
+        check(g_envs[0].zones.dynamic == 0 && g_envs[0].zones.count == 1 && g_envs[0].state.zone == 0,
+              "empty zones degrades to scalar zone=0");
+        void* blob = NULL;
+        check(puf_env_state_save(&g_envs[0], 1, &blob) == 0 && blob == NULL,
+              "single-zone single-char saves 0 env-state bytes");
+        puf_close(&g_envs[0]);
+        puf_ini_free(&ini_def);
+
+        /* Subset zones = 0,2 only samples {0, 2}. */
+        Ini ini_sub = {0};
+        char az[] = "--env.zones=0,2";
+        char* avz[] = { az };
+        puf_ini_load_env_with_config(&ini_sub, "brotato", NULL, 1, avz);
+        Dict* ek_sub = puf_ini_section(&ini_sub, "env", 0);
+        init_env(&g_envs[0], 0, ek_sub);
+        check(g_envs[0].zones.dynamic == 1 && g_envs[0].zones.count == 2, "zones=0,2 enables dynamic sampling");
+        int csub[BT_ZONES] = {0, 0, 0};
+        csub[g_envs[0].state.zone]++;
+        for (int k = 0; k < 59; k++) {
+            puf_reset(&g_envs[0]);
+            check(g_envs[0].state.zone == 0 || g_envs[0].state.zone == 2, "zones=0,2 never samples zone 1");
+            csub[g_envs[0].state.zone]++;
+        }
+        check(csub[0] > 15 && csub[2] > 15 && csub[1] == 0, "zones=0,2 covers both 0 and 2 uniformly");
+        puf_close(&g_envs[0]);
+        puf_ini_free(&ini_sub);
+
+        /* all74_allzones_v3: uniform 3-zone coverage + rw_clamp_loss == 0.0. */
+        Ini ini_az = {0};
+        puf_ini_load_env_with_config(&ini_az, "brotato", "config/brotato_d6_endless_all74_allzones_v3.ini", 0, NULL);
+        Dict* ek_az = puf_ini_section(&ini_az, "env", 0);
+        int zcounts[BT_ZONES] = {0, 0, 0};
+        for (int i = 0; i < 6; i++) {
+            init_env(&g_envs[i], i, ek_az);
+            check(g_envs[i].zones.dynamic == 1 && g_envs[i].zones.count == 3,
+                  "all74_allzones_v3 enables 3-zone dynamic sampling");
+            zcounts[g_envs[i].state.zone]++;
+        }
+        for (int ep = 0; ep < 99; ep++) {
+            for (int i = 0; i < 6; i++) {
+                g_envs[i].state.hp = 0.0f;
+                g_act_buf[i][0] = 0.0f;
+                puf_step(&g_envs[i]);
+                check(g_term_buf[i][0] == 1.0f, "all74_allzones_v3 terminal triggers auto-reset");
+                check(g_envs[i].state.zone >= 0 && g_envs[i].state.zone < BT_ZONES,
+                      "all74_allzones_v3 zone in range");
+                zcounts[g_envs[i].state.zone]++;
+            }
+        }
+        int total_draws = zcounts[0] + zcounts[1] + zcounts[2];
+        check(total_draws == 600, "600 zone draws recorded");
+        check(zcounts[0] >= 150 && zcounts[1] >= 150 && zcounts[2] >= 150,
+              "zones=all covers zones 0, 1, 2 uniformly across 600 episodes");
+        Dict extra = {0};
+        puf_vec_log_extra(g_envs, 6, &extra);
+        check_near((float)dict_get(&extra, "rw_clamp_loss"), 0.0f, 1e-6f,
+                   "all74_allzones_v3 CPU rw_clamp_loss == 0.0");
+        dict_clear(&extra);
+        for (int i = 0; i < 6; i++) puf_close(&g_envs[i]);
+        puf_ini_free(&ini_az);
+
+        /* Invalid zones values must fail closed. */
+        const char* bad_vals[] = { "3", "-1", "foo", "0,9", "0,,2" };
+        for (size_t b = 0; b < sizeof(bad_vals) / sizeof(bad_vals[0]); b++) {
+            char cmd[1024];
+            std::snprintf(cmd, sizeof(cmd), "'%s' --try-invalid-zones '%s' >/dev/null 2>&1",
+                          argv[0], bad_vals[b]);
+            int rc = std::system(cmd);
+            check(rc != 0, "invalid [env] zones fails closed");
+        }
+    }
+
+    printf("[9] zones=all + snapshot_pool preserves snap.zone on restore\n");
+    {
+        Ini ini = {0};
+        char a1[] = "--env.zones=all";
+        char a2[] = "--env.snapshot_pool_size=8";
+        char a3[] = "--env.snapshot_min_wave=1";
+        char a4[] = "--env.snapshot_start_prob=1.0";
+        char a5[] = "--env.snapshot_every_waves=1";
+        char* av[] = { a1, a2, a3, a4, a5 };
+        puf_ini_load_env_with_config(&ini, "brotato", NULL, 5, av);
+        Dict* ek = puf_ini_section(&ini, "env", 0);
+        init_env(&g_envs[0], 0, ek);
+        init_env(&g_envs[1], 1, ek);
+
+        /* Save one zone=2 snapshot into the shared CPU snapshot pool. */
+        g_envs[0].state.zone = 2;
+        bt_core_reset(&g_envs[0].state);
+        g_envs[0].state.wave = 5;
+        g_envs[0].state.phase = 1;
+        bt_cpu_snap_save(g_envs[0].snap_pool, &g_envs[0].state);
+
+        /* Reset env 1 repeatedly until its zone draw is != 2, verify restored snapshot keeps zone == 2. */
+        int verified_preserve = 0;
+        for (int k = 0; k < 20; k++) {
+            BtZoneDraw probe = g_envs[1].zone_draw;
+            int next_drawn = bt_zone_pick(&g_envs[1].zones, &probe);
+            puf_reset(&g_envs[1]);
+            check(g_envs[1].state.ep_from_snapshot == 1, "snapshot pool restores snapshot");
+            check(g_envs[1].state.zone == 2, "restored snapshot preserves snap.zone == 2");
+            if (next_drawn != 2) verified_preserve = 1;
+        }
+        check(verified_preserve == 1, "verified snap.zone == 2 preserved even when fresh draw != 2");
+
+        puf_close(&g_envs[0]);
+        puf_close(&g_envs[1]);
+        puf_ini_free(&ini);
+    }
+
+    printf("[10] CPU env_state save/load: legacy v1 -> zones=all hot-start and exact v2 roundtrip\n");
+    {
+        /* Save v1 env_state from all74 + zone=0. */
+        Ini ini_v1 = {0};
+        puf_ini_load_env_with_config(&ini_v1, "brotato", "config/brotato_d6_endless_all74_v3.ini", 0, NULL);
+        Dict* ek_v1 = puf_ini_section(&ini_v1, "env", 0);
+        for (int i = 0; i < 4; i++) init_env(&g_envs[i], i, ek_v1);
+        for (int i = 0; i < 4; i++) puf_reset(&g_envs[i]);
+        void* v1_blob = NULL;
+        size_t v1_bytes = puf_env_state_save(g_envs, 4, &v1_blob);
+        BtEnvStateView v1_view;
+        check(v1_bytes > 0 && bt_env_state_unpack(v1_blob, v1_bytes, &v1_view) == 1 &&
+              v1_view.has_roster == 1 && v1_view.has_zones == 0,
+              "single-zone all74 emits v1 blob without SEC_ZONES");
+        BtRosterDraw saved_rdraw0 = g_envs[0].draw;
+        for (int i = 0; i < 4; i++) puf_close(&g_envs[i]);
+        puf_ini_free(&ini_v1);
+
+        /* Hot-start v1 blob into all74 + zones=all: succeeds gracefully without error. */
+        Ini ini_v2 = {0};
+        puf_ini_load_env_with_config(&ini_v2, "brotato", "config/brotato_d6_endless_all74_allzones_v3.ini", 0, NULL);
+        Dict* ek_v2 = puf_ini_section(&ini_v2, "env", 0);
+        for (int i = 0; i < 4; i++) init_env(&g_envs[i], i, ek_v2);
+        puf_env_state_load(g_envs, 4, v1_blob, v1_bytes);
+        BtZoneDraw fresh_z0;
+        bt_zone_seed(&fresh_z0, 0u);
+        int want_z0 = bt_zone_pick(&g_envs[0].zones, &fresh_z0);
+        check(g_envs[0].state.zone == want_z0,
+              "loading legacy v1 .state into zones=all seeds deterministic zone stream");
+        check(g_envs[0].draw.rng.state != saved_rdraw0.rng.state,
+              "loading legacy v1 .state restores roster draws and executes post-load reset");
+        free(v1_blob);
+
+        /* Advance zone draws and save v2 blob with SEC_ROSTER | SEC_ZONES. */
+        for (int k = 0; k < 5; k++) {
+            for (int i = 0; i < 4; i++) puf_reset(&g_envs[i]);
+        }
+        BtZoneDraw expected_z[4];
+        int next_zones[4];
+        for (int i = 0; i < 4; i++) {
+            expected_z[i] = g_envs[i].zone_draw;
+            BtZoneDraw probe = expected_z[i];
+            next_zones[i] = bt_zone_pick(&g_envs[i].zones, &probe);
+        }
+        void* v2_blob = NULL;
+        size_t v2_bytes = puf_env_state_save(g_envs, 4, &v2_blob);
+        BtEnvStateView v2_view;
+        check(v2_bytes > 0 && bt_env_state_unpack(v2_blob, v2_bytes, &v2_view) == 1 &&
+              v2_view.has_roster == 1 && v2_view.has_zones == 1,
+              "all74 + zones=all emits v2 blob with SEC_ROSTER | SEC_ZONES");
+        for (int i = 0; i < 4; i++) puf_close(&g_envs[i]);
+
+        /* Restore v2 blob into fresh 6-env batch (cross-count 4 -> 6). */
+        for (int i = 0; i < 6; i++) init_env(&g_envs[i], i, ek_v2);
+        puf_env_state_load(g_envs, 6, v2_blob, v2_bytes);
+        for (int i = 0; i < 4; i++) {
+            check(g_envs[i].state.zone == next_zones[i],
+                  "v2 resume restores exact zone sequence for saved envs");
+        }
+        for (int i = 4; i < 6; i++) {
+            BtZoneDraw extra_z;
+            bt_zone_seed(&extra_z, (unsigned int)i);
+            int want_extra = bt_zone_pick(&g_envs[i].zones, &extra_z);
+            check(g_envs[i].state.zone == want_extra,
+                  "v2 cross-count resume deterministically seeds new envs");
+        }
+        free(v2_blob);
+        for (int i = 0; i < 6; i++) puf_close(&g_envs[i]);
+        puf_ini_free(&ini_v2);
     }
 
     printf("%d checks, %d failures\n", g_checks, g_failures);

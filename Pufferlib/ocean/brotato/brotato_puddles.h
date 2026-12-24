@@ -32,9 +32,16 @@ BT_HD static void bt_puddle_reset(BT_DEVICE BtState* s) {
     for (int t = 0; t < 2; t++)
         for (int k = 0; k < BT_PUDDLE_SLOTS; k++) {
             s->pud_state[t][k] = 0;
+            s->pud_small[t][k] = 0;
             s->pud_in[t][k] = 0;
+            s->pud_x[t][k] = 0.0f;
+            s->pud_y[t][k] = 0.0f;
+            s->pud_t[t][k] = 0.0;
+            s->pud_seq[t][k] = 0u;
             s->pud_owner[t][k] = -1;
         }
+    s->pud_seq_next = 0u;
+    s->pud_overflow = 0;
     s->acid_dot_active = 0;
     s->acid_in_puddle = 0;
     s->acid_puddle_count = 0;

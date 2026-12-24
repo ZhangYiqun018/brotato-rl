@@ -23,6 +23,7 @@ _V3_NAME_RE = re.compile(r"(?:^|[_\-/])v3(?:\.ini|$|[_\-])")
 _TRAIN_OVERRIDE_KEYS: tuple[tuple[str, str, str], ...] = (
     ("checkpoint_interval", "base", "checkpoint_interval"),
     ("zone", "env", "zone"),
+    ("zones", "env", "zones"),
     ("action_repeat", "env", "action_repeat"),
     ("shop_action_budget", "env", "shop_action_budget"),
     ("shop_lock_toggle_cap", "env", "shop_lock_toggle_cap"),
@@ -409,6 +410,26 @@ def resolve_effective_config(puffer_dir: Path, config_path: str) -> dict[str, An
         if invalid:
             raise ValueError(f"unsupported character(s) in [env] characters: {invalid}")
 
+    single_zone = _cfg_int(ini, "env", "zone", 0)
+    if single_zone < 0 or single_zone >= 3:
+        single_zone = 0
+    zones_raw = _cfg_str(ini, "env", "zones", "")
+    if not zones_raw:
+        zone_list = [single_zone]
+    elif zones_raw.lower() == "all":
+        zone_list = [0, 1, 2]
+    else:
+        zone_list = []
+        for raw_tok in zones_raw.split(","):
+            tok = raw_tok.strip()
+            if not tok or not re.fullmatch(r"\d+", tok):
+                raise ValueError(f"invalid zone token '{tok}' in [env] zones: '{zones_raw}' (expected 0..2 or 'all')")
+            z = int(tok)
+            if z < 0 or z >= 3:
+                raise ValueError(f"zone {z} out of range 0..2 in [env] zones: '{zones_raw}'")
+            zone_list.append(z)
+    is_multi_zone = len(zone_list) > 1
+
     return {
         "config_path": config_path,
         "is_v3": is_v3_config(config_path),
@@ -419,7 +440,10 @@ def resolve_effective_config(puffer_dir: Path, config_path: str) -> dict[str, An
         "starting_weapon": starting_weapon,
         "starting_weapons": starting_weapons,
         "roster_weighting": roster_weighting,
-        "zone": _cfg_int(ini, "env", "zone", 0),
+        "zone": single_zone,
+        "zones_raw": zones_raw,
+        "zones": zone_list,
+        "is_multi_zone": is_multi_zone,
         "difficulty": _cfg_int(ini, "env", "difficulty", 6),
         "endless": _cfg_int(ini, "env", "endless", 1),
         "action_repeat": _cfg_int(ini, "env", "action_repeat", 1),
@@ -624,6 +648,9 @@ def build_train_overrides(
         if val is None:
             continue
         args.append(f"--{section}.{ini_key}={val}")
+
+    if overrides.get("zone") is not None and overrides.get("zones") is None and cfg.get("is_multi_zone"):
+        args.append("--env.zones=")
 
     mode_norm = (character_mode or "config").strip().lower()
     if mode_norm != "config":

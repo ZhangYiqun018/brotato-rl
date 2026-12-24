@@ -3,6 +3,7 @@
 #include "brotato_action_repeat.h"
 #include "brotato_env_roster.h"
 #include "brotato_snapshot_pool.h"
+#include "brotato_zone_roster.h"
 
 #include <stdint.h>
 
@@ -10,10 +11,13 @@
 
 #define BT_ENV_STATE_BLOB_MAGIC        0x42544553u /* "BTES" */
 #define BT_ENV_STATE_BLOB_VERSION      1u
+#define BT_ENV_STATE_BLOB_VERSION_V2   2u
 #define BT_ENV_STATE_LEGACY_CURR_MAGIC 0x42544355u /* "BTCU" */
 #define BT_ENV_STATE_SEC_CURRICULUM    (1u << 0)
 #define BT_ENV_STATE_SEC_ROSTER        (1u << 1)
-#define BT_ENV_STATE_SEC_KNOWN         (BT_ENV_STATE_SEC_CURRICULUM | BT_ENV_STATE_SEC_ROSTER)
+#define BT_ENV_STATE_SEC_ZONES         (1u << 2)
+#define BT_ENV_STATE_SEC_KNOWN_V1      (BT_ENV_STATE_SEC_CURRICULUM | BT_ENV_STATE_SEC_ROSTER)
+#define BT_ENV_STATE_SEC_KNOWN         (BT_ENV_STATE_SEC_KNOWN_V1 | BT_ENV_STATE_SEC_ZONES)
 
 #define BT_ROSTER_BLOB_MAGIC           0x42545253u /* "BTRS" */
 #define BT_ROSTER_BLOB_VERSION         1u
@@ -140,16 +144,26 @@ static inline int bt_action_repeat(Dict* kwargs) {
     return (int)value;
 }
 
-static inline int bt_roster_step(BtState* s, int action, float* obs, float* reward,
-        float* terminal, BtRosterBatch* batch, BtRosterDraw* draw, int repeat) {
-    s->defer_reset = (unsigned char)batch->config.dynamic;
+static inline int bt_roster_step_zones(BtState* s, int action, float* obs, float* reward,
+        float* terminal, BtRosterBatch* batch, BtRosterDraw* draw,
+        const BtZoneRoster* zones, BtZoneDraw* zone_draw, int repeat) {
+    int need_defer = (batch->config.dynamic != 0 || (zones != NULL && zones->dynamic != 0));
+    s->defer_reset = (unsigned char)need_defer;
     int frames = bt_step_repeat(s, action, obs, reward, terminal, repeat);
     s->defer_reset = 0;
-    if (*terminal == 0.0f || !batch->config.dynamic) return frames;
+    if (*terminal == 0.0f || !need_defer) return frames;
     bt_roster_record(s, batch);
+    if (zones != NULL && zones->dynamic) {
+        s->zone = bt_zone_pick(zones, zone_draw);
+    }
     bt_roster_reset(s, &batch->config, draw);
     bt_core_observe(s, obs);
     return frames;
+}
+
+static inline int bt_roster_step(BtState* s, int action, float* obs, float* reward,
+        float* terminal, BtRosterBatch* batch, BtRosterDraw* draw, int repeat) {
+    return bt_roster_step_zones(s, action, obs, reward, terminal, batch, draw, NULL, NULL, repeat);
 }
 
 BT_HD static inline void bt_roster_reduce_static(const BtState* s, BtCharStats* stats) {
@@ -241,6 +255,16 @@ typedef struct BtEnvStateBlobHeader {
     unsigned long long roster_bytes;
 } BtEnvStateBlobHeader;
 
+typedef struct BtEnvStateBlobHeaderV2 {
+    unsigned int magic;
+    unsigned int version;
+    unsigned int sections;
+    unsigned int reserved;
+    unsigned long long curr_bytes;
+    unsigned long long roster_bytes;
+    unsigned long long zones_bytes;
+} BtEnvStateBlobHeaderV2;
+
 typedef struct BtEnvStateView {
     int legacy_curriculum;
     int has_curriculum;
@@ -249,6 +273,9 @@ typedef struct BtEnvStateView {
     int has_roster;
     const void* roster_buf;
     size_t roster_bytes;
+    int has_zones;
+    const void* zones_buf;
+    size_t zones_bytes;
 } BtEnvStateView;
 
 typedef struct BtRosterBlobHeader {
@@ -266,9 +293,10 @@ typedef struct BtRosterBlobHeader {
     BtCharStats inbox[BT_NCHARACTERS];
 } BtRosterBlobHeader;
 
-static inline size_t bt_env_state_pack(
+static inline size_t bt_env_state_pack_ex(
         const void* curr_buf, size_t curr_bytes,
         const void* roster_buf, size_t roster_bytes,
+        const void* zones_buf, size_t zones_bytes,
         void** out_buf) {
     *out_buf = NULL;
     unsigned int sections = 0u;
@@ -276,17 +304,49 @@ static inline size_t bt_env_state_pack(
     else curr_bytes = 0;
     if (roster_buf != NULL && roster_bytes > 0) sections |= BT_ENV_STATE_SEC_ROSTER;
     else roster_bytes = 0;
+    if (zones_buf != NULL && zones_bytes > 0) sections |= BT_ENV_STATE_SEC_ZONES;
+    else zones_bytes = 0;
     if (sections == 0u) return 0;
 
-    BtEnvStateBlobHeader hdr;
+    if (zones_bytes == 0) {
+        /* Keep v1 32-byte header when no zones section is present for byte-exact compatibility. */
+        BtEnvStateBlobHeader hdr;
+        memset(&hdr, 0, sizeof(hdr));
+        hdr.magic = BT_ENV_STATE_BLOB_MAGIC;
+        hdr.version = BT_ENV_STATE_BLOB_VERSION;
+        hdr.sections = sections;
+        hdr.curr_bytes = (unsigned long long)curr_bytes;
+        hdr.roster_bytes = (unsigned long long)roster_bytes;
+
+        size_t total = sizeof(hdr) + curr_bytes + roster_bytes;
+        unsigned char* buf = (unsigned char*)malloc(total);
+        if (buf == NULL) {
+            fprintf(stderr, "brotato: failed to allocate env state serialize buffer (%zu bytes)\n", total);
+            exit(1);
+        }
+        memcpy(buf, &hdr, sizeof(hdr));
+        size_t off = sizeof(hdr);
+        if (curr_bytes > 0) {
+            memcpy(buf + off, curr_buf, curr_bytes);
+            off += curr_bytes;
+        }
+        if (roster_bytes > 0) {
+            memcpy(buf + off, roster_buf, roster_bytes);
+        }
+        *out_buf = buf;
+        return total;
+    }
+
+    BtEnvStateBlobHeaderV2 hdr;
     memset(&hdr, 0, sizeof(hdr));
     hdr.magic = BT_ENV_STATE_BLOB_MAGIC;
-    hdr.version = BT_ENV_STATE_BLOB_VERSION;
+    hdr.version = BT_ENV_STATE_BLOB_VERSION_V2;
     hdr.sections = sections;
     hdr.curr_bytes = (unsigned long long)curr_bytes;
     hdr.roster_bytes = (unsigned long long)roster_bytes;
+    hdr.zones_bytes = (unsigned long long)zones_bytes;
 
-    size_t total = sizeof(hdr) + curr_bytes + roster_bytes;
+    size_t total = sizeof(hdr) + curr_bytes + roster_bytes + zones_bytes;
     unsigned char* buf = (unsigned char*)malloc(total);
     if (buf == NULL) {
         fprintf(stderr, "brotato: failed to allocate env state serialize buffer (%zu bytes)\n", total);
@@ -300,9 +360,20 @@ static inline size_t bt_env_state_pack(
     }
     if (roster_bytes > 0) {
         memcpy(buf + off, roster_buf, roster_bytes);
+        off += roster_bytes;
+    }
+    if (zones_bytes > 0) {
+        memcpy(buf + off, zones_buf, zones_bytes);
     }
     *out_buf = buf;
     return total;
+}
+
+static inline size_t bt_env_state_pack(
+        const void* curr_buf, size_t curr_bytes,
+        const void* roster_buf, size_t roster_bytes,
+        void** out_buf) {
+    return bt_env_state_pack_ex(curr_buf, curr_bytes, roster_buf, roster_bytes, NULL, 0, out_buf);
 }
 
 static inline int bt_env_state_unpack(const void* buf, size_t nbytes, BtEnvStateView* out) {
@@ -323,33 +394,69 @@ static inline int bt_env_state_unpack(const void* buf, size_t nbytes, BtEnvState
         return 0;
     }
 
-    BtEnvStateBlobHeader hdr;
-    memcpy(&hdr, buf, sizeof(hdr));
-    if (hdr.version != BT_ENV_STATE_BLOB_VERSION ||
-        hdr.sections == 0u ||
-        (hdr.sections & ~BT_ENV_STATE_SEC_KNOWN) != 0u) {
+    unsigned int version = 0u;
+    memcpy(&version, (const unsigned char*)buf + sizeof(unsigned int), sizeof(version));
+
+    unsigned int sections = 0u;
+    unsigned long long curr_bytes = 0ull;
+    unsigned long long roster_bytes = 0ull;
+    unsigned long long zones_bytes = 0ull;
+    size_t hdr_size = 0;
+
+    if (version == BT_ENV_STATE_BLOB_VERSION) {
+        BtEnvStateBlobHeader hdr;
+        memcpy(&hdr, buf, sizeof(hdr));
+        if (hdr.sections == 0u || (hdr.sections & ~BT_ENV_STATE_SEC_KNOWN_V1) != 0u) return 0;
+        sections = hdr.sections;
+        curr_bytes = hdr.curr_bytes;
+        roster_bytes = hdr.roster_bytes;
+        zones_bytes = 0ull;
+        hdr_size = sizeof(hdr);
+    } else if (version == BT_ENV_STATE_BLOB_VERSION_V2) {
+        if (nbytes < sizeof(BtEnvStateBlobHeaderV2)) return 0;
+        BtEnvStateBlobHeaderV2 hdr;
+        memcpy(&hdr, buf, sizeof(hdr));
+        if (hdr.sections == 0u || (hdr.sections & ~BT_ENV_STATE_SEC_KNOWN) != 0u) return 0;
+        sections = hdr.sections;
+        curr_bytes = hdr.curr_bytes;
+        roster_bytes = hdr.roster_bytes;
+        zones_bytes = hdr.zones_bytes;
+        hdr_size = sizeof(hdr);
+    } else {
         return 0;
     }
-    int want_curr = (hdr.sections & BT_ENV_STATE_SEC_CURRICULUM) != 0u;
-    int want_roster = (hdr.sections & BT_ENV_STATE_SEC_ROSTER) != 0u;
-    if ((want_curr && hdr.curr_bytes == 0) || (!want_curr && hdr.curr_bytes != 0)) return 0;
-    if ((want_roster && hdr.roster_bytes == 0) || (!want_roster && hdr.roster_bytes != 0)) return 0;
 
-    size_t body = nbytes - sizeof(hdr);
-    if (hdr.curr_bytes > (unsigned long long)body) return 0;
-    if (hdr.roster_bytes != (unsigned long long)(body - (size_t)hdr.curr_bytes)) return 0;
+    int want_curr = (sections & BT_ENV_STATE_SEC_CURRICULUM) != 0u;
+    int want_roster = (sections & BT_ENV_STATE_SEC_ROSTER) != 0u;
+    int want_zones = (sections & BT_ENV_STATE_SEC_ZONES) != 0u;
+    if ((want_curr && curr_bytes == 0) || (!want_curr && curr_bytes != 0)) return 0;
+    if ((want_roster && roster_bytes == 0) || (!want_roster && roster_bytes != 0)) return 0;
+    if ((want_zones && zones_bytes == 0) || (!want_zones && zones_bytes != 0)) return 0;
 
-    const unsigned char* p = (const unsigned char*)buf + sizeof(hdr);
+    size_t body = nbytes - hdr_size;
+    if (curr_bytes > (unsigned long long)body) return 0;
+    body -= (size_t)curr_bytes;
+    if (roster_bytes > (unsigned long long)body) return 0;
+    body -= (size_t)roster_bytes;
+    if (zones_bytes != (unsigned long long)body) return 0;
+
+    const unsigned char* p = (const unsigned char*)buf + hdr_size;
     if (want_curr) {
         out->has_curriculum = 1;
         out->curr_buf = p;
-        out->curr_bytes = (size_t)hdr.curr_bytes;
-        p += (size_t)hdr.curr_bytes;
+        out->curr_bytes = (size_t)curr_bytes;
+        p += (size_t)curr_bytes;
     }
     if (want_roster) {
         out->has_roster = 1;
         out->roster_buf = p;
-        out->roster_bytes = (size_t)hdr.roster_bytes;
+        out->roster_bytes = (size_t)roster_bytes;
+        p += (size_t)roster_bytes;
+    }
+    if (want_zones) {
+        out->has_zones = 1;
+        out->zones_buf = p;
+        out->zones_bytes = (size_t)zones_bytes;
     }
     return 1;
 }

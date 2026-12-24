@@ -3424,6 +3424,149 @@ int main(int argc, char **argv) {
                     use_warp ? "warp" : "serial", PSTEPS);
     }
 
+    // Q. F30 Multi-zone (zones=all) + all74 CPU/CUDA bit-exact parity, uniformity, and rw_clamp_loss == 0
+    // -----------------------------------------------------------------------
+    {
+        const int QN = 24;
+        const int QSTEPS = 20;
+        Ini ini_q = {0};
+        puf_ini_load_env_with_config(&ini_q, "brotato", "config/brotato_d6_endless_all74_allzones_v3.ini", 0, NULL);
+        Dict *qk = puf_ini_section(&ini_q, "env", 0);
+
+        obs_t *obs_d = nullptr;
+        float *act_d = nullptr, *rew_d = nullptr, *term_d = nullptr;
+        unsigned char *qmask_d = nullptr;
+        ck(cudaMalloc(&obs_d, (size_t)QN * BT_OBS_SIZE * sizeof(obs_t)), "q obs");
+        ck(cudaMalloc(&act_d, (size_t)QN * sizeof(float)), "q act");
+        ck(cudaMalloc(&rew_d, (size_t)QN * sizeof(float)), "q rew");
+        ck(cudaMalloc(&term_d, (size_t)QN * sizeof(float)), "q term");
+        ck(cudaMalloc(&qmask_d, (size_t)QN * BT_ACTIONS), "q mask");
+        ck(cudaMemset(act_d, 0, (size_t)QN * sizeof(float)), "q act zero");
+
+        Env *qenvs_d = puf_vec_create(QN, qk, obs_d, act_d, rew_d, term_d);
+        puf_bind_action_mask(qmask_d, BT_ACTIONS);
+
+        BtRosterBatch qbatch = {};
+        BtZoneRoster qzones = {};
+#if !defined(__CUDA_ARCH__)
+        bt_env_roster_resolve(qk, &qbatch.config);
+        bt_zone_roster_resolve(qk, &qzones);
+#endif
+        std::vector<BtRosterDraw> qrdraws((size_t)QN);
+        std::vector<BtZoneDraw> qzdraws((size_t)QN);
+        std::vector<BtState> qhost((size_t)QN);
+        std::vector<Env> qdev((size_t)QN);
+        std::vector<float> qhobs((size_t)QN * BT_OBS_SIZE), qdobs((size_t)QN * BT_OBS_SIZE);
+        std::vector<float> qhrew((size_t)QN), qdrew((size_t)QN), qhterm((size_t)QN), qdterm((size_t)QN);
+        std::vector<float> qact((size_t)QN);
+
+        int zcounts[BT_ZONES] = {0, 0, 0};
+        for (int i = 0; i < QN; i++) {
+            std::memset(&qhost[i], 0, sizeof(BtState));
+            bt_roster_seed(&qrdraws[i], (unsigned int)i);
+            bt_zone_seed(&qzdraws[i], (unsigned int)i);
+            int ez = bt_zone_pick(&qzones, &qzdraws[i]);
+            qhost[i].lock_default_items = 0;
+            bt_roster_select(&qhost[i], &qbatch.config, &qrdraws[i]);
+            bt_core_init_rng(&qhost[i], seed_for(i), ez, 1, qhost[i].character, qhost[i].starting_weapon, 0u);
+            qhost[i].shop_action_budget = 64;
+            qhost[i].shop_lock_toggle_cap = 2;
+            qhost[i].particles_rng = 0;
+            qhost[i].invulnerable = 0;
+            qhost[i].endless = 1;
+            qhost[i].difficulty = 6;
+#if !defined(__CUDA_ARCH__)
+            bt_reward_cfg_init(&qhost[i], qk);
+#endif
+            bt_reward_anchor_reset(&qhost[i]);
+            bt_core_observe(&qhost[i], &qhobs[(size_t)i * BT_OBS_SIZE]);
+            zcounts[qhost[i].zone]++;
+        }
+
+        /* Verify initial multi-zone init parity. */
+        bt_gpu_layout_pack(qenvs_d, 0, QN);
+        ck(cudaMemcpy(qdev.data(), qenvs_d, (size_t)QN * sizeof(Env), cudaMemcpyDeviceToHost), "q d2h init");
+        ck(cudaMemcpy(qdobs.data(), obs_d, qdobs.size() * sizeof(float), cudaMemcpyDeviceToHost), "q d2h init obs");
+        require(!std::memcmp(qdobs.data(), qhobs.data(), qdobs.size() * sizeof(float)), "Q init obs parity");
+        for (int i = 0; i < QN; i++) {
+            std::string bad = compare_state_bytes(qhost[i], qdev[i].state, nullptr);
+            if (!bad.empty()) fail("Q init CPU/CUDA parity: " + bad, i);
+        }
+
+        /* Trigger multiple episodes with cross-zone resets and verify bit-exact parity + uniformity. */
+        for (int ep = 0; ep < QSTEPS; ep++) {
+            if (ep % 4 == 1) {
+                /* Force terminal death on all envs so puf_step exercises deferred cross-zone auto-reset. */
+                bt_gpu_layout_pack(qenvs_d, 0, QN);
+                ck(cudaMemcpy(qdev.data(), qenvs_d, (size_t)QN * sizeof(Env), cudaMemcpyDeviceToHost), "q d2h kill");
+                for (int i = 0; i < QN; i++) {
+                    qhost[i].hp = 0.0f;
+                    qdev[i].state.hp = 0.0f;
+                    ck(cudaMemcpy(&qenvs_d[i].state.hp, &qdev[i].state.hp, sizeof(float), cudaMemcpyHostToDevice),
+                       "q h2d kill");
+                }
+            }
+            for (int i = 0; i < QN; i++) {
+                int a = (ep + i) % 9;
+                qact[i] = (float)a;
+                qhrew[i] = 0.0f;
+                qhterm[i] = 0.0f;
+                bt_roster_step_zones(&qhost[i], a, &qhobs[(size_t)i * BT_OBS_SIZE],
+                                     &qhrew[i], &qhterm[i], &qbatch, &qrdraws[i],
+                                     &qzones, &qzdraws[i], 2);
+                if (qhterm[i] != 0.0f) zcounts[qhost[i].zone]++;
+            }
+            ck(cudaMemcpy(act_d, qact.data(), (size_t)QN * sizeof(float), cudaMemcpyHostToDevice), "q h2d act");
+            puf_step(qenvs_d);
+            ck(cudaDeviceSynchronize(), "q step");
+            ck(cudaMemcpy(qdobs.data(), obs_d, qdobs.size() * sizeof(float), cudaMemcpyDeviceToHost), "q d2h obs");
+            ck(cudaMemcpy(qdrew.data(), rew_d, (size_t)QN * sizeof(float), cudaMemcpyDeviceToHost), "q d2h rew");
+            ck(cudaMemcpy(qdterm.data(), term_d, (size_t)QN * sizeof(float), cudaMemcpyDeviceToHost), "q d2h term");
+            require(!std::memcmp(qdobs.data(), qhobs.data(), qdobs.size() * sizeof(float)), "Q step obs parity", ep);
+            require(!std::memcmp(qdrew.data(), qhrew.data(), qdrew.size() * sizeof(float)), "Q step rew parity", ep);
+            require(!std::memcmp(qdterm.data(), qhterm.data(), qdterm.size() * sizeof(float)), "Q step term parity", ep);
+        }
+
+        /* Explicit puf_reset sweep for zone uniformity & final full-state parity. */
+        for (int r = 0; r < 10; r++) {
+            puf_reset(qenvs_d);
+            ck(cudaDeviceSynchronize(), "q reset");
+            for (int i = 0; i < QN; i++) {
+                qhost[i].zone = bt_zone_pick(&qzones, &qzdraws[i]);
+                bt_roster_reset(&qhost[i], &qbatch.config, &qrdraws[i]);
+                bt_core_observe(&qhost[i], &qhobs[(size_t)i * BT_OBS_SIZE]);
+                zcounts[qhost[i].zone]++;
+            }
+        }
+        bt_gpu_layout_pack(qenvs_d, 0, QN);
+        ck(cudaMemcpy(qdev.data(), qenvs_d, (size_t)QN * sizeof(Env), cudaMemcpyDeviceToHost), "q d2h final");
+        ck(cudaMemcpy(qdobs.data(), obs_d, qdobs.size() * sizeof(float), cudaMemcpyDeviceToHost), "q d2h final obs");
+        std::vector<BtZoneDraw> qzdev((size_t)QN);
+        ck(cudaMemcpy(qzdev.data(), g_gpu.zone_draws_d, (size_t)QN * sizeof(BtZoneDraw), cudaMemcpyDeviceToHost),
+           "q d2h zdraws");
+        require(!std::memcmp(qdobs.data(), qhobs.data(), qdobs.size() * sizeof(float)), "Q final obs parity");
+        for (int i = 0; i < QN; i++) {
+            std::string bad = compare_state_bytes(qhost[i], qdev[i].state, nullptr);
+            if (!bad.empty()) fail("Q final CPU/CUDA parity: " + bad, i);
+            require(!std::memcmp(&qzdraws[i], &qzdev[i], sizeof(BtZoneDraw)), "Q zone_draw parity", i);
+        }
+
+        Dict qextra = {};
+        puf_vec_log_extra(qenvs_d, QN, &qextra);
+        double qclamp = dict_get(&qextra, "rw_clamp_loss");
+        require(qclamp == 0.0, "Q all74_allzones_v3 CUDA rw_clamp_loss == 0.0");
+        dict_clear(&qextra);
+        require(zcounts[0] >= 80 && zcounts[1] >= 80 && zcounts[2] >= 80,
+                "Q all74_allzones_v3 covers all 3 zones uniformly");
+
+        puf_close(qenvs_d);
+        cudaFree(qmask_d);
+        cudaFree(obs_d); cudaFree(act_d); cudaFree(rew_d); cudaFree(term_d);
+        puf_ini_free(&ini_q);
+        std::printf("Q. F30 all74 + zones=all CPU/CUDA parity (z=%d/%d/%d, clamp=%.6f) PASS\n",
+                    zcounts[0], zcounts[1], zcounts[2], qclamp);
+    }
+
     std::printf("PASS: device kernel is bit-exact with the host core over every compared field\n");
     return 0;
 }
