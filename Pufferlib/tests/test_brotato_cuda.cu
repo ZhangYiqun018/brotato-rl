@@ -3200,8 +3200,25 @@ int main(int argc, char **argv) {
                 st.stat_raw[BT_RW_STAT_LUCK] = 200.0f;
                 st.stat_raw[BT_RW_STAT_MELEE_DAMAGE] = 150.0f;
                 st.stat_raw[BT_RW_STAT_RANGED_DAMAGE] = 150.0f;
+                st.stat_raw[BT_RW_STAT_ARMOR] = (i % 5 == 0) ? -4.0f : 8.0f;
+                st.stat_raw[BT_RW_STAT_DODGE] = (i % 4 == 0) ? 75.0f : 35.0f;
+                st.stat_raw[BT_RW_STAT_SPEED] = 25.0f;
+                st.stat_raw[BT_RW_STAT_LIFESTEAL] = 12.0f;
+                st.stat_raw[BT_RW_STAT_HP_REGEN] = 10.0f;
+                st.stat_raw[BT_RW_STAT_PERCENT_DAMAGE] = 45.0f;
+                st.stat_raw[BT_RW_STAT_ATTACK_SPEED] = 50.0f;
+                st.stat_raw[BT_RW_STAT_CRIT_CHANCE] = 30.0f;
                 st.materials = 800.0f;
                 st.item_owned[BT_ITEM_IDX_PADDING] = (unsigned short)(i & 1);
+                if (st.character == BT_CHARACTER_DEMON) {
+                    st.item_owned[BT_ITEM_IDX_COUPON] = 2;
+                    st.item_owned[BT_ITEM_IDX_SHARP_BULLET] = 1;
+                    st.item_owned[BT_ITEM_IDX_PEARL] = 3;
+                    if (st.wpn_count + 2 <= st.weapon_slot_limit) {
+                        st.wpn_id[st.wpn_count++] = BT_WEAPON_IDX_WEAPON_GHOST_AXE_1;
+                        st.wpn_id[st.wpn_count++] = BT_WEAPON_IDX_WEAPON_GHOST_FLINT_1;
+                    }
+                }
                 st.matalive[0] = 1;
                 st.matcount = 1;
                 st.mat_used = 1;

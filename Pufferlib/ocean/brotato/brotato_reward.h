@@ -31,10 +31,18 @@
 #endif
 
 #define BT_RW_STAT_MAX_HP 0
+#define BT_RW_STAT_HP_REGEN 1
+#define BT_RW_STAT_ARMOR 2
+#define BT_RW_STAT_SPEED 3
+#define BT_RW_STAT_DODGE 4
+#define BT_RW_STAT_PERCENT_DAMAGE 5
 #define BT_RW_STAT_MELEE_DAMAGE 6
 #define BT_RW_STAT_RANGED_DAMAGE 7
+#define BT_RW_STAT_CRIT_CHANCE 9
 #define BT_RW_STAT_LUCK 10
 #define BT_RW_STAT_HARVESTING 12
+#define BT_RW_STAT_ATTACK_SPEED 15
+#define BT_RW_STAT_LIFESTEAL 17
 
 /* Default shaping scale keeps shaping clearly below base game rewards
  * (R_KILL 1.0, R_WAVE 8.0, R_WIN 50.0) when configured via INI. */
@@ -138,6 +146,37 @@ BT_HD static inline float bt_rw_stat_perm(BT_DEVICE const BtState* s, int id) {
     return (s->stat_raw[id] + s->link_stat[id]) * s->stat_gain[id];
 }
 
+BT_HD static inline float bt_rw_item_capped(BT_DEVICE const BtState* s, unsigned short idx,
+                                            float w, int cap) {
+    int n = (int)s->item_owned[idx];
+    if (n <= 0) return 0.0f;
+    if (n > cap) n = cap;
+    return w * (float)n;
+}
+
+/* 对照 brotato_fast_core.h 的 Demon 陷阱道具判定，避免唯一限购陷阱道具获得池稀释正权。 */
+BT_HD static inline int bt_rw_is_demon_trap(unsigned short idx, int has_sauce) {
+    switch (idx) {
+    case BT_ITEM_IDX_WEIRD_GHOST:
+    case BT_ITEM_IDX_HOURGLASS:
+    case BT_ITEM_IDX_BROKEN_HOURGLASS:
+    case BT_ITEM_IDX_BLOODY_HAND:
+    case BT_ITEM_IDX_BLOOD_DONATION:
+    case BT_ITEM_IDX_HANDCUFFS:
+    case BT_ITEM_IDX_SHACKLES:
+    case BT_ITEM_IDX_ALIEN_BABY:
+    case BT_ITEM_IDX_PEACOCK:
+    case BT_ITEM_IDX_CELERY_TEA:
+    case BT_ITEM_IDX_KNOT:
+    case BT_ITEM_IDX_BAIT:
+        return 1;
+    case BT_ITEM_IDX_SAD_TOMATO:
+        return has_sauce == 0 ? 1 : 0;
+    default:
+        return 0;
+    }
+}
+
 /* Keep the full shaping body out of line on GPU backends so bt_gpu_step_kernel
  * does not inline two copies (entry + exit) and inflate register/local spills. */
 #if defined(__METAL_VERSION__) || defined(__CUDACC__)
@@ -155,11 +194,39 @@ BT_HD static float bt_reward_phi_impl(BT_DEVICE BtState* s, BT_THREAD float* par
     const int concave = (int)s->rew.concave;
 
     /* Layer 1: universal shaping terms. */
+    const int role_gate = (s->rew.auto_role > 0.0f);
     float max_hp = concave ? bt_rw_stat_perm(s, BT_RW_STAT_MAX_HP)
                            : bt_core_stat_read(s, BT_RW_STAT_MAX_HP);
-    part[0] = s->rew.hp * bt_sqrtf(bt_maxf(0.0f, max_hp));
+    if (concave) {
+        if (s->rew.hp != 0.0f) {
+            float def_score = 0.0f;
+            if (!(role_gate && (penalized & (1u << BT_RW_STAT_ARMOR)))) {
+                float arm = bt_rw_stat_perm(s, BT_RW_STAT_ARMOR);
+                def_score += 0.40f * bt_rw_concave_signed(arm, 0.20f, 0.08f, -1.5f);
+            }
+            if (!(role_gate && (penalized & (1u << BT_RW_STAT_DODGE)))) {
+                float dodge = bt_minf(bt_rw_stat_perm(s, BT_RW_STAT_DODGE), 60.0f);
+                def_score += 0.30f * bt_rw_concave_signed(dodge, 0.0667f, 0.015f, -1.0f);
+            }
+            if (!(role_gate && (penalized & (1u << BT_RW_STAT_SPEED)))) {
+                float spd = bt_rw_stat_perm(s, BT_RW_STAT_SPEED);
+                def_score += 0.25f * bt_rw_concave_signed(spd, 0.0667f, 0.015f, -1.0f);
+            }
+            if (!(role_gate && (penalized & (1u << BT_RW_STAT_LIFESTEAL)))) {
+                float ls = bt_rw_stat_perm(s, BT_RW_STAT_LIFESTEAL);
+                def_score += 0.25f * bt_rw_concave_signed(ls, 0.10f, 0.02f, -0.5f);
+            }
+            if (!(role_gate && (penalized & (1u << BT_RW_STAT_HP_REGEN)))) {
+                float reg = bt_rw_stat_perm(s, BT_RW_STAT_HP_REGEN);
+                def_score += 0.20f * bt_rw_concave_signed(reg, 0.10f, 0.02f, -0.5f);
+            }
+            part[0] = s->rew.hp * (bt_sqrtf(bt_maxf(0.0f, max_hp)) + def_score);
+        }
+    } else {
+        part[0] = s->rew.hp * bt_sqrtf(bt_maxf(0.0f, max_hp));
+    }
     if ((s->rew.harvest_max_wave <= 0 || s->wave <= s->rew.harvest_max_wave) &&
-        !(s->rew.auto_role > 0.0f && (penalized & (1u << BT_RW_STAT_HARVESTING)))) {
+        !(role_gate && (penalized & (1u << BT_RW_STAT_HARVESTING)))) {
         float harv = concave ? bt_rw_stat_perm(s, BT_RW_STAT_HARVESTING)
                              : bt_core_stat_read(s, BT_RW_STAT_HARVESTING);
         part[1] = concave
@@ -184,17 +251,40 @@ BT_HD static float bt_reward_phi_impl(BT_DEVICE BtState* s, BT_THREAD float* par
         }
     }
 
-    if (s->rew.damage != 0.0f &&
-        s->starting_weapon != BT_WEAPON_NONE &&
-        s->starting_weapon < (unsigned short)BT_NWEAPONS) {
-        int dmg_stat = BT_WEAPONS[s->starting_weapon].kind == BT_WEAPON_KIND_RANGED
-            ? BT_RW_STAT_RANGED_DAMAGE : BT_RW_STAT_MELEE_DAMAGE;
-        if (!(s->rew.auto_role > 0.0f && (penalized & (1u << dmg_stat)))) {
-            float dv = concave ? bt_rw_stat_perm(s, dmg_stat)
-                               : bt_core_stat_read(s, dmg_stat);
-            part[6] = concave
-                ? s->rew.damage * bt_rw_concave_signed(dv, 0.10f, 0.02f, -2.0f)
-                : s->rew.damage * dv;
+    if (s->rew.damage != 0.0f) {
+        if (concave) {
+            float flat_dmg_term = 0.0f;
+            if (s->starting_weapon != BT_WEAPON_NONE &&
+                s->starting_weapon < (unsigned short)BT_NWEAPONS) {
+                int dmg_stat = BT_WEAPONS[s->starting_weapon].kind == BT_WEAPON_KIND_RANGED
+                    ? BT_RW_STAT_RANGED_DAMAGE : BT_RW_STAT_MELEE_DAMAGE;
+                if (!(role_gate && (penalized & (1u << dmg_stat)))) {
+                    float dv = bt_rw_stat_perm(s, dmg_stat);
+                    flat_dmg_term = bt_rw_concave_signed(dv, 0.10f, 0.02f, -2.0f);
+                }
+            }
+            float off_score = 0.0f;
+            if (!(role_gate && (penalized & (1u << BT_RW_STAT_PERCENT_DAMAGE)))) {
+                float pdmg = bt_rw_stat_perm(s, BT_RW_STAT_PERCENT_DAMAGE);
+                off_score += 0.55f * bt_rw_concave_signed(pdmg, 0.05f, 0.015f, -1.5f);
+            }
+            if (!(role_gate && (penalized & (1u << BT_RW_STAT_ATTACK_SPEED)))) {
+                float aspd = bt_rw_stat_perm(s, BT_RW_STAT_ATTACK_SPEED);
+                off_score += 0.60f * bt_rw_concave_signed(aspd, 0.05f, 0.015f, -1.5f);
+            }
+            if (!(role_gate && (penalized & (1u << BT_RW_STAT_CRIT_CHANCE)))) {
+                float crit = bt_rw_stat_perm(s, BT_RW_STAT_CRIT_CHANCE);
+                off_score += 0.35f * bt_rw_concave_signed(crit, 0.0667f, 0.01f, -0.5f);
+            }
+            part[6] = s->rew.damage * (flat_dmg_term + off_score);
+        } else if (s->starting_weapon != BT_WEAPON_NONE &&
+                   s->starting_weapon < (unsigned short)BT_NWEAPONS) {
+            int dmg_stat = BT_WEAPONS[s->starting_weapon].kind == BT_WEAPON_KIND_RANGED
+                ? BT_RW_STAT_RANGED_DAMAGE : BT_RW_STAT_MELEE_DAMAGE;
+            if (!(role_gate && (penalized & (1u << dmg_stat)))) {
+                float dv = bt_core_stat_read(s, dmg_stat);
+                part[6] = s->rew.damage * dv;
+            }
         }
     }
 
@@ -214,8 +304,33 @@ BT_HD static float bt_reward_phi_impl(BT_DEVICE BtState* s, BT_THREAD float* par
             }
         }
         if (concave) {
-            /* 对照 brotato_fast_core.h:748-763：在 Demon 引导层内对自杀陷阱道具施加负势能，
-             * 严格限于 guide_on，避免误伤 masochist/lich 等特殊机制角色。 */
+            /* 对照 brotato_fast_core.h:660-760：在 Demon 引导层内补充早期经济/穿透/无尽核心道具、
+             * 非陷阱唯一限购道具池稀释奖励，并对自杀陷阱道具施加负势能（严格限于 guide_on）。 */
+            int has_sauce = (s->item_owned[BT_ITEM_IDX_SPICY_SAUCE] > 0);
+            items += bt_rw_item_capped(s, BT_ITEM_IDX_COUPON, 0.025f, 5);
+            if (s->wave < 20)
+                items += bt_rw_item_capped(s, BT_ITEM_IDX_CROWN, 0.035f, 4);
+            if (s->wave <= 20)
+                items += bt_rw_item_capped(s, BT_ITEM_IDX_PIGGY_BANK, 0.035f, 2);
+            items += bt_rw_item_capped(s, BT_ITEM_IDX_DANGEROUS_BUNNY, 0.025f, 3);
+            items += bt_rw_item_capped(s, BT_ITEM_IDX_LURE, 0.025f, 4);
+            items += bt_rw_item_capped(s, BT_ITEM_IDX_RETROMATIONS_HOODIE, 0.055f, 2);
+            items += bt_rw_item_capped(s, BT_ITEM_IDX_SHARP_BULLET, 0.045f, 2);
+            items += bt_rw_item_capped(s, BT_ITEM_IDX_BANDANA, 0.060f, 2);
+            items += bt_rw_item_capped(s, BT_ITEM_IDX_COMMUNITY_SUPPORT, 0.030f, 2);
+            items += bt_rw_item_capped(s, BT_ITEM_IDX_GIANT_BELT, 0.035f, 2);
+            items += bt_rw_item_capped(s, BT_ITEM_IDX_PEARL, 0.032f, 20);
+            items += bt_rw_item_capped(s, BT_ITEM_IDX_MIRROR, 0.055f, 6);
+
+            int uniq_thin = 0;
+            for (int idx = 0; idx < BT_NITEMS; idx++) {
+                if (s->item_owned[idx] <= 0) continue;
+                if (BT_ITEMS[idx].max_nb == 1 && !bt_rw_is_demon_trap((unsigned short)idx, has_sauce)) {
+                    if (++uniq_thin >= 25) break;
+                }
+            }
+            if (uniq_thin > 0) items += 0.012f * (float)uniq_thin;
+
             int n_onehp = (int)s->item_owned[BT_ITEM_IDX_WEIRD_GHOST]
                         + (int)s->item_owned[BT_ITEM_IDX_HOURGLASS]
                         + (int)s->item_owned[BT_ITEM_IDX_BROKEN_HOURGLASS];
@@ -246,6 +361,8 @@ BT_HD static float bt_reward_phi_impl(BT_DEVICE BtState* s, BT_THREAD float* par
             int pivot_ready = ((s->wave >= 25 && max_hp >= 400.0f) ||
                                (s->wave >= 30 && max_hp >= 250.0f));
             unsigned short scepter_fam = BT_WEAPONS[BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1].family;
+            unsigned short axe_fam = BT_WEAPONS[BT_WEAPON_IDX_WEAPON_GHOST_AXE_1].family;
+            unsigned short flint_fam = BT_WEAPONS[BT_WEAPON_IDX_WEAPON_GHOST_FLINT_1].family;
             unsigned short pruner_fam = BT_WEAPONS[BT_WEAPON_IDX_WEAPON_PRUNER_1].family;
             unsigned short start_fam =
                 (s->starting_weapon != BT_WEAPON_NONE &&
@@ -277,8 +394,10 @@ BT_HD static float bt_reward_phi_impl(BT_DEVICE BtState* s, BT_THREAD float* par
                 } else if (fam == scepter_fam ||
                            (start_fam != (unsigned short)BT_WEAPON_NONE && fam == start_fam)) {
                     pivot += (pivot_ready ? 1.40f : 1.60f) * tier_val;
+                } else if (fam == axe_fam || fam == flint_fam) {
+                    pivot += (pivot_ready ? 0.50f : 0.95f) * tier_val;
                 } else {
-                    pivot -= 0.50f;
+                    pivot -= 0.25f;
                 }
             }
             if (pivot > 36.0f) pivot = 36.0f + bt_rw_concave(pivot - 36.0f, 1.0f);

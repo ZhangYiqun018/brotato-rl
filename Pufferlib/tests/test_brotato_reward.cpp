@@ -812,11 +812,11 @@ int main(void) {
         check_near(d_pad_anch, d_pad_unanch, 1e-6f, "Padding marginal dPhi invariant to rw_anchor_init");
         check_near(d_sc_anch, d_sc_unanch, 1e-6f, "Ghost Scepter marginal dPhi invariant to rw_anchor_init");
 
-        // Off-plan weapon (Pistol on Demon): pivot -= 0.50 -> part[5] delta == -0.030.
+        // Off-plan weapon (Pistol on Demon): pivot -= 0.25 -> part[5] delta == -0.015.
         float phi_before_off = bt_reward_phi(c, part);
         c->wpn_id[c->wpn_count++] = BT_WEAPON_IDX_WEAPON_PISTOL_1;
         float d_off = bt_reward_phi(c, part) - phi_before_off;
-        check_near(d_off, -0.030f, 1e-6f, "Demon off-plan weapon pays -0.50 * 0.060 == -0.030");
+        check_near(d_off, -0.015f, 1e-6f, "Demon off-plan weapon pays -0.25 * 0.060 == -0.015");
 
         // Demon trap items in part[4].
         float phi_base = bt_reward_phi(c, part);
@@ -930,6 +930,253 @@ int main(void) {
         check(c->dmg_taken > 2000.0, "extreme K=2 recorded >max_hp cumulative damage across both subframes");
         check(r_ext >= -1.0f, "extreme K=2 double-hit + death + terminal_phi_cap stays >= -1.0f (zero clamp)");
         check_near(r_ext, -0.98f, 1e-4f, "extreme K=2 worst-case death step == -0.08 - 0.70 - 0.20 == -0.98");
+    }
+
+    printf("[11] F29 v3.2 universal def/off concave potentials, Demon items/uniques/ethereal weapons & penalized_stat_mask\n");
+    {
+        BtState* c = &g_scratch;
+        float part[BT_RW_NTERMS];
+        auto set_v32_rew = [](BtState* st, int concave, int anchor) {
+            st->rew.on = 1;
+            st->rew.concave = (unsigned char)(concave ? 1 : 0);
+            st->rew.anchor_init = (unsigned char)(anchor ? 1 : 0);
+            st->rew.scale = 1.0f;
+            st->rew.gamma = 0.9995f;
+            st->rew.hp = 0.080f;
+            st->rew.harvest = 0.055f;
+            st->rew.luck = 0.028f;
+            st->rew.materials = 0.022f;
+            st->rew.late_wave = 12;
+            st->rew.items = 0.045f;
+            st->rew.pivot = 0.060f;
+            st->rew.damage = 0.025f;
+            st->rew.auto_role = 0.05f;
+            st->rew.guide_char = BT_CHARACTER_DEMON;
+            st->rew.item_w[0] = 0.048f;
+            st->rew.pivot_family[0] = BT_WEAPONS[BT_WEAPON_IDX_WEAPON_PRUNER_1].family;
+            st->rew.pivot_family[1] = BT_WEAPONS[BT_WEAPON_IDX_WEAPON_POTATO_THROWER_2].family;
+            st->rew.pivot_family[2] = BT_WEAPONS[BT_WEAPON_IDX_WEAPON_EXCALIBUR_4].family;
+        };
+
+        // (a) concave == 0 ignores F29 defense/offense/Demon guide additions.
+        memset(c, 0, sizeof(*c));
+        bt_core_init_rng(c, 401u, 0, 1, BT_CHARACTER_DEMON, BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1, 0u);
+        c->particles_rng = 0;
+        c->endless = 1;
+        set_v32_rew(c, 0, 0);
+        bt_core_reset(c);
+        float p_c0_before[BT_RW_NTERMS];
+        float phi_c0_before = bt_reward_phi(c, p_c0_before);
+        c->stat_raw[BT_RW_STAT_ARMOR] += 5.0f;
+        c->stat_raw[BT_RW_STAT_DODGE] += 30.0f;
+        c->stat_raw[BT_RW_STAT_SPEED] += 20.0f;
+        c->stat_raw[BT_RW_STAT_LIFESTEAL] += 10.0f;
+        c->stat_raw[BT_RW_STAT_HP_REGEN] += 10.0f;
+        c->stat_raw[BT_RW_STAT_PERCENT_DAMAGE] += 25.0f;
+        c->stat_raw[BT_RW_STAT_ATTACK_SPEED] += 25.0f;
+        c->stat_raw[BT_RW_STAT_CRIT_CHANCE] += 20.0f;
+        c->item_owned[BT_ITEM_IDX_COUPON] = 2;
+        c->item_owned[BT_ITEM_IDX_SHARP_BULLET] = 1;
+        c->wpn_id[c->wpn_count++] = BT_WEAPON_IDX_WEAPON_GHOST_AXE_1;
+        c->wpn_id[c->wpn_count++] = BT_WEAPON_IDX_WEAPON_GHOST_FLINT_1;
+        float p_c0_after[BT_RW_NTERMS];
+        float phi_c0_after = bt_reward_phi(c, p_c0_after);
+        check_near(phi_c0_after, phi_c0_before, 1e-6f, "concave == 0 leaves Phi completely unchanged by F29 stats/items/weapons");
+
+        // (b) Demon (max_hp = 12) spending 2 Max HP on Coupon, Sharp Bullet, generic combat stats,
+        //     Ghost Axe 1, and Ghost Flint 1 all yield strictly positive net Phi(s') - Phi(s) > 0.
+        auto make_demon_12hp = [&]() {
+            memset(c, 0, sizeof(*c));
+            bt_core_init_rng(c, 402u, 0, 1, BT_CHARACTER_DEMON, BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1, 0u);
+            c->particles_rng = 0;
+            c->endless = 1;
+            set_v32_rew(c, 1, 1);
+            bt_core_reset(c);
+            c->stat_raw[BT_RW_STAT_MAX_HP] = 12.0f;
+            c->stat_gain[BT_RW_STAT_MAX_HP] = 1.0f;
+            c->link_stat[BT_RW_STAT_MAX_HP] = 0.0f;
+        };
+
+        make_demon_12hp();
+        float base_phi = bt_reward_phi(c, part);
+        c->stat_raw[BT_RW_STAT_MAX_HP] -= 2.0f;
+        c->item_owned[BT_ITEM_IDX_COUPON] += 1;
+        check(bt_reward_phi(c, part) - base_phi > 0.0f, "Demon(12HP) -2HP + Coupon yields net dPhi > 0");
+
+        make_demon_12hp();
+        base_phi = bt_reward_phi(c, part);
+        c->stat_raw[BT_RW_STAT_MAX_HP] -= 2.0f;
+        c->item_owned[BT_ITEM_IDX_SHARP_BULLET] += 1;
+        c->stat_raw[BT_RW_STAT_PERCENT_DAMAGE] -= 5.0f;
+        check(bt_reward_phi(c, part) - base_phi > 0.0f, "Demon(12HP) -2HP + Sharp Bullet(-5% dmg) yields net dPhi > 0");
+
+        make_demon_12hp();
+        base_phi = bt_reward_phi(c, part);
+        c->stat_raw[BT_RW_STAT_MAX_HP] -= 2.0f;
+        c->stat_raw[BT_RW_STAT_ARMOR] += 2.0f;
+        c->stat_raw[BT_RW_STAT_ATTACK_SPEED] += 10.0f;
+        c->stat_raw[BT_RW_STAT_PERCENT_DAMAGE] += 10.0f;
+        check(bt_reward_phi(c, part) - base_phi > 0.0f, "Demon(12HP) -2HP + (+2 Armor/+10% AS/+10% Dmg) yields net dPhi > 0");
+
+        make_demon_12hp();
+        base_phi = bt_reward_phi(c, part);
+        c->stat_raw[BT_RW_STAT_MAX_HP] -= 2.0f;
+        c->wpn_id[c->wpn_count++] = BT_WEAPON_IDX_WEAPON_GHOST_AXE_1;
+        float phi_axe = bt_reward_phi(c, part);
+        check(phi_axe - base_phi > 0.03f, "Demon(12HP) -2HP + empty-slot Ghost Axe 1 yields net dPhi > +0.03");
+        // Replacing Ghost Axe 1 with Ghost Scepter 1 is strictly positive (both free swap and -2HP swap).
+        c->wpn_id[c->wpn_count - 1] = BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1;
+        float phi_scepter_swap = bt_reward_phi(c, part);
+        check_near(phi_scepter_swap - phi_axe, 0.65f * 0.060f, 1e-6f, "Ghost Axe 1 -> Ghost Scepter 1 swap pays +0.039");
+        c->stat_raw[BT_RW_STAT_MAX_HP] -= 2.0f;
+        check(bt_reward_phi(c, part) - phi_axe > 0.0f, "Ghost Axe 1 -> Ghost Scepter 1 even costing -2HP yields dPhi > 0");
+
+        make_demon_12hp();
+        base_phi = bt_reward_phi(c, part);
+        c->stat_raw[BT_RW_STAT_MAX_HP] -= 2.0f;
+        c->wpn_id[c->wpn_count++] = BT_WEAPON_IDX_WEAPON_GHOST_FLINT_1;
+        float phi_flint = bt_reward_phi(c, part);
+        check(phi_flint - base_phi > 0.03f, "Demon(12HP) -2HP + empty-slot Ghost Flint 1 yields net dPhi > +0.03");
+        c->wpn_id[c->wpn_count - 1] = BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1;
+        check_near(bt_reward_phi(c, part) - phi_flint, 0.65f * 0.060f, 1e-6f, "Ghost Flint 1 -> Ghost Scepter 1 swap pays +0.039");
+
+        // Post-pivot (wave >= 25 && max_hp >= 400): Ghost Axe/Flint drops to 0.50 * tier_val.
+        make_demon_12hp();
+        c->rew.anchor_init = 0;
+        c->wave = 25;
+        c->stat_raw[BT_RW_STAT_MAX_HP] = 420.0f;
+        c->wpn_count = 1;
+        c->wpn_id[0] = BT_WEAPON_IDX_WEAPON_GHOST_AXE_1;
+        bt_reward_phi(c, part);
+        check_near(part[5], 0.50f * 0.060f, 1e-6f, "post-pivot Demon Ghost Axe 1 pays 0.50 * 0.060 == 0.030");
+
+        // (c) Demon guide item wave gates, caps, and non-trap unique pool-thinning cap (25).
+        make_demon_12hp();
+        c->rew.anchor_init = 0;
+        c->wave = 19;
+        c->item_owned[BT_ITEM_IDX_CROWN] = 5; /* cap 4 + unique(+0.012) */
+        bt_reward_phi(c, part);
+        check_near(part[4], 4.0f * 0.035f + 0.012f, 1e-5f, "Demon W19 Crown capped at 4 (+ unique bonus)");
+        c->wave = 20;
+        bt_reward_phi(c, part);
+        check_near(part[4], 0.012f, 1e-5f, "Demon W20 Crown wave<20 bonus disabled (keeps unique bonus)");
+        c->item_owned[BT_ITEM_IDX_CROWN] = 0;
+
+        c->wave = 20;
+        c->item_owned[BT_ITEM_IDX_PIGGY_BANK] = 3; /* cap 2 + unique(+0.012) */
+        bt_reward_phi(c, part);
+        check_near(part[4], 2.0f * 0.035f + 0.012f, 1e-5f, "Demon W20 Piggy Bank capped at 2 (+ unique bonus)");
+        c->wave = 21;
+        bt_reward_phi(c, part);
+        check_near(part[4], 0.012f, 1e-5f, "Demon W21 Piggy Bank wave<=20 bonus disabled (keeps unique bonus)");
+        c->item_owned[BT_ITEM_IDX_PIGGY_BANK] = 0;
+
+        // Unique pool-thinning: excludes trap uniques (sad_tomato without sauce), caps at 25.
+        c->item_owned[BT_ITEM_IDX_SAD_TOMATO] = 1;
+        bt_reward_phi(c, part);
+        check_near(part[4], 0.0f, 1e-6f, "Demon sad_tomato without spicy_sauce gets 0 unique bonus");
+        c->item_owned[BT_ITEM_IDX_SAD_TOMATO] = 0;
+        int added_uniques = 0;
+        for (int idx = 0; idx < BT_NITEMS && added_uniques < 30; idx++) {
+            if (BT_ITEMS[idx].max_nb == 1 && !bt_rw_is_demon_trap((unsigned short)idx, 0)) {
+                int skip_guide = 0;
+                for (int k = 0; k < BT_RW_NITEMS; k++) if (BT_RW_ITEM_IDX[k] == (unsigned short)idx) skip_guide = 1;
+                if (idx == BT_ITEM_IDX_CROWN || idx == BT_ITEM_IDX_PIGGY_BANK ||
+                    idx == BT_ITEM_IDX_RETROMATIONS_HOODIE || idx == BT_ITEM_IDX_SHARP_BULLET ||
+                    idx == BT_ITEM_IDX_COMMUNITY_SUPPORT || idx == BT_ITEM_IDX_GIANT_BELT) skip_guide = 1;
+                if (!skip_guide) {
+                    c->item_owned[idx] = 1;
+                    added_uniques++;
+                }
+            }
+        }
+        check(added_uniques == 30, "found 30 non-guide non-trap unique items");
+        bt_reward_phi(c, part);
+        check_near(part[4], 25.0f * 0.012f, 1e-5f, "Demon non-trap unique pool-thinning caps at 25 * 0.012 == 0.30");
+
+        // (d) Dodge cap at 60, negative armor penalty, Bull weaponless off_score, and penalized_stat_mask gating.
+        make_demon_12hp();
+        c->rew.anchor_init = 0;
+        c->stat_raw[BT_RW_STAT_DODGE] = 60.0f;
+        bt_reward_phi(c, part);
+        float p0_d60 = part[0];
+        c->stat_raw[BT_RW_STAT_DODGE] = 85.0f;
+        bt_reward_phi(c, part);
+        check_near(part[0], p0_d60, 1e-6f, "concave def_score caps dodge at 60");
+        c->stat_raw[BT_RW_STAT_ARMOR] = -5.0f;
+        bt_reward_phi(c, part);
+        float p0_arm_neg = part[0];
+        c->stat_raw[BT_RW_STAT_ARMOR] = 0.0f;
+        bt_reward_phi(c, part);
+        check(part[0] > p0_arm_neg, "concave def_score penalizes negative armor");
+
+        // Bull (starting_weapon == BT_WEAPON_NONE) benefits from off_score (percent_damage / attack_speed / crit).
+        memset(c, 0, sizeof(*c));
+        bt_core_init_rng(c, 403u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE, 0u);
+        c->particles_rng = 0;
+        c->endless = 1;
+        set_v32_rew(c, 1, 0);
+        bt_core_reset(c);
+        bt_reward_phi(c, part);
+        float bull_p6_0 = part[6];
+        c->stat_raw[BT_RW_STAT_PERCENT_DAMAGE] += 20.0f;
+        bt_reward_phi(c, part);
+        check(part[6] > bull_p6_0, "Bull (weaponless) receives positive off_score from stat_percent_damage");
+
+        // Pacifist (penalized bit 5 = percent_damage): percent_damage does not raise part[6].
+        memset(c, 0, sizeof(*c));
+        bt_core_init_rng(c, 404u, 0, 1, bt_character_id_from_name("pacifist"), BT_WEAPON_IDX_WEAPON_HAND_1, 0u);
+        c->particles_rng = 0;
+        c->endless = 1;
+        set_v32_rew(c, 1, 0);
+        bt_core_reset(c);
+        bt_reward_phi(c, part);
+        float pac_p6_0 = part[6];
+        c->stat_raw[BT_RW_STAT_PERCENT_DAMAGE] += 50.0f;
+        bt_reward_phi(c, part);
+        check_near(part[6], pac_p6_0, 1e-6f, "Pacifist penalized percent_damage excluded from off_score");
+
+        // Ghost (penalized bit 2 = armor): armor does not raise part[0].
+        memset(c, 0, sizeof(*c));
+        bt_core_init_rng(c, 405u, 0, 1, bt_character_id_from_name("ghost"), BT_WEAPON_IDX_WEAPON_GHOST_FLINT_1, 0u);
+        c->particles_rng = 0;
+        c->endless = 1;
+        set_v32_rew(c, 1, 0);
+        bt_core_reset(c);
+        bt_reward_phi(c, part);
+        float ghost_p0_0 = part[0];
+        c->stat_raw[BT_RW_STAT_ARMOR] += 10.0f;
+        bt_reward_phi(c, part);
+        check_near(part[0], ghost_p0_0, 1e-6f, "Ghost penalized armor excluded from def_score");
+
+        // Chunky (penalized bits 1=regen, 3=speed, 4=dodge, 17=lifesteal): excluded from def_score.
+        memset(c, 0, sizeof(*c));
+        bt_core_init_rng(c, 406u, 0, 1, bt_character_id_from_name("chunky"), BT_WEAPON_IDX_WEAPON_PRUNER_1, 0u);
+        c->particles_rng = 0;
+        c->endless = 1;
+        set_v32_rew(c, 1, 0);
+        bt_core_reset(c);
+        bt_reward_phi(c, part);
+        float chunky_p0_0 = part[0];
+        c->stat_raw[BT_RW_STAT_DODGE] += 30.0f;
+        c->stat_raw[BT_RW_STAT_SPEED] += 20.0f;
+        c->stat_raw[BT_RW_STAT_HP_REGEN] += 15.0f;
+        c->stat_raw[BT_RW_STAT_LIFESTEAL] += 15.0f;
+        bt_reward_phi(c, part);
+        check_near(part[0], chunky_p0_0, 1e-6f, "Chunky penalized dodge/speed/regen/lifesteal excluded from def_score");
+
+        // Lucky (penalized bit 15 = attack_speed): attack_speed excluded from off_score.
+        memset(c, 0, sizeof(*c));
+        bt_core_init_rng(c, 407u, 0, 1, bt_character_id_from_name("lucky"), BT_WEAPON_IDX_WEAPON_SLINGSHOT_1, 0u);
+        c->particles_rng = 0;
+        c->endless = 1;
+        set_v32_rew(c, 1, 0);
+        bt_core_reset(c);
+        bt_reward_phi(c, part);
+        float lucky_p6_0 = part[6];
+        c->stat_raw[BT_RW_STAT_ATTACK_SPEED] += 40.0f;
+        bt_reward_phi(c, part);
+        check_near(part[6], lucky_p6_0, 1e-6f, "Lucky penalized attack_speed excluded from off_score");
     }
 
     printf("%d checks, %d failures\n", g_checks, g_failures);

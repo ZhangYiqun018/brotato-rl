@@ -210,9 +210,9 @@ int main(void) {
         check_near((float)puf_ini_get(&v3, "train", "learning_rate"), 0.0025f, 1e-6f, "v3 train.learning_rate == 0.0025");
         check((int)puf_ini_get(&v3, "train", "anneal_lr") == 1, "v3 train.anneal_lr == 1");
         check_near((float)puf_ini_get(&v3, "train", "min_lr_ratio"), 0.10f, 1e-6f, "v3 train.min_lr_ratio == 0.10");
-        check_near((float)puf_ini_get(&v3, "train", "ent_coef"), 0.0002f, 1e-6f, "v3 train.ent_coef == 0.0002");
+        check_near((float)puf_ini_get(&v3, "train", "ent_coef"), 0.0005f, 1e-6f, "v3 train.ent_coef == 0.0005");
         check((int)puf_ini_get(&v3, "train", "anneal_ent_coef") == 1, "v3 train.anneal_ent_coef == 1");
-        check_near((float)puf_ini_get(&v3, "train", "min_ent_coef_ratio"), 0.20f, 1e-6f, "v3 train.min_ent_coef_ratio == 0.20");
+        check_near((float)puf_ini_get(&v3, "train", "min_ent_coef_ratio"), 0.25f, 1e-6f, "v3 train.min_ent_coef_ratio == 0.25");
         check_near((float)puf_ini_get(&v3, "train", "clip_coef"), 0.20f, 1e-6f, "v3 train.clip_coef == 0.20");
         check_near((float)puf_ini_get(&v3, "train", "vf_coef"), 1.0f, 1e-6f, "v3 train.vf_coef == 1.0");
         check_near((float)puf_ini_get(&v3, "train", "vf_clip_coef"), 1.50f, 1e-6f, "v3 train.vf_clip_coef == 1.50");
@@ -408,6 +408,46 @@ int main(void) {
             check(strict_inc, "v3 Demon 6-slot Ghost Scepter T1->T4 strictly increasing");
         }
 
+        // (a2) F29 live Demon W1 HP-shop purchases: coupon, sharp_bullet, ghost_axe_1, ghost_flint_1
+        //      all yield positive net step reward (g_rew[0] > 0) despite HP cost, with zero clamp loss.
+        {
+            const struct {
+                int kind;
+                unsigned short id;
+                const char* label;
+            } trades[] = {
+                { BT_SHOP_ITEM, BT_ITEM_IDX_COUPON, "v3 Demon live W1 HP-shop buy Coupon yields reward > 0" },
+                { BT_SHOP_ITEM, BT_ITEM_IDX_SHARP_BULLET, "v3 Demon live W1 HP-shop buy Sharp Bullet yields reward > 0" },
+                { BT_SHOP_WEAPON, BT_WEAPON_IDX_WEAPON_GHOST_AXE_1, "v3 Demon live W1 HP-shop buy Ghost Axe 1 yields reward > 0" },
+                { BT_SHOP_WEAPON, BT_WEAPON_IDX_WEAPON_GHOST_FLINT_1, "v3 Demon live W1 HP-shop buy Ghost Flint 1 yields reward > 0" },
+            };
+            for (int ti = 0; ti < 4; ti++) {
+                init_and_reset_from_ini("config/brotato_d6_endless_v3.ini", 0, NULL);
+                BtState* st = &g_env.state;
+                st->wave = 1;
+                st->stat_raw[BT_RW_STAT_MAX_HP] = 12.0f;
+                st->p_max_hp = 12.0f;
+                st->max_hp = 12.0f;
+                st->hp = 12.0f;
+                st->materials = 0.0f;
+                st->phase = 1;
+                st->shop_timer = 0;
+                st->shop_actions_used = 0;
+                st->shop_available = 0xFu;
+                st->shop_kind[0] = (unsigned char)trades[ti].kind;
+                st->shop_id[0] = trades[ti].id;
+                st->shop_cursed[0] = 0;
+                st->shop_meca[0] = 0;
+                st->shop_price_wave[0] = 1;
+                st->shop_locked[0] = 0;
+                g_act[0] = (float)BT_ACT_BUY0;
+                puf_step(&g_env);
+                check(st->shop_kind[0] == BT_SHOP_NONE, "v3 Demon live W1 HP-shop trade succeeded");
+                check(g_rew[0] > 0.0f, trades[ti].label);
+                check_near(g_env.steps.episode_clamp_sum, 0.0f, 1e-6f, "v3 Demon live W1 HP-shop trade zero clamp loss");
+            }
+        }
+
         // (b) Demon W11->W12 with 500 gold (without and with Padding) + W12 wave-end conversion:
         //     net potential non-negative and zero clamp loss.
         for (int has_pad = 0; has_pad <= 1; has_pad++) {
@@ -504,7 +544,8 @@ int main(void) {
         check((int)puf_ini_get(&a74, "vec", "total_agents") == 8192, "all74_v3 vec.total_agents == 8192");
         check_near((float)puf_ini_get(&a74, "train", "gamma"), 0.9995f, 1e-6f, "all74_v3 train.gamma == 0.9995");
         check_near((float)puf_ini_get(&a74, "train", "learning_rate"), 0.0025f, 1e-6f, "all74_v3 train.learning_rate == 0.0025");
-        check_near((float)puf_ini_get(&a74, "train", "ent_coef"), 0.0002f, 1e-6f, "all74_v3 train.ent_coef == 0.0002");
+        check_near((float)puf_ini_get(&a74, "train", "ent_coef"), 0.0005f, 1e-6f, "all74_v3 train.ent_coef == 0.0005");
+        check_near((float)puf_ini_get(&a74, "train", "min_ent_coef_ratio"), 0.25f, 1e-6f, "all74_v3 train.min_ent_coef_ratio == 0.25");
         puf_ini_free(&a74);
 
         int all74_zero_clamp = 1;
