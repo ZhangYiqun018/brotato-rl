@@ -4073,6 +4073,7 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
     for (int i = 0; i < BT_MAX; i++) s->burn_head[i] = 0;
     if (w > s->endless_max_wave) s->endless_max_wave = w;
     s->evo_mut_dropped = 0; s->evo_meca_dropped = 0;   /* run_data.gd:627-628 */
+    s->shop_effects_checked = 0;                       /* run_data.gd:286 */
     bt_puddle_reset(s);   /* a fresh main.tscn: no puddle, a fresh Player */
     bt_item_fire_puddle_reset(s);
     s->items_spawned_this_wave = 0;

@@ -508,7 +508,22 @@ int main(void) {
             (void)bt_weapon_add(&st, (unsigned short)w_up, 0, 0.0f);
             bt_wshop_shop_entry(&st);
             check(bt_weapon_count(&st) == 2 && bt_weapon_id(&st, 1) == (unsigned short)w_up,
-                  "a second shop entry does not upgrade again");
+                  "a second shop entry in the same shop visit does not upgrade again");
+            bt_enter_wave(&st, 2);
+            check(st.shop_effects_checked == 0, "entering the next wave reopens shop_effects_checked");
+            bt_wshop_shop_entry(&st);
+            check(bt_weapon_id(&st, 1) == (unsigned short)w_up_to,
+                  "next wave shop entry upgrades the second owned weapon");
+            init(BT_CHARACTER_ARMS_DEALER, 33);
+            st.scalar_effect[BT_ISTR_DESTROY_WEAPONS] = 1.0f;
+            st.scalar_effect[BT_ISTR_WEAPON_SLOT] = 6.0f;
+            (void)bt_weapon_add(&st, (unsigned short)w_up, 0, 0.0f);
+            bt_wshop_shop_entry(&st);
+            check(bt_weapon_count(&st) == 0, "arms_dealer clears weapons on wave 1 shop entry");
+            (void)bt_weapon_add(&st, (unsigned short)w_up, 0, 0.0f);
+            bt_enter_wave(&st, 2);
+            bt_wshop_shop_entry(&st);
+            check(bt_weapon_count(&st) == 0, "arms_dealer clears weapons on wave 2 shop entry");
             init(BT_CHARACTER_BULL, 32);
             st.curse_apply = 0;
             bt_apply_item(&st, (unsigned short)anvil);
