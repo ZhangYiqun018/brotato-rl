@@ -414,8 +414,13 @@ int main(void) {
             int fired = 0;
             for (int t = 0; t < 120 && A.eburn[k] <= 0.0f; t++) {
                 step1(&A, 0, obs, &rew, &term);
-                for (int pj = 0; pj < BT_MAX_PROJ && !fired; pj++)
-                    if (A.pralive[pj] && A.prfriendly[pj]) fired = 1;
+                for (int pj = 0; pj < A.wproj.used && !fired; pj++) {
+                    const auto& shot = A.wproj.p[pj];
+                    if (!shot.alive || shot.owner_uid != 0x80000000u) continue;
+                    // flame_turret_stats.tres:14,38-39，player_projectile.gd:107-116
+                    check(shot.piercing + shot.n_hits == 99 && shot.dmg == 1, "火焰炮塔每次命中消耗一次穿透，伤害下限为 1");
+                    fired = 1;
+                }
             }
             check(fired, "the structure fired a friendly projectile at the enemy in range");
             check(A.eburn[k] > 0.0f, "the hit enemy is burning (consumer-visible)");
@@ -423,6 +428,24 @@ int main(void) {
             check_near(A.eburn[k], bt_burn_period_frames(&A) * (float)Bn->duration, 1e-3f,
                        "a flush-applied burn retains its full duration until the next internal timer pass");
         }
+    }
+
+    {
+        bt_core_init(&A, 606u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+        A.n_live_groups = 0;
+        spawn_registered(&A, BT_ITEM_IDX_TURRET_FLAME, 0, obs, &rew, &term);
+        int chaser = find_kind("chaser");
+        for (int j = 0; j < 3; j++) {
+            int k = bt_reserve_slot(&A);
+            bt_spawn_kind_at(&A, k, chaser, 500 + 200 * j, 600, 0);
+            A.ehp[k] = A.emax[k] = 100;
+        }
+        // flame_turret_stats.tres:19,38-44，player_projectile.gd:4,76-83,103-116，最大飞行距离为 300 + 100。
+        bt_flame_turret_shot(&A, 0, 300, 600, 0);
+        for (int t = 0; t < 40; t++) bt_wproj_step(&A, &rew);
+        check(A.ehp[0] == 99 && A.ehp[1] == 99, "同一发火焰穿透两个目标，每个目标只受一次直接伤害");
+        check(A.eburn[0] > 0 && A.eburn[1] > 0, "穿透后仍然点燃目标");
+        check(A.ehp[2] == 100 && !A.eburn[2], "超过射程的目标不受伤害");
     }
 
     printf("[7] the fire block fires spawn-time damage; pet shots ride their burning\n");

@@ -10869,6 +10869,10 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                 a = next_rot;
                 if (np > 1) a += s->pet_spread[p] * ((float)k / (float)(np - 1) - 0.5f) * 2.0f;
             }
+            if (s->pet_opcode[p] == BT_ITEMEFF_TURRET && BT_ITEM_EFF_ROWS[s->pet_row[p]].is_burning) {
+                bt_flame_turret_shot(s, p, ox, oy, a);
+                continue;
+            }
             int pj = bt_spawn_projectile(s, ox, oy, a, s->pet_pspeed[p], dmg, BT_SHAPE_CIRCLE,
                                          s->pet_proj_r[p], 0.0f, 0.0f, a, 1);
             if (pj >= 0) {

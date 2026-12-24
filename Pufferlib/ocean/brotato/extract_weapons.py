@@ -392,6 +392,8 @@ WEAPON_PROJ_FIELDS = (
     ("delay", "float", "DelayedPlayerProjectile.delay scene override (0 = runtime rand_range)"),
     ("slow_rad", "float", "optional SlowHitbox Area2D circle radius (0 if none)"),
     ("slow_amt", "float", "slow hitbox add_decaying_speed amount (0 if none)"),
+    ("slow_x", "float", "SlowHitbox centre (scene-root frame)"),
+    ("slow_y", "float", "SlowHitbox centre (scene-root frame)"),
 )
 
 # Resolved view of a weapon's ProjectilesOnHitEffect child (WeaponStats fills it
@@ -708,7 +710,7 @@ class WeaponBuilder(object):
                 _, hx, hy, radius = read_shape(self.builder.R, table[path].get("shape"), scene_res)
                 hit_hx, hit_hy, hit_r = hx * scale, hy * scale, radius * scale
                 break
-        slow_rad = slow_amt = 0.0
+        slow_rad = slow_amt = slow_x = slow_y = 0.0
         for path in table:
             if path.split("/")[-1] != "SlowHitbox":
                 continue
@@ -717,6 +719,10 @@ class WeaponBuilder(object):
                 _k, _hx, _hy, slow_rad = read_shape(
                     self.builder.R, table[child].get("shape"),
                     "%s %s.shape" % (scene_res, child))
+                nodes = child.split("/")
+                chain = ["/".join(nodes[:i + 1]) for i in range(len(nodes))]
+                slow_x, slow_y, scale = physics.compose_circle(self.builder.R, table, chain, scene_res)
+                slow_rad *= scale
             break
         script = root.get("script")
         if isinstance(script, tuple) and script[0] == "ext" and script[1].endswith(".gd"):
@@ -737,7 +743,8 @@ class WeaponBuilder(object):
             "hit_radius": hit_r, "hit_x": hit_x, "hit_y": hit_y,
             "hit_hx": hit_hx, "hit_hy": hit_hy, "beam_width": beam_width,
             "rot_speed": rot, "stop_delay": stop, "delay": delay,
-            "slow_rad": slow_rad, "slow_amt": slow_amt, "path": scene_res,
+            "slow_rad": slow_rad, "slow_amt": slow_amt, "slow_x": slow_x, "slow_y": slow_y,
+            "path": scene_res,
         }
 
     # -- sets --------------------------------------------------------------
@@ -1179,12 +1186,13 @@ def emit_weapons(wdata, out_path):
     lines.append(" * runtime rand_range(0, 3) the RNG owner must draw). */")
     lines.append("BT_TABLE BtWeaponProjSpec BT_WEAPON_PROJ_SPEC[BT_NWEAPON_PROJ_SPEC] = {")
     for row in proj:
-        lines.append("    { %d, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s },   /* %s */"
+        lines.append("    { %d, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s },   /* %s */"
                      % (row["scene"], cfloat(row["hit_radius"]), cfloat(row["hit_x"]),
                         cfloat(row["hit_y"]), cfloat(row["hit_hx"]), cfloat(row["hit_hy"]),
                         cfloat(row["beam_width"]), cfloat(row["rot_speed"]),
                         cfloat(row["stop_delay"]), cfloat(row["delay"]),
-                        cfloat(row["slow_rad"]), cfloat(row["slow_amt"]), row["path"]))
+                        cfloat(row["slow_rad"]), cfloat(row["slow_amt"]),
+                        cfloat(row["slow_x"]), cfloat(row["slow_y"]), row["path"]))
     lines.append("};")
     lines.append("")
     lines.append("#define BT_NWEAPON_GEOM %d" % max(1, len(wdata["geom_rows"])))
