@@ -578,6 +578,7 @@ typedef struct PuffeRL {
     VecEnv* vec;
     Muon muon;
     ncclComm_t nccl_comm;  // NCCL communicator for multi-GPU
+    int* dp_stop_d;
     Hypers hypers;
     bool is_continuous;  // True if all action dimensions are continuous (size==1)
     RolloutBuf rollouts;
@@ -1989,8 +1990,13 @@ PuffeRL* create_pufferl(Ini* ini, TrainContext* ctx) {
     cublas_init_handle();
 
     if (hypers.world_size > 1) {
-        ncclCommInitRank(&pufferl->nccl_comm, hypers.world_size, *nccl_id, hypers.rank);
-        printf("Rank %d/%d: NCCL initialized\n", hypers.rank, hypers.world_size);
+        if (nccl_id != NULL) {
+            ncclCommInitRank(&pufferl->nccl_comm, hypers.world_size, *nccl_id, hypers.rank);
+            printf("Rank %d/%d: NCCL initialized\n", hypers.rank, hypers.world_size);
+        }
+        assert(cudaMalloc((void**)&pufferl->dp_stop_d, sizeof(int)) == cudaSuccess
+            && "failed to allocate dp_stop_d");
+        cudaMemset(pufferl->dp_stop_d, 0, sizeof(int));
     }
 
     pufferl->seed = (ulong)hypers.seed + hypers.rank;
@@ -3374,6 +3380,7 @@ void puf_save_train_state(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     DictItem* it_endless = dict_find(env_sec, "endless");
     DictItem* it_repeat = dict_find(env_sec, "action_repeat");
     DictItem* it_decay = dict_find(env_sec, "rw_decay_steps");
+    long agent_steps = p->global_step * (long)(p->hypers.world_size > 0 ? p->hypers.world_size : 1);
     fprintf(mfp,
         "{\n"
         "  \"env_name\": \"%s\",\n"
@@ -3387,7 +3394,9 @@ void puf_save_train_state(Ini* ini, PuffeRL* p, const char* ckpt_path) {
         "  \"hidden_size\": %d,\n"
         "  \"num_layers\": %d,\n"
         "  \"total_elems\": %ld,\n"
+        "  \"world_size\": %d,\n"
         "  \"global_step\": %ld,\n"
+        "  \"agent_steps\": %ld,\n"
         "  \"epoch\": %ld,\n"
         "  \"elapsed_sec\": %.3f,\n"
         "  \"learning_rate\": %.9g,\n"
@@ -3401,7 +3410,7 @@ void puf_save_train_state(Ini* ini, PuffeRL* p, const char* ckpt_path) {
         PUF_STATE_VERSION,
         (int)OBS_SIZE, p->vec->mask_size, (int)NUM_ATNS,
         p->hypers.hidden_size, p->hypers.num_layers, total_elems,
-        p->global_step, p->epoch, elapsed_sec,
+        p->hypers.world_size, p->global_step, agent_steps, p->epoch, elapsed_sec,
         saved_lr, saved_ent_coef, p->hypers.total_agents);
     if (it_char && it_char->str) {
         fprintf(mfp, ",\n  \"character\": \"%s\"", it_char->str);
@@ -3584,6 +3593,11 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     cudaMemcpy(p->muon.mb.data, buf, mb_bytes, cudaMemcpyHostToDevice);
     free(buf);
 
+    long saved_ws = hdr.world_size > 0 ? (long)hdr.world_size : 1L;
+    long cur_ws = p->hypers.world_size > 0 ? (long)p->hypers.world_size : 1L;
+    long world_steps = hdr.global_step * saved_ws;
+    long resumed_local_step = world_steps / cur_ws;
+
     int num_buffers = p->hypers.num_buffers;
     int agents_per_buf = p->hypers.total_agents / num_buffers;
     int rng_sizeof = (int)sizeof(curandStatePhilox4_32_10_t);
@@ -3615,10 +3629,10 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
         }
         // When world geometry changes across sessions (e.g. L4 6144 -> A100 8192),
         // resuming DP rank > 0 from rank 0's state, or loading legacy v1 state,
-        // advance RNG seed deterministically by rank/step/epoch so resumed rollouts
+        // advance RNG seed deterministically by rank/world_steps/epoch so resumed rollouts
         // never replay step-0 action noise or duplicate rank 0's stream.
         ulong derived_seed = p->seed
-            ^ ((ulong)hdr.global_step * 0x9E3779B97F4A7C15ULL)
+            ^ ((ulong)world_steps * 0x9E3779B97F4A7C15ULL)
             ^ ((ulong)hdr.epoch * 0xBF58476D1CE4E5B9ULL);
         for (int i = 0; i < num_buffers; i++) {
             rng_init<<<grid_size(agents_per_buf), BLOCK_SIZE>>>(
@@ -3640,9 +3654,12 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     fclose(fp);
 
     double now = wall_clock();
-    p->global_step = hdr.global_step;
-    p->epoch = hdr.epoch;
-    p->last_log_step = hdr.global_step;
+    long batch_size = (long)p->hypers.total_agents * (long)p->hypers.horizon;
+    p->global_step = resumed_local_step;
+    p->epoch = (saved_ws == cur_ws)
+        ? hdr.epoch
+        : (batch_size > 0 ? (p->global_step / batch_size) : hdr.epoch);
+    p->last_log_step = p->global_step;
     p->last_log_time = now;
     p->start_time = now - hdr.elapsed_sec;
 
@@ -3663,8 +3680,9 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     free(env_state_buf);
     cudaDeviceSynchronize();
 
-    printf("Resumed full train state from %s (v%u step=%ld epoch=%ld elapsed=%.1fs rng=%s obs=%d act=%d layout_hash=%s commit=%s)\n",
-        ckpt_path, hdr.version, p->global_step, p->epoch, hdr.elapsed_sec, rng_mode,
+    printf("Resumed full train state from %s (v%u step=%ld agent_steps=%ld world_size=%ld->%ld epoch=%ld elapsed=%.1fs rng=%s obs=%d act=%d layout_hash=%s commit=%s)\n",
+        ckpt_path, hdr.version, p->global_step, p->global_step * cur_ws, saved_ws, cur_ws,
+        p->epoch, hdr.elapsed_sec, rng_mode,
         (int)OBS_SIZE, p->vec->mask_size,
         hdr.layout_hash[0] ? hdr.layout_hash : "none",
         hdr.git_commit[0] ? hdr.git_commit : "unknown");
@@ -3971,6 +3989,17 @@ TrainResult run_train(Ini* ini, TrainContext* ctx) {
         double remaining_sec = (max_train_sec > 0.0) ? (max_train_sec - session_elapsed) : 0.0;
         int time_stopping = (max_train_sec > 0.0 && remaining_sec <= stop_margin_sec);
         int stopping = (g_puf_stop != 0) || time_stopping;
+        if (pufferl->nccl_comm != NULL && pufferl->hypers.world_size > 1
+                && pufferl->dp_stop_d != NULL) {
+            // Synchronize stop flag across ranks so no rank enters another epoch's NCCL AllReduce alone.
+            assert(cudaMemcpyAsync(pufferl->dp_stop_d, &stopping, sizeof(int),
+                cudaMemcpyHostToDevice, pufferl->default_stream) == cudaSuccess);
+            assert(ncclAllReduce(pufferl->dp_stop_d, pufferl->dp_stop_d, 1,
+                ncclInt, ncclMax, pufferl->nccl_comm, pufferl->default_stream) == ncclSuccess);
+            assert(cudaMemcpyAsync(&stopping, pufferl->dp_stop_d, sizeof(int),
+                cudaMemcpyDeviceToHost, pufferl->default_stream) == cudaSuccess);
+            assert(cudaStreamSynchronize(pufferl->default_stream) == cudaSuccess);
+        }
         char saved_checkpoint[4096] = {0};
         if (stopping || epoch == train_epochs - 1 || (checkpoint_interval > 0
                 && (epoch + 1) % checkpoint_interval == 0)) {
@@ -4089,9 +4118,12 @@ TrainResult run_train(Ini* ini, TrainContext* ctx) {
                 if (g_puf_stop) {
                     printf("Graceful stop (signal=%d) at step=%ld epoch=%ld checkpoint=%s\n",
                         (int)g_puf_stop_sig, pufferl->global_step, pufferl->epoch, final_checkpoint);
-                } else {
+                } else if (time_stopping) {
                     printf("Graceful stop (remaining=%.1fs <= margin=%.1fs, limit=%.1fs) at step=%ld epoch=%ld checkpoint=%s\n",
                         remaining_sec, stop_margin_sec, max_train_sec,
+                        pufferl->global_step, pufferl->epoch, final_checkpoint);
+                } else {
+                    printf("Graceful stop (synced from peer rank) at step=%ld epoch=%ld checkpoint=%s\n",
                         pufferl->global_step, pufferl->epoch, final_checkpoint);
                 }
             }

@@ -36,9 +36,9 @@ import export_policy  # noqa: E402
 DEFAULT_CLUSTER_CONFIG = "config/brotato_d6_endless_all74_allzones_v3.ini"
 DEFAULT_SNAPSHOT_POOL_SIZE = 128
 DEFAULT_SNAPSHOT_START_PROB = 0.25
-DEFAULT_BUNDLE_MAX_BYTES = 10 * 1024 * 1024
+DEFAULT_BUNDLE_MAX_BYTES = 64 * 1024 * 1024
 ENV_STRUCT_EXTRA_BYTES = 160
-CUDA_OVERHEAD_GIB = 1.25
+CUDA_OVERHEAD_GIB = 0.85
 _LAYOUT_LINE_RE = re.compile(
     r"env=(\S+)\s+obs_size=(\d+)\s+num_atns=(\d+)\s+act_n=(\d+)"
 )
@@ -114,6 +114,75 @@ PRESET_ABLATIONS: dict[str, list[dict[str, Any]]] = {
         {"name": "snap_128_min3", "overrides": {"env.snapshot_pool_size": "128", "env.snapshot_start_prob": "0.25", "env.snapshot_min_wave": "3"}},
         {"name": "snap_128_min8", "overrides": {"env.snapshot_pool_size": "128", "env.snapshot_start_prob": "0.25", "env.snapshot_min_wave": "8"}},
     ],
+    "v32_arch_horizon_8gpu": [
+        {
+            "name": "arch_h256_l2_T128",
+            "overrides": {
+                "policy.hidden_size": "256",
+                "policy.num_layers": "2",
+                "train.horizon": "128",
+            },
+        },
+        {
+            "name": "arch_h512_l2_T128",
+            "overrides": {
+                "policy.hidden_size": "512",
+                "policy.num_layers": "2",
+                "train.horizon": "128",
+            },
+        },
+        {
+            "name": "arch_h512_l3_T128",
+            "overrides": {
+                "policy.hidden_size": "512",
+                "policy.num_layers": "3",
+                "train.horizon": "128",
+            },
+        },
+        {
+            "name": "arch_h768_l2_T128",
+            "overrides": {
+                "policy.hidden_size": "768",
+                "policy.num_layers": "2",
+                "train.horizon": "128",
+            },
+        },
+        {
+            "name": "arch_h256_l2_T256",
+            "overrides": {
+                "policy.hidden_size": "256",
+                "policy.num_layers": "2",
+                "train.horizon": "256",
+            },
+        },
+        {
+            "name": "arch_h512_l2_T256",
+            "overrides": {
+                "policy.hidden_size": "512",
+                "policy.num_layers": "2",
+                "train.horizon": "256",
+            },
+        },
+        {
+            "name": "arch_h512_l2_snap40",
+            "overrides": {
+                "policy.hidden_size": "512",
+                "policy.num_layers": "2",
+                "train.horizon": "128",
+                "env.snapshot_start_prob": "0.40",
+            },
+        },
+        {
+            "name": "arch_h512_l2_temp35_ent8e4",
+            "overrides": {
+                "policy.hidden_size": "512",
+                "policy.num_layers": "2",
+                "train.horizon": "128",
+                "env.roster_temperature": "3.5",
+                "train.ent_coef": "0.0008",
+            },
+        },
+    ],
 }
 
 
@@ -161,6 +230,114 @@ def _safe_float(raw: Any) -> float | None:
     return val if math.isfinite(val) else None
 
 
+def _parse_int_override(raw: Any, name: str) -> int:
+    s = str(raw).strip().replace("_", "")
+    try:
+        return int(round(float(s)))
+    except ValueError as exc:
+        raise ValueError(f"invalid integer override for {name}: {raw!r}") from exc
+
+
+def _parse_bool_override(raw: Any, default: bool) -> bool:
+    if raw is None:
+        return bool(default)
+    if isinstance(raw, bool):
+        return raw
+    s = str(raw).strip().lower()
+    if s in ("1", "true", "yes", "on"):
+        return True
+    if s in ("0", "false", "no", "off"):
+        return False
+    val = _safe_float(s)
+    if val is not None:
+        return val != 0.0
+    raise ValueError(f"invalid boolean override: {raw!r}")
+
+
+def read_checkpoint_agent_steps(checkpoint: Path) -> int | None:
+    meta_path = Path(str(checkpoint) + ".meta.json")
+    if not meta_path.is_file():
+        return None
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if meta.get("agent_steps") is not None:
+        return int(meta["agent_steps"])
+    if meta.get("global_step") is not None:
+        ws = max(1, int(meta.get("world_size") or 1))
+        return int(meta["global_step"]) * ws
+    return None
+
+
+def resolve_trial_concurrency_inputs(
+    puffer_dir: Path,
+    config_path: str,
+    overrides: dict[str, Any],
+    default_snapshot_pool_size: int,
+    default_horizon_override: int | None,
+    default_total_agents_override: int | None,
+    default_minibatch_size_override: int | None,
+) -> dict[str, Any]:
+    cfg = brotato_train_meta.resolve_effective_config(puffer_dir, config_path)
+    hidden_size = (
+        _parse_int_override(overrides["policy.hidden_size"], "policy.hidden_size")
+        if overrides.get("policy.hidden_size") is not None
+        else int(cfg["hidden_size"])
+    )
+    num_layers = (
+        _parse_int_override(overrides["policy.num_layers"], "policy.num_layers")
+        if overrides.get("policy.num_layers") is not None
+        else int(cfg["num_layers"])
+    )
+    if overrides.get("train.horizon") is not None:
+        horizon = _parse_int_override(overrides["train.horizon"], "train.horizon")
+    elif default_horizon_override is not None:
+        horizon = int(default_horizon_override)
+    else:
+        horizon = int(cfg["horizon"])
+
+    if overrides.get("env.snapshot_pool_size") is not None:
+        snapshot_pool_size = _parse_int_override(
+            overrides["env.snapshot_pool_size"], "env.snapshot_pool_size"
+        )
+    else:
+        snapshot_pool_size = int(default_snapshot_pool_size)
+
+    bf16 = _parse_bool_override(overrides.get("train.use_bf16"), True)
+    if overrides.get("base.async") is not None:
+        async_enabled = _parse_bool_override(overrides["base.async"], bool(cfg["async_enabled"]))
+    elif overrides.get("vec.async") is not None:
+        async_enabled = _parse_bool_override(overrides["vec.async"], bool(cfg["async_enabled"]))
+    else:
+        async_enabled = bool(cfg["async_enabled"])
+
+    if overrides.get("vec.total_agents") is not None:
+        total_agents_override: int | None = _parse_int_override(
+            overrides["vec.total_agents"], "vec.total_agents"
+        )
+    else:
+        total_agents_override = default_total_agents_override
+
+    if overrides.get("train.minibatch_size") is not None:
+        minibatch_size_override: int | None = _parse_int_override(
+            overrides["train.minibatch_size"], "train.minibatch_size"
+        )
+    else:
+        minibatch_size_override = default_minibatch_size_override
+
+    return {
+        "hidden_size": hidden_size,
+        "num_layers": num_layers,
+        "horizon": horizon,
+        "snapshot_pool_size": snapshot_pool_size,
+        "bf16": bf16,
+        "async_enabled": async_enabled,
+        "total_agents_override": total_agents_override,
+        "minibatch_size_override": minibatch_size_override,
+    }
+
+
 def estimate_cluster_vram_gib(
     total_agents: int,
     obs_size: int,
@@ -172,31 +349,54 @@ def estimate_cluster_vram_gib(
     bf16: bool,
     hidden_size: int,
     num_layers: int,
+    minibatch_size: int | None = None,
 ) -> dict[str, float]:
     gib = float(1024 ** 3)
     env_bytes = int(total_agents) * (int(state_bytes) + ENV_STRUCT_EXTRA_BYTES)
     snap_bytes = max(0, int(snapshot_pool_size)) * (int(state_bytes) + 2)
     prec_bytes = 2 if bf16 else 4
-    per_step_bytes = (int(obs_size) + int(actions) + 4) * prec_bytes + 4
+    # Matches register_rollout_buffers: obs + 4 scalars in prec_t, uint8 action_mask, fp32 action.
+    per_step_bytes = (int(obs_size) + 4) * prec_bytes + int(actions) + 4
     rollout_slots = 3 if async_enabled else 2
     rollout_bytes = rollout_slots * int(horizon) * int(total_agents) * per_step_bytes
     env_io_bytes = int(total_agents) * (int(obs_size) * 4 + int(actions) + 16)
+    state_slots = (2 if async_enabled else 1) + 2
     init_state_bytes = (
-        (2 if async_enabled else 1)
+        state_slots
         * int(num_layers)
         * int(total_agents)
         * int(hidden_size)
         * prec_bytes
     )
 
+    eff_mb = (
+        int(minibatch_size)
+        if minibatch_size is not None
+        else pick_minibatch_size(int(total_agents), int(horizon), 16)
+    )
+    rollout_act_bytes = (
+        int(total_agents) * (3 * int(num_layers) + 3) * int(hidden_size) * prec_bytes
+    )
+    train_act_bytes = (
+        eff_mb * (10 * int(num_layers) + 3) * int(hidden_size) * prec_bytes
+    )
+    n_params = (
+        (int(obs_size) + 288) * int(hidden_size)
+        + int(num_layers) * 3 * int(hidden_size) * int(hidden_size)
+        + (int(actions) + 1) * int(hidden_size)
+    )
+    param_opt_bytes = n_params * (prec_bytes * (3 if async_enabled else 2) + 8)
+
     env_gib = env_bytes / gib
     snap_gib = snap_bytes / gib
     rollout_gib = (rollout_bytes + env_io_bytes + init_state_bytes) / gib
-    total_gib = env_gib + snap_gib + rollout_gib + CUDA_OVERHEAD_GIB
+    model_gib = (rollout_act_bytes + train_act_bytes + param_opt_bytes) / gib
+    total_gib = env_gib + snap_gib + rollout_gib + model_gib + CUDA_OVERHEAD_GIB
     return {
         "env_gib": round(env_gib, 3),
         "snapshot_pool_gib": round(snap_gib, 3),
         "rollout_gib": round(rollout_gib, 3),
+        "model_gib": round(model_gib, 3),
         "overhead_gib": round(CUDA_OVERHEAD_GIB, 3),
         "estimated_total_gib": round(total_gib, 3),
     }
@@ -264,6 +464,11 @@ def recommend_cluster_concurrency(
     gpu_mem_gib = float(gpu_mem_mib) / 1024.0
 
     def _fits_vram(agents: int) -> tuple[bool, dict[str, float]]:
+        cand_mb = (
+            int(minibatch_size_override)
+            if minibatch_size_override is not None
+            else pick_minibatch_size(agents, horizon, 16)
+        )
         est = estimate_cluster_vram_gib(
             total_agents=agents,
             obs_size=obs_size,
@@ -275,24 +480,25 @@ def recommend_cluster_concurrency(
             bf16=bf16,
             hidden_size=hidden_size,
             num_layers=num_layers,
+            minibatch_size=cand_mb,
         )
         return est["estimated_total_gib"] <= gpu_mem_gib * 0.98, est
 
     if gpu_mem_mib >= 70000:
-        balanced_candidates = (16384, 12288, 8192, 6144, 4096)
-        max_candidates = (32768, 24576, 16384, 12288, 8192, 6144, 4096)
+        balanced_candidates = (16384, 12288, 8192, 6144, 4096, 2048, 1024)
+        max_candidates = (32768, 24576, 16384, 12288, 8192, 6144, 4096, 2048, 1024)
     elif gpu_mem_mib >= 38000:
-        balanced_candidates = (16384, 12288, 8192, 6144, 4096)
-        max_candidates = (16384, 12288, 8192, 6144, 4096)
+        balanced_candidates = (16384, 12288, 8192, 6144, 4096, 2048, 1024)
+        max_candidates = (16384, 12288, 8192, 6144, 4096, 2048, 1024)
     elif gpu_mem_mib >= 22000:
-        balanced_candidates = (8192, 6144, 4096)
-        max_candidates = (8192, 6144, 4096)
+        balanced_candidates = (8192, 6144, 4096, 2048, 1024, 512)
+        max_candidates = (8192, 6144, 4096, 2048, 1024, 512)
     elif gpu_mem_mib >= 15000:
-        balanced_candidates = (6144, 4096)
-        max_candidates = (6144, 4096)
+        balanced_candidates = (6144, 4096, 2048, 1024, 512)
+        max_candidates = (6144, 4096, 2048, 1024, 512)
     else:
-        balanced_candidates = (4096, 2048)
-        max_candidates = (4096, 2048)
+        balanced_candidates = (4096, 2048, 1024, 512, 256, 128, 64)
+        max_candidates = (4096, 2048, 1024, 512, 256, 128, 64)
 
     def _pick_first_fit(cands: tuple[int, ...]) -> int:
         for cand in cands:
@@ -326,6 +532,7 @@ def recommend_cluster_concurrency(
         bf16=bf16,
         hidden_size=hidden_size,
         num_layers=num_layers,
+        minibatch_size=eff_mb,
     )
     fits = vram["estimated_total_gib"] <= gpu_mem_gib
     if strict_vram and not fits:
@@ -340,6 +547,10 @@ def recommend_cluster_concurrency(
         "gpu_mem_mib": int(gpu_mem_mib),
         "gpu_mem_gib": round(gpu_mem_gib, 3),
         "throughput_profile": throughput_profile,
+        "hidden_size": int(hidden_size),
+        "num_layers": int(num_layers),
+        "bf16": bool(bf16),
+        "async_enabled": bool(async_enabled),
         "recommended_balanced_total_agents": rec_balanced,
         "recommended_max_total_agents": rec_max,
         "total_agents_per_gpu": eff_agents,
@@ -748,7 +959,12 @@ def build_train_command(
         cmd.append(f"--env.seed_offset={seed_offset}")
     if resume_spec:
         cmd.append(f"--base.load_model_path={resume_spec}")
+    if overrides.get("base.eval_episodes") is None:
+        cmd.append("--base.eval_episodes=0")
+    skip_keys = {"vec.total_agents", "train.horizon", "train.minibatch_size"}
     for key in sorted(overrides.keys()):
+        if key in skip_keys:
+            continue
         val = overrides[key]
         if val is None:
             continue
@@ -1160,19 +1376,33 @@ def create_return_bundle(
         dedup.append((arcname, src))
 
     tmp_tar = bundle_path.with_suffix(bundle_path.suffix + f".tmp.{os.getpid()}")
+    slim_level = 0
+    dropped_members: list[str] = []
     try:
         with tarfile.open(tmp_tar, "w:gz", compresslevel=6) as tf:
             for arcname, src in dedup:
                 tf.add(src, arcname=arcname)
         size = tmp_tar.stat().st_size
         if max_bytes > 0 and size > max_bytes:
-            # Drop verbose per-zone raw eval JSONs first if needed to stay under max_bytes.
-            slim = [(a, s) for a, s in dedup if not (a.startswith("eval/eval_z") and a.endswith(".json"))]
+            # Tier 1: drop verbose per-zone raw eval JSONs first.
+            tier1 = [(a, s) for a, s in dedup if not (a.startswith("eval/eval_z") and a.endswith(".json"))]
+            dropped_members.extend(a for a, _ in dedup if a not in {x for x, _ in tier1})
             with tarfile.open(tmp_tar, "w:gz", compresslevel=9) as tf:
-                for arcname, src in slim:
+                for arcname, src in tier1:
                     tf.add(src, arcname=arcname)
             size = tmp_tar.stat().st_size
-            dedup = slim
+            dedup = tier1
+            slim_level = 1
+        if max_bytes > 0 and size > max_bytes:
+            # Tier 2: drop policy.json.gz since it can be deterministically re-exported from .bin + .meta.json.
+            tier2 = [(a, s) for a, s in dedup if a != "policy/policy.json.gz"]
+            dropped_members.extend(a for a, _ in dedup if a not in {x for x, _ in tier2})
+            with tarfile.open(tmp_tar, "w:gz", compresslevel=9) as tf:
+                for arcname, src in tier2:
+                    tf.add(src, arcname=arcname)
+            size = tmp_tar.stat().st_size
+            dedup = tier2
+            slim_level = 2
         if max_bytes > 0 and size > max_bytes:
             raise RuntimeError(
                 f"return bundle {bundle_path} is {size} bytes, exceeding limit {max_bytes} bytes"
@@ -1186,6 +1416,8 @@ def create_return_bundle(
         "bundle_path": str(bundle_path),
         "size_bytes": bundle_path.stat().st_size,
         "max_bytes": int(max_bytes),
+        "slim_level": slim_level,
+        "dropped_members": dropped_members,
         "members": [arc for arc, _ in dedup],
     }
 
@@ -1197,14 +1429,17 @@ def plan_ablation_run(
     trials: list[dict[str, Any]],
     out_root: Path,
     gpu_ids: list[int],
+    gpu_mem_mib: int,
+    layout: dict[str, Any],
+    throughput_profile: str,
     default_gpus_per_trial: int,
-    total_agents: int,
-    horizon: int,
-    minibatch_size: int,
+    default_snapshot_pool_size: int,
+    default_snapshot_start_prob: float,
+    default_total_agents_override: int | None,
+    default_horizon_override: int | None,
+    default_minibatch_size_override: int | None,
     total_timesteps: int,
     stop_at_steps: int | None,
-    layout_hash: str,
-    git_commit: str,
 ) -> list[dict[str, Any]]:
     if not gpu_ids:
         raise ValueError("gpu_ids cannot be empty")
@@ -1215,18 +1450,67 @@ def plan_ablation_run(
 
     planned: list[dict[str, Any]] = []
     n_gpus = len(gpu_ids)
-    cursor = 0
+    # Greedy First-Fit wave packing guarantees zero physical GPU overlap for heterogeneous multi-GPU trials.
+    waves_free: list[list[int]] = []
+
+    obs_size = int(layout["obs_size"])
+    actions = int(layout["actions"])
+    state_bytes = int(layout["state_bytes"])
+    layout_hash = str(layout["layout_hash"])
+    git_commit = str(layout["base_commit"])
+
     for trial in trials:
         t_gpus = trial["gpus"] if trial["gpus"] > 0 else default_gpus_per_trial
         if t_gpus > n_gpus:
             raise ValueError(f"trial '{trial['name']}' requests {t_gpus} GPUs, only {n_gpus} available")
-        if cursor + t_gpus > n_gpus:
-            cursor = 0
-        slot_gpu_offset = gpu_ids[cursor]
-        cursor += t_gpus
+
+        wave_idx = -1
+        for idx, free in enumerate(waves_free):
+            if len(free) >= t_gpus:
+                wave_idx = idx
+                break
+        if wave_idx < 0:
+            wave_idx = len(waves_free)
+            waves_free.append(list(gpu_ids))
+        assigned_gpu_ids = waves_free[wave_idx][:t_gpus]
+        del waves_free[wave_idx][:t_gpus]
+        cuda_visible_devices = ",".join(str(g) for g in assigned_gpu_ids)
 
         run_id = trial["name"]
         cfg_path = trial["config"] or default_config
+        merged_overrides: dict[str, Any] = {
+            "env.snapshot_pool_size": str(default_snapshot_pool_size),
+            "env.snapshot_start_prob": str(default_snapshot_start_prob),
+        }
+        merged_overrides.update(trial["overrides"])
+
+        conc_in = resolve_trial_concurrency_inputs(
+            puffer_dir=puffer_dir,
+            config_path=cfg_path,
+            overrides=merged_overrides,
+            default_snapshot_pool_size=default_snapshot_pool_size,
+            default_horizon_override=default_horizon_override,
+            default_total_agents_override=default_total_agents_override,
+            default_minibatch_size_override=default_minibatch_size_override,
+        )
+        trial_plan = recommend_cluster_concurrency(
+            gpu_count=t_gpus,
+            gpu_mem_mib=gpu_mem_mib,
+            obs_size=obs_size,
+            actions=actions,
+            state_bytes=state_bytes,
+            horizon=conc_in["horizon"],
+            snapshot_pool_size=conc_in["snapshot_pool_size"],
+            async_enabled=conc_in["async_enabled"],
+            bf16=conc_in["bf16"],
+            hidden_size=conc_in["hidden_size"],
+            num_layers=conc_in["num_layers"],
+            throughput_profile=throughput_profile,
+            total_agents_override=conc_in["total_agents_override"],
+            minibatch_size_override=conc_in["minibatch_size_override"],
+            strict_vram=True,
+        )
+
         ckpt_root = out_root / "checkpoints"
         log_root = out_root / "logs"
         cmd = build_train_command(
@@ -1236,26 +1520,30 @@ def plan_ablation_run(
             checkpoint_dir=ckpt_root,
             log_dir=log_root,
             gpus=t_gpus,
-            gpu_offset=slot_gpu_offset,
-            total_agents=total_agents,
-            horizon=horizon,
-            minibatch_size=minibatch_size,
+            gpu_offset=0,
+            total_agents=int(trial_plan["total_agents_per_gpu"]),
+            horizon=int(trial_plan["horizon"]),
+            minibatch_size=int(trial_plan["minibatch_size_per_gpu"]),
             total_timesteps=total_timesteps,
             layout_hash=layout_hash,
             git_commit=git_commit,
             seed=trial["seed"],
             seed_offset=trial["seed_offset"],
             resume_spec="",
-            overrides=trial["overrides"],
+            overrides=merged_overrides,
         )
         planned.append(
             {
                 "name": trial["name"],
                 "run_id": run_id,
                 "config": cfg_path,
+                "wave": wave_idx,
                 "gpus": t_gpus,
-                "gpu_offset": slot_gpu_offset,
-                "gpu_ids": list(range(slot_gpu_offset, slot_gpu_offset + t_gpus)),
+                "gpu_offset": 0,
+                "assigned_gpu_ids": assigned_gpu_ids,
+                "gpu_ids": assigned_gpu_ids,
+                "cuda_visible_devices": cuda_visible_devices,
+                "plan": trial_plan,
                 "checkpoint_dir": str(ckpt_root / "brotato" / run_id),
                 "metrics_csv": str(log_root / "brotato" / f"{run_id}_metrics.csv"),
                 "chars_csv": str(log_root / "brotato" / f"{run_id}_chars.csv"),
@@ -1277,19 +1565,22 @@ def run_ablation(args: argparse.Namespace) -> int:
         config_path=args.config,
         snapshot_pool_size=args.snapshot_pool_size,
         throughput_profile=args.throughput_profile,
-        total_agents_override=args.total_agents,
-        minibatch_size_override=args.minibatch_size,
-        horizon_override=args.horizon,
+        total_agents_override=None,
+        minibatch_size_override=None,
+        horizon_override=None,
         simulated_gpu_count=args.sim_gpus,
         simulated_gpu_mem_mib=args.sim_mem_mib,
         simulated_sm_arch=args.sim_arch,
     )
-    if probe["plan"] is None:
+    if probe["plan"] is None or not probe["gpus"]:
         raise RuntimeError("no GPUs detected; pass --sim-gpus for --dry-run planning")
-    plan = probe["plan"]
     layout = probe["layout"]
 
     gpu_ids = _parse_int_csv(args.gpu_ids) if args.gpu_ids else [int(g["index"]) for g in probe["gpus"]]
+    gpu_mem_by_id = {int(g["index"]): int(g["memory_mib"]) for g in probe["gpus"]}
+    selected_mems = [gpu_mem_by_id[gid] for gid in gpu_ids if gid in gpu_mem_by_id]
+    min_mem_mib = min(selected_mems) if selected_mems else min(int(g["memory_mib"]) for g in probe["gpus"])
+
     trials = load_ablation_manifest(args.preset, Path(args.manifest).resolve() if args.manifest else None)
     planned = plan_ablation_run(
         puffer_dir=puffer_dir,
@@ -1298,28 +1589,50 @@ def run_ablation(args: argparse.Namespace) -> int:
         trials=trials,
         out_root=out_root,
         gpu_ids=gpu_ids,
+        gpu_mem_mib=min_mem_mib,
+        layout=layout,
+        throughput_profile=args.throughput_profile,
         default_gpus_per_trial=args.gpus_per_trial,
-        total_agents=int(plan["total_agents_per_gpu"]),
-        horizon=int(plan["horizon"]),
-        minibatch_size=int(plan["minibatch_size_per_gpu"]),
+        default_snapshot_pool_size=args.snapshot_pool_size,
+        default_snapshot_start_prob=args.snapshot_start_prob,
+        default_total_agents_override=args.total_agents,
+        default_horizon_override=args.horizon,
+        default_minibatch_size_override=args.minibatch_size,
         total_timesteps=int(args.total_timesteps),
         stop_at_steps=args.stop_at_steps,
-        layout_hash=str(layout["layout_hash"]),
-        git_commit=str(layout["base_commit"]),
     )
 
+    wave_groups: dict[int, list[dict[str, Any]]] = {}
+    for spec in planned:
+        wave_groups.setdefault(int(spec["wave"]), []).append(spec)
+    waves_summary = [
+        {
+            "wave": w,
+            "trials": [s["name"] for s in wave_groups[w]],
+            "assigned_gpu_ids": [s["assigned_gpu_ids"] for s in wave_groups[w]],
+        }
+        for w in sorted(wave_groups)
+    ]
+
     if args.dry_run:
-        print(json.dumps({"out_dir": str(out_root), "probe": probe, "trials": planned}, indent=2, ensure_ascii=False))
+        print(
+            json.dumps(
+                {"out_dir": str(out_root), "probe": probe, "waves": waves_summary, "trials": planned},
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
         return 0
 
     out_root.mkdir(parents=True, exist_ok=True)
     eval_zones = _parse_int_csv(args.eval_zones)
     eval_modes = _parse_str_csv(args.eval_modes)
-    slots_per_wave = max(1, len(gpu_ids) // max(1, args.gpus_per_trial))
 
     entries: list[dict[str, Any]] = []
 
     def _exec_trial(spec: dict[str, Any]) -> dict[str, Any]:
+        trial_env = dict(os.environ)
+        trial_env["CUDA_VISIBLE_DEVICES"] = str(spec["cuda_visible_devices"])
         run_res = run_process_with_step_stop(
             cmd=spec["cmd"],
             cwd=puffer_dir,
@@ -1328,46 +1641,55 @@ def run_ablation(args: argparse.Namespace) -> int:
             poll_interval_s=args.poll_interval,
             grace_timeout_s=args.grace_timeout,
             stdout_log=Path(spec["stdout_log"]),
-            env=None,
+            env=trial_env,
         )
         train_metrics = summarize_metrics_csv_tail(Path(spec["metrics_csv"]))
         ckpt_dir = Path(spec["checkpoint_dir"])
         eval_summary: dict[str, Any] = {}
         status = "ok" if run_res["returncode"] == 0 else f"train_rc_{run_res['returncode']}"
         ckpt_path_str = ""
-        if run_res["returncode"] == 0 and ckpt_dir.is_dir() and not args.skip_eval:
+        ckpt_agent_steps: int | None = None
+        if run_res["returncode"] == 0 and ckpt_dir.is_dir():
             ckpt_path = brotato_gpu_eval.resolve_checkpoint_path(ckpt_dir)
             ckpt_path_str = str(ckpt_path)
-            eval_dir = out_root / "eval" / spec["name"]
-            eval_reps = run_parallel_gpu_evals(
-                puffer_dir=puffer_dir,
-                bin_path=bin_path,
-                config_path=spec["config"],
-                checkpoint=ckpt_path,
-                gpu_ids=spec["gpu_ids"],
-                zones=eval_zones,
-                modes=eval_modes,
-                characters=args.eval_characters,
-                seeds=args.eval_seeds,
-                danger=args.eval_danger,
-                endless=True,
-                batch_size=args.eval_batch_size,
-                out_dir=eval_dir,
-            )
-            eval_summary = aggregate_eval_reports(eval_reps)
+            ckpt_agent_steps = read_checkpoint_agent_steps(ckpt_path)
+            if train_metrics.get("end_step") is None and ckpt_agent_steps is not None:
+                train_metrics["end_step"] = ckpt_agent_steps
+            if not args.skip_eval:
+                eval_dir = out_root / "eval" / spec["name"]
+                eval_reps = run_parallel_gpu_evals(
+                    puffer_dir=puffer_dir,
+                    bin_path=bin_path,
+                    config_path=spec["config"],
+                    checkpoint=ckpt_path,
+                    gpu_ids=spec["assigned_gpu_ids"],
+                    zones=eval_zones,
+                    modes=eval_modes,
+                    characters=args.eval_characters,
+                    seeds=args.eval_seeds,
+                    danger=args.eval_danger,
+                    endless=True,
+                    batch_size=args.eval_batch_size,
+                    out_dir=eval_dir,
+                )
+                eval_summary = aggregate_eval_reports(eval_reps)
         return {
             "name": spec["name"],
             "status": status,
-            "gpu_ids": spec["gpu_ids"],
+            "wave": spec["wave"],
+            "assigned_gpu_ids": spec["assigned_gpu_ids"],
+            "gpu_ids": spec["assigned_gpu_ids"],
+            "cuda_visible_devices": spec["cuda_visible_devices"],
+            "plan": spec["plan"],
             "checkpoint": ckpt_path_str,
+            "checkpoint_agent_steps": ckpt_agent_steps,
             "train_run": run_res,
             "train_metrics": train_metrics,
             "eval": eval_summary,
         }
 
-    # Execute wave-by-wave so concurrent GPU slices never overlap.
-    for start in range(0, len(planned), slots_per_wave):
-        wave = planned[start : start + slots_per_wave]
+    for wave_idx in sorted(wave_groups):
+        wave = wave_groups[wave_idx]
         with ThreadPoolExecutor(max_workers=len(wave)) as pool:
             futs = [pool.submit(_exec_trial, spec) for spec in wave]
             for fut in as_completed(futs):
@@ -1381,7 +1703,7 @@ def run_ablation(args: argparse.Namespace) -> int:
     lb_json = out_root / "leaderboard.json"
     lb_md.write_text(md_text, encoding="utf-8")
     lb_json.write_text(
-        json.dumps({"out_dir": str(out_root), "ranked": ranked}, indent=2, ensure_ascii=False) + "\n",
+        json.dumps({"out_dir": str(out_root), "waves": waves_summary, "ranked": ranked}, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
     print(md_text)
@@ -1395,28 +1717,6 @@ def run_cluster_train(args: argparse.Namespace) -> int:
     run_id = args.run_id or f"a100_all74_allzones_{_utc_stamp()}"
     out_root = Path(args.out_dir).resolve() if args.out_dir else (puffer_dir / "runs" / run_id)
 
-    probe = probe_cluster(
-        puffer_dir=puffer_dir,
-        config_path=args.config,
-        snapshot_pool_size=args.snapshot_pool_size,
-        throughput_profile=args.throughput_profile,
-        total_agents_override=args.total_agents,
-        minibatch_size_override=args.minibatch_size,
-        horizon_override=args.horizon,
-        simulated_gpu_count=args.sim_gpus,
-        simulated_gpu_mem_mib=args.sim_mem_mib,
-        simulated_sm_arch=args.sim_arch,
-    )
-    if probe["plan"] is None:
-        raise RuntimeError("no GPUs detected; pass --sim-gpus for --dry-run planning")
-    plan = probe["plan"]
-    layout = probe["layout"]
-
-    detected_gpus = int(probe["gpu_count"])
-    use_gpus = int(args.gpus) if args.gpus is not None else detected_gpus
-    if use_gpus <= 0 or use_gpus > detected_gpus:
-        raise ValueError(f"--gpus ({use_gpus}) must be in 1..{detected_gpus}")
-
     overrides: dict[str, Any] = {
         "env.snapshot_pool_size": str(args.snapshot_pool_size),
         "env.snapshot_start_prob": str(args.snapshot_start_prob),
@@ -1427,6 +1727,74 @@ def run_cluster_train(args: argparse.Namespace) -> int:
         k, v = kv.split("=", 1)
         overrides[k.strip()] = v.strip()
 
+    probe = probe_cluster(
+        puffer_dir=puffer_dir,
+        config_path=args.config,
+        snapshot_pool_size=args.snapshot_pool_size,
+        throughput_profile=args.throughput_profile,
+        total_agents_override=None,
+        minibatch_size_override=None,
+        horizon_override=None,
+        simulated_gpu_count=args.sim_gpus,
+        simulated_gpu_mem_mib=args.sim_mem_mib,
+        simulated_sm_arch=args.sim_arch,
+    )
+    if probe["plan"] is None or not probe["gpus"]:
+        raise RuntimeError("no GPUs detected; pass --sim-gpus for --dry-run planning")
+    layout = probe["layout"]
+
+    detected_gpu_ids = [int(g["index"]) for g in probe["gpus"]]
+    gpu_mem_by_id = {int(g["index"]): int(g["memory_mib"]) for g in probe["gpus"]}
+    if args.gpu_ids:
+        explicit_gpu_ids = _parse_int_csv(args.gpu_ids)
+        if not explicit_gpu_ids:
+            raise ValueError("--gpu-ids cannot be empty")
+        use_gpus = int(args.gpus) if args.gpus is not None else len(explicit_gpu_ids)
+        if use_gpus <= 0 or use_gpus > len(explicit_gpu_ids):
+            raise ValueError(f"--gpus ({use_gpus}) must be in 1..{len(explicit_gpu_ids)}")
+        assigned_gpu_ids = explicit_gpu_ids[:use_gpus]
+    else:
+        detected_gpus = len(detected_gpu_ids)
+        use_gpus = int(args.gpus) if args.gpus is not None else detected_gpus
+        if use_gpus <= 0 or use_gpus > detected_gpus:
+            raise ValueError(f"--gpus ({use_gpus}) must be in 1..{detected_gpus}")
+        if args.gpu_offset < 0 or args.gpu_offset + use_gpus > detected_gpus:
+            raise ValueError(
+                f"--gpu-offset ({args.gpu_offset}) + --gpus ({use_gpus}) exceeds detected GPUs ({detected_gpus})"
+            )
+        assigned_gpu_ids = detected_gpu_ids[args.gpu_offset : args.gpu_offset + use_gpus]
+
+    selected_mems = [gpu_mem_by_id[gid] for gid in assigned_gpu_ids if gid in gpu_mem_by_id]
+    min_mem_mib = min(selected_mems) if selected_mems else min(int(g["memory_mib"]) for g in probe["gpus"])
+    conc_in = resolve_trial_concurrency_inputs(
+        puffer_dir=puffer_dir,
+        config_path=args.config,
+        overrides=overrides,
+        default_snapshot_pool_size=args.snapshot_pool_size,
+        default_horizon_override=args.horizon,
+        default_total_agents_override=args.total_agents,
+        default_minibatch_size_override=args.minibatch_size,
+    )
+    plan = recommend_cluster_concurrency(
+        gpu_count=use_gpus,
+        gpu_mem_mib=min_mem_mib,
+        obs_size=int(layout["obs_size"]),
+        actions=int(layout["actions"]),
+        state_bytes=int(layout["state_bytes"]),
+        horizon=conc_in["horizon"],
+        snapshot_pool_size=conc_in["snapshot_pool_size"],
+        async_enabled=conc_in["async_enabled"],
+        bf16=conc_in["bf16"],
+        hidden_size=conc_in["hidden_size"],
+        num_layers=conc_in["num_layers"],
+        throughput_profile=args.throughput_profile,
+        total_agents_override=conc_in["total_agents_override"],
+        minibatch_size_override=conc_in["minibatch_size_override"],
+        strict_vram=True,
+    )
+    probe["plan"] = plan
+
+    cuda_visible_devices = ",".join(str(g) for g in assigned_gpu_ids)
     ckpt_root = out_root / "checkpoints"
     log_root = out_root / "logs"
     cmd = build_train_command(
@@ -1436,7 +1804,7 @@ def run_cluster_train(args: argparse.Namespace) -> int:
         checkpoint_dir=ckpt_root,
         log_dir=log_root,
         gpus=use_gpus,
-        gpu_offset=args.gpu_offset,
+        gpu_offset=0,
         total_agents=int(plan["total_agents_per_gpu"]),
         horizon=int(plan["horizon"]),
         minibatch_size=int(plan["minibatch_size_per_gpu"]),
@@ -1453,10 +1821,13 @@ def run_cluster_train(args: argparse.Namespace) -> int:
         "run_id": run_id,
         "out_dir": str(out_root),
         "gpus": use_gpus,
-        "gpu_offset": int(args.gpu_offset),
+        "gpu_offset": 0,
+        "assigned_gpu_ids": assigned_gpu_ids,
+        "cuda_visible_devices": cuda_visible_devices,
         "cluster_total_agents": int(plan["total_agents_per_gpu"]) * use_gpus,
         "stop_at_steps": args.stop_at_steps,
         "resume": args.resume or None,
+        "plan": plan,
         "cmd": cmd,
         "probe": probe,
     }
@@ -1470,6 +1841,8 @@ def run_cluster_train(args: argparse.Namespace) -> int:
     effective_ini = log_root / "brotato" / f"{run_id}.ini"
     stdout_log = out_root / "train.log"
 
+    train_env = dict(os.environ)
+    train_env["CUDA_VISIBLE_DEVICES"] = cuda_visible_devices
     train_res = run_process_with_step_stop(
         cmd=cmd,
         cwd=puffer_dir,
@@ -1478,7 +1851,7 @@ def run_cluster_train(args: argparse.Namespace) -> int:
         poll_interval_s=args.poll_interval,
         grace_timeout_s=args.grace_timeout,
         stdout_log=stdout_log,
-        env=None,
+        env=train_env,
     )
     if train_res["returncode"] != 0:
         raise RuntimeError(
@@ -1487,6 +1860,7 @@ def run_cluster_train(args: argparse.Namespace) -> int:
 
     ckpt_dir = ckpt_root / "brotato" / run_id
     ckpt_path = brotato_gpu_eval.resolve_checkpoint_path(ckpt_dir)
+    ckpt_agent_steps = read_checkpoint_agent_steps(ckpt_path)
     cfg_abs = (puffer_dir / args.config).resolve() if not Path(args.config).is_absolute() else Path(args.config)
 
     policy_gz = out_root / "policy" / f"{run_id}_policy.json.gz"
@@ -1499,7 +1873,6 @@ def run_cluster_train(args: argparse.Namespace) -> int:
     eval_agg: dict[str, Any] = {}
 
     if not args.skip_eval:
-        eval_gpu_ids = list(range(args.gpu_offset, args.gpu_offset + use_gpus))
         eval_zones = _parse_int_csv(args.eval_zones)
         eval_modes = _parse_str_csv(args.eval_modes)
         eval_reps = run_parallel_gpu_evals(
@@ -1507,10 +1880,10 @@ def run_cluster_train(args: argparse.Namespace) -> int:
             bin_path=bin_path,
             config_path=args.config,
             checkpoint=ckpt_path,
-            gpu_ids=eval_gpu_ids,
+            gpu_ids=assigned_gpu_ids,
             zones=eval_zones,
             modes=eval_modes,
-            characters="all",
+            characters=args.eval_characters,
             seeds=args.eval_seeds,
             danger=args.eval_danger,
             endless=True,
@@ -1518,12 +1891,17 @@ def run_cluster_train(args: argparse.Namespace) -> int:
             out_dir=eval_dir,
         )
         eval_agg = aggregate_eval_reports(eval_reps)
+        train_metrics = summarize_metrics_csv_tail(metrics_csv)
+        if train_metrics.get("end_step") is None and ckpt_agent_steps is not None:
+            train_metrics["end_step"] = ckpt_agent_steps
         eval_summary_json.write_text(
             json.dumps(
                 {
                     "run_id": run_id,
+                    "assigned_gpu_ids": assigned_gpu_ids,
                     "checkpoint": str(ckpt_path),
-                    "train_metrics": summarize_metrics_csv_tail(metrics_csv),
+                    "checkpoint_agent_steps": ckpt_agent_steps,
+                    "train_metrics": train_metrics,
                     "eval": eval_agg,
                 },
                 indent=2,
@@ -1533,9 +1911,9 @@ def run_cluster_train(args: argparse.Namespace) -> int:
             encoding="utf-8",
         )
         md_lines = [
-            f"# {run_id} 全 74 角色 × 3 地图评估汇总",
+            f"# {run_id} 评估汇总 ({args.eval_characters} × 3 地图)",
             "",
-            f"- Checkpoint: `{ckpt_path.name}` (`layout_hash={layout['layout_hash'][:12]}`)",
+            f"- Checkpoint: `{ckpt_path.name}` (`agent_steps={ckpt_agent_steps}`, `layout_hash={layout['layout_hash'][:12]}`)",
             f"- 宏均波次: `{_fmt_opt(eval_agg.get('macro_mean_wave'), '%.2f')}`, "
             f"p10/p50/p90: `{_fmt_opt(eval_agg.get('p10_wave'), '%.2f')}` / "
             f"`{_fmt_opt(eval_agg.get('p50_wave'), '%.2f')}` / "
@@ -1573,8 +1951,11 @@ def run_cluster_train(args: argparse.Namespace) -> int:
 
     summary = {
         "run_id": run_id,
+        "assigned_gpu_ids": assigned_gpu_ids,
+        "cuda_visible_devices": cuda_visible_devices,
         "train_run": train_res,
         "checkpoint": str(ckpt_path),
+        "checkpoint_agent_steps": ckpt_agent_steps,
         "policy_export": export_info,
         "eval_summary": eval_agg,
         "bundle": bundle_info,
@@ -1622,6 +2003,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_abl.add_argument("--minibatch-size", type=int, default=None)
     p_abl.add_argument("--horizon", type=int, default=None)
     p_abl.add_argument("--snapshot-pool-size", type=int, default=DEFAULT_SNAPSHOT_POOL_SIZE)
+    p_abl.add_argument("--snapshot-start-prob", type=float, default=DEFAULT_SNAPSHOT_START_PROB)
     p_abl.add_argument("--total-timesteps", type=int, default=4_000_000_000)
     p_abl.add_argument("--stop-at-steps", type=int, default=None)
     p_abl.add_argument("--poll-interval", type=float, default=2.0)
@@ -1644,6 +2026,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--bin-path", default="")
     p_tr.add_argument("--out-dir", default="")
     p_tr.add_argument("--gpus", type=int, default=None)
+    p_tr.add_argument("--gpu-ids", default="")
     p_tr.add_argument("--gpu-offset", type=int, default=0)
     p_tr.add_argument("--throughput-profile", choices=("balanced", "max"), default="balanced")
     p_tr.add_argument("--total-agents", type=int, default=None)
@@ -1659,6 +2042,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--override", action="append", default=[])
     p_tr.add_argument("--poll-interval", type=float, default=2.0)
     p_tr.add_argument("--grace-timeout", type=float, default=180.0)
+    p_tr.add_argument("--eval-characters", default="all")
     p_tr.add_argument("--eval-zones", default="0,1,2")
     p_tr.add_argument("--eval-modes", default="argmax,sample")
     p_tr.add_argument("--eval-seeds", type=int, default=8)

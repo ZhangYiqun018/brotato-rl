@@ -1455,6 +1455,165 @@ static void run_dp_rank_seed_isolation_and_resume_test(const char* tmp_dir) {
     }
 }
 
+static int read_file_contains(const char* path, const char* needle) {
+    FILE* fp = fopen(path, "rb");
+    if (!fp) return 0;
+    fseek(fp, 0, SEEK_END);
+    long sz = ftell(fp);
+    if (sz <= 0) {
+        fclose(fp);
+        return 0;
+    }
+    fseek(fp, 0, SEEK_SET);
+    std::vector<char> buf((size_t)sz + 1, 0);
+    size_t nread = fread(buf.data(), 1, (size_t)sz, fp);
+    fclose(fp);
+    buf[nread] = '\0';
+    return strstr(buf.data(), needle) != NULL ? 1 : 0;
+}
+
+static void run_cross_world_size_resume_test(const char* tmp_dir) {
+    const int total_agents = 16;
+    const int horizon = 16;
+    const int minibatch_size = 256;
+    const char* test_hash = "05fff4189455f74010c5de87b8c59f6581c9f51d5478cdf43d8f5fdcb3f532b8";
+
+    TrainContext ctx_ws1 = {.rank = 0, .world_size = 1, .gpu_id = 0, .artifact_owner = 1, .nccl_id = NULL};
+    TrainContext ctx_ws4 = {.rank = 0, .world_size = 4, .gpu_id = 0, .artifact_owner = 1, .nccl_id = NULL};
+
+    auto init_ws_ini = [&](Ini* ini, int seed, const char* run_id) {
+        init_minimal_ini(ini, total_agents, horizon, minibatch_size, seed, run_id, test_hash);
+        puf_ini_put(ini, "train.total_timesteps", "8192");
+        puf_ini_put(ini, "env.rw_decay_steps", "8192");
+    };
+
+    // Case 1: world_size 1 -> 4 (4 epochs at ws=1 => 1024 cluster steps => 256 local steps, epoch=1 at ws=4).
+    char ckpt_1to4[1024];
+    snprintf(ckpt_1to4, sizeof(ckpt_1to4), "%s/0000000000001024_ws1.bin", tmp_dir);
+    float lr_ws1 = 0.0f, ent_ws1 = 0.0f;
+    std::vector<float> decay_ws1;
+    {
+        Ini ini_1 = {0};
+        init_ws_ini(&ini_1, 81, "resume_ws1_to_ws4");
+        PuffeRL* p1 = create_pufferl(&ini_1, &ctx_ws1);
+        check_cond(p1->dp_stop_d == NULL, "world_size=1 leaves dp_stop_d NULL");
+        for (int ep = 0; ep < 4; ep++) {
+            rollouts(p1);
+            train_impl(p1, NULL);
+        }
+        puf_sync_schedules(p1, p1->default_stream);
+        puf_sync_env_step(p1);
+        cudaDeviceSynchronize();
+        check_cond(p1->global_step == 1024 && p1->epoch == 4,
+            "ws=1 saved at global_step=1024, epoch=4");
+        assert(cudaMemcpy(&lr_ws1, p1->muon.lr, sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess);
+        assert(cudaMemcpy(&ent_ws1, p1->ppo_bufs.ent_coef, sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess);
+        dump_env_decay_mult(p1, decay_ws1);
+
+        puf_save_weights(p1, ckpt_1to4);
+        puf_save_train_state(&ini_1, p1, ckpt_1to4);
+        close_pufferl(p1);
+        puf_ini_free(&ini_1);
+    }
+
+    char meta_1to4[1056];
+    snprintf(meta_1to4, sizeof(meta_1to4), "%s.meta.json", ckpt_1to4);
+    check_cond(read_file_contains(meta_1to4, "\"world_size\": 1")
+            && read_file_contains(meta_1to4, "\"global_step\": 1024")
+            && read_file_contains(meta_1to4, "\"agent_steps\": 1024"),
+        "ws=1 .meta.json records world_size=1, global_step=1024, agent_steps=1024");
+
+    {
+        Ini ini_4 = {0};
+        init_ws_ini(&ini_4, 82, "resume_ws1_to_ws4");
+        PuffeRL* p4 = create_pufferl(&ini_4, &ctx_ws4);
+        check_cond(p4->dp_stop_d != NULL, "world_size=4 allocates device dp_stop_d");
+        check_cond(puf_resume_train_checkpoint(&ini_4, p4, ckpt_1to4) == 1,
+            "cross-world-size (1->4) resume succeeded");
+        check_cond(p4->global_step == 256
+                && p4->global_step * p4->hypers.world_size == 1024
+                && p4->last_log_step == 256
+                && p4->epoch == 1,
+            "cross-world-size (1->4) preserves exact cluster agent_steps=1024 (local=256, epoch=1)");
+
+        float lr_res = 0.0f, ent_res = 0.0f;
+        assert(cudaMemcpy(&lr_res, p4->muon.lr, sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess);
+        assert(cudaMemcpy(&ent_res, p4->ppo_bufs.ent_coef, sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess);
+        check_cond(fabsf(lr_res - lr_ws1) < 1e-7f && fabsf(ent_res - ent_ws1) < 1e-7f,
+            "cross-world-size (1->4) LR and ent_coef annealing continuity exact");
+
+        std::vector<float> decay_res;
+        dump_env_decay_mult(p4, decay_res);
+        check_cond(decay_res.size() == decay_ws1.size() && fabsf(decay_res[0] - decay_ws1[0]) < 1e-6f,
+            "cross-world-size (1->4) rw_decay_mult continuity exact");
+
+        close_pufferl(p4);
+        puf_ini_free(&ini_4);
+    }
+
+    // Case 2: world_size 4 -> 1 (2 epochs at ws=4 => 512 local steps, 2048 cluster steps => 2048 local steps, epoch=8 at ws=1).
+    char ckpt_4to1[1024];
+    snprintf(ckpt_4to1, sizeof(ckpt_4to1), "%s/0000000000000512_ws4.bin", tmp_dir);
+    float lr_ws4 = 0.0f, ent_ws4 = 0.0f;
+    std::vector<float> decay_ws4;
+    {
+        Ini ini_4 = {0};
+        init_ws_ini(&ini_4, 91, "resume_ws4_to_ws1");
+        PuffeRL* p4 = create_pufferl(&ini_4, &ctx_ws4);
+        for (int ep = 0; ep < 2; ep++) {
+            rollouts(p4);
+            train_impl(p4, NULL);
+        }
+        puf_sync_schedules(p4, p4->default_stream);
+        puf_sync_env_step(p4);
+        cudaDeviceSynchronize();
+        check_cond(p4->global_step == 512 && p4->epoch == 2,
+            "ws=4 saved at global_step=512, epoch=2 (agent_steps=2048)");
+        assert(cudaMemcpy(&lr_ws4, p4->muon.lr, sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess);
+        assert(cudaMemcpy(&ent_ws4, p4->ppo_bufs.ent_coef, sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess);
+        dump_env_decay_mult(p4, decay_ws4);
+
+        puf_save_weights(p4, ckpt_4to1);
+        puf_save_train_state(&ini_4, p4, ckpt_4to1);
+        close_pufferl(p4);
+        puf_ini_free(&ini_4);
+    }
+
+    char meta_4to1[1056];
+    snprintf(meta_4to1, sizeof(meta_4to1), "%s.meta.json", ckpt_4to1);
+    check_cond(read_file_contains(meta_4to1, "\"world_size\": 4")
+            && read_file_contains(meta_4to1, "\"global_step\": 512")
+            && read_file_contains(meta_4to1, "\"agent_steps\": 2048"),
+        "ws=4 .meta.json records world_size=4, global_step=512, agent_steps=2048");
+
+    {
+        Ini ini_1 = {0};
+        init_ws_ini(&ini_1, 92, "resume_ws4_to_ws1");
+        PuffeRL* p1 = create_pufferl(&ini_1, &ctx_ws1);
+        check_cond(puf_resume_train_checkpoint(&ini_1, p1, ckpt_4to1) == 1,
+            "cross-world-size (4->1) resume succeeded");
+        check_cond(p1->global_step == 2048
+                && p1->global_step * p1->hypers.world_size == 2048
+                && p1->last_log_step == 2048
+                && p1->epoch == 8,
+            "cross-world-size (4->1) preserves exact cluster agent_steps=2048 (local=2048, epoch=8)");
+
+        float lr_res = 0.0f, ent_res = 0.0f;
+        assert(cudaMemcpy(&lr_res, p1->muon.lr, sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess);
+        assert(cudaMemcpy(&ent_res, p1->ppo_bufs.ent_coef, sizeof(float), cudaMemcpyDeviceToHost) == cudaSuccess);
+        check_cond(fabsf(lr_res - lr_ws4) < 1e-7f && fabsf(ent_res - ent_ws4) < 1e-7f,
+            "cross-world-size (4->1) LR and ent_coef annealing continuity exact");
+
+        std::vector<float> decay_res;
+        dump_env_decay_mult(p1, decay_res);
+        check_cond(decay_res.size() == decay_ws4.size() && fabsf(decay_res[0] - decay_ws4[0]) < 1e-6f,
+            "cross-world-size (4->1) rw_decay_mult continuity exact");
+
+        close_pufferl(p1);
+        puf_ini_free(&ini_1);
+    }
+}
+
 int main(int argc, char** argv) {
     setbuf(stdout, NULL);
     if (argc == 4 && strcmp(argv[1], "--try-resume") == 0) {
@@ -1493,6 +1652,7 @@ int main(int argc, char** argv) {
     run_curriculum_and_roster_joint_resume_test(tmp_dir);
     run_allzones_resume_test(tmp_dir);
     run_dp_rank_seed_isolation_and_resume_test(tmp_dir);
+    run_cross_world_size_resume_test(tmp_dir);
 
     printf("test_brotato_resume: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -21,6 +21,7 @@ for _p in (str(TOOLS_DIR), str(POLICY_DIR)):
         sys.path.insert(0, _p)
 
 import brotato_a100_cluster  # noqa: E402
+import brotato_gpu_eval  # noqa: E402
 import brotato_train_meta  # noqa: E402
 import export_policy  # noqa: E402
 
@@ -231,8 +232,11 @@ class TestBrotatoA100Cluster(unittest.TestCase):
         )
         abl_out = json.loads(res_abl.stdout)
         self.assertEqual(len(abl_out["trials"]), 8)
-        offsets = [t["gpu_offset"] for t in abl_out["trials"]]
-        self.assertEqual(offsets, [0, 1, 2, 3, 4, 5, 6, 7])
+        self.assertEqual([t["gpu_offset"] for t in abl_out["trials"]], [0] * 8)
+        self.assertEqual([t["assigned_gpu_ids"] for t in abl_out["trials"]], [[i] for i in range(8)])
+        self.assertEqual([t["cuda_visible_devices"] for t in abl_out["trials"]], [str(i) for i in range(8)])
+        self.assertIn("--base.gpu_offset=0", abl_out["trials"][3]["cmd"])
+        self.assertIn("--base.eval_episodes=0", abl_out["trials"][3]["cmd"])
         self.assertIn("--env.seed_offset=300000", abl_out["trials"][3]["cmd"])
         self.assertIn("--train.gpus=1", abl_out["trials"][3]["cmd"])
 
@@ -260,7 +264,12 @@ class TestBrotatoA100Cluster(unittest.TestCase):
             check=True,
         )
         abl_2g = json.loads(res_abl_2g.stdout)
-        self.assertEqual([t["gpu_offset"] for t in abl_2g["trials"][:4]], [0, 2, 4, 6])
+        self.assertEqual(
+            [t["assigned_gpu_ids"] for t in abl_2g["trials"][:4]],
+            [[0, 1], [2, 3], [4, 5], [6, 7]],
+        )
+        self.assertEqual([t["wave"] for t in abl_2g["trials"]], [0, 0, 0, 0, 1, 1, 1, 1])
+        self.assertIn("--base.gpu_offset=0", abl_2g["trials"][0]["cmd"])
         self.assertIn("--train.gpus=2", abl_2g["trials"][0]["cmd"])
 
         res_tr = subprocess.run(
@@ -290,9 +299,13 @@ class TestBrotatoA100Cluster(unittest.TestCase):
         )
         tr_out = json.loads(res_tr.stdout)
         self.assertEqual(tr_out["gpus"], 8)
+        self.assertEqual(tr_out["assigned_gpu_ids"], [0, 1, 2, 3, 4, 5, 6, 7])
+        self.assertEqual(tr_out["cuda_visible_devices"], "0,1,2,3,4,5,6,7")
         self.assertEqual(tr_out["cluster_total_agents"], 131072)
         cmd = tr_out["cmd"]
         self.assertIn("--train.gpus=8", cmd)
+        self.assertIn("--base.gpu_offset=0", cmd)
+        self.assertIn("--base.eval_episodes=0", cmd)
         self.assertIn("--config=config/brotato_d6_endless_all74_allzones_v3.ini", cmd)
         self.assertIn("--env.snapshot_pool_size=128", cmd)
         self.assertIn("--env.snapshot_start_prob=0.25", cmd)
@@ -542,6 +555,376 @@ class TestBrotatoA100Cluster(unittest.TestCase):
             self.assertIn(f"logs/{chars_csv.name}", names)
             self.assertIn("eval/eval_summary.md", names)
             self.assertFalse(any(name.endswith(".state") for name in names))
+
+    def test_v32_arch_horizon_8gpu_40gb_and_80gb_replanning(self) -> None:
+        script = str(TOOLS_DIR / "brotato_a100_cluster.py")
+        expected_names = [
+            "arch_h256_l2_T128",
+            "arch_h512_l2_T128",
+            "arch_h512_l3_T128",
+            "arch_h768_l2_T128",
+            "arch_h256_l2_T256",
+            "arch_h512_l2_T256",
+            "arch_h512_l2_snap40",
+            "arch_h512_l2_temp35_ent8e4",
+        ]
+
+        for mem_mib in (40960, 81920):
+            mem_gib = mem_mib / 1024.0
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    script,
+                    "--puffer-dir",
+                    str(PUFFER_DIR),
+                    "ablate",
+                    "--preset",
+                    "v32_arch_horizon_8gpu",
+                    "--sim-gpus",
+                    "8",
+                    "--sim-mem-mib",
+                    str(mem_mib),
+                    "--sim-arch",
+                    "sm_80",
+                    "--dry-run",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            out = json.loads(res.stdout)
+            trials = out["trials"]
+            self.assertEqual([t["name"] for t in trials], expected_names)
+            by_name = {t["name"]: t for t in trials}
+
+            for t in trials:
+                p = t["plan"]
+                vram = p["vram_estimate"]["estimated_total_gib"]
+                self.assertLessEqual(
+                    vram,
+                    mem_gib * 0.98,
+                    f"{t['name']} at {mem_mib} MiB exceeded 98% VRAM: {vram} GiB",
+                )
+                brotato_a100_cluster.validate_divisibility(
+                    p["total_agents_per_gpu"],
+                    p["horizon"],
+                    p["minibatch_size_per_gpu"],
+                    p["bf16"],
+                )
+                self.assertIn("--base.gpu_offset=0", t["cmd"])
+                self.assertIn("--base.eval_episodes=0", t["cmd"])
+                self.assertIn("--env.snapshot_pool_size=128", t["cmd"])
+
+            self.assertIn("--env.snapshot_start_prob=0.25", by_name["arch_h256_l2_T128"]["cmd"])
+            self.assertIn("--env.snapshot_start_prob=0.40", by_name["arch_h512_l2_snap40"]["cmd"])
+            self.assertIn("--env.roster_temperature=3.5", by_name["arch_h512_l2_temp35_ent8e4"]["cmd"])
+            self.assertIn("--train.ent_coef=0.0008", by_name["arch_h512_l2_temp35_ent8e4"]["cmd"])
+
+            if mem_mib == 40960:
+                self.assertEqual(by_name["arch_h256_l2_T128"]["plan"]["total_agents_per_gpu"], 16384)
+                for heavier in (
+                    "arch_h512_l2_T128",
+                    "arch_h512_l3_T128",
+                    "arch_h768_l2_T128",
+                    "arch_h256_l2_T256",
+                    "arch_h512_l2_T256",
+                ):
+                    self.assertLess(
+                        by_name[heavier]["plan"]["total_agents_per_gpu"],
+                        16384,
+                        f"expected {heavier} to scale down total_agents on 40GB A100",
+                    )
+                self.assertEqual(by_name["arch_h256_l2_T256"]["plan"]["horizon"], 256)
+                self.assertEqual(by_name["arch_h512_l2_T256"]["plan"]["horizon"], 256)
+
+        # Verify train --override also triggers per-run VRAM/divisibility replanning on 40GB A100.
+        res_tr_ov = subprocess.run(
+            [
+                sys.executable,
+                script,
+                "--puffer-dir",
+                str(PUFFER_DIR),
+                "train",
+                "--run-id",
+                "ov_replan_40gb",
+                "--sim-gpus",
+                "8",
+                "--sim-mem-mib",
+                "40960",
+                "--sim-arch",
+                "sm_80",
+                "--override",
+                "policy.hidden_size=512",
+                "--override",
+                "policy.num_layers=3",
+                "--override",
+                "train.horizon=256",
+                "--dry-run",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        tr_ov = json.loads(res_tr_ov.stdout)
+        self.assertEqual(tr_ov["plan"]["horizon"], 256)
+        self.assertEqual(tr_ov["plan"]["hidden_size"], 512)
+        self.assertEqual(tr_ov["plan"]["num_layers"], 3)
+        self.assertLess(tr_ov["plan"]["total_agents_per_gpu"], 16384)
+        self.assertLessEqual(tr_ov["plan"]["vram_estimate"]["estimated_total_gib"], 40.0 * 0.98)
+        brotato_a100_cluster.validate_divisibility(
+            tr_ov["plan"]["total_agents_per_gpu"],
+            tr_ov["plan"]["horizon"],
+            tr_ov["plan"]["minibatch_size_per_gpu"],
+            True,
+        )
+
+    def test_noncontiguous_gpu_ids_and_heterogeneous_wave_packing(self) -> None:
+        script = str(TOOLS_DIR / "brotato_a100_cluster.py")
+        manifest = {
+            "experiments": [
+                {"name": "h_2g_a", "gpus": 2, "overrides": {"policy.hidden_size": "512"}},
+                {"name": "h_1g_a", "gpus": 1, "overrides": {}},
+                {"name": "h_2g_b", "gpus": 2, "overrides": {"train.horizon": "256"}},
+                {"name": "h_1g_b", "gpus": 1, "overrides": {"base.eval_episodes": "8"}},
+                {"name": "h_2g_c", "gpus": 2, "overrides": {"policy.hidden_size": "768"}},
+            ]
+        }
+        with tempfile.TemporaryDirectory(prefix="bt_a100_hetero_") as td:
+            mpath = Path(td) / "manifest.json"
+            mpath.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    script,
+                    "--puffer-dir",
+                    str(PUFFER_DIR),
+                    "ablate",
+                    "--manifest",
+                    str(mpath),
+                    "--gpu-ids",
+                    "0,2,4,6",
+                    "--sim-gpus",
+                    "8",
+                    "--sim-mem-mib",
+                    "40960",
+                    "--sim-arch",
+                    "sm_80",
+                    "--dry-run",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            out = json.loads(res.stdout)
+            trials = out["trials"]
+            allowed = {0, 2, 4, 6}
+            wave_used: dict[int, set[int]] = {}
+            by_name = {t["name"]: t for t in trials}
+
+            for t in trials:
+                assigned = t["assigned_gpu_ids"]
+                self.assertEqual(len(assigned), t["gpus"])
+                self.assertTrue(set(assigned).issubset(allowed))
+                self.assertEqual(t["cuda_visible_devices"], ",".join(str(g) for g in assigned))
+                self.assertEqual(t["gpu_offset"], 0)
+                self.assertIn("--base.gpu_offset=0", t["cmd"])
+                w = int(t["wave"])
+                used = wave_used.setdefault(w, set())
+                self.assertTrue(
+                    used.isdisjoint(assigned),
+                    f"wave {w} GPU overlap: existing={used}, trial={t['name']} assigned={assigned}",
+                )
+                used.update(assigned)
+
+            # First-Fit wave packing packs h_2g_a ([0,2]) + h_1g_a ([4]) + h_1g_b ([6]) into wave 0,
+            # and h_2g_b ([0,2]) + h_2g_c ([4,6]) into wave 1.
+            self.assertEqual(by_name["h_2g_a"]["wave"], 0)
+            self.assertEqual(by_name["h_1g_a"]["wave"], 0)
+            self.assertEqual(by_name["h_1g_b"]["wave"], 0)
+            self.assertEqual(by_name["h_2g_b"]["wave"], 1)
+            self.assertEqual(by_name["h_2g_c"]["wave"], 1)
+            self.assertIn("--base.eval_episodes=8", by_name["h_1g_b"]["cmd"])
+            self.assertNotIn("--base.eval_episodes=0", by_name["h_1g_b"]["cmd"])
+
+        # Non-contiguous --gpu-ids on train subcommand.
+        res_tr = subprocess.run(
+            [
+                sys.executable,
+                script,
+                "--puffer-dir",
+                str(PUFFER_DIR),
+                "train",
+                "--run-id",
+                "noncontig_train",
+                "--gpu-ids",
+                "0,2,4,6",
+                "--gpus",
+                "2",
+                "--eval-characters",
+                "demon,bull,soldier",
+                "--override",
+                "base.eval_episodes=4",
+                "--sim-gpus",
+                "8",
+                "--sim-mem-mib",
+                "40960",
+                "--sim-arch",
+                "sm_80",
+                "--dry-run",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        tr_out = json.loads(res_tr.stdout)
+        self.assertEqual(tr_out["assigned_gpu_ids"], [0, 2])
+        self.assertEqual(tr_out["cuda_visible_devices"], "0,2")
+        self.assertIn("--base.gpu_offset=0", tr_out["cmd"])
+        self.assertIn("--base.eval_episodes=4", tr_out["cmd"])
+        self.assertNotIn("--base.eval_episodes=0", tr_out["cmd"])
+
+    def test_large_model_64mb_bundle_tiered_slimming_and_agent_steps_compat(self) -> None:
+        self.assertEqual(brotato_a100_cluster.DEFAULT_BUNDLE_MAX_BYTES, 64 * 1024 * 1024)
+        layout = brotato_train_meta.read_layout(PUFFER_DIR)
+        core_schema = export_policy.read_core_schema(core_dir=PUFFER_DIR / "ocean" / "brotato")
+        weight_layout = export_policy.build_layout(
+            int(layout["obs_size"]),
+            512,
+            3,
+            int(layout["actions"]),
+            False,
+            encoder_cfg=core_schema.constants.get("brotato_encoder"),
+        )
+        n_floats = export_policy.trainer_checkpoint_floats(weight_layout)
+        self.assertGreater(n_floats * 4, 10 * 1024 * 1024)
+
+        with tempfile.TemporaryDirectory(prefix="bt_a100_bundle_512x3_") as td:
+            root = Path(td)
+            ckpt_path = root / "0000000050000000.bin"
+            # Pseudo-random floats produce incompressible weight bytes resembling a real >11 MB 512x3 checkpoint.
+            state = 0x12345678
+            raw = bytearray(n_floats * 4)
+            pack_into = struct.Struct("<f").pack_into
+            for i in range(n_floats):
+                state = (1664525 * state + 1013904223) & 0xFFFFFFFF
+                val = ((state >> 8) / float(1 << 24) - 0.5) * 0.2
+                pack_into(raw, i * 4, val)
+            ckpt_path.write_bytes(raw)
+            Path(str(ckpt_path) + ".meta.json").write_text(
+                json.dumps(
+                    {
+                        "env_name": "brotato",
+                        "run_id": "bundle_512x3",
+                        "base_commit": layout["base_commit"],
+                        "layout_hash": layout["layout_hash"],
+                        "obs_size": layout["obs_size"],
+                        "actions": layout["actions"],
+                        "num_atns": layout["num_atns"],
+                        "hidden_size": 512,
+                        "num_layers": 3,
+                        "world_size": 8,
+                        "global_step": 50000000,
+                        "agent_steps": 400000000,
+                        "action_repeat": 2,
+                        "shop_lock_toggle_cap": 2,
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            # Verify agent_steps preference in both tools.
+            self.assertEqual(brotato_a100_cluster.read_checkpoint_agent_steps(ckpt_path), 400000000)
+            cfg_abs = PUFFER_DIR / "config" / "brotato_d6_endless_all74_allzones_v3.ini"
+            cinfo = brotato_gpu_eval.resolve_checkpoint_info(
+                puffer_dir=PUFFER_DIR,
+                ckpt_path=ckpt_path,
+                config_path=cfg_abs,
+                hidden_override=None,
+                layers_override=None,
+                run_id_override="",
+                step_override="",
+                verify_layout=True,
+                bin_path=None,
+            )
+            self.assertEqual(cinfo["step"], "400000000")
+            self.assertEqual(cinfo["world_size"], 8)
+            self.assertEqual(cinfo["agent_steps"], 400000000)
+
+            policy_gz = root / "policy.json.gz"
+            brotato_a100_cluster.export_policy_gz(PUFFER_DIR, ckpt_path, cfg_abs, policy_gz)
+            metrics_csv = root / "bundle_512x3_metrics.csv"
+            metrics_csv.write_text("agent_steps,epoch\n400000000,200\n", encoding="utf-8")
+            eval_md = root / "eval_summary.md"
+            eval_md.write_text("# eval summary\n", encoding="utf-8")
+            eval_js = root / "eval_summary.json"
+            eval_js.write_text("{}\n", encoding="utf-8")
+            raw_z0 = root / "eval_z0_argmax.json"
+            raw_z0.write_bytes(os.urandom(2 * 1024 * 1024))
+
+            # Full bundle fits comfortably under 64 MB with slim_level=0.
+            full_bundle = root / "full.tar.gz"
+            b_full = brotato_a100_cluster.create_return_bundle(
+                bundle_path=full_bundle,
+                checkpoint=ckpt_path,
+                policy_gz=policy_gz,
+                metrics_csv=metrics_csv,
+                chars_csv=None,
+                effective_ini=None,
+                eval_summary_md=eval_md,
+                eval_summary_json=eval_js,
+                extra_files=[raw_z0],
+                max_bytes=brotato_a100_cluster.DEFAULT_BUNDLE_MAX_BYTES,
+            )
+            self.assertEqual(b_full["slim_level"], 0)
+            self.assertLess(b_full["size_bytes"], 64 * 1024 * 1024)
+            self.assertIn("eval/eval_z0_argmax.json", b_full["members"])
+            self.assertIn("policy/policy.json.gz", b_full["members"])
+
+            # Tier 1 slimming: cap below full size (dropping 2 MB eval_z0_argmax.json while keeping policy.json.gz).
+            tier1_cap = b_full["size_bytes"] - 512 * 1024
+            t1_bundle = root / "tier1.tar.gz"
+            b_t1 = brotato_a100_cluster.create_return_bundle(
+                bundle_path=t1_bundle,
+                checkpoint=ckpt_path,
+                policy_gz=policy_gz,
+                metrics_csv=metrics_csv,
+                chars_csv=None,
+                effective_ini=None,
+                eval_summary_md=eval_md,
+                eval_summary_json=eval_js,
+                extra_files=[raw_z0],
+                max_bytes=tier1_cap,
+            )
+            self.assertEqual(b_t1["slim_level"], 1)
+            self.assertLessEqual(b_t1["size_bytes"], tier1_cap)
+            self.assertNotIn("eval/eval_z0_argmax.json", b_t1["members"])
+            self.assertIn("policy/policy.json.gz", b_t1["members"])
+
+            # Tier 2 slimming: cap below tier1 size (dropping policy.json.gz while keeping .bin, .meta.json, logs, summary).
+            tier2_cap = b_t1["size_bytes"] - 512 * 1024
+            t2_bundle = root / "tier2.tar.gz"
+            b_t2 = brotato_a100_cluster.create_return_bundle(
+                bundle_path=t2_bundle,
+                checkpoint=ckpt_path,
+                policy_gz=policy_gz,
+                metrics_csv=metrics_csv,
+                chars_csv=None,
+                effective_ini=None,
+                eval_summary_md=eval_md,
+                eval_summary_json=eval_js,
+                extra_files=[raw_z0],
+                max_bytes=tier2_cap,
+            )
+            self.assertEqual(b_t2["slim_level"], 2)
+            self.assertLessEqual(b_t2["size_bytes"], tier2_cap)
+            self.assertNotIn("eval/eval_z0_argmax.json", b_t2["members"])
+            self.assertNotIn("policy/policy.json.gz", b_t2["members"])
+            self.assertIn(f"checkpoint/{ckpt_path.name}", b_t2["members"])
+            self.assertIn(f"checkpoint/{ckpt_path.name}.meta.json", b_t2["members"])
+            self.assertIn("eval/eval_summary.md", b_t2["members"])
+            self.assertIn("logs/bundle_512x3_metrics.csv", b_t2["members"])
 
 
 if __name__ == "__main__":

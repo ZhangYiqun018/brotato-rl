@@ -192,10 +192,17 @@ def resolve_checkpoint_info(
         )
 
     run_id = run_id_override or str(ckpt_meta.get("run_id") or ckpt_path.parent.name or "eval")
+    world_size = max(1, int(ckpt_meta.get("world_size") or 1))
+    meta_agent_steps: int | None = None
+    if ckpt_meta.get("agent_steps") is not None:
+        meta_agent_steps = int(ckpt_meta["agent_steps"])
+    elif ckpt_meta.get("global_step") is not None:
+        meta_agent_steps = int(ckpt_meta["global_step"]) * world_size
+
     if step_override:
         step = step_override
-    elif ckpt_meta.get("global_step") is not None:
-        step = str(int(ckpt_meta["global_step"]))
+    elif meta_agent_steps is not None:
+        step = str(meta_agent_steps)
     elif ckpt_path.stem.isdigit():
         step = str(int(ckpt_path.stem))
     else:
@@ -207,6 +214,8 @@ def resolve_checkpoint_info(
         "meta_path": str(meta_path) if meta_path.is_file() else None,
         "run_id": run_id,
         "step": step,
+        "world_size": world_size,
+        "agent_steps": meta_agent_steps,
         "base_commit": str(ckpt_meta.get("base_commit") or layout["base_commit"]),
         "eval_commit": str(layout["base_commit"]),
         "layout_hash": str(layout["layout_hash"]),
