@@ -240,18 +240,16 @@ int main(void) {
 
     printf("[5] on-dodge / while-moving: no producer in the Bull pool -> no-op\n");
     {
-        /* No BT_ITEM_EFF_ROWS row may carry either sentinel (it is not a real
-         * interned id), and neither dispatch may move the temp layer. */
         int stray = 0;
         for (int r = 0; r < BT_NITEM_EFF_ROWS; r++) {
             if (BT_ITEM_EFF_ROWS[r].custom_key == BT_TEMPORAL_KEY_ON_DODGE) stray++;
-            if (BT_ITEM_EFF_ROWS[r].custom_key == BT_TEMPORAL_KEY_WHILE_MOVING) stray++;
         }
-        check(stray == 0, "no row carries the on-dodge / while-moving sentinel key");
+        check(stray == 0, "no row carries the on-dodge sentinel key");
 
         int cham_v = 0;
         int r_dg = find_row(BT_TEMPORAL_KEY_WHILE_NOT_MOVING, ST_DODGE, &cham_v, NULL);
         fresh(&A, 1205u);
+        check(!bt_temporal_has(&A, BT_TEMPORAL_KEY_WHILE_MOVING), "公牛初始无移动加成");
         check(bt_temporal_has(&A, BT_TEMPORAL_KEY_ON_DODGE) == 0, "on-dodge bucket empty");
         check_near(bt_temporal_on_dodge(&A), 0.0f, 0.0f, "on-dodge dispatch is a no-op");
         check_near(A.temp_stat[ST_DODGE], 0.0f, 0.0f, "on-dodge changed nothing");
@@ -267,6 +265,19 @@ int main(void) {
             check_near(A.temp_stat[ST_DODGE], (float)cham_v, 1e-6f, "stop applies it");
             bt_temporal_set_moving(&A, 1);
             check_near(A.temp_stat[ST_DODGE], 0.0f, 1e-6f, "move removes it");
+        }
+    }
+
+    {
+        // streamer_effect_1b.tres:7-11、streamer_effect_1c.tres:7-11、player.gd:269-290
+        bt_core_init(&A, 2412u, 0, 1, BT_CHARACTER_STREAMER, BT_WEAPON_IDX_WEAPON_GHOST_SCEPTER_1);
+        const int actions[] = {0, 3, 5, 0, 0, 7};
+        float obs[BT_OBS_SIZE], reward, terminal;
+        for (int action : actions) {
+            bt_core_step(&A, action, obs, &reward, &terminal);
+            float bonus = action == 0 ? 0.0f : 40.0f;
+            check_near(A.temp_stat[ST_PCT_DMG], bonus, 0.0f, "主播移动时获得一次伤害加成，停下时移除");
+            check_near(A.temp_stat[ST_ATK_SPD], bonus, 0.0f, "主播移动时获得一次攻速加成，停下时移除");
         }
     }
 

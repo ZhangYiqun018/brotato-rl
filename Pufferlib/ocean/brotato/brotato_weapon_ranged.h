@@ -379,14 +379,9 @@ BT_HD static void bt_ranged_shoot(BT_DEVICE BtState* s, int slot, int count,
         if (vx[v] > 0 && (shots % vx[v]) == 0) cur = &var[v];
     }
 
-    /* reload_turrets_on_shoot (weapon.gd:300-302 -> entity_spawner.gd:570).  Only
-     * the DLC melee war_hammer carries the row today; the ranged path keeps the
-     * exact emit point so a ranged weapon that ever gains it still fires it. */
-    {
-        unsigned short fx_rows[BT_RANGED_MAX_FX];
-        int n_effs = bt_wfx_fx_rows(wid, fx_rows, BT_RANGED_MAX_FX);
-        if (n_effs > 0) (void)bt_wfx_reload_turrets(s, fx_rows, n_effs);
-    }
+    unsigned short fx_rows[BT_RANGED_MAX_FX];
+    int n_effs = bt_wfx_fx_rows(wid, fx_rows, BT_RANGED_MAX_FX);
+    if (n_effs > 0) (void)bt_wfx_reload_turrets(s, fx_rows, n_effs);
 
     /* (1) update_current_spread (weapon.gd:344-346). */
     float spread_add = bt_wfx_accuracy_spread(s, cur->accuracy);
@@ -432,8 +427,16 @@ BT_HD static void bt_ranged_shoot(BT_DEVICE BtState* s, int slot, int count,
      * so bt_wfx_is_elemental() must NOT be fed these indices. */
     float src_curse = s->wpn_cursed[slot] ? s->wpn_curse[slot] : 0.0f;
     unsigned int owner_uid = bt_weapon_uid(s, slot);
-    int crit_pierce = (int)bt_ranged_player_effect(s, BT_ISTR_PIERCE_ON_CRIT);
-    int crit_bounce = (int)bt_ranged_player_effect(s, BT_ISTR_BOUNCE_ON_CRIT);
+    // weapon_service.gd:404-407、454-481 每发复制武器效果后叠加正值玩家效果。
+    int crit_pierce = (int)bt_maxf(0.0f, bt_ranged_player_effect(s, BT_ISTR_PIERCE_ON_CRIT));
+    int crit_bounce = (int)bt_maxf(0.0f, bt_ranged_player_effect(s, BT_ISTR_BOUNCE_ON_CRIT));
+    for (int k = 0; k < n_effs; ++k) {
+        BT_CONST_PTR(BtItemEff) effect = &BT_ITEM_EFF_ROWS[fx_rows[k]];
+        if (effect->key != BT_ISTR_PIERCE_ON_CRIT && effect->key != BT_ISTR_BOUNCE_ON_CRIT) continue;
+        int charges = (int)bt_wfx_curse_boost_good((float)effect->value, bt_weapon_fx_curse(s, slot, k));
+        if (effect->key == BT_ISTR_PIERCE_ON_CRIT) crit_pierce += charges;
+        else crit_bounce += charges;
+    }
 
     int np = cur->nb_projectiles;
     if (np < 0) np = 0;
@@ -475,9 +478,6 @@ BT_HD static void bt_ranged_shoot(BT_DEVICE BtState* s, int slot, int count,
             a.rad = spec->hit_hx * scale;
             a.offx = spec->hit_x * scale;
         }
-        /* pierce_on_crit / bounce_on_crit player charges (weapon_service.gd:366-435
-         * + player_projectile.gd:132-154): the resolved player-effect total rides
-         * each shot and is spent one per crit. */
         a.crit_pierce = crit_pierce;
         a.crit_bounce = crit_bounce;
         a.attack_id = attack_id;

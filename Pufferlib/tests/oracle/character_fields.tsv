@@ -39,6 +39,7 @@ BtState	nvar rvar rvar_cap rvar_off rvar_used	否	替代	Godot 使用资源实�
 BtState	generation dig_site_n poacher_zone_n	否	直接	地图宽高、树木、挖掘点、偷猎区及材料修正
 BtState	dig_sites poacher_zones	否	替代	随机坐标不逐点对齐，比较实际生成数量和区域规则，距离与边界见 test_brotato_generation
 BtState	wave_fog time_shifter_wave_mapping	否	规则	战斗场景雾状态及视野，波序比较首尾、置换、互换数量与最大距离
+BtState	px py valid_cells_n phys phys_pet	否	规则	test_brotato_generation 按 main.gd 第 166–172 行与 my_tile_map_limits.gd 第 13–35 行核对出生坐标、采样格数、角色和宠物的外墙位置
 BtState	elite_wave elite_type elite_kind boss_kind nm_bh_mask nm_fog_mask	否	替代	全局随机消耗不同，独立固定种子的 test_schedule_matches_engine 比较精英、首领和梦魇
 BtState	wave_bullet_hell bh_active bh_damage bh_scene bh_spawn_rate bh_speed bh_wait	否	替代	由随机事件和常驻雾决定，test_brotato_character_waves 与 test_brotato_bullet_hell 验证触发及参数
 BtState	live_group n_live_groups lg_dynamic lg_timing	否	替代	动态刷怪组依赖波序及随机生成，test_brotato_character_waves 与 test_brotato_characters 覆盖波序和鱼饵分支

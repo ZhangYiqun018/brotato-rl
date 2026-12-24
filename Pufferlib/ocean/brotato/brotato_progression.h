@@ -927,8 +927,8 @@ BT_HD static void bt_progress_shop_go(BT_DEVICE BtState* s) {
     float old_hp = s->hp;
     float old_max_hp = s->p_max_hp;
     bt_player_stats_reset(s);
-    s->px = BT_ARENA_W * 0.5f;
-    s->py = BT_ARENA_H * 0.5f;
+    s->px = bt_generation_map_width(s) * 0.5f;
+    s->py = bt_generation_map_height(s) * 0.5f;
     float percent = 100.0f + s->scalar_effect[BT_ISTR_HP_START_WAVE];
     if (s->scalar_effect[BT_ISTR_HP_START_NEXT_WAVE] != 0.0f)
         percent = 100.0f + s->scalar_effect[BT_ISTR_HP_START_NEXT_WAVE];

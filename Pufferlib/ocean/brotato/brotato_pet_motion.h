@@ -189,7 +189,7 @@ BT_HD static void bt_pet_slot_init(BT_DEVICE BtState* s, int p, BT_CONST_PTR(BtP
     s->pet_float_hp[p] = 0.0f;
     s->pet_pangle[p] = 0.0f;
     s->pet_pphase[p] = 0.0f;
-    s->pet_pradius[p] = (BT_ARENA_H * 0.5f) * A->patrol_rf;
+    s->pet_pradius[p] = (bt_generation_map_height(s) * 0.5f) * A->patrol_rf;
     /* Only the behaviours whose source init() draws from Utils.rand_range do so
      * here (PatrolAroundTheMap.init phase, FollowRandPosAroundPlayer.init
      * range+offset); every other movement behaviour draws nothing at spawn. */
@@ -921,8 +921,8 @@ BT_HD static void bt_step_pet_motion(BT_DEVICE BtState* s) {
             if (rad > 1.0f) {
                 s->pet_pangle[p] += (spd / rad) * BT_DT;
                 float ang = s->pet_pangle[p] + s->pet_pphase[p];
-                s->pet_tx[p] = BT_ARENA_W * 0.5f + bt_cosf(ang) * rad;
-                s->pet_ty[p] = BT_ARENA_H * 0.5f + bt_sinf(ang) * rad;
+                s->pet_tx[p] = bt_generation_map_width(s) * 0.5f + bt_cosf(ang) * rad;
+                s->pet_ty[p] = bt_generation_map_height(s) * 0.5f + bt_sinf(ang) * rad;
             }
         } else if (A->move == BT_PET_MOVE_RAND_POS) {
             /* target_rand_pos: a uniform point in [_min_pos, _max_pos], redrawn
@@ -931,11 +931,11 @@ BT_HD static void bt_step_pet_motion(BT_DEVICE BtState* s) {
             if ((s->pet_tx[p] == 0.0f && s->pet_ty[p] == 0.0f) ||
                 dx * dx + dy * dy <= BT_PET_RAND_EPS2) {
                 s->pet_tx[p] = bt_rand_range(s, A->edge_x,
-                                             BT_ARENA_W - A->edge_x > A->edge_x
-                                             ? BT_ARENA_W - A->edge_x : A->edge_x);
+                                             bt_generation_map_width(s) - A->edge_x > A->edge_x
+                                             ? bt_generation_map_width(s) - A->edge_x : A->edge_x);
                 s->pet_ty[p] = bt_rand_range(s, A->edge_y,
-                                             BT_ARENA_H - A->edge_y > A->edge_y
-                                             ? BT_ARENA_H - A->edge_y : A->edge_y);
+                                             bt_generation_map_height(s) - A->edge_y > A->edge_y
+                                             ? bt_generation_map_height(s) - A->edge_y : A->edge_y);
             }
             tx = s->pet_tx[p]; ty = s->pet_ty[p];
             have = 1;
@@ -994,9 +994,9 @@ BT_HD static void bt_step_pet_motion(BT_DEVICE BtState* s) {
         float nx = px + vx * BT_DT;
         float ny = py + vy * BT_DT;
         if (nx < 0.0f) { nx = 0.0f; vx = (nx - px) / BT_DT; }
-        if (nx > BT_ARENA_W) { nx = BT_ARENA_W; vx = (nx - px) / BT_DT; }
+        if (nx > bt_generation_map_width(s)) { nx = bt_generation_map_width(s); vx = (nx - px) / BT_DT; }
         if (ny < 0.0f) { ny = 0.0f; vy = (ny - py) / BT_DT; }
-        if (ny > BT_ARENA_H) { ny = BT_ARENA_H; vy = (ny - py) / BT_DT; }
+        if (ny > bt_generation_map_height(s)) { ny = bt_generation_map_height(s); vy = (ny - py) / BT_DT; }
         B->vel = bt_v2(vx, vy);
     }
 

@@ -1378,13 +1378,8 @@ BT_HD static int bt_wproj_step_hint(BT_DEVICE BtState* s, BT_THREAD float* rewar
             continue;
         }
 
-        /* projectile.gd:43-44 destroy_on_leaving_screen: the despawn box is
-         * ZoneService.current_zone_max_camera_rect == Rect2(-96,-192,2240,1824),
-         * not the 0..BT_ARENA_W/H arena (brotato_combat.h derivation); a
-         * weapon projectile keeps the Projectile default true, so it stops at
-         * the CAMERA edge. */
         if ((p->flags & BT_WPROJ_F_LEAVE) &&
-            !bt_cam_rect_has_point(p->x, p->y)) {
+            !bt_map_camera_contains(s, p->x, p->y)) {
             bt_wproj_stop(s, i);
             continue;
         }

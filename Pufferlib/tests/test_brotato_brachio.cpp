@@ -234,7 +234,7 @@ int main(void) {
         reset_arena(74u);
         bt_spawn_kind_at(&A, b, brachio, 1000.0f, 600.0f, 0);
         float lx = bt_mov_min_x(brachio) + BT_EDGE_BORDER_OFFSET;
-        float rx = bt_mov_max_x(brachio) - BT_EDGE_BORDER_OFFSET;
+        float rx = bt_mov_max_x(&A, brachio) - BT_EDGE_BORDER_OFFSET;
         float x, y;
         A.px = 500.0f; A.py = 30.0f;
         int left = bt_brachio_edge_near_player(&A, b, &x, &y);

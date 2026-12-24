@@ -483,6 +483,10 @@ BT_HD static float bt_scalar_chance_damages(BT_DEVICE BtState* s, unsigned short
     float taken = bt_scalar_apply_target_bonus(s, target, total) - armor;
     if (taken < 1.0f) taken = 1.0f;
     s->ehp[target] -= taken;
+#ifdef BT_DIRECT_HIT_OBSERVER
+    // main.gd:1941-1942、unit.gd:476-479，属性伤害触发敌人的 took_damage 信号，来源为玩家。
+    BT_DIRECT_HIT_OBSERVER(s, taken);
+#endif
     if (s->ehp[target] <= 0.0f) bt_mark_enemy_dead(s, target, 1, 0);
     return taken;
 }

@@ -57,18 +57,6 @@
  *                               chameleon_effect_1  (stat_dodge         +20)
  *                               statue_effect_1     (stat_attack_speed  +40)
  *                               dlc coral_effect_0   (stat_hp_regeneration+10)
- *   temp_stats_on_dodge        NO producer (cryptid_effect_3 is a CHARACTER
- *                              effect, applied by bt_core_reset, never
- *                              interned by extract_items.py)
- *   temp_stats_while_moving    NO producer (streamer_effect_1b/1c, CHARACTER)
- *
- * Consequently the pool interns only BT_ISTR_TEMP_STATS_ON_HIT (110) and
- * BT_ISTR_TEMP_STATS_WHILE_NOT_MOVING (39); the other two families have no
- * BT_ISTR_* key at all. Their dispatch still exists (the shape is symmetric and
- * a future pool would need no code change) but resolves to
- * BT_TEMPORAL_KEY_NONE, which no BT_ITEM_EFF_ROWS row can carry, so it is a
- * provable no-op tonight.
- *
  * stats_next_wave (main.gd:1402-1407, the "next wave" bucket): producers
  *   celery_tea_effect_0b (xp_gain +50) / celery_tea_effect_1 (enemy_health +100)
  *   peacock_effect_2 (xp_gain +100) / peacock_effect_3 (enemy_damage +50)
@@ -83,15 +71,6 @@
  * a ChanceStatDamageEffect with custom_key heal_on_dodge, consumed by
  * bt_scalar_on_dodge (ScalarEvents). Do not wire it here.
  *
- * The source's percent_materials bookkeeping (handle_gold_stat, player.gd:
- * 1038-1061) is NOT reproduced: the only producer is a character effect
- * (streamer_effect_1), so its key is not interned and
- * bt_core_id_from_istr(percent_materials) would be its only reachable handle.
- * The consumer below (correctly) skips entries whose key maps to no core stat,
- * which is exactly the source's `if temp_stat[0] != percent_materials_hash`
- * gate -- so if such an entry ever appeared it would be skipped, never
- * mis-applied.
- *
  * NO REWARD and NO RNG: every helper here is a pure function of the bucket and
  * the raw stat layers (TempStats.add_stat draws no random number), so call
  * order relative to the explosion / decaying-stat loops does not perturb the
@@ -99,21 +78,11 @@
  */
 #pragma once
 
-/* ---------------------------------------------------------------------------
- * Bucket keys and dispatch constants
- *
- * `BT_ITEM_EFF_ROWS[].custom_key` is an interned BT_ISTR_* id in [0,
- * BT_NITEM_STRS). temp_stats_on_dodge / temp_stats_while_moving are absent from
- * that table (see the provenance note above), so their target is the sentinel
- * below, which cannot equal any real interned key. If a future item pool
- * interns them, point these at `BT_ISTR_TEMP_STATS_ON_DODGE` /
- * `BT_ISTR_TEMP_STATS_WHILE_MOVING` and delete the sentinel note.
- * ------------------------------------------------------------------------- */
 #define BT_TEMPORAL_KEY_ON_HIT         BT_ISTR_TEMP_STATS_ON_HIT
 #define BT_TEMPORAL_KEY_WHILE_NOT_MOVING BT_ISTR_TEMP_STATS_WHILE_NOT_MOVING
 #define BT_TEMPORAL_KEY_STATS_NEXT_WAVE BT_ISTR_STATS_NEXT_WAVE
 #define BT_TEMPORAL_KEY_ON_DODGE       0xFFFFu   /* no producer / not interned */
-#define BT_TEMPORAL_KEY_WHILE_MOVING   0xFFFFu   /* no producer / not interned */
+#define BT_TEMPORAL_KEY_WHILE_MOVING   BT_ISTR_TEMP_STATS_WHILE_MOVING
 #define BT_TEMPORAL_KEY_NONE           0xFFFFu
 #if BT_NITEM_STRS >= BT_TEMPORAL_KEY_NONE
 #error "temporal sentinel key must not be a real interned id"
@@ -218,7 +187,7 @@ BT_HD static float bt_temporal_on_dodge(BT_DEVICE BtState* s) {
  *                    (the source's LinkedStats.reset_player is only called from
  *                    THIS branch, player.gd:240-241 -- a quirk kept as-is)
  *   still -> move  : if the flag is set, clear it and REMOVE every entry
- *   move  -> move  : the while_moving mirror (no producer in this pool)
+ *   move  -> move  : the while_moving mirror
  *
  * `moving_bonuses_applied` / `not_moving_bonuses_applied` are the two BtState
  * flags the parent adds (see the PARENT REQUIREMENT block at the end).
@@ -237,7 +206,7 @@ BT_HD static void bt_temporal_set_moving(BT_DEVICE BtState* s, int moving) {
         (void)bt_temporal_apply_bucket(s, BT_TEMPORAL_KEY_WHILE_NOT_MOVING, -1.0f);
         bt_recompute_links(s);
     }
-    /* check_moving_stats (player.gd:245-266) */
+    /* check_moving_stats (player.gd:269-290) */
     if (!s->moving_bonuses_applied && moving != 0 &&
         bt_temporal_has(s, BT_TEMPORAL_KEY_WHILE_MOVING)) {
         s->moving_bonuses_applied = 1;

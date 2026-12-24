@@ -209,10 +209,45 @@ static int carbon_shot_samples(BtState* s, const float weights[4], int want,
 
 /* ------------------------------------------------------------------ */
 
+static void check_crit_shot(unsigned short weapon, int cursed, int eyepatch,
+                            int bounce, int pierce, int crit) {
+    bt_core_init(&A, 2401u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+    wipe_enemies(&A);
+    if (eyepatch) bt_apply_item(&A, BT_ITEM_IDX_EYEPATCH);
+    check(bt_weapon_add(&A, weapon, cursed, 0.25f) == 0, "添加远程武器");
+    int enemy = spawn_at(&A, g_kind, A.px + 160.0f, A.py);
+    check(enemy >= 0, "生成命中目标");
+    if (enemy < 0) return;
+    BtPlayerWeaponStats stats;
+    bt_weapon_stats(&A, 0, &stats);
+    stats.crit_chance = (float)crit;
+    bt_ranged_shoot(&A, 0, 1, weapon, &stats, 0.0f);
+    for (int i = 0; i < BT_MAX_WPROJ; ++i) {
+        BtWProj* p = &A.wproj.p[i];
+        if (!p->alive) continue;
+        check(p->crit_bounce == bounce && p->crit_pierce == pierce, "发射时合并武器与玩家暴击效果");
+        float reward = 0.0f;
+        int kills = 0;
+        bt_wproj_apply_hit(&A, i, enemy, &reward, &kills);
+        // player_projectile.gd:132-152
+        check(p->crit_bounce == bounce - (crit && bounce > 0) &&
+              p->crit_pierce == pierce - (crit && pierce > 0), "仅暴击消耗每种效果各一次");
+        return;
+    }
+    check(0, "生成武器投射物");
+}
+
 int main(void) {
     g_kind = find_kind("chaser");
     float obs[BT_OBS_SIZE];
     float rew = 0.0f, term = 0.0f;
+
+    // shuriken/1/shuriken_effect.tres:16-18、crossbow/2/crossbow_effect_2.tres:16-18
+    // eyepatch/effects/eyepatch_effect_0.tres:7-9、weapon_service.gd:454-481、dlc_1_data.gd:443-444
+    check_crit_shot(BT_WEAPON_IDX_WEAPON_SHURIKEN_1, 0, 0, 1, 0, 1);
+    check_crit_shot(BT_WEAPON_IDX_WEAPON_SHURIKEN_1, 1, 1, 2, 1, 0);
+    check_crit_shot(BT_WEAPON_IDX_WEAPON_CROSSBOW_2, 0, 1, 0, 3, 1);
+    check_crit_shot(BT_WEAPON_IDX_WEAPON_PISTOL_1, 0, 1, 0, 1, 1);
 
     int w_pistol  = find_weapon_tier("weapon_pistol", 0);
     int w_pistol4 = find_weapon_top("weapon_pistol");

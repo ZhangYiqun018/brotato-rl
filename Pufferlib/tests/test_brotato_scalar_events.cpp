@@ -34,6 +34,8 @@
  * Exit code 0 = all checks passed.
  */
 
+static int direct_damage;
+#define BT_DIRECT_HIT_OBSERVER(s, value) (direct_damage += (int)(value))
 #include "../ocean/brotato/brotato_core.h"
 
 #include <stdio.h>
@@ -320,6 +322,22 @@ int main(void) {
         bt_enemy_set_alive(&A, 0, 0); A.ecount = 0;
         check_near(bt_scalar_chance_damages(&A, BT_ISTR_DMG_WHEN_PICKUP_GOLD), 0.0f, 0.0f,
                    "no enemy -> no damage");
+    }
+
+    {
+        // 真机种子 2405 首帧幸运 125，lucky_effect_3.tres:7-14、main.gd:1911-1942。
+        bt_core_init(&A, 2405u, 0, 1, BT_CHARACTER_LUCKY, BT_WEAPON_IDX_WEAPON_ROCK_1);
+        place_enemy(&A, 0, kind_anemone, A.px + 300.0f, A.py, 100000.0f);
+        int hits = 0;
+        for (int i = 0; i < 64; ++i) {
+            direct_damage = 0;
+            double hp = A.ehp[0];
+            bt_scalar_gold_pickup(&A, 1);
+            bool hit = A.ehp[0] < hp;
+            hits += hit;
+            check(direct_damage == (hit ? 18 : 0), "拾取材料触发时记录一次向下取整的幸运伤害");
+        }
+        check(hits > 0 && hits < 64, "覆盖触发与未触发两种结果");
     }
 
     printf("[7] dmg_when_death on a credited player kill\n");

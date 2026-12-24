@@ -81,8 +81,8 @@ int main(void) {
     }
 
     printf("[2] _limit_dist_to_edge truncates to an int\n");
-    check(bt_limit_edge(400.0f) == 307.0f, "1536 * 0.2 = 307.2 -> 307");
-    check(bt_limit_edge(160.0f) == 160.0f, "below the factor the edge stays");
+    check(bt_limit_edge(&A, 400.0f) == 307.0f, "1536 * 0.2 = 307.2 -> 307");
+    check(bt_limit_edge(&A, 160.0f) == 160.0f, "below the factor the edge stays");
 
     printf("[3] forbidden circles: cells, sampling, push-out\n");
     {

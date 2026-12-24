@@ -388,8 +388,8 @@ BT_HD static int bt_loot_gold_boost_choose(BT_DEVICE BtState* s, int n_active) {
 BT_HD static void bt_loot_rand_pos_in_area(BT_DEVICE BtState* s, float bx, float by, float area,
                                            BT_THREAD float* ox, BT_THREAD float* oy) {
     float extent = area * 0.5f;
-    float min_x = extent, max_x = BT_ARENA_W - extent;
-    float min_y = extent, max_y = BT_ARENA_H - extent;
+    float min_x = extent, max_x = bt_generation_map_width(s) - extent;
+    float min_y = extent, max_y = bt_generation_map_height(s) - extent;
     float px = bt_clampf(bx, min_x, max_x);
     float py = bt_clampf(by, min_y, max_y);
     /* zone_service.gd:273-282: five candidates, then the clamped base pushed out */

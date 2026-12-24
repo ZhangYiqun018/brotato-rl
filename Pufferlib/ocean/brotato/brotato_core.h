@@ -870,7 +870,7 @@ BT_HD static int bt_cap_key_to_stat(unsigned short k) {
  * gives 2023.14892578 (measured, 8 frames from the identical starting state,
  * tests/test_brotato_physics_wall.cpp).  Keep the retail decomposition. */
 BT_HD static void bt_phys_walls(BT_DEVICE BtState* s) {
-    float W = BT_ARENA_W, H = BT_ARENA_H, D = 4.0f * BT_TILE;
+    float W = bt_generation_map_width(s), H = bt_generation_map_height(s), D = 4.0f * BT_TILE;
     BtVec2 origin = bt_v2zero();
     BtVec2 centers[4];
     float hx[4], hy[4];
@@ -1269,8 +1269,8 @@ BT_HD static int bt_spawn_neutral(BT_DEVICE BtState* s, int kind, float x, float
 /* --- placement (entity_spawner.gd + zone_service.gd) --- */
 /* zone_service.gd:296-301 _limit_dist_to_edge: int(smaller_side * 0.2) above
  * the factor. */
-BT_HD static float bt_limit_edge(float edge) {
-    float smaller = BT_ARENA_W < BT_ARENA_H ? BT_ARENA_W : BT_ARENA_H;
+BT_HD static float bt_limit_edge(BT_DEVICE BtState* s, float edge) {
+    float smaller = bt_minf(bt_generation_map_width(s), bt_generation_map_height(s));
     if (edge / smaller > BT_DIST_TO_EDGE_MAX) return (float)(int)(smaller * BT_DIST_TO_EDGE_MAX);
     return edge;
 }
@@ -1302,27 +1302,27 @@ BT_HD static void bt_push_out_forbidden(BT_DEVICE BtState* s, BT_THREAD float* x
  * valid while its centre lies outside every forbidden circle. */
 BT_HD static void bt_rebuild_valid_cells(BT_DEVICE BtState* s) {
     int n = 0;
-    for (int xi = 0; xi < BT_CELLS_X; xi++)
-        for (int yi = 0; yi < BT_CELLS_Y; yi++)
+    for (int xi = 0; xi < bt_map_columns(s); xi++)
+        for (int yi = 0; yi < bt_map_rows(s); yi++)
             if (!bt_in_forbidden(s, (float)xi * BT_SAMPLING_CELL + 0.5f * BT_SAMPLING_CELL,
                                  (float)yi * BT_SAMPLING_CELL + 0.5f * BT_SAMPLING_CELL)) n++;
     s->valid_cells_n = (unsigned short)n;
 }
 
 BT_HD static int bt_valid_cells_n(BT_DEVICE BtState* s) {
-    return s->hole_n ? (int)s->valid_cells_n : BT_CELLS_X * BT_CELLS_Y;
+    return s->hole_n ? (int)s->valid_cells_n : bt_map_columns(s) * bt_map_rows(s);
 }
 
 /* _valid_cells[k]: the cell origin. */
 BT_HD static void bt_valid_cell(BT_DEVICE BtState* s, int k, BT_THREAD float* cx, BT_THREAD float* cy) {
     if (!s->hole_n) {
-        *cx = (float)(k / BT_CELLS_Y) * BT_SAMPLING_CELL;
-        *cy = (float)(k % BT_CELLS_Y) * BT_SAMPLING_CELL;
+        *cx = (float)(k / bt_map_rows(s)) * BT_SAMPLING_CELL;
+        *cy = (float)(k % bt_map_rows(s)) * BT_SAMPLING_CELL;
         return;
     }
     int n = 0;
-    for (int xi = 0; xi < BT_CELLS_X; xi++)
-        for (int yi = 0; yi < BT_CELLS_Y; yi++) {
+    for (int xi = 0; xi < bt_map_columns(s); xi++)
+        for (int yi = 0; yi < bt_map_rows(s); yi++) {
             float x = (float)xi * BT_SAMPLING_CELL, y = (float)yi * BT_SAMPLING_CELL;
             if (bt_in_forbidden(s, x + 0.5f * BT_SAMPLING_CELL, y + 0.5f * BT_SAMPLING_CELL)) continue;
             if (n++ == k) { *cx = x; *cy = y; return; }
@@ -1337,11 +1337,12 @@ BT_HD static void bt_valid_cell(BT_DEVICE BtState* s, int k, BT_THREAD float* cx
  * no circles the result is uniform over the bounds; a call draws randi +
  * randf + 2 randf at least.  `edge` is the int parameter. */
 BT_HD static unsigned int bt_rand_pos(BT_DEVICE BtState* s, float edge, BT_THREAD float* ox, BT_THREAD float* oy) {
-    float d = bt_limit_edge((float)(int)edge);
+    float width = bt_generation_map_width(s), height = bt_generation_map_height(s);
+    float d = bt_limit_edge(s, (float)(int)edge);
     float bx0 = d, by0 = d;
-    float bx1 = d + (BT_ARENA_W - 2.0f * d), by1 = d + (BT_ARENA_H - 2.0f * d);
+    float bx1 = d + (width - 2.0f * d), by1 = d + (height - 2.0f * d);
     int n = bt_valid_cells_n(s);
-    if (n == 0) { *ox = BT_ARENA_W / 2.0f; *oy = BT_ARENA_H / 2.0f; return 0; }
+    if (n == 0) { *ox = width / 2.0f; *oy = height / 2.0f; return 0; }
     unsigned int draws = 0;
     for (int t = 0; t < BT_MAX_CELL_TRIES; t++) {
         float cx, cy;
@@ -1387,6 +1388,7 @@ BT_HD static unsigned int bt_rand_pos(BT_DEVICE BtState* s, float edge, BT_THREA
 BT_HD static void bt_pos_in_area(BT_DEVICE BtState* s, float bx, float by, float area,
                                  float dist_from_edges, int edge_of_map,
                                  BT_THREAD float* ox, BT_THREAD float* oy) {
+    float width = bt_generation_map_width(s), height = bt_generation_map_height(s);
     float d = dist_from_edges;
     /* entity_spawner.gd:470-477: the spawn_edge_of_map branch returns
      * Utils.get_rand_pos_from_direction_at_distance(dir, _zone_min_pos,
@@ -1398,20 +1400,20 @@ BT_HD static void bt_pos_in_area(BT_DEVICE BtState* s, float bx, float by, float
      * TOP/BOTTOM draw x first while LEFT/RIGHT draw only y (utils.gd:349-366). */
     if (edge_of_map) {
         int dir = (int)bt_rng_bounded(&s->utils_rng, 4u);
-        if (dir == 0) { *ox = bt_rand_range(s, BT_EDGE_MAP_DIST, BT_ARENA_W - BT_EDGE_MAP_DIST); *oy = BT_EDGE_MAP_DIST; }
-        else if (dir == 1) { *ox = BT_EDGE_MAP_DIST; *oy = bt_rand_range(s, BT_EDGE_MAP_DIST, BT_ARENA_H - BT_EDGE_MAP_DIST); }
-        else if (dir == 2) { *ox = bt_rand_range(s, BT_EDGE_MAP_DIST, BT_ARENA_W - BT_EDGE_MAP_DIST); *oy = BT_ARENA_H - BT_EDGE_MAP_DIST; }
-        else { *ox = BT_ARENA_W - BT_EDGE_MAP_DIST; *oy = bt_rand_range(s, BT_EDGE_MAP_DIST, BT_ARENA_H - BT_EDGE_MAP_DIST); }
+        if (dir == 0) { *ox = bt_rand_range(s, BT_EDGE_MAP_DIST, width - BT_EDGE_MAP_DIST); *oy = BT_EDGE_MAP_DIST; }
+        else if (dir == 1) { *ox = BT_EDGE_MAP_DIST; *oy = bt_rand_range(s, BT_EDGE_MAP_DIST, height - BT_EDGE_MAP_DIST); }
+        else if (dir == 2) { *ox = bt_rand_range(s, BT_EDGE_MAP_DIST, width - BT_EDGE_MAP_DIST); *oy = height - BT_EDGE_MAP_DIST; }
+        else { *ox = width - BT_EDGE_MAP_DIST; *oy = bt_rand_range(s, BT_EDGE_MAP_DIST, height - BT_EDGE_MAP_DIST); }
         return;
     }
     if (area < 0.0f) {
-        *ox = bt_rand_range(s, d, BT_ARENA_W - d);
-        *oy = bt_rand_range(s, d, BT_ARENA_H - d);
+        *ox = bt_rand_range(s, d, width - d);
+        *oy = bt_rand_range(s, d, height - d);
         return;
     }
-    float edge = bt_limit_edge(BT_EDGE_MAP_DIST);
-    float min_x = edge + area * 0.5f, max_x = BT_ARENA_W - edge - area * 0.5f;
-    float min_y = edge + area * 0.5f, max_y = BT_ARENA_H - edge - area * 0.5f;
+    float edge = bt_limit_edge(s, BT_EDGE_MAP_DIST);
+    float min_x = edge + area * 0.5f, max_x = width - edge - area * 0.5f;
+    float min_y = edge + area * 0.5f, max_y = height - edge - area * 0.5f;
     float cx = bt_clampf(bx, min_x, max_x), cy = bt_clampf(by, min_y, max_y);
     /* zone_service.gd:273-282: five candidates, then the clamped base pushed out */
     for (int t = 0; t < 5; t++) {
@@ -1425,18 +1427,6 @@ BT_HD static void bt_pos_in_area(BT_DEVICE BtState* s, float bx, float by, float
 
 BT_HD static void bt_generation_set_map_size(BT_DEVICE BtState* s, int value) {
     s->generation.map_size = value;
-}
-
-BT_HD static float bt_generation_map_width(BT_DEVICE BtState* s) {
-    int tiles = (int)(32.0f * (1.0f + (float)s->generation.map_size / 100.0f));
-    if (tiles < 15) tiles = 15;
-    return (float)(tiles * 64);
-}
-
-BT_HD static float bt_generation_map_height(BT_DEVICE BtState* s) {
-    int tiles = (int)(24.0f * (1.0f + (float)s->generation.map_size / 100.0f));
-    if (tiles < 15) tiles = 15;
-    return (float)(tiles * 64);
 }
 
 BT_HD static void bt_generation_set_trees_start_wave(BT_DEVICE BtState* s, int value) {
@@ -1825,7 +1815,7 @@ BT_HD static void bt_group_pos(BT_DEVICE BtState* s, BT_CONST_PTR(BtSpawnGroup) 
     else bt_rand_pos(s, d, ox, oy);
 
     int min_dist = (int)BT_SPAWN_MIN_DIST + (int)grp->area / 2;
-    int half_zone = (int)((BT_ARENA_W > BT_ARENA_H ? BT_ARENA_W : BT_ARENA_H) * 0.5f);
+    int half_zone = (int)(bt_maxf(bt_generation_map_width(s), bt_generation_map_height(s)) * 0.5f);
     if (min_dist > half_zone) min_dist = half_zone;
     for (;;) {
         float dx = *ox - s->px, dy = *oy - s->py;
@@ -1922,8 +1912,8 @@ BT_HD static int bt_spawn_group(BT_DEVICE BtState* s, unsigned short grp_idx) {
             /* entity_spawner.gd:199-206 + get_group_edge_spawn_pos (:538-575):
              * one request for the whole count at the left/right edge, then the
              * function returns, so later units of the group never spawn. */
-            float ex = bx < BT_ARENA_W * 0.5f ? BT_EDGE_MAP_DIST : BT_ARENA_W - BT_EDGE_MAP_DIST;
-            float ey = bt_rand_range(s, 0.0f, BT_ARENA_H);
+            float ex = bx < bt_generation_map_width(s) * 0.5f ? BT_EDGE_MAP_DIST : bt_generation_map_width(s) - BT_EDGE_MAP_DIST;
+            float ey = bt_rand_range(s, 0.0f, bt_generation_map_height(s));
             if (grp->spawn_at_player_vertically) {
                 (void)bt_rng_randi_range(&s->utils_rng, 0, 0);   /* player_index */
                 ey = s->py;
@@ -2835,8 +2825,8 @@ BT_HD static void bt_spawn_wave_extras(BT_DEVICE BtState* s) {
     bt_generation_wave_start(s);
     bt_nightmare_wave_start(s);
     s->is_horde_wave = (unsigned char)bt_wave_is_horde(s, s->wave);
-    s->px = BT_ARENA_W * 0.5f;
-    s->py = BT_ARENA_H * 0.5f;
+    s->px = bt_generation_map_width(s) * 0.5f;
+    s->py = bt_generation_map_height(s) * 0.5f;
     s->p_cmd_vx = 0.0f; s->p_cmd_vy = 0.0f;
     /* main.gd:195 apply_evolution_to_current_elite runs before
      * _wave_manager.init builds the wave's elite groups */
@@ -4166,20 +4156,9 @@ BT_HD static void bt_enter_wave(BT_DEVICE BtState* s, int w) {
     bt_temporal_apply_stats_next_wave(s);
     /* main.gd:134 chooses the next gold recipient even for one player. */
     (void)bt_rng_next(&s->utils_rng);
-    /* main.gd:156 _tile_map.init(current_zone) -> global/my_tile_map.gd:24-30:
-     *   for i in zone.width: for j in zone.height: my_set_cell(i, j)
-     * and my_set_cell's get_subtile_with_priority() ends in
-     * `tile_array[Utils.randi() % tile_array.size()]` -- exactly ONE Utils._rng
-     * draw per TILE, in row-major order, once per wave (every wave instantiates a
-     * fresh main.tscn).  zone_1_data.tres exports width=32 height=24 for every
-     * shipped zone, and the sim's arena is BT_ARENA_W/BT_TILE x
-     * BT_ARENA_H/BT_TILE tiles, so this is 768 draws per wave.  They land AFTER
-     * main.gd:134's gold-recipient draw and BEFORE the WaveManager's first
-     * group-timing check (frame 1), which is where this loop now sits: without
-     * them the whole Utils stream of the wave is offset by 768 and every group
-     * count roll (Utils.randi_range in entity_spawner.gd:175) diverges. */
+    // global/my_tile_map.gd:9-10 每格消耗一次 Utils 随机数。
     {
-        int tiles = (int)(BT_ARENA_W / BT_TILE) * (int)(BT_ARENA_H / BT_TILE);
+        int tiles = bt_map_columns(s) * bt_map_rows(s);
         for (int t = 0; t < tiles; t++) (void)bt_rng_next(&s->utils_rng);
     }
     /* entity_spawner.clean_up_room: a new room starts with empty queues and no
@@ -4333,8 +4312,8 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->stat_cap[4] = BT_DODGE_CAP_DEFAULT;   /* player_run_data.init_stats */
     bt_core_stat_sync(s);
     s->hp = s->max_hp;
-    s->px = BT_ARENA_W * 0.5f;
-    s->py = BT_ARENA_H * 0.5f;
+    s->px = bt_generation_map_width(s) * 0.5f;
+    s->py = bt_generation_map_height(s) * 0.5f;
     s->p_cmd_vx = 0.0f; s->p_cmd_vy = 0.0f;
     s->ticks = 0; s->kills = 0; s->waves_cleared = 0;
     s->elites_killed_this_run = 0;
@@ -4951,7 +4930,7 @@ BT_HD static void bt_resolve_enemy_death(BT_DEVICE BtState* s, int j, int allow_
             if (sn_ht) {
                 BtIntegrateResult sn = bt_integrate_forces(
                     bt_v2(s->ex[j], s->ey[j]), bt_v2(s->e_cmdvx[j], s->e_cmdvy[j]), BT_DT,
-                    0.0f, 0.0f, BT_ARENA_W, BT_ARENA_H, BT_KIND_BORDER_CLAMP[s->ekind[j]],
+                    0.0f, 0.0f, bt_generation_map_width(s), bt_generation_map_height(s), BT_KIND_BORDER_CLAMP[s->ekind[j]],
                     sn_ht, sn_tg, 1, 0);
                 if (sn.snapped) { s->ex[j] = sn.origin.x; s->ey[j] = sn.origin.y; }
             }
@@ -6073,7 +6052,7 @@ BT_HD static void bt_summon_pos(BT_DEVICE BtState* s, int fi, int is_pet,
     if (E->spawn_around_player != -1)
         bt_pos_in_area(s, s->px, s->py, (float)E->spawn_around_player, 0.0f, 0, ox, oy);
     else if (E->spawn_in_center != -1)
-        bt_pos_in_area(s, BT_ARENA_W * 0.5f, BT_ARENA_H * 0.5f, (float)E->spawn_in_center, 0.0f, 0, ox, oy);
+        bt_pos_in_area(s, bt_generation_map_width(s) * 0.5f, bt_generation_map_height(s) * 0.5f, (float)E->spawn_in_center, 0.0f, 0, ox, oy);
 }
 
 /* global/entity_spawner.gd:526-567 _on_StructureTimer_timeout. main.tscn's
@@ -6110,8 +6089,8 @@ BT_HD static void bt_structure_timer(BT_DEVICE BtState* s) {
     /* entity_spawner.gd:636 draws once per timer tick even if no spawn is due. */
     float sbx = 0.0f, sby = 0.0f;
     if (n_struct > 0) {
-        bt_pos_in_area(s, BT_ARENA_W * 0.5f, BT_ARENA_H * 0.5f,
-                       (float)((int)(BT_ARENA_W / 3.0f)), 0.0f, 0, &sbx, &sby);
+        bt_pos_in_area(s, bt_generation_map_width(s) * 0.5f, bt_generation_map_height(s) * 0.5f,
+                       (float)((int)(bt_generation_map_width(s) / 3.0f)), 0.0f, 0, &sbx, &sby);
     }
     for (int k = 0; ; k++) {
         int fi = bt_struct_slot(s, k);
@@ -6131,8 +6110,8 @@ BT_HD static void bt_structure_timer(BT_DEVICE BtState* s) {
      * is gated on _base_pets_spawned. */
     if (n_pet_fx) {
         float pbx, pby;
-        bt_pos_in_area(s, BT_ARENA_W * 0.5f, BT_ARENA_H * 0.5f,
-                       (float)((int)(BT_ARENA_W / 3.0f)), 0.0f, 0, &pbx, &pby);
+        bt_pos_in_area(s, bt_generation_map_width(s) * 0.5f, bt_generation_map_height(s) * 0.5f,
+                       (float)((int)(bt_generation_map_width(s) / 3.0f)), 0.0f, 0, &pbx, &pby);
         if (!s->base_pet_spawned) {
             for (int i = 0; i < s->n_summon_fx; i++) {
                 if (!s->summon_fx[i].is_pet || s->summon_fx[i].copies == 0) continue;
@@ -8605,9 +8584,9 @@ BT_HD static int bt_brachio_edge_near_player(BT_DEVICE BtState* s, int i, BT_THR
     int kind = (int)s->ekind[i];
     float tgx = s->px, tgy = s->py;
     if (s->e_charmed[i]) bt_enemy_charm_target(s, i, &tgx, &tgy);
-    float lo = bt_mov_min_y(kind) + BT_EDGE_CORNER_MARGIN, hi = bt_mov_max_y(kind) - BT_EDGE_CORNER_MARGIN;
+    float lo = bt_mov_min_y(kind) + BT_EDGE_CORNER_MARGIN, hi = bt_mov_max_y(s, kind) - BT_EDGE_CORNER_MARGIN;
     float cy = tgy < lo ? lo : (tgy > hi ? hi : tgy);
-    float lx = bt_mov_min_x(kind) + BT_EDGE_BORDER_OFFSET, rx = bt_mov_max_x(kind) - BT_EDGE_BORDER_OFFSET;
+    float lx = bt_mov_min_x(kind) + BT_EDGE_BORDER_OFFSET, rx = bt_mov_max_x(s, kind) - BT_EDGE_BORDER_OFFSET;
     float dl = (tgx - lx) * (tgx - lx) + (tgy - cy) * (tgy - cy);
     float dr = (tgx - rx) * (tgx - rx) + (tgy - cy) * (tgy - cy);
     int left = dl < dr;
@@ -9172,12 +9151,8 @@ BT_HD static void bt_eproj_phase(BT_DEVICE BtState* s, BT_THREAD float* r,
             if (!s->prfriendly[i] && !BT_SHAPE_IS_LASER(sh)) bt_puddle_projectile(s, i);
             continue;
         }
-        /* projectile.gd:43-44 destroy_on_leaving_screen tests
-         * ZoneService.current_zone_max_camera_rect.has_point(position), i.e.
-         * Rect2(-96,-192,2240,1824) for the campaign zone -- NOT the
-         * 0..BT_ARENA_W/H box (brotato_combat.h has the full derivation).
-         * bullet_hell_projectile.tscn sets destroy_on_leaving_screen = false. */
-        if (!hell && bt_proj_shape_leaves(sh) && !bt_cam_rect_has_point(s->prx[i], s->pry[i])) {
+        // bullet_hell_projectile.tscn 单独处理离场条件。
+        if (!hell && bt_proj_shape_leaves(sh) && !bt_map_camera_contains(s, s->prx[i], s->pry[i])) {
             s->pralive[i] = 0;
             continue;
         }
@@ -9552,8 +9527,8 @@ BT_HD static void bt_enemy_dying_step(BT_DEVICE BtState* s) {
         float ny = s->ey[j] + s->edvy[j] * BT_DT;
         /* unit.gd:_integrate_forces clamps the next position into the zone
          * rect; the arena is the whole zone for every shipped wave. */
-        if (nx < 0.0f) nx = 0.0f; else if (nx > BT_ARENA_W) nx = BT_ARENA_W;
-        if (ny < 0.0f) ny = 0.0f; else if (ny > BT_ARENA_H) ny = BT_ARENA_H;
+        if (nx < 0.0f) nx = 0.0f; else if (nx > bt_generation_map_width(s)) nx = bt_generation_map_width(s);
+        if (ny < 0.0f) ny = 0.0f; else if (ny > bt_generation_map_height(s)) ny = bt_generation_map_height(s);
         s->ex[j] = nx; s->ey[j] = ny;
         /* cache the NEXT step's velocity: the death knockback, decayed once. */
         BT_CONST_PTR(BtBodyPhysics) G = bt_kgeom(s, j);
@@ -10002,7 +9977,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
              * body before the node walk computes this frame's new command. */
             BtIntegrateResult integrated = bt_integrate_forces(
                 s->phys.bodies[i].pos, s->phys.bodies[i].vel, BT_DT,
-                0.0f, 0.0f, BT_ARENA_W, BT_ARENA_H, BT_KIND_BORDER_CLAMP[s->ekind[i]],
+                0.0f, 0.0f, bt_generation_map_width(s), bt_generation_map_height(s), BT_KIND_BORDER_CLAMP[s->ekind[i]],
                 has_target, target, 1, locked);
             s->phys.bodies[i].pos = integrated.origin;
             s->phys.bodies[i].vel = integrated.velocity;

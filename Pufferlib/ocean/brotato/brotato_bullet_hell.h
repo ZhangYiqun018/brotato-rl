@@ -97,33 +97,33 @@ BT_TABLE BtBulletGen BT_BULLET_GENS[BT_NBULLET_GENS] = {
 /* ====================== END GENERATED ====================== */
 
 /* ZoneService.get_anchor_position (zone_service.gd:308-329) on the zone rect. */
-BT_HD static float bt_bh_anchor_x(int anchor) {
-    if (anchor == 2 || anchor == 5 || anchor == 8) return BT_ARENA_W * 0.5f;
-    if (anchor == 3 || anchor == 6 || anchor == 9) return BT_ARENA_W;
+BT_HD static float bt_bh_anchor_x(BT_DEVICE BtState* s, int anchor) {
+    if (anchor == 2 || anchor == 5 || anchor == 8) return bt_generation_map_width(s) * 0.5f;
+    if (anchor == 3 || anchor == 6 || anchor == 9) return bt_generation_map_width(s);
     return 0.0f;
 }
-BT_HD static float bt_bh_anchor_y(int anchor) {
-    if (anchor >= 4 && anchor <= 6) return BT_ARENA_H * 0.5f;
-    if (anchor >= 7) return BT_ARENA_H;
+BT_HD static float bt_bh_anchor_y(BT_DEVICE BtState* s, int anchor) {
+    if (anchor >= 4 && anchor <= 6) return bt_generation_map_height(s) * 0.5f;
+    if (anchor >= 7) return bt_generation_map_height(s);
     return 0.0f;
 }
 
 BT_HD static int bt_bh_iabs(int v) { return v < 0 ? -v : v; }
 
 /* bullets_generator.gd:44-55: the spawner count along a zone axis. */
-BT_HD static int bt_bh_duplications(BT_CONST_PTR(BtBulletGen) G, float gx, float gy) {
+BT_HD static int bt_bh_duplications(BT_DEVICE BtState* s, BT_CONST_PTR(BtBulletGen) G, float gx, float gy) {
     if (G->dup_along == 1) {
         if (G->dup_dx > 0.0f)
-            return (int)((double)bt_bh_iabs((int)(BT_ARENA_W - gx)) / (double)G->dup_dx + 1.0);
+            return (int)((double)bt_bh_iabs((int)(bt_generation_map_width(s) - gx)) / (double)G->dup_dx + 1.0);
         if (G->dup_dx < 0.0f)
-            return (int)((double)bt_bh_iabs((int)(gx - BT_ARENA_W)) / (double)G->dup_dx + 1.0);
+            return (int)((double)bt_bh_iabs((int)(gx - bt_generation_map_width(s))) / (double)G->dup_dx + 1.0);
         return 1;
     }
     if (G->dup_along == 2) {
         if (G->dup_dy > 0.0f)
-            return (int)((double)bt_bh_iabs((int)(BT_ARENA_H - gy)) / (double)G->dup_dy + 1.0);
+            return (int)((double)bt_bh_iabs((int)(bt_generation_map_height(s) - gy)) / (double)G->dup_dy + 1.0);
         if (G->dup_dy < 0.0f)
-            return (int)((double)bt_bh_iabs((int)(gy - BT_ARENA_H)) / (double)G->dup_dy + 1.0);
+            return (int)((double)bt_bh_iabs((int)(gy - bt_generation_map_height(s))) / (double)G->dup_dy + 1.0);
         return 1;
     }
     return (int)G->duplications;
@@ -165,9 +165,9 @@ BT_HD static void bt_bullet_hell_build(BT_DEVICE BtState* s) {
     for (int g = (int)H->gen_first; g < (int)H->gen_first + (int)H->n_gens; g++) {
         BT_CONST_PTR(BtBulletGen) G = &BT_BULLET_GENS[g];
         if (!G->is_active) continue;
-        float gx = bt_bh_anchor_x((int)G->anchor) + G->off_x;
-        float gy = bt_bh_anchor_y((int)G->anchor) + G->off_y;
-        int dup = bt_bh_duplications(G, gx, gy);
+        float gx = bt_bh_anchor_x(s, (int)G->anchor) + G->off_x;
+        float gy = bt_bh_anchor_y(s, (int)G->anchor) + G->off_y;
+        int dup = bt_bh_duplications(s, G, gx, gy);
         for (int i = 0; i < dup; i++) {
             if (n >= BT_BH_MAX_EMITTERS) { s->bh_overflow = 1; break; }
             double start_cd = (double)G->start_cd + (double)i * (double)G->dup_start_cd;
@@ -224,9 +224,9 @@ BT_HD static void bt_bullet_hell_step(BT_DEVICE BtState* s) {
  * position the previous frame left. */
 BT_HD static int bt_bh_projectile_out(BT_DEVICE BtState* s, int p) {
     int dir = (int)BT_BULLET_GENS[s->pr_bhgen[p]].dir;
-    if (dir == 1) return s->prx[p] > BT_ARENA_W + BT_BH_MARGIN;
+    if (dir == 1) return s->prx[p] > bt_generation_map_width(s) + BT_BH_MARGIN;
     if (dir == 2) return s->prx[p] < -BT_BH_MARGIN;
-    if (dir == 3) return s->pry[p] > BT_ARENA_H + BT_BH_MARGIN;
+    if (dir == 3) return s->pry[p] > bt_generation_map_height(s) + BT_BH_MARGIN;
     return s->pry[p] < -BT_BH_MARGIN;
 }
 

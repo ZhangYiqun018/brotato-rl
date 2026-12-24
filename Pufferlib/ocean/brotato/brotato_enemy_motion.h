@@ -2008,9 +2008,9 @@ BT_HD static float bt_mov_val(BT_DEVICE BtState* s, int slot, int node, int dest
 
 /* entity.gd:34-43 _min_pos/_max_pos: zone rect inset by the sprite half extent. */
 BT_HD static float bt_mov_min_x(int kind) { return BT_KIND_HALF_W[kind]; }
-BT_HD static float bt_mov_max_x(int kind) { return BT_ARENA_W - BT_KIND_HALF_W[kind]; }
+BT_HD static float bt_mov_max_x(BT_DEVICE BtState* s, int kind) { return bt_generation_map_width(s) - BT_KIND_HALF_W[kind]; }
 BT_HD static float bt_mov_min_y(int kind) { return BT_KIND_HALF_H[kind]; }
-BT_HD static float bt_mov_max_y(int kind) { return BT_ARENA_H - BT_KIND_HALF_H[kind]; }
+BT_HD static float bt_mov_max_y(BT_DEVICE BtState* s, int kind) { return bt_generation_map_height(s) - BT_KIND_HALF_H[kind]; }
 
 /* Utils.vectors_approx_equal(a, b, 10) -- distance (not squared) <= precision
  * (utils.gd:321-322). */
@@ -2079,8 +2079,8 @@ BT_HD static void bt_enemy_motion_spawn(BT_DEVICE BtState* s, int slot, int fres
 /* TargetRandPosMovementBehavior.get_new_target (target_rand_pos:18-25) and the
  * stargazer subclass fallback: one rand_range per axis over [_min,_max]. */
 BT_HD static BtVec2 bt_mov_rand_pos(BT_DEVICE BtState* s, int kind) {
-    float x = bt_rand_range(s, bt_mov_min_x(kind), bt_mov_max_x(kind));
-    float y = bt_rand_range(s, bt_mov_min_y(kind), bt_mov_max_y(kind));
+    float x = bt_rand_range(s, bt_mov_min_x(kind), bt_mov_max_x(s, kind));
+    float y = bt_rand_range(s, bt_mov_min_y(kind), bt_mov_max_y(s, kind));
     return bt_v2(x, y);
 }
 
@@ -2159,8 +2159,8 @@ BT_HD static BtVec2 bt_mov_rand_around_player(BT_DEVICE BtState* s, int kind,
                                               float player_x, float player_y, float actual) {
     float x = player_x + bt_rand_range(s, -actual, actual);
     float y = player_y + bt_rand_range(s, -actual, actual);
-    x = bt_clampf(x, bt_mov_min_x(kind), bt_mov_max_x(kind));
-    y = bt_clampf(y, bt_mov_min_y(kind), bt_mov_max_y(kind));
+    x = bt_clampf(x, bt_mov_min_x(kind), bt_mov_max_x(s, kind));
+    y = bt_clampf(y, bt_mov_min_y(kind), bt_mov_max_y(s, kind));
     return bt_v2(x, y);
 }
 
@@ -2237,7 +2237,7 @@ BT_HD static BtVec2 bt_mov_rand_from_direction(BT_DEVICE BtState* s, int directi
 BT_HD static BtVec2 bt_mov_new_patrol_edges(BT_DEVICE BtState* s, int kind,
                                             float self_x, float self_y, float actual) {
     float min_x = bt_mov_min_x(kind), min_y = bt_mov_min_y(kind);
-    float max_x = bt_mov_max_x(kind), max_y = bt_mov_max_y(kind);
+    float max_x = bt_mov_max_x(s, kind), max_y = bt_mov_max_y(s, kind);
     int dir = bt_mov_direction(s, self_x, self_y, min_x, min_y, max_x, max_y, actual);
     BtVec2 nt = bt_mov_rand_from_direction(s, dir, min_x, min_y, max_x, max_y, actual);
     return bt_v2(bt_clampf(nt.x, min_x, max_x), bt_clampf(nt.y, min_y, max_y));
@@ -2504,8 +2504,9 @@ BT_HD static int bt_mov_despawn_requested(BT_DEVICE BtState* s, int slot) {
 
 BT_HD static BtVec2 bt_mov_opposite_target(BT_DEVICE BtState* s, BT_CONST_PTR(BtMovSpec) spec,
                                            float x, float y) {
-    float reach = BT_ARENA_H * 0.5f / spec->p1;
-    float tx = x < BT_ARENA_W * 0.5f ? x + BT_ARENA_W : x - BT_ARENA_W;
+    float reach = bt_generation_map_height(s) * 0.5f / spec->p1;
+    float width = bt_generation_map_width(s);
+    float tx = x < width * 0.5f ? x + width : x - width;
     return bt_v2(tx, bt_rand_range(s, y - reach, y + reach));
 }
 
@@ -2564,10 +2565,10 @@ BT_HD static BtVec2 bt_mov_leaf(BT_DEVICE BtState* s, int slot, int node,
         BT_DEVICE float* x = bt_pool_mvtx(s, inst, node);
         BT_DEVICE float* y = bt_pool_mvty(s, inst, node);
         BtVec2 previous = bt_v2(*x - self_x, *y - self_y);
-        float radius = BT_ARENA_H * 0.5f * spec->p0;
+        float radius = bt_generation_map_height(s) * 0.5f * spec->p0;
         *angle += (s->espd[slot] + s->ebonus[slot]) / radius * BT_DT;
-        *x = BT_ARENA_W * 0.5f + bt_cosf(*angle + spec->p1) * radius;
-        *y = BT_ARENA_H * 0.5f + bt_sinf(*angle + spec->p1) * radius;
+        *x = bt_generation_map_width(s) * 0.5f + bt_cosf(*angle + spec->p1) * radius;
+        *y = bt_generation_map_height(s) * 0.5f + bt_sinf(*angle + spec->p1) * radius;
         return previous;
     }
     case BT_INITBEH_MOV_PLAYER:
@@ -2685,7 +2686,7 @@ BT_HD static BtVec2 bt_mov_leaf(BT_DEVICE BtState* s, int slot, int node,
     case BT_INITBEH_MOV_GO_MAP_CENTER:
         /* GoTowardsMapCenterMovementBehavior.get_target_position:
          * ZoneService.get_map_center() = (W/2, H/2). */
-        return bt_v2(BT_ARENA_W * 0.5f - self_x, BT_ARENA_H * 0.5f - self_y);
+        return bt_v2(bt_generation_map_width(s) * 0.5f - self_x, bt_generation_map_height(s) * 0.5f - self_y);
 
     default:
         return bt_v2zero();
@@ -2810,7 +2811,7 @@ BT_HD static int bt_enemy_force_target(BT_DEVICE BtState* s, int slot,
     case BT_INITBEH_MOV_ANTICIPATE_AVOID:   /* inherits get_target_position */
         *target = bt_mov_anticipated(s, slot, spec, tx, ty); return 1;
     case BT_INITBEH_MOV_GO_MAP_CENTER:
-        *target = bt_v2(BT_ARENA_W * 0.5f, BT_ARENA_H * 0.5f); return 1;
+        *target = bt_v2(bt_generation_map_width(s) * 0.5f, bt_generation_map_height(s) * 0.5f); return 1;
     case BT_INITBEH_MOV_STAY_IN_RANGE: {
         BtVec2 dir = bt_v2normalized(bt_v2(s->ex[slot] - tx, s->ey[slot] - ty));
         float range = bt_mov_val(s, slot, node, BT_INITDEST_MOV_ACTUAL_RANGE);

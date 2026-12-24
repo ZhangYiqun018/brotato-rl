@@ -12,6 +12,36 @@ static void check(bool condition, const char* name) {
 
 int main() {
     BtState s;
+    // zone_crash_data.tres:71-72、old_effect_3.tres:9、main.gd:25、166-172、utils.gd:35
+    bt_core_init(&s, 2408u, 0, 1, BT_CHARACTER_OLD, BT_WEAPON_IDX_WEAPON_SCREWDRIVER_1);
+    check(s.px == 672.0f && s.py == 512.0f, "老者出生在 21 × 16 格地图中心");
+    check(bt_valid_cells_n(&s) == 336, "小地图采样格总数");
+    float x, y;
+    bt_valid_cell(&s, 335, &x, &y);
+    check(x == 1280.0f && y == 960.0f, "zone_service.gd:69-80 最后一格的左上角");
+    check(bt_limit_edge(&s, 400.0f) == 204.0f, "zone_service.gd:297-300 按短边截断边距");
+    check(s.phys.bodies[BT_MAX + 1].offset.x == 1472.0f &&
+          s.phys.bodies[BT_MAX + 3].offset.y == 1152.0f, "my_tile_map_limits.gd:13-35 小地图外墙");
+    check(s.phys_pet.bodies[BT_PET_WALL_BASE + 1].offset.x == 1472.0f &&
+          s.phys_pet.bodies[BT_PET_WALL_BASE + 3].offset.y == 1152.0f, "宠物在同一地图边界内移动");
+    // main.gd:223-226、my_camera.gd:229-241、project.godot:3437-3438
+    check(bt_map_camera_contains(&s, -288.0f, -192.0f) &&
+          !bt_map_camera_contains(&s, 1632.0f, 0.0f) &&
+          !bt_map_camera_contains(&s, 0.0f, 1120.0f), "小地图相机横向扩展和半开边界");
+    for (int i = 0; i < 128; ++i) {
+        bt_pos_in_area(&s, 0.0f, 0.0f, -1.0f, 64.0f, i % 2, &x, &y);
+        check(x >= 64.0f && x <= 1280.0f && y >= 64.0f && y <= 960.0f,
+              "entity_spawner.gd:470-477 全图和边界生成均使用缩放范围");
+    }
+    bt_generation_set_map_size(&s, -75);
+    check(bt_generation_map_width(&s) == 768.0f && bt_generation_map_height(&s) == 768.0f,
+          "main.gd:25、167-168 地图每边至少 12 格");
+    // explorer_effect_6.tres:9、main.gd:166-168
+    bt_core_init(&s, 17u, 0, 1, BT_CHARACTER_EXPLORER, BT_WEAPON_NONE);
+    check(s.px == 1344.0f && s.py == 992.0f && bt_valid_cells_n(&s) == 1302,
+          "探险家出生在 42 × 31 格地图中心");
+    check(bt_map_camera_contains(&s, 2783.0f, 2079.0f) && !bt_map_camera_contains(&s, 2784.0f, 0.0f),
+          "大地图相机按地图边界外扩");
     bt_core_init(&s, 17u, 2, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
     bt_generation_set_map_size(&s, 33);
     check(bt_generation_map_width(&s) == 2688.0f && bt_generation_map_height(&s) == 1984.0f,
