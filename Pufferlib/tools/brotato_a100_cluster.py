@@ -97,12 +97,12 @@ PRESET_ABLATIONS: dict[str, list[dict[str, Any]]] = {
     "v32_lr_ent_sweep": [
         {"name": "lr15e4_ent3e4", "overrides": {"train.learning_rate": "0.0015", "train.ent_coef": "0.0003"}},
         {"name": "lr15e4_ent5e4", "overrides": {"train.learning_rate": "0.0015", "train.ent_coef": "0.0005"}},
-        {"name": "lr20e4_ent3e4", "overrides": {"train.learning_rate": "0.0020", "train.ent_coef": "0.0003"}},
         {"name": "lr20e4_ent5e4", "overrides": {"train.learning_rate": "0.0020", "train.ent_coef": "0.0005"}},
-        {"name": "lr25e4_ent5e4", "overrides": {"train.learning_rate": "0.0025", "train.ent_coef": "0.0005"}},
+        {"name": "lr25e4_ent5e4_ment1", "overrides": {"train.learning_rate": "0.0025", "train.ent_coef": "0.0005", "train.menu_ent_mult": "1.0"}},
+        {"name": "lr25e4_ent5e4_ment10", "overrides": {"train.learning_rate": "0.0025", "train.ent_coef": "0.0005", "train.menu_ent_mult": "10.0"}},
+        {"name": "lr25e4_ent5e4_ment20", "overrides": {"train.learning_rate": "0.0025", "train.ent_coef": "0.0005", "train.menu_ent_mult": "20.0"}},
         {"name": "lr25e4_ent10e4", "overrides": {"train.learning_rate": "0.0025", "train.ent_coef": "0.0010"}},
         {"name": "lr30e4_ent5e4", "overrides": {"train.learning_rate": "0.0030", "train.ent_coef": "0.0005"}},
-        {"name": "lr30e4_ent10e4", "overrides": {"train.learning_rate": "0.0030", "train.ent_coef": "0.0010"}},
     ],
     "v32_snapshot_pool": [
         {"name": "snap_off", "overrides": {"env.snapshot_pool_size": "0", "env.snapshot_start_prob": "0.0"}},

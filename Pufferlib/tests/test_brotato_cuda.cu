@@ -3470,7 +3470,7 @@ int main(int argc, char **argv) {
             bt_roster_select(&qhost[i], &qbatch.config, &qrdraws[i]);
             bt_core_init_rng(&qhost[i], seed_for(i), ez, 1, qhost[i].character, qhost[i].starting_weapon, 0u);
             qhost[i].shop_action_budget = 64;
-            qhost[i].shop_lock_toggle_cap = 2;
+            qhost[i].shop_lock_toggle_cap = 1;
             qhost[i].particles_rng = 0;
             qhost[i].invulnerable = 0;
             qhost[i].endless = 1;

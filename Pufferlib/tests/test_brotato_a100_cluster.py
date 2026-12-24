@@ -136,8 +136,42 @@ class TestBrotatoA100Cluster(unittest.TestCase):
         )
         self.assertEqual(cfg["seed_offset"], 0)
         self.assertEqual(cfg["zones"], [0, 1, 2])
-        overrides = brotato_train_meta.build_train_overrides(cfg, {"seed_offset": 250000})
+        self.assertEqual(cfg["shop_lock_toggle_cap"], 1)
+        self.assertAlmostEqual(cfg["menu_ent_mult"], 10.0, places=6)
+        overrides = brotato_train_meta.build_train_overrides(
+            cfg, {"seed_offset": 250000, "menu_ent_mult": 15.0}
+        )
         self.assertIn("--env.seed_offset=250000", overrides)
+        self.assertIn("--train.menu_ent_mult=15.0", overrides)
+
+        script = str(TOOLS_DIR / "brotato_a100_cluster.py")
+        res_lr = subprocess.run(
+            [
+                sys.executable,
+                script,
+                "--puffer-dir",
+                str(PUFFER_DIR),
+                "ablate",
+                "--preset",
+                "v32_lr_ent_sweep",
+                "--sim-gpus",
+                "8",
+                "--sim-mem-mib",
+                "40960",
+                "--sim-arch",
+                "sm_80",
+                "--dry-run",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        lr_trials = json.loads(res_lr.stdout)["trials"]
+        self.assertEqual(len(lr_trials), 8)
+        lr_by_name = {t["name"]: t for t in lr_trials}
+        self.assertIn("--train.menu_ent_mult=1.0", lr_by_name["lr25e4_ent5e4_ment1"]["cmd"])
+        self.assertIn("--train.menu_ent_mult=10.0", lr_by_name["lr25e4_ent5e4_ment10"]["cmd"])
+        self.assertIn("--train.menu_ent_mult=20.0", lr_by_name["lr25e4_ent5e4_ment20"]["cmd"])
 
     def test_cli_probe_build_ablate_train_dry_run(self) -> None:
         script = str(TOOLS_DIR / "brotato_a100_cluster.py")

@@ -213,6 +213,7 @@ int main(void) {
         check_near((float)puf_ini_get(&v3, "train", "ent_coef"), 0.0005f, 1e-6f, "v3 train.ent_coef == 0.0005");
         check((int)puf_ini_get(&v3, "train", "anneal_ent_coef") == 1, "v3 train.anneal_ent_coef == 1");
         check_near((float)puf_ini_get(&v3, "train", "min_ent_coef_ratio"), 0.25f, 1e-6f, "v3 train.min_ent_coef_ratio == 0.25");
+        check_near((float)puf_ini_get(&v3, "train", "menu_ent_mult"), 10.0f, 1e-6f, "v3 train.menu_ent_mult == 10.0");
         check_near((float)puf_ini_get(&v3, "train", "clip_coef"), 0.20f, 1e-6f, "v3 train.clip_coef == 0.20");
         check_near((float)puf_ini_get(&v3, "train", "vf_coef"), 1.0f, 1e-6f, "v3 train.vf_coef == 1.0");
         check_near((float)puf_ini_get(&v3, "train", "vf_clip_coef"), 1.50f, 1e-6f, "v3 train.vf_clip_coef == 1.50");
@@ -222,8 +223,8 @@ int main(void) {
         init_and_reset_from_ini("config/brotato_d6_endless_v3.ini", 0, NULL);
         BtState* s = &g_env.state;
         check(g_env.action_repeat == 2, "v3 action_repeat == 2");
-        check(s->difficulty == 6 && s->endless == 1 && s->shop_action_budget == 64 && s->shop_lock_toggle_cap == 2,
-              "v3 D6 endless, shop_action_budget == 64, shop_lock_toggle_cap == 2");
+        check(s->difficulty == 6 && s->endless == 1 && s->shop_action_budget == 64 && s->shop_lock_toggle_cap == 1,
+              "v3 D6 endless, shop_action_budget == 64, shop_lock_toggle_cap == 1");
         check_near(s->rew.buy, 0.0f, 1e-6f, "v3 rw_buy == 0.0");
         check_near(s->rew.upgrade, 0.0f, 1e-6f, "v3 rw_upgrade == 0.0");
         check_near(s->rew.regen, 0.0f, 1e-6f, "v3 rw_regen == 0.0");
@@ -546,7 +547,20 @@ int main(void) {
         check_near((float)puf_ini_get(&a74, "train", "learning_rate"), 0.0025f, 1e-6f, "all74_v3 train.learning_rate == 0.0025");
         check_near((float)puf_ini_get(&a74, "train", "ent_coef"), 0.0005f, 1e-6f, "all74_v3 train.ent_coef == 0.0005");
         check_near((float)puf_ini_get(&a74, "train", "min_ent_coef_ratio"), 0.25f, 1e-6f, "all74_v3 train.min_ent_coef_ratio == 0.25");
+        check_near((float)puf_ini_get(&a74, "train", "menu_ent_mult"), 10.0f, 1e-6f, "all74_v3 train.menu_ent_mult == 10.0");
+        check((int)puf_ini_get(&a74, "env", "shop_lock_toggle_cap") == 1, "all74_v3 env.shop_lock_toggle_cap == 1");
         puf_ini_free(&a74);
+
+        Ini az = {0};
+        puf_ini_load_env_with_config(&az, "brotato", "config/brotato_d6_endless_all74_allzones_v3.ini", 0, NULL);
+        check((int)puf_ini_get(&az, "env", "shop_lock_toggle_cap") == 1, "all74_allzones_v3 env.shop_lock_toggle_cap == 1");
+        check_near((float)puf_ini_get(&az, "train", "menu_ent_mult"), 10.0f, 1e-6f, "all74_allzones_v3 train.menu_ent_mult == 10.0");
+        puf_ini_free(&az);
+
+        Ini def_ini = {0};
+        puf_ini_load_env_with_config(&def_ini, "brotato", NULL, 0, NULL);
+        check_near((float)puf_ini_get(&def_ini, "train", "menu_ent_mult"), 1.0f, 1e-6f, "default brotato.ini train.menu_ent_mult == 1.0");
+        puf_ini_free(&def_ini);
 
         int all74_zero_clamp = 1;
         int all74_shop_bound = 1;
@@ -678,6 +692,165 @@ int main(void) {
         check(all74_died_clean, "all74_v3 all 74 characters reach terminal death cleanly");
         check(all74_shop_bound, "all74_v3 all 74 characters keep single-step shop |dPhi| < 0.4");
         check(all74_zero_clamp, "all74_v3 all 74 characters achieve rw_clamp_loss == 0.0 and rw_clamp_frac == 0.0");
+    }
+
+    // F33: pacifist / survivor / beast_master reward shaping and shop_lock_toggle_cap=1 lifecycle.
+    {
+        float part[BT_RW_NTERMS];
+        char arg_rw[] = "--env.roster_weighting=uniform";
+
+        // 1. Pacifist: melee/attack_speed/crit do not raise Phi; armor/dodge/max_hp/harvesting strictly raise Phi.
+        {
+            char arg_ch[] = "--env.characters=pacifist";
+            char* argv_c[] = { arg_ch, arg_rw };
+            init_and_reset_from_ini("config/brotato_d6_endless_all74_v3.ini", 2, argv_c);
+            BtState* st = &g_env.state;
+            float phi0 = bt_reward_phi(st, part);
+            st->stat_raw[BT_RW_STAT_MELEE_DAMAGE] += 20.0f;
+            st->stat_raw[BT_RW_STAT_ATTACK_SPEED] += 30.0f;
+            st->stat_raw[BT_RW_STAT_CRIT_CHANCE] += 25.0f;
+            float phi_off = bt_reward_phi(st, part);
+            check_near(phi_off, phi0, 1e-6f, "pacifist melee/attack_speed/crit do not increase bt_reward_phi");
+
+            float prev = phi_off;
+            st->stat_raw[BT_RW_STAT_ARMOR] += 4.0f;
+            float p_arm = bt_reward_phi(st, part);
+            check(p_arm > prev, "pacifist +armor strictly increases bt_reward_phi");
+            prev = p_arm;
+            st->stat_raw[BT_RW_STAT_DODGE] += 15.0f;
+            float p_ddg = bt_reward_phi(st, part);
+            check(p_ddg > prev, "pacifist +dodge strictly increases bt_reward_phi");
+            prev = p_ddg;
+            st->stat_raw[BT_RW_STAT_MAX_HP] += 15.0f;
+            float p_hp = bt_reward_phi(st, part);
+            check(p_hp > prev, "pacifist +max_hp strictly increases bt_reward_phi");
+            prev = p_hp;
+            st->stat_raw[BT_RW_STAT_HARVESTING] += 20.0f;
+            float p_harv = bt_reward_phi(st, part);
+            check(p_harv > prev, "pacifist +harvesting strictly increases bt_reward_phi");
+        }
+
+        // 2. Survivor: luck and defensive stats yield Layer 2 phi_role > 0.
+        {
+            char arg_ch[] = "--env.characters=survivor";
+            char* argv_c[] = { arg_ch, arg_rw };
+            init_and_reset_from_ini("config/brotato_d6_endless_all74_v3.ini", 2, argv_c);
+            BtState* st = &g_env.state;
+            st->stat_raw[BT_RW_STAT_LUCK] += 20.0f;
+            bt_reward_phi(st, part);
+            float role_luck = part[7];
+            check(role_luck > 0.0f, "survivor +luck yields Layer 2 phi_role > 0");
+            st->stat_raw[BT_RW_STAT_MAX_HP] += 15.0f;
+            st->stat_raw[BT_RW_STAT_ARMOR] += 5.0f;
+            bt_reward_phi(st, part);
+            check(part[7] > role_luck, "survivor +defense further increases Layer 2 phi_role");
+        }
+
+        // 3. Beast Master: attack_speed does not increase Phi; melee/elemental or pet item strictly increase Phi.
+        {
+            char arg_ch[] = "--env.characters=beast_master";
+            char* argv_c[] = { arg_ch, arg_rw };
+            init_and_reset_from_ini("config/brotato_d6_endless_all74_v3.ini", 2, argv_c);
+            BtState* st = &g_env.state;
+            float phi0 = bt_reward_phi(st, part);
+            st->stat_raw[BT_RW_STAT_ATTACK_SPEED] += 40.0f;
+            float phi_aspd = bt_reward_phi(st, part);
+            check_near(phi_aspd, phi0, 1e-6f, "beast_master +attack_speed does not increase bt_reward_phi");
+
+            st->stat_raw[BT_RW_STAT_MELEE_DAMAGE] += 12.0f;
+            float phi_melee = bt_reward_phi(st, part);
+            check(phi_melee > phi_aspd, "beast_master +melee_damage strictly increases bt_reward_phi");
+            st->stat_raw[BT_RW_STAT_ELEMENTAL_DAMAGE] += 12.0f;
+            float phi_elem = bt_reward_phi(st, part);
+            check(phi_elem > phi_melee, "beast_master +elemental_damage strictly increases bt_reward_phi");
+
+            const BtCharRewardDef* bm_rw = &BT_CHAR_REWARDS[BT_CHARACTER_BEAST_MASTER];
+            check(bm_rw->item_count > 0, "beast_master has pet reward items");
+            unsigned short pet_idx = BT_CHAR_RW_ITEMS[bm_rw->item_first].item;
+            st->item_owned[pet_idx] += 1;
+            float phi_pet = bt_reward_phi(st, part);
+            check(phi_pet > phi_elem, "beast_master +pet item strictly increases bt_reward_phi");
+        }
+
+        // 4. shop_lock_toggle_cap=1: same-visit lock blocks immediate unlock; next wave resets toggles
+        //    so a carried locked slot can be bought directly or unlocked once.
+        {
+            auto enter_shop = [&](BtState* st) {
+                st->e_used = 0;
+                st->time_left = 0.0f;
+                for (int t = 0; t < 150 && st->phase == 0; t++) {
+                    g_act[0] = (float)BT_ACT_HOLD;
+                    puf_step(&g_env);
+                }
+                for (int t = 0; t < 24 && st->phase == 2; t++) {
+                    g_act[0] = (st->crate_kind != BT_SHOP_NONE) ? (float)BT_ACT_CRATE_TAKE : 0.0f;
+                    puf_step(&g_env);
+                }
+            };
+
+            init_and_reset_from_ini("config/brotato_d6_endless_v3.ini", 0, NULL);
+            BtState* st = &g_env.state;
+            st->stat_raw[BT_RW_STAT_MAX_HP] = 200.0f;
+            st->p_max_hp = 200.0f;
+            st->max_hp = 200.0f;
+            st->hp = 200.0f;
+            enter_shop(st);
+            check(st->phase == 1 && st->shop_lock_toggle_cap == 1, "lock_cap=1 entered W1 shop");
+            st->shop_timer = 0;
+            st->shop_kind[0] = BT_SHOP_ITEM;
+            st->shop_id[0] = BT_ITEM_IDX_COUPON;
+            st->shop_locked[0] = 0;
+            st->shop_kind[1] = BT_SHOP_ITEM;
+            st->shop_id[1] = BT_ITEM_IDX_PADDING;
+            st->shop_locked[1] = 0;
+            check(bt_action_legal(st, BT_ACT_LOCK0) == 1 && bt_action_legal(st, BT_ACT_LOCK0 + 1) == 1,
+                  "lock_cap=1 unlocked slots 0 and 1 can be locked on entry");
+            g_act[0] = (float)BT_ACT_LOCK0;
+            puf_step(&g_env);
+            g_act[0] = (float)(BT_ACT_LOCK0 + 1);
+            puf_step(&g_env);
+            check(st->shop_locked[0] != 0 && st->shop_locked[1] != 0, "lock_cap=1 locked slots 0 and 1");
+            check(bt_action_legal(st, BT_ACT_LOCK0) == 0 && bt_action_legal(st, BT_ACT_LOCK0 + 1) == 0,
+                  "lock_cap=1 blocks same-visit unlock after lock");
+
+            // Advance to next wave shop carrying locked offers in slots 0 and 1.
+            g_act[0] = (float)BT_ACT_SKIP;
+            puf_step(&g_env);
+            for (int t = 0; t < 8 && st->shop_go_pending; t++) {
+                g_act[0] = (float)BT_ACT_HOLD;
+                puf_step(&g_env);
+            }
+            check(st->phase == 0 && st->wave == 2, "lock_cap=1 advanced to wave 2");
+            enter_shop(st);
+            check(st->phase == 1, "lock_cap=1 entered W2 shop");
+            st->shop_timer = 0;
+            st->stat_raw[BT_RW_STAT_MAX_HP] = 200.0f;
+            st->p_max_hp = 200.0f;
+            st->max_hp = 200.0f;
+            st->hp = 200.0f;
+            check(st->shop_kind[0] == BT_SHOP_ITEM && st->shop_id[0] == BT_ITEM_IDX_COUPON &&
+                  st->shop_kind[1] == BT_SHOP_ITEM && st->shop_id[1] == BT_ITEM_IDX_PADDING &&
+                  st->shop_lock_toggles == 0,
+                  "lock_cap=1 preserved carried offers into W2 shop and reset shop_lock_toggles");
+            check(bt_action_legal(st, BT_ACT_BUY0) == 1,
+                  "lock_cap=1 carried slot 0 is directly buyable in W2 shop");
+            check(bt_action_legal(st, BT_ACT_LOCK0 + 1) == 1,
+                  "lock_cap=1 carried slot 1 has 1 toggle available in W2 shop");
+
+            // Buy slot 0 (clears offer) and verify a locked slot in W2 can be unlocked once then blocked.
+            g_act[0] = (float)BT_ACT_BUY0;
+            puf_step(&g_env);
+            check(st->shop_kind[0] == BT_SHOP_NONE && st->shop_locked[0] == 0,
+                  "lock_cap=1 buying carried slot 0 clears offer and lock");
+            st->shop_locked[1] = 1;
+            check(bt_action_legal(st, BT_ACT_LOCK0 + 1) == 1,
+                  "lock_cap=1 locked slot 1 with reset toggles can be unlocked once in W2 shop");
+            g_act[0] = (float)(BT_ACT_LOCK0 + 1);
+            puf_step(&g_env);
+            check(st->shop_locked[1] == 0, "lock_cap=1 unlocked slot 1 once in W2 shop");
+            check(bt_action_legal(st, BT_ACT_LOCK0 + 1) == 0,
+                  "lock_cap=1 blocks re-locking slot 1 in same visit after unlock");
+        }
     }
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

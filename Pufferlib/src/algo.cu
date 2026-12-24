@@ -1328,6 +1328,7 @@ struct PPOKernelArgs {
     int num_atns;
     float clip_coef, vf_clip_coef, vf_coef;
     const float* ent_coef;  // device ptr — host by-value bakes into CUDA graphs
+    float menu_ent_mult;
     int T_seq, A_total, N;
     bool is_continuous;
 };
@@ -1516,6 +1517,7 @@ __global__ void ppo_loss_compute(
         float ret = to_float(g.returns[nt]);
         float val_pred = to_float(a.values_pred[logits_base]);
         float ent_coef = *a.ent_coef;
+        float step_ent_coef = ent_coef;
         float d_entropy_term = inv_NT * (-ent_coef);
         float logratio = a.grad_values_pred[nt] - to_float(g.old_logprobs[nt]);
         float ratio = __expf(logratio);
@@ -1560,6 +1562,14 @@ __global__ void ppo_loss_compute(
                     d_new_logp * (diff * diff / var - 1.0f) + d_entropy_term;
             }
         } else {
+            float step_d_entropy_term = d_entropy_term;
+#ifdef PUFFER_BROTATO
+            if (a.menu_ent_mult != 1.0f && a.action_mask != NULL &&
+                to_float(a.action_mask[at_base + 7]) == 0.0f) {
+                step_ent_coef = ent_coef * a.menu_ent_mult;
+                step_d_entropy_term = d_entropy_term * a.menu_ent_mult;
+            }
+#endif
 #ifdef PUFFER_NETHACK
             int verb = (int)g.actions[nt * a.num_atns];
             float verb_mix_scale = 1.0f;
@@ -1600,14 +1610,14 @@ __global__ void ppo_loss_compute(
                     float p = __expf(logp);
                     a.grad_logits[at_base + logits_offset + j] =
                         ((j == act ? 1.0f : 0.0f) - p) * d_logp
-                        + d_entropy_term * p * (-ent - logp);
+                        + step_d_entropy_term * p * (-ent - logp);
                 }
                 logits_offset += A;
             }
         }
 
         float thread_loss = (pg_loss + a.vf_coef * v_loss
-            - ent_coef * total_entropy) * inv_NT;
+            - step_ent_coef * total_entropy) * inv_NT;
 
         block_losses[LOSS_PG][tid] = pg_loss * inv_NT;
         block_losses[LOSS_VF][tid] = v_loss * inv_NT;
@@ -1646,6 +1656,7 @@ void ppo_loss_fwd_bwd(
         TrainGraph& graph,
         int* act_sizes, float* losses_acc,
         float clip_coef, float vf_clip_coef, float vf_coef, const float* ent_coef,
+        float menu_ent_mult,
         PPOBufs& bufs, bool is_continuous,
         cudaStream_t stream) {
     int N = dec_out.shape[0], T = dec_out.shape[1], fused_cols = dec_out.shape[2];
@@ -1675,6 +1686,7 @@ void ppo_loss_fwd_bwd(
         .clip_coef = clip_coef, .vf_clip_coef = vf_clip_coef,
         .vf_coef = vf_coef,
         .ent_coef = ent_coef,
+        .menu_ent_mult = menu_ent_mult,
         .T_seq = T, .A_total = A_total, .N = N,
         .is_continuous = is_continuous,
     };

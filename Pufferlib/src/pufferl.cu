@@ -361,6 +361,7 @@ typedef struct {
     float ent_coef;
     float min_ent_coef_ratio;
     bool anneal_ent_coef;
+    float menu_ent_mult;
     float gamma;
     float gae_lambda;
     bool vtrace;
@@ -1680,7 +1681,7 @@ static void train_epoch_gpu(PuffeRL* pufferl, RolloutBuf src, int slot,
         ppo_loss_fwd_bwd(dec, p_logstd, graph,
             pufferl->act_sizes, pufferl->losses,
             hypers->clip_coef, hypers->vf_clip_coef, hypers->vf_coef,
-            pufferl->ppo_bufs.ent_coef,
+            pufferl->ppo_bufs.ent_coef, hypers->menu_ent_mult,
             pufferl->ppo_bufs, pufferl->is_continuous, stream);
 
         Float grad_logits = pufferl->ppo_bufs.grad_logits;
@@ -1962,6 +1963,7 @@ PuffeRL* create_pufferl(Ini* ini, TrainContext* ctx) {
         .ent_coef = puf_ini_get(ini, "train", "ent_coef"),
         .min_ent_coef_ratio = puf_ini_get(ini, "train", "min_ent_coef_ratio"),
         .anneal_ent_coef = puf_ini_get(ini, "train", "anneal_ent_coef") != 0,
+        .menu_ent_mult = puf_ini_get(ini, "train", "menu_ent_mult"),
         .gamma = puf_ini_get(ini, "train", "gamma"),
         .gae_lambda = puf_ini_get(ini, "train", "gae_lambda"),
         .vtrace = puf_ini_get(ini, "train", "vtrace") != 0,

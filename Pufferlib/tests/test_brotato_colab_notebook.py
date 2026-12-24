@@ -136,9 +136,10 @@ class TestBrotatoColabNotebook(unittest.TestCase):
         self.assertAlmostEqual(v3["learning_rate"], 0.0025, places=6)
         self.assertAlmostEqual(v3["ent_coef"], 0.0005, places=6)
         self.assertAlmostEqual(v3["min_ent_coef_ratio"], 0.25, places=6)
+        self.assertAlmostEqual(v3["menu_ent_mult"], 10.0, places=6)
         self.assertEqual(v3["action_repeat"], 2)
         self.assertEqual(v3["shop_action_budget"], 64)
-        self.assertEqual(v3["shop_lock_toggle_cap"], 2)
+        self.assertEqual(v3["shop_lock_toggle_cap"], 1)
         self.assertEqual(v3["rw_concave"], 1)
         self.assertEqual(v3["rw_anchor_init"], 1)
         self.assertEqual(v3["rw_dmg_norm"], 1)
@@ -154,9 +155,10 @@ class TestBrotatoColabNotebook(unittest.TestCase):
         self.assertAlmostEqual(all74["gamma"], 0.9995, places=6)
         self.assertEqual(all74["vtrace"], 1)
         self.assertEqual(all74["action_repeat"], 2)
-        self.assertEqual(all74["shop_lock_toggle_cap"], 2)
+        self.assertEqual(all74["shop_lock_toggle_cap"], 1)
         self.assertAlmostEqual(all74["ent_coef"], 0.0005, places=6)
         self.assertAlmostEqual(all74["min_ent_coef_ratio"], 0.25, places=6)
+        self.assertAlmostEqual(all74["menu_ent_mult"], 10.0, places=6)
         self.assertEqual(all74["rw_anchor_init"], 1)
         self.assertFalse(all74["is_multi_zone"])
         self.assertEqual(all74["zones"], [0])
@@ -172,6 +174,8 @@ class TestBrotatoColabNotebook(unittest.TestCase):
         self.assertEqual(allzones["zones"], [0, 1, 2])
         self.assertEqual(allzones["roster_weighting"], "adaptive")
         self.assertEqual(allzones["action_repeat"], 2)
+        self.assertEqual(allzones["shop_lock_toggle_cap"], 1)
+        self.assertAlmostEqual(allzones["menu_ent_mult"], 10.0, places=6)
         self.assertEqual(allzones["rw_anchor_init"], 1)
 
         with tempfile.TemporaryDirectory(prefix="bt_f30_zones_cfg_") as td:
@@ -186,6 +190,7 @@ class TestBrotatoColabNotebook(unittest.TestCase):
         self.assertEqual(v2["action_repeat"], 1)
         self.assertEqual(v2["vtrace"], 0)
         self.assertAlmostEqual(v2["gamma"], 0.999, places=6)
+        self.assertAlmostEqual(v2["menu_ent_mult"], 1.0, places=6)
 
         empty_overrides = {
             "checkpoint_interval": None,
@@ -199,6 +204,7 @@ class TestBrotatoColabNotebook(unittest.TestCase):
             "vtrace": None,
             "learning_rate": None,
             "ent_coef": None,
+            "menu_ent_mult": None,
             "clip_coef": None,
             "vf_coef": None,
             "vf_clip_coef": None,
