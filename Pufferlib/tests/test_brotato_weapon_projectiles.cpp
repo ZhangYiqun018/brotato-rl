@@ -393,6 +393,8 @@ int main(void) {
         int p2 = bt_wproj_spawn(s, far);          /* slot 1, created second */
         check(p1 == 0 && p2 == 1, "two shots in slots 0 and 1");
         bt_wproj_return(s, p1);                   /* slot 0 free, node resident */
+        far.piercing = 1;
+        far.pierce_reduce = 0.5f;
         int p3 = bt_wproj_spawn(s, far);          /* reclaims slot 0, created THIRD */
         check(p3 == 0, "the next spawn reclaims the freed slot (slot order != creation order)");
         check(s->wproj.cre[p3] > s->wproj.cre[p2],
@@ -412,6 +414,9 @@ int main(void) {
                    "the CREATION-FIRST hitbox lands its hit on the victim");
         check_near(s->wproj.p[p3].hit_dmg, 0.0f, 1e-4f,
                    "and the later hitbox finds the victim already gone (slot order would swap these)");
+        // unit.gd:676–678、752，player_projectile.gd:103–116。
+        check(s->wproj.p[p3].alive && s->wproj.p[p3].piercing == 1 && s->wproj.p[p3].dmg == 40.0f,
+              "先前的致命命中使后续弹丸保留穿透次数和伤害");
         check(s->ehp[j] <= 0.0f, "the victim died from the first-applied hit");
     }
 

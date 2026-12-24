@@ -850,6 +850,8 @@ BT_HD static int bt_wproj_overlaps(BT_DEVICE BtState* s, int i, int j, float cx,
  * have already been re-validated against the queue's identity tokens. */
 BT_HD static void bt_wproj_apply_hit(BT_DEVICE BtState* s, int i, int j,
                                      BT_THREAD float* reward, BT_THREAD int* killed_total) {
+    // unit.gd:676–678、752，待死亡目标在 hit_something 前返回，不消耗穿透次数。
+    if (s->epend_die[j]) return;
     BT_DEVICE BtWProj* p = &s->wproj.p[i];
     if (BT_KIND_DEFLECT_MODE[s->ekind[j]] == BT_DEFLECT_ANGLE && s->e_deflect[j]) {
         p->n_hits++;
@@ -1220,15 +1222,6 @@ BT_HD static void bt_wproj_enqueue_hit(BT_DEVICE BtState* s, int i, int j) {
  * instead of 240, while every per-frame draw COUNT still matched. */
 /* Godot 的物理查询依赖堆地址。用帧内置换近似原版的回调顺序，保留两条游戏随机流。
  * 桥接开启 BROTATO_RL_ORDER_HURTS 时直接按实例编号排序。 */
-BT_HD static unsigned int bt_wproj_hit_rank(unsigned int uid, unsigned int salt) {
-    unsigned int x = uid ^ salt;
-    x ^= x >> 16;
-    x *= 0x7feb352du;
-    x ^= x >> 15;
-    x *= 0x846ca68bu;
-    return x ^ (x >> 16);
-}
-
 BT_HD static int bt_wproj_flush_hits(BT_DEVICE BtState* s, BT_THREAD float* reward) {
     if (s->hitq.n == 0u) return 0;
     int killed_total = 0;
@@ -1242,12 +1235,12 @@ BT_HD static int bt_wproj_flush_hits(BT_DEVICE BtState* s, BT_THREAD float* rewa
     unsigned int salt = (unsigned int)s->seed * 0x9e3779b9u ^ (unsigned int)s->ticks;
     for (int a = 1; a < qn; a++) {
         unsigned int bu = s->hitq.b_uid[a], au = s->hitq.a_uid[a], ac = s->hitq.a_cre[a];
-        unsigned int rank = s->order_hurts ? bu : bt_wproj_hit_rank(bu, salt);
+        unsigned int rank = s->order_hurts ? bu : bt_physics_rid_rank(bu, salt);
         short ba = s->hitq.b[a], aa = s->hitq.a[a];
         int b = a - 1;
         while (b >= 0) {
             unsigned int prev = s->hitq.b_uid[b];
-            if (!s->order_hurts) prev = bt_wproj_hit_rank(prev, salt);
+            if (!s->order_hurts) prev = bt_physics_rid_rank(prev, salt);
             if (prev < rank || (prev == rank && s->hitq.a_cre[b] <= ac)) break;
             s->hitq.b[b + 1] = s->hitq.b[b]; s->hitq.b_uid[b + 1] = s->hitq.b_uid[b];
             s->hitq.a[b + 1] = s->hitq.a[b]; s->hitq.a_uid[b + 1] = s->hitq.a_uid[b];

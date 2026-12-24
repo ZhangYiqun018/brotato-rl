@@ -26,15 +26,20 @@ static int spawn(int op) {
     return -1;
 }
 
-static void test_burn_entry_order() {
+static int burn_first_recipient(bool reverse) {
     reset();
     bt_apply_item(&s, BT_ITEM_IDX_SNAKE);
     bt_apply_item(&s, BT_ITEM_IDX_SNAKE);
-    // burning_particles.gd:43-51,89-95 按 body_entered 追加顺序选择。仿真以 e_act 表示同帧入区顺序。
+    // burning_particles.gd:43–51，同帧有多个候选时只传播一次，跳过已经燃烧的对象。
     bt_spawn_kind_at(&s, 0, baby(), 800, 800, 0);
     bt_spawn_kind_at(&s, 3, baby(), 820, 800, 0);
     bt_spawn_kind_at(&s, 2, baby(), 900, 800, 0);
     bt_spawn_kind_at(&s, 1, baby(), 810, 800, 0);
+    if (reverse) {
+        auto order = s.e_act[1];
+        s.e_act[1] = s.e_act[2];
+        s.e_act[2] = order;
+    }
     bt_apply_enemy_burn(&s, 0, 7, 3);
     bt_apply_enemy_burn(&s, 3, 2, 1);
     s.eburn_spread[3] = 0;
@@ -44,10 +49,13 @@ static void test_burn_entry_order() {
     s.rng = before;
     bt_burn_spread(&s);
     assert(s.rng.state == after_sound && s.eburndmg[3] == 2);
-    assert(s.eburn_spread[0] == 0 && s.eburn_spread[2] == 1);
-    assert(s.eburndmg[2] == 7 && s.eburn[1] == 0);
+    int first = s.eburn[1] > 0 ? 1 : 2;
+    int second = 3 - first;
+    assert(s.eburn_spread[0] == 0 && s.eburn_spread[first] == 1);
+    assert(s.eburndmg[first] == 7 && s.eburn[second] == 0);
     bt_burn_spread(&s);
-    assert(s.eburndmg[1] == 7 && s.eburn_spread[1] == 0);
+    assert(s.eburndmg[second] == 7 && s.eburn_spread[second] == 0);
+    return first;
 }
 
 static void test_burn_death_animation() {
@@ -80,7 +88,13 @@ static void test_melee_target_death() {
     bt_melee_reaim_frame(&s);
     assert(s.wpn_target_uid[0]);
     float angle = s.wpn_melee_rot[0];
+    assert(bt_melee_queue_hit(&s, 0, bt_object_uid(&s, 0)));
+    ++s.ticks;
     bt_queue_kill(&s, 0);
+    // unit.gd:676–678，待死亡目标不会触发后续近战命中的暴击判定。
+    auto rng = s.rng.state;
+    bt_melee_mhit_drain(&s);
+    assert(s.mhit_n == 0 && s.rng.state == rng);
     bt_drain_kill_q(&s);
     s.ey[0] += 150;
     bt_melee_reaim_frame(&s);
@@ -234,7 +248,8 @@ static void test_pet_secondary_attacks() {
 int main() {
     test_pet_secondary_attacks();
     test_turret_animation();
-    test_burn_entry_order();
+    // Godot 3.7-dev1，六个物体保持 RID，改变入树顺序后连续 12 次启用区域，回调顺序一致。
+    assert(burn_first_recipient(false) == burn_first_recipient(true));
     test_burn_death_animation();
     test_melee_target_death();
     test_romantic_contact();

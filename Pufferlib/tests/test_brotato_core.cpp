@@ -356,10 +356,8 @@ int main(void) {
         A.n_live_groups = 0;
         check(spk >= 0, "spawner kind found");
         if (spk >= 0) {
-            int expect = 0;
-            for (int e = 0; e < (int)BT_KIND_NDEATH_SPAWNS[spk] && e < BT_MAX_DEATH_SPAWNS; e++)
-                expect += (int)BT_KIND_DEATH_SPAWN_NB[spk][e];
-            check(expect == 3, "spawner death-spawn data = 3 children");
+            // spawner.gd:9–15，战斗死亡时生成三个子代，清场时直接返回。
+            const int expect = 3;
             int sp = bt_reserve_slot(&A);
             bt_spawn_kind_at(&A, sp, spk, A.px + 400.0f, A.py, 0);
             int before = A.ecount;
@@ -371,6 +369,20 @@ int main(void) {
             /* 3 children drain 1/poll at frames 3/6/9, each birthing for 60 frames */
             for (int t = 0; t < 3 + 3 + 60 + 3; t++) step1(&A, 0, obs, &rew, &term);
             check(A.ecount >= expect, "queued summons activate after the birth countdown");
+        }
+        const char* parents[] = {"spawner", "bloated_spawner", "blobfish", "infected_blobfish"};
+        for (const char* name : parents) {
+            bt_core_init(&A, 51u, 0, 1, BT_CHARACTER_BULL, BT_WEAPON_NONE);
+            int slot = bt_reserve_slot(&A);
+            int kind = find_kind(name);
+            check(kind >= 0, name);
+            if (kind < 0) continue;
+            bt_spawn_kind_at(&A, slot, kind, A.px + 400.0f, A.py, 0);
+            auto rng = A.rng.state;
+            auto utils = A.utils_rng.state;
+            bt_enemy_clean_up_room(&A);
+            check(!A.ealive[slot] && !A.n_pend_summons, "波末清场不生成子代");
+            check(A.rng.state == rng && A.utils_rng.state == utils, "清场不消耗子代位置随机数");
         }
     }
 

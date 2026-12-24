@@ -843,6 +843,7 @@ BT_HD static void bt_weapon_reset(BT_DEVICE BtState* s) {
         bt_weapon_rt_erase(s, i);   /* zero the runtime arrays, never a reset draw */
     }
     s->wpn_count = 0;
+    s->step_weapon_count = 0;
     s->wpn_overflow = 0;
     s->wpn_dirty = 0;
     s->wpn_uid_next = 0u;   /* safe only because bt_core_reset also clears every queue holding a uid */

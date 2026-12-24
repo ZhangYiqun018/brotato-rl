@@ -2413,7 +2413,12 @@ func v8_features(phase: int, scene: Node, player: Node, px: float, py: float,
 	var real_max := _numeric(RunData.get_player_max_health(0), 1.0, "real_max_hp")
 	out.push_back(real_hp / real_max if real_max > 0.0 else 0.0)
 	out.push_back(0.0)
-	out.push_back(0.0)
+	var gold_steps := 0.0
+	for effect in RunData.get_player_effect(Keys.gain_stat_for_every_step_after_equip_hash, 0):
+		if effect[0] == Keys.gold_hash and effect[2] > 0:
+			gold_steps = float(RunData.steps_taken_this_wave[0] % int(effect[2])) / effect[2]
+			break
+	out.push_back(gold_steps)
 
 	# M5 weapon summary + extra slots 7..24 (11)
 	var pweapons: Array = RunData.get_player_weapons(0)

@@ -76,6 +76,69 @@ static void init_weapon(unsigned short character, unsigned short starting_weapon
     bt_core_init(&A, 5100u + character, 0, 1, character, starting_weapon);
 }
 
+static void movement_step_effects(void) {
+    float obs[BT_OBS_SIZE], reward, terminal;
+    init(BT_CHARACTER_HIKER);
+    float gold_before = A.materials;
+    for (int i = 0; i < 240 && !A.done; i++) {
+        reward = 0.0f; terminal = 0;
+        bt_core_step(&A, 3, obs, &reward, &terminal);
+        for (int m = 0; m < A.mat_used; m++) A.matalive[m] = 0;
+        A.matcount = 0;
+    }
+    // unit.gd:176–195、for_every_step_effect_behavior.gd:25–33，向右抵墙后位移不足十步。
+    check_near(A.materials - gold_before, 0.0f, 0.0f, "撞墙后移动动画不会额外发放材料");
+    check(A.movement_steps > 7 && A.movement_steps < 8, "从场地中心走到右墙的有效步数");
+
+    // hiker_effect_0.tres、hiker_effect_1.tres:7–14，hiking_stick_effect_0.tres:16–24。
+    init_weapon(BT_CHARACTER_HIKER, BT_WEAPON_IDX_WEAPON_HIKING_STICK_1);
+    A.invulnerable = 1;
+    A.wave_ovr = 30;
+    bt_core_reset(&A);
+    gold_before = A.materials;
+    float stick_range = A.stat_raw[18], max_before = A.stat_raw[0];
+    const int walk[] = {3, 5, 7, 1};
+    for (int i = 0; i < 1441; ++i) {
+        bt_core_step(&A, walk[(i / 90) % 4], obs, &reward, &terminal);
+        for (int m = 0; m < A.mat_used; ++m) A.matalive[m] = 0;
+        A.matcount = 0;
+        if (i == 178) check(A.materials == gold_before, "十步之前不发放材料");
+        if (i == 179) check(A.materials == gold_before + 6, "十步增加六份材料");
+        if (i == 1258) check(A.stat_raw[18] == stick_range, "七十步之前射程保持不变");
+        if (i == 1438) check(A.stat_raw[0] == max_before, "八十步之前最大生命保持不变");
+    }
+    check(A.stat_raw[18] == stick_range + 1 && A.wpn_tracked[0] == 1, "一级登山杖每七十步增加一点射程");
+    check(A.stat_raw[0] == max_before + 1, "八十步增加一点最大生命");
+    bt_progress_end_wave(&A);
+    check(A.movement_steps == 0 && A.gold_step_count == 0, "波末丢弃未完成的步数");
+    // hiking_stick_2_effect_0.tres:16–24，dlc_1_data.gd:195–196、432–448。
+    check(bt_weapon_upgrade(&A, 0) >= 0 && A.step_weapon_count == 1, "升级后只保留一份步数效果");
+    stick_range = A.stat_raw[18];
+    bt_weapon_step_effects(&A, 60);
+    check(A.stat_raw[18] == stick_range + 1, "二级登山杖每六十步增加一点射程");
+    bt_weapon_remove_all(&A);
+    check(A.step_weapon_count == 0, "移除登山杖后停止累计武器效果");
+    init(BT_CHARACTER_WELL_ROUNDED);
+    check(bt_weapon_add(&A, BT_WEAPON_IDX_WEAPON_HIKING_STICK_1, 1, 0.25f) == 0, "装备诅咒登山杖");
+    stick_range = A.stat_raw[18];
+    bt_weapon_step_effects(&A, 55);
+    check(A.stat_raw[18] == stick_range, "诅咒登山杖未到阈值时不增加射程");
+    bt_weapon_step_effects(&A, 56);
+    check(A.stat_raw[18] == stick_range + 1, "加成 25% 时七十步缩短至五十六步");
+    A.wave_ovr = 0;
+
+    init(BT_CHARACTER_BULL);
+    gold_before = A.materials;
+    for (int i = 0; i < 240 && !A.done; i++) {
+        reward = 0.0f; terminal = 0;
+        bt_core_step(&A, 3, obs, &reward, &terminal);
+        for (int m = 0; m < A.mat_used; m++) A.matalive[m] = 0;
+        A.matcount = 0;
+    }
+    check_near(A.materials - gold_before, 0.0f, 0.0f,
+               "gold control without the effect does not add step materials");
+}
+
 static void material_pickup_effects(void) {
     printf("[19] material and fruit character effects\n");
     float obs[BT_OBS_SIZE], reward, hp;
@@ -111,28 +174,6 @@ static void material_pickup_effects(void) {
     bt_loot_consumable_take(&A, 0);
     check_near(A.hp - hp, 3.0f, 0.0f,
                "fruit without poisoned_fruit keeps consumable_healing_effect value 3");
-
-    init(BT_CHARACTER_HIKER);
-    float gold_before = A.materials;
-    for (int i = 0; i < 240 && !A.done; i++) {
-        reward = 0.0f; terminal = 0;
-        bt_core_step(&A, 3, obs, &reward, &terminal);
-        for (int m = 0; m < A.mat_used; m++) A.matalive[m] = 0;
-        A.matcount = 0;
-    }
-    check_near(A.materials - gold_before, 6.0f, 0.0f,
-               "gold adds 6 materials after 10 movement steps (for_every_step_effect_behavior.gd:59-69)");
-
-    init(BT_CHARACTER_BULL);
-    gold_before = A.materials;
-    for (int i = 0; i < 240 && !A.done; i++) {
-        reward = 0.0f; terminal = 0;
-        bt_core_step(&A, 3, obs, &reward, &terminal);
-        for (int m = 0; m < A.mat_used; m++) A.matalive[m] = 0;
-        A.matcount = 0;
-    }
-    check_near(A.materials - gold_before, 0.0f, 0.0f,
-               "gold control without the effect does not add step materials");
 
     init(BT_CHARACTER_STREAMER);
     A.materials = 30.0f;
@@ -1395,6 +1436,7 @@ int main(void) {
     burning_character_effects();
     explosive_character_effects();
     arsonist_death_triggers();
+    movement_step_effects();
     material_pickup_effects();
 
     printf("\n%d checks, %d failures\n", g_checks, g_failures);

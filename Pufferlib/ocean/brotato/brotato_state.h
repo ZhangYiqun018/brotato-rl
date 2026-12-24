@@ -1484,7 +1484,10 @@ typedef struct BtState {
     int bonus_gold;
     int bonus_gold_total;
     unsigned short bonus_gold_convert_row;
-    int gold_step_value, gold_step_interval, gold_step_count;
+    unsigned char step_weapon_count, gold_step_count;
+    double movement_steps;
+    short gold_step_value;
+    unsigned short gold_step_interval;
     int matcount;
     /* pets/turrets/structures from items: real WeaponStats (damage/cooldown/
      * range/scaling) from BT_ITEM_WSTATS, not a scalar DPS. */

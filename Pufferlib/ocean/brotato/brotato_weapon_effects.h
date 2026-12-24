@@ -182,6 +182,39 @@ BT_HD static float bt_wfx_curse_boost_bad(float value, float mod) {
     if (v < 1.0f) v = 1.0f;
     return s * v;
 }
+
+BT_HD static void bt_weapon_step_effects(BT_DEVICE BtState* s, int step) {
+    if (!s->step_weapon_count) return;
+    for (int slot = 0; slot < s->wpn_count; ++slot) {
+        unsigned short id = s->wpn_id[slot];
+        if (!bt_weapon_valid(id)) continue;
+        BT_CONST_PTR(BtWeaponDef) weapon = &BT_WEAPONS[id];
+        for (int k = 0; k < weapon->fx_count; ++k) {
+            int row = BT_WEAPON_EFF_INDEX[weapon->fx_first + k];
+            BT_CONST_PTR(BtItemEff) effect = &BT_ITEM_EFF_ROWS[row];
+            if (effect->custom_key != BT_ISTR_GAIN_STAT_FOR_EVERY_STEP_AFTER_EQUIP) continue;
+            float mod = bt_weapon_fx_curse(s, slot, k);
+            int interval = (int)bt_wfx_curse_boost_bad((float)effect->value2, mod);
+            if (interval <= 0 || step % interval) continue;
+            bt_core_stat_add(s, bt_core_id_from_istr(effect->key), (float)effect->value);
+            s->wpn_tracked[slot] += effect->value;
+        }
+    }
+}
+
+// unit.gd:176–195、for_every_step_effect_behavior.gd:25–56，碰墙时只计实际位移。
+BT_HD static void bt_movement_step_effects(BT_DEVICE BtState* s, BtVec2 displacement, float speed) {
+    if (speed <= 0.0f) return;
+    float playback = s->player_anim_mode == 2 ? speed / BT_PLAYER_SPEED : 1.0f;
+    double duration = (double)0.6f / playback;
+    int previous = (int)s->movement_steps;
+    s->movement_steps += (2.0 / duration) * ((double)bt_v2len(displacement) / speed);
+    for (int step = previous + 1; step <= (int)s->movement_steps; ++step) {
+        bt_character_step_effects(s, step);
+        bt_weapon_step_effects(s, step);
+    }
+}
+
 BT_HD static float bt_wfx_curse_explode_chance(float chance, float mod) {
     if (mod == 0.0f || chance >= 1.0f) return chance;
     float c = chance * (1.0f + mod / 5.0f);

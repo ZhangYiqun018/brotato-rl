@@ -122,7 +122,11 @@ def test_character_distribution(tmp_path):
     exe = compile_sim(tmp_path)
     results = {}
     for index, (character, weapon) in enumerate(ROSTER.items()):
-        seed = 601 + index if index < 8 else 801 + index - 8
+        seed = 601 + index
+        if index >= 24:
+            seed = 1601 + index - 24
+        elif index >= 8:
+            seed = 801 + index - 8
         data = subprocess.check_output([str(exe), str(seed), "12000", "1", "3", "0", character, weapon])
         results[character] = wave_data(json.loads(data), 3)
     # v1.2.0.7、Godot 3.7-dev1，危险 6 无尽无敌脚本，种子 601–608 的战斗观测与逐波摘要。
@@ -151,6 +155,14 @@ def test_character_distribution(tmp_path):
     assert results["one_arm"][0]["attack_speed"] == 200
     assert [w["hits"] for w in results["sick"]] == [20, 25, 30]
     assert [w["damage_taken"] for w in results["sick"]] == [20, 25, 30]
+    # Godot 3.7-dev1，种子 1601–1620 的首波战斗观测及 1607 的商店退出记录。
+    assert results["sailor"][0]["weapon_damage"] == 25
+    assert [w["weapon_damage"] for w in results["arms_dealer"]] == [12, 0, 0]
+    assert results["buccaneer"][0]["attack_speed"] == -100
+    assert results["curious"][0]["weapon_range"] == 410
+    assert results["renegade"][0]["weapon_damage"] == 3
+    for character in ("baby", "cyborg", "druid", "glutton"):
+        assert results[character][0]["structures"] == 1
     # Godot 3.7-dev1，种子 701，Engineer 第 1 波，unit.gd:476–490 的 took_damage 含过量伤害。
     first = json.loads(subprocess.check_output(
         [str(exe), "701", "12000", "1", "1", "0", "engineer", "weapon_wrench_1"]))

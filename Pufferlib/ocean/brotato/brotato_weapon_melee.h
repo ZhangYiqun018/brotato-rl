@@ -696,6 +696,7 @@ BT_HD static int bt_melee_hit_enemy(BT_DEVICE BtState* s, int slot, unsigned sho
                                     BT_CONST_PTR(unsigned short) rows,
                                     BT_DEVICE const float* row_curse,
                                     int n_rows) {
+    if (s->epend_die[enemy]) return 0;
     float ex = s->ex[enemy], ey = s->ey[enemy];
     float base = (float)st->damage;
     float crit_dmg = st->crit_damage;

@@ -32,6 +32,7 @@ BtState	n_sip sip_key sip_val guaranteed_bait_count remove_shop_tag_count remove
 BtState	n_wcb wcb_set wcb_key wcb_val n_wtb wtb_type wtb_key wtb_val n_wss wss_key wss_pct	否	展开	武器套装、类型与属性缩放条目，含水手对诅咒敌人的加成
 BtState	n_iwb iwb_bucket iwb_key iwb_val iwb_count n_iwb_app iwb_app_key iwb_app_delta	否	展开	四种武器数量、声明效果及应用列表
 BtState	gold_step_count gold_step_interval gold_step_value bonus_gold_convert_row bonus_gold_total	否	直接	步数、材料增量及间隔、额外材料转换与累计值
+BtState	movement_steps step_weapon_count	否	直接	本波移动步数及按步数增加属性的武器数
 BtState	n_gwb gwb_id gwb_count gwb_row gwb_every gwb_gain gwb_limit gwb_kills gwb_grants	否	展开	区域击杀效果及两个计数器，行号由属性和阈值验证
 BtState	meca_parts pending_mutations evo_mut_misses evo_meca_misses curse_locked_shop_items_pity	否	直接	机械材料、待变异数、掉落和锁定保底计数
 BtState	bk_count bk_active n_bk_active lk_count	否	展开	事件效果和关联属性实际条目，魅惑与击杀分支另见 test_brotato_characters

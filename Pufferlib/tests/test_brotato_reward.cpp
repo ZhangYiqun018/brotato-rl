@@ -231,11 +231,14 @@ int main(void) {
         uint64_t h_wr = run_digest(7ull, bt_character_id_from_name("well_rounded"),
             (unsigned short)bt_weapon_id_from_name("weapon_pistol"), 0, 1, 6.0f, 3000);
         uint64_t h_bull = run_digest(19ull, BT_CHARACTER_BULL, BT_WEAPON_NONE, 3, 1, 6.0f, 3000);
-        check(h_demon == 0xd5c4fec9a235e696ull, "demon_d6_short reward stream bit-exact with 68df911");
-        // player.gd:384、live_stats.gd:4，9a0c01f 仅将移速取整后与 3b48b8b 全 3000 帧一致。
+        // unit.gd:676–678，在 41061c9 的命中队列中过滤待死亡目标，独立重放 3000 步。
+        // Demon 第 1960 帧跳过近战回调，第 2137 帧首次改变奖励。
+        check(h_demon == 0x1dead2e9b280c3d7ull, "Demon 跳过待死亡目标后的奖励序列");
+        // player.gd:384、live_stats.gd:4，9a0c01f 仅将移速取整后与 3b48b8b 全 3000 帧一致（0x7224c5a65eda7f6d）。
         // 相对 0x826060cc3f8afd20，第 1 帧移速 472.5→472，第 1163 帧多击杀 1 个敌人，首次多得 1 分。
         // 未取整时 R8 因停止追踪死亡目标（weapon.gd:426–437）在第 2692 帧与 30030ab 奖励分叉，此处未触发魅惑。
-        check(h_wr == 0x7224c5a65eda7f6dull, "well_rounded_d0 奖励序列与 3b48b8b 逐位一致");
+        // Well Rounded 第 2130 帧跳过弹丸回调，第 2247 帧首次改变奖励。
+        check(h_wr == 0xf375ebc1767b706cull, "Well Rounded 跳过待死亡目标后的奖励序列");
         check(h_bull == 0xec59c734cf7a931bull, "bull_d3 reward stream bit-exact with 68df911");
     }
 

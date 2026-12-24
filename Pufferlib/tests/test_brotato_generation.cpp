@@ -31,8 +31,21 @@ int main() {
               "dig_site.gd:29 samples dig_time in [5, 6]");
     check(s.poacher_zone_n == 1, "poacher zone count creates one owner zone");
 
+    // dig_site.tscn:74–75、98–104，player.tscn:63、1242–1245，身体半径 24，中心向上偏移 12。
+    s.px = s.dig_sites[0].x + 108;
+    s.py = s.dig_sites[0].y + 120;
+    bt_generation_step(&s);
+    check(s.dig_sites[0].progress == 0, "玩家圆形碰撞体尚未接触挖掘区的角");
+    s.px = s.dig_sites[0].x + 106;
+    s.py = s.dig_sites[0].y + 118;
+    bt_generation_step(&s);
+    float progress = s.dig_sites[0].progress;
+    check(progress > 0, "玩家身体接触矩形角点时开始挖掘");
     s.px = s.dig_sites[0].x;
-    s.py = s.dig_sites[0].y;
+    s.py = s.dig_sites[0].y - 103;
+    bt_generation_step(&s);
+    check(s.dig_sites[0].progress == progress, "离开矩形后暂停并保留进度");
+    s.py = s.dig_sites[0].y - 101;
     int steps = 0;
     while (!s.dig_sites[0].dug_up && steps++ < 500) bt_generation_step(&s);
     check(s.dig_sites[0].dug_up, "standing in the dig area completes the dig");

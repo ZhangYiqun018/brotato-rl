@@ -95,6 +95,19 @@ def test_completed_action_explains_the_live_position_transition(live_root):
         assert current["y"] - previous["y"] == pytest.approx(dy * 450 / 60, abs=2e-4)
 
 
+def test_hiker_step_progress_stops_at_wall(live_root):
+    result, trace = run_game(
+        live_root, "hiker_wall", BROTATO_CHAR="character_hiker",
+        BROTATO_WEAPON="weapon_hiking_stick_1", BROTATO_RL_SCRIPT_ACTIONS="3",
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    rows = [json.loads(line) for line in trace.read_text().splitlines()]
+    # for_every_step_effect_behavior.gd:25–33、hiker_effect_0.tres:7–14，移动 135 像素为一步。
+    assert rows[0]["obs"][794] == 0
+    assert rows[-1]["x"] == rows[-60]["x"]
+    assert rows[-1]["obs"][794] == rows[-60]["obs"][794] == pytest.approx(0.7)
+
+
 def _failed_summary(trace):
     # run_game.sh 只发布通过校验的轨迹，启动失败时保留带进程编号的诊断记录。
     assert not trace.exists()

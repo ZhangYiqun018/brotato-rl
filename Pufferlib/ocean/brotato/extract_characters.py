@@ -227,7 +227,7 @@ IMPLEMENTED_EFFECT_KEYS = {
     "max_turret_count": ("bt_restrict_turret_count", "test_brotato_character_summons"),
     "beast_master_effect": ("bt_scaling_damage", "test_brotato_character_summons"),
     "poisoned_fruit": ("bt_loot_consumable_for_tier", "test_brotato_characters"),
-    "gold": ("bt_character_step_gold", "test_brotato_characters"),
+    "gold": ("bt_character_step_effects", "test_brotato_characters"),
     "percent_materials": ("bt_temporal_gold_stat_tick", "test_brotato_characters"),
     "convert_bonus_gold": ("bt_character_apply_bonus_gold_conversion", "test_brotato_characters"),
     "disable_item_locking": ("bt_wshop_toggle_lock", "test_brotato_weapon_shop"),
