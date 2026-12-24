@@ -22,8 +22,12 @@ typedef struct BtZoneDraw {
     BtRng rng;
 } BtZoneDraw;
 
+BT_HD static inline void bt_zone_seed_ex(BtZoneDraw* draw, unsigned int index, bt_u64 base_off) {
+    bt_rng_seed(&draw->rng, ((bt_u64)index + base_off) ^ BT_ZONE_SEED_XOR);
+}
+
 BT_HD static inline void bt_zone_seed(BtZoneDraw* draw, unsigned int index) {
-    bt_rng_seed(&draw->rng, (bt_u64)index ^ BT_ZONE_SEED_XOR);
+    bt_zone_seed_ex(draw, index, (bt_u64)0);
 }
 
 BT_HD static inline int bt_zone_pick(const BtZoneRoster* cfg, BtZoneDraw* draw) {
@@ -182,9 +186,22 @@ static inline size_t bt_zones_serialize(
     return total;
 }
 
-static inline int bt_zones_deserialize(
+static inline void bt_zones_perturb_draws_for_dp_rank(
+        BtZoneDraw* draws, int count, int dp_rank, bt_u64 base_off) {
+    if (draws == NULL || count <= 0 || dp_rank <= 0) return;
+    for (int i = 0; i < count; i++) {
+        bt_u64 eff = (bt_u64)i + base_off;
+        bt_u64 mixed = bt_splitmix64(
+            draws[i].rng.state
+            ^ ((bt_u64)dp_rank * (bt_u64)0x94D049BB133111EB)
+            ^ eff);
+        bt_rng_seed(&draws[i].rng, mixed);
+    }
+}
+
+static inline int bt_zones_deserialize_ex(
         const BtZoneRoster* cfg, BtZoneDraw* draws_out, int num_envs,
-        const void* buf, size_t nbytes) {
+        const void* buf, size_t nbytes, bt_u64 base_off) {
     if (cfg == NULL || buf == NULL || num_envs < 0 ||
         (num_envs > 0 && draws_out == NULL) ||
         nbytes < sizeof(BtZonesBlobHeader)) {
@@ -229,9 +246,15 @@ static inline int bt_zones_deserialize(
         memcpy(draws_out, p_draws, (size_t)copy_n * sizeof(BtZoneDraw));
     }
     for (int i = copy_n; i < num_envs; i++) {
-        bt_zone_seed(&draws_out[i], (unsigned int)i);
+        bt_zone_seed_ex(&draws_out[i], (unsigned int)i, base_off);
     }
     return 1;
+}
+
+static inline int bt_zones_deserialize(
+        const BtZoneRoster* cfg, BtZoneDraw* draws_out, int num_envs,
+        const void* buf, size_t nbytes) {
+    return bt_zones_deserialize_ex(cfg, draws_out, num_envs, buf, nbytes, (bt_u64)0);
 }
 
 #endif /* !defined(__CUDA_ARCH__) */

@@ -362,11 +362,11 @@ static __device__ void bt_gpu_copy_state_block(BtState* __restrict__ dst,
 }
 
 __global__ void bt_gpu_snap_init_kernel(int num_envs, BtRng* __restrict__ pool_rng,
-        BtRng* __restrict__ env_rng) {
+        BtRng* __restrict__ env_rng, bt_u64 base_off) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i == 0) bt_rng_seed(pool_rng, BT_SNAP_POOL_SEED);
+    if (i == 0) bt_snap_pool_rng_init(pool_rng, base_off);
     if (i >= num_envs) return;
-    bt_snap_env_rng_init(&env_rng[i], (bt_u64)i);   /* raw index, as brotato.h snap_seed */
+    bt_snap_env_rng_init(&env_rng[i], (bt_u64)i + base_off);
 }
 
 // Single-thread deterministic planner on device: avoids host round-trips,
@@ -502,14 +502,14 @@ __global__ void bt_gpu_init_kernel(Env* __restrict__ envs, int num_envs,
         int audio_rng, int particles_rng, int invulnerable, unsigned short start_wave, struct BtReward rew_cfg, obs_t* __restrict__ observations,
         float* __restrict__ rewards, float* __restrict__ terminals,
         int endless, int unlock_all, BtDiffRoster diff_roster,
-        const unsigned char* __restrict__ override_diffs) {
+        const unsigned char* __restrict__ override_diffs, bt_u64 base_off) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= num_envs) return;
+    bt_u64 eff_idx = (bt_u64)i + base_off;
     unsigned char difficulty = (override_diffs != NULL)
         ? override_diffs[i]
-        : diff_roster.diffs[i % diff_roster.count];
+        : diff_roster.diffs[(unsigned int)(eff_idx % (bt_u64)diff_roster.count)];
     Env* e = &envs[i];
-    e->rng = (unsigned int)i;
     e->tag = 0;
     e->boundary_reached = 0;
     e->num_agents = 1;
@@ -521,18 +521,19 @@ __global__ void bt_gpu_init_kernel(Env* __restrict__ envs, int num_envs,
     e->agents[0].terminals = NULL;
     e->agents[0].action_mask = NULL;
     e->agents[0].policy = 0;
-    if (e->rng == 0) e->rng = 1u + (unsigned int)e->tag;
-    bt_roster_seed(&draws[i], (unsigned int)i);
+    bt_u64 env_seed = (eff_idx == (bt_u64)0) ? (bt_u64)(1u + (unsigned int)e->tag) : eff_idx;
+    e->rng = (unsigned int)env_seed;
+    bt_roster_seed_ex(&draws[i], (unsigned int)i, base_off);
     int env_zone = zone;
     if (zones.dynamic) {
-        bt_zone_seed(&zone_draws[i], (unsigned int)i);
+        bt_zone_seed_ex(&zone_draws[i], (unsigned int)i, base_off);
         env_zone = bt_zone_pick(&zones, &zone_draws[i]);
     } else if (zones.count > 0) {
         env_zone = (int)zones.zones[0];
     }
     e->state.lock_default_items = (unsigned char)(unlock_all ? 0 : 1);
     bt_roster_select(&e->state, &roster, &draws[i]);
-    bt_core_init_rng(&e->state, (bt_u64)e->rng, env_zone, shop_steps, e->state.character, e->state.starting_weapon,
+    bt_core_init_rng(&e->state, env_seed, env_zone, shop_steps, e->state.character, e->state.starting_weapon,
                  (unsigned char)(audio_rng ? 1 : 0));
     e->state.shop_action_budget = shop_action_budget;
     e->state.shop_lock_toggle_cap = shop_lock_toggle_cap;
@@ -679,6 +680,9 @@ static struct {
     int* snap_load_slot_d;
     int* snap_n_load_d;
     bt_u64 decay_steps;
+    int dp_rank;
+    bt_u64 seed_offset;
+    bt_u64 base_off;
     cudaStream_t stream;
     int render_open;
 } g_gpu;
@@ -714,13 +718,21 @@ Env* puf_vec_create(int n, Dict* env_kwargs,
     }
     BtEnvRoster roster;
     BtZoneRoster zones;
+    int dp_rank = 0;
+    bt_u64 seed_offset = (bt_u64)0;
 #if defined(__CUDA_ARCH__)
     roster = (BtEnvRoster){};
     zones = (BtZoneRoster){};
 #else
     bt_env_roster_resolve(env_kwargs, &roster);
     bt_zone_roster_resolve(env_kwargs, &zones);
+    dp_rank = bt_env_dp_rank(env_kwargs);
+    seed_offset = bt_env_seed_offset(env_kwargs);
 #endif
+    bt_u64 base_off = seed_offset + (bt_u64)dp_rank * (bt_u64)n;
+    g_gpu.dp_rank = dp_rank;
+    g_gpu.seed_offset = seed_offset;
+    g_gpu.base_off = base_off;
     memset(&g_gpu.roster, 0, sizeof(g_gpu.roster));
     g_gpu.roster.config = roster;
     g_gpu.zones = zones;
@@ -848,7 +860,7 @@ Env* puf_vec_create(int n, Dict* env_kwargs,
     bt_gpu_init_kernel<<<bt_gpu_grid(n), BT_GPU_BLOCK>>>(envs, n, zone, shop_steps, shop_action_budget,
             bt_shop_lock_toggle_cap(env_kwargs), roster, g_gpu.draws_d, zones, g_gpu.zone_draws_d,
         audio_rng, particles_rng, invulnerable, start_wave, rew_cfg, observations, rewards,
-        terminals, endless, unlock_all, diff_roster, g_gpu.curr_diff_d);
+        terminals, endless, unlock_all, diff_roster, g_gpu.curr_diff_d, base_off);
     bt_gpu_check(cudaGetLastError(), "init kernel launch");
     bt_gpu_check(cudaDeviceSynchronize(), "env init");
     if (bt_gpu_cap_faulted("puf_vec_create/bt_gpu_init_kernel")) exit(1);
@@ -898,7 +910,7 @@ Env* puf_vec_create(int n, Dict* env_kwargs,
         bt_gpu_check(cudaMemset(g_gpu.snap_n_save_d, 0, sizeof(int)), "snap_n_save_d zero");
         bt_gpu_check(cudaMemset(g_gpu.snap_n_load_d, 0, sizeof(int)), "snap_n_load_d zero");
         bt_gpu_snap_init_kernel<<<bt_gpu_grid(n), BT_GPU_BLOCK>>>(
-            n, g_gpu.snap_pool_rng_d, g_gpu.snap_env_rng_d);
+            n, g_gpu.snap_pool_rng_d, g_gpu.snap_env_rng_d, base_off);
         bt_gpu_check(cudaGetLastError(), "snap init kernel launch");
         bt_gpu_check(cudaDeviceSynchronize(), "snap init sync");
     }
@@ -1427,12 +1439,15 @@ void puf_env_state_load(Env* envs, int count, const void* buf, size_t nbytes) {
             fprintf(stderr, "brotato: failed to allocate CUDA roster restore buffer (%d envs)\n", count);
             exit(1);
         }
-        if (!bt_roster_deserialize(&g_gpu.roster.config, &g_gpu.roster_window,
-                                   g_gpu.roster.inbox, draws_h, count,
-                                   view.roster_buf, view.roster_bytes)) {
+        if (!bt_roster_deserialize_ex(&g_gpu.roster.config, &g_gpu.roster_window,
+                                      g_gpu.roster.inbox, draws_h, count,
+                                      view.roster_buf, view.roster_bytes, g_gpu.base_off)) {
             free(draws_h);
             fprintf(stderr, "brotato: failed to restore CUDA roster state (%zu bytes)\n", view.roster_bytes);
             exit(1);
+        }
+        if (g_gpu.dp_rank > 0) {
+            bt_roster_perturb_draws_for_dp_rank(draws_h, count, g_gpu.dp_rank, g_gpu.base_off);
         }
         bt_gpu_check(cudaMemcpyAsync(g_gpu.roster_d->config.cdf, g_gpu.roster.config.cdf,
                                      sizeof(g_gpu.roster.config.cdf),
@@ -1455,17 +1470,20 @@ void puf_env_state_load(Env* envs, int count, const void* buf, size_t nbytes) {
             exit(1);
         }
         if (view.has_zones) {
-            if (!bt_zones_deserialize(&g_gpu.zones, zdraws_h, count,
-                                      view.zones_buf, view.zones_bytes)) {
+            if (!bt_zones_deserialize_ex(&g_gpu.zones, zdraws_h, count,
+                                         view.zones_buf, view.zones_bytes, g_gpu.base_off)) {
                 free(zdraws_h);
                 fprintf(stderr, "brotato: failed to restore CUDA zones state (%zu bytes)\n", view.zones_bytes);
                 exit(1);
+            }
+            if (g_gpu.dp_rank > 0) {
+                bt_zones_perturb_draws_for_dp_rank(zdraws_h, count, g_gpu.dp_rank, g_gpu.base_off);
             }
             restored = 1;
         } else {
             /* Legacy single-zone .state without SEC_ZONES: seed fresh multi-zone draws gracefully. */
             for (int i = 0; i < count; i++) {
-                bt_zone_seed(&zdraws_h[i], (unsigned int)i);
+                bt_zone_seed_ex(&zdraws_h[i], (unsigned int)i, g_gpu.base_off);
             }
         }
         bt_gpu_check(cudaMemcpyAsync(g_gpu.zone_draws_d, zdraws_h,

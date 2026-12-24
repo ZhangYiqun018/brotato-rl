@@ -1216,6 +1216,245 @@ static void run_allzones_resume_test(const char* tmp_dir) {
     }
 }
 
+static void run_dp_rank_seed_isolation_and_resume_test(const char* tmp_dir) {
+    const int total_agents = 32;
+    const int horizon = 16;
+    const int minibatch_size = 512;
+    const int interval = 2;
+    const int window = 4;
+    const char* test_hash = "05fff4189455f74010c5de87b8c59f6581c9f51d5478cdf43d8f5fdcb3f532b8";
+
+    TrainContext ctx_r0 = {.rank = 0, .world_size = 1, .gpu_id = 0, .artifact_owner = 1, .nccl_id = NULL};
+    TrainContext ctx_r1 = {.rank = 1, .world_size = 1, .gpu_id = 0, .artifact_owner = 0, .nccl_id = NULL};
+
+    auto configure_multi = [&](Ini* ini, const char* run_id, int seed, const char* seed_offset_str) {
+        init_all74_adaptive_ini(ini, total_agents, horizon, minibatch_size, seed,
+            run_id, test_hash, interval, window, "all");
+        puf_ini_put(ini, "env.zone", "0");
+        puf_ini_put(ini, "env.zones", "all");
+        puf_ini_put(ini, "env.seed_offset", seed_offset_str);
+        puf_ini_put(ini, "env.snapshot_pool_size", "8");
+        puf_ini_put(ini, "env.snapshot_min_wave", "1");
+        puf_ini_put(ini, "env.snapshot_start_prob", "0.25");
+    };
+
+    char ckpt_r0[1024];
+    snprintf(ckpt_r0, sizeof(ckpt_r0), "%s/0000000000001024_dp_r0.bin", tmp_dir);
+
+    /* Rank 0 (seed_offset=0): capture initial samples, snapshot pool RNG, train, save .state. */
+    std::vector<RosterEnvSample> r0_init_samples;
+    BtRng r0_snap_pool_rng = {0, 0};
+    std::vector<BtRng> r0_snap_env_rng((size_t)total_agents);
+    bt_u64 saved_cdf[BT_NCHARACTERS];
+    size_t hist_bytes = (size_t)window * BT_NCHARACTERS * sizeof(BtCharStats);
+    std::vector<unsigned char> saved_hist(hist_bytes);
+    size_t rng_bytes = (size_t)total_agents * sizeof(curandStatePhilox4_32_10_t);
+    std::vector<unsigned char> r0_post_curand(rng_bytes);
+    std::vector<RosterEnvSample> r0_post_samples;
+
+    {
+        Ini ini_r0 = {0};
+        configure_multi(&ini_r0, "dp_r0_base", 73, "0");
+        PuffeRL* p_r0 = create_pufferl(&ini_r0, &ctx_r0);
+
+        check_cond(dict_find(puf_ini_section(&ini_r0, "env", 0), "_dp_rank") == NULL,
+            "rank 0 env ini is not polluted with _dp_rank");
+        check_cond(g_gpu.dp_rank == 0 && g_gpu.base_off == 0ull,
+            "rank 0 seed_offset=0 keeps base_off == 0");
+
+        capture_roster_samples(p_r0, r0_init_samples);
+        assert(cudaMemcpy(&r0_snap_pool_rng, g_gpu.snap_pool_rng_d, sizeof(BtRng),
+            cudaMemcpyDeviceToHost) == cudaSuccess);
+        assert(cudaMemcpy(r0_snap_env_rng.data(), g_gpu.snap_env_rng_d,
+            (size_t)total_agents * sizeof(BtRng), cudaMemcpyDeviceToHost) == cudaSuccess);
+
+        /* Verify rank 0, seed_offset=0 matches legacy unshifted init + env_start(puf_reset) bit-for-bit. */
+        int legacy_ok = 1;
+        for (int i = 0; i < total_agents; i++) {
+            BtRosterDraw rd;
+            bt_roster_seed(&rd, (unsigned int)i);
+            /* Draw #1 in bt_gpu_init_kernel: bt_roster_select */
+            int slot1 = bt_roster_slot(&g_gpu.roster.config, &rd);
+            unsigned short ch1 = g_gpu.roster.config.chars[slot1];
+            if (g_gpu.roster.config.weapons[slot1] == BT_ROSTER_AUTO) {
+                (void)bt_roster_weapon(&rd.rng, ch1, 0);
+            }
+            /* Draw #2 in env_start -> puf_reset -> bt_roster_configure */
+            RosterEnvSample want = predict_next_roster_draw(&g_gpu.roster.config, rd, 0);
+            BtZoneDraw zd;
+            bt_zone_seed(&zd, (unsigned int)i);
+            (void)bt_zone_pick(&g_gpu.zones, &zd);
+            want.zone = bt_zone_pick(&g_gpu.zones, &zd);
+            if (r0_init_samples[i].character != want.character ||
+                r0_init_samples[i].starting_weapon != want.starting_weapon ||
+                r0_init_samples[i].zone != want.zone ||
+                r0_init_samples[i].seed != want.seed) {
+                legacy_ok = 0;
+            }
+        }
+        check_cond(legacy_ok == 1,
+            "GPU dp_rank=0, seed_offset=0 matches legacy baseline bit-for-bit");
+
+        /* Epoch 0 (step=0 -> skipped), Epoch 1 (epochs=1), then inject stats and run Epoch 2 (triggers update). */
+        rollouts(p_r0);
+        train_impl(p_r0, NULL);
+        rollouts(p_r0);
+        train_impl(p_r0, NULL);
+        BtCharStats seeded_inbox[BT_NCHARACTERS];
+        inject_nonuniform_roster_inbox(seeded_inbox);
+        assert(cudaMemcpy(g_gpu.roster_d->inbox, seeded_inbox, sizeof(seeded_inbox),
+            cudaMemcpyHostToDevice) == cudaSuccess);
+        rollouts(p_r0);
+        train_impl(p_r0, NULL);
+        cudaDeviceSynchronize();
+
+        check_cond(g_gpu.roster_window.history != NULL,
+            "GPU rank 0 roster_window.history allocated before save");
+        memcpy(saved_cdf, g_gpu.roster.config.cdf, sizeof(saved_cdf));
+        memcpy(saved_hist.data(), g_gpu.roster_window.history, hist_bytes);
+        puf_save_weights(p_r0, ckpt_r0);
+        puf_save_train_state(&ini_r0, p_r0, ckpt_r0);
+        close_pufferl(p_r0);
+        puf_ini_free(&ini_r0);
+    }
+
+    /* Rank 0 reloads ckpt_r0: exact baseline for post-resume comparison. */
+    {
+        Ini ini_r0_res = {0};
+        configure_multi(&ini_r0_res, "dp_r0_base", 73, "0");
+        PuffeRL* p_r0_res = create_pufferl(&ini_r0_res, &ctx_r0);
+        check_cond(puf_resume_train_checkpoint(&ini_r0_res, p_r0_res, ckpt_r0) == 1,
+            "GPU rank 0 resume from ckpt_r0 succeeded");
+        capture_roster_samples(p_r0_res, r0_post_samples);
+        assert(cudaMemcpy(r0_post_curand.data(), p_r0_res->rng_states[0], rng_bytes,
+            cudaMemcpyDeviceToHost) == cudaSuccess);
+        close_pufferl(p_r0_res);
+        puf_ini_free(&ini_r0_res);
+    }
+
+    /* Rank 1 (ctx.rank=1): verify initial isolation AND post-resume cdf parity + draw divergence. */
+    {
+        Ini ini_r1 = {0};
+        configure_multi(&ini_r1, "dp_r0_base", 73, "0");
+        PuffeRL* p_r1 = create_pufferl(&ini_r1, &ctx_r1);
+
+        check_cond(dict_find(puf_ini_section(&ini_r1, "env", 0), "_dp_rank") == NULL,
+            "rank 1 env ini stays clean (local dict copy used in env_setup)");
+        check_cond(g_gpu.dp_rank == 1 && g_gpu.base_off == (bt_u64)total_agents,
+            "GPU rank 1 sets base_off == dp_rank * total_agents");
+
+        std::vector<RosterEnvSample> r1_init_samples;
+        capture_roster_samples(p_r1, r1_init_samples);
+        BtRng r1_snap_pool_rng = {0, 0};
+        std::vector<BtRng> r1_snap_env_rng((size_t)total_agents);
+        assert(cudaMemcpy(&r1_snap_pool_rng, g_gpu.snap_pool_rng_d, sizeof(BtRng),
+            cudaMemcpyDeviceToHost) == cudaSuccess);
+        assert(cudaMemcpy(r1_snap_env_rng.data(), g_gpu.snap_env_rng_d,
+            (size_t)total_agents * sizeof(BtRng), cudaMemcpyDeviceToHost) == cudaSuccess);
+
+        int init_seed_collisions = 0;
+        int init_char_diff = 0;
+        int init_zone_diff = 0;
+        int snap_env_diff = 0;
+        for (int i = 0; i < total_agents; i++) {
+            for (int j = 0; j < total_agents; j++) {
+                if (r1_init_samples[i].seed == r0_init_samples[j].seed) init_seed_collisions++;
+            }
+            if (r1_init_samples[i].character != r0_init_samples[i].character) init_char_diff++;
+            if (r1_init_samples[i].zone != r0_init_samples[i].zone) init_zone_diff++;
+            if (r1_snap_env_rng[i].state != r0_snap_env_rng[i].state) snap_env_diff++;
+        }
+        check_cond(init_seed_collisions == 0,
+            "GPU dp_rank=1 has zero initial env seed overlap with dp_rank=0");
+        check_cond(init_char_diff > total_agents / 2 && init_zone_diff > 0,
+            "GPU dp_rank=1 initial character and zone sequences diverge from dp_rank=0");
+        check_cond(r1_snap_pool_rng.state != r0_snap_pool_rng.state && snap_env_diff == total_agents,
+            "GPU dp_rank=1 snapshot_pool pool_rng and all env_rng differ from dp_rank=0");
+
+        /* Resume rank 1 from rank 0's checkpoint (.bin + .bin.state). */
+        check_cond(puf_resume_train_checkpoint(&ini_r1, p_r1, ckpt_r0) == 1,
+            "GPU rank 1 resume from rank 0 checkpoint succeeded");
+        bt_u64 r1_cdf_dev[BT_NCHARACTERS];
+        assert(cudaMemcpy(r1_cdf_dev, g_gpu.roster_d->config.cdf, sizeof(r1_cdf_dev),
+            cudaMemcpyDeviceToHost) == cudaSuccess);
+        check_bytes_equal(saved_cdf, g_gpu.roster.config.cdf, sizeof(saved_cdf),
+            "GPU rank 1 resume inherited exact host adaptive cdf from rank 0");
+        check_bytes_equal(saved_cdf, r1_cdf_dev, sizeof(saved_cdf),
+            "GPU rank 1 resume inherited exact device adaptive cdf from rank 0");
+        check_bytes_equal(saved_hist.data(), g_gpu.roster_window.history, hist_bytes,
+            "GPU rank 1 resume inherited exact roster_window history from rank 0");
+
+        std::vector<unsigned char> r1_post_curand(rng_bytes);
+        assert(cudaMemcpy(r1_post_curand.data(), p_r1->rng_states[0], rng_bytes,
+            cudaMemcpyDeviceToHost) == cudaSuccess);
+        check_cond(memcmp(r0_post_curand.data(), r1_post_curand.data(), rng_bytes) != 0,
+            "GPU rank 1 resume reseeded curand policy RNG distinctly from rank 0");
+
+        std::vector<RosterEnvSample> r1_post_samples;
+        capture_roster_samples(p_r1, r1_post_samples);
+        int post_seed_collisions = 0;
+        int post_char_diff = 0;
+        int post_zone_diff = 0;
+        for (int i = 0; i < total_agents; i++) {
+            for (int j = 0; j < total_agents; j++) {
+                if (r1_post_samples[i].seed == r0_post_samples[j].seed) post_seed_collisions++;
+            }
+            if (r1_post_samples[i].character != r0_post_samples[i].character) post_char_diff++;
+            if (r1_post_samples[i].zone != r0_post_samples[i].zone) post_zone_diff++;
+        }
+        check_cond(post_seed_collisions == 0,
+            "GPU rank 1 post-resume env seeds have zero collision with rank 0");
+        check_cond(post_char_diff > total_agents / 2 && post_zone_diff > 0,
+            "GPU rank 1 post-resume character and zone streams diverge from rank 0");
+
+        rollouts(p_r1);
+        train_impl(p_r1, NULL);
+        close_pufferl(p_r1);
+        puf_ini_free(&ini_r1);
+    }
+
+    /* Single-GPU explicit seed_offset=10000: isolates all env/roster/zone/snapshot streams. */
+    {
+        Ini ini_so = {0};
+        configure_multi(&ini_so, "dp_r0_offset", 73, "10000");
+        PuffeRL* p_so = create_pufferl(&ini_so, &ctx_r0);
+        check_cond(g_gpu.dp_rank == 0 && g_gpu.seed_offset == 10000ull && g_gpu.base_off == 10000ull,
+            "GPU seed_offset=10000 sets base_off == 10000");
+        std::vector<RosterEnvSample> so_samples;
+        capture_roster_samples(p_so, so_samples);
+        int so_collisions = 0;
+        int so_char_diff = 0;
+        for (int i = 0; i < total_agents; i++) {
+            for (int j = 0; j < total_agents; j++) {
+                if (so_samples[i].seed == r0_init_samples[j].seed) so_collisions++;
+            }
+            if (so_samples[i].character != r0_init_samples[i].character) so_char_diff++;
+        }
+        check_cond(so_collisions == 0 && so_char_diff > total_agents / 2,
+            "GPU seed_offset=10000 produces zero seed collision and diverges character sampling from baseline");
+        close_pufferl(p_so);
+        puf_ini_free(&ini_so);
+    }
+
+    /* Static single-char config with seed_offset=10000: raw env.state.seed == 10000 + i. */
+    {
+        Ini ini_static = {0};
+        init_minimal_ini(&ini_static, total_agents, horizon, minibatch_size, 73, "dp_static_offset", test_hash);
+        puf_ini_put(&ini_static, "env.seed_offset", "10000");
+        PuffeRL* p_static = create_pufferl(&ini_static, &ctx_r0);
+        std::vector<RosterEnvSample> static_samples;
+        capture_roster_samples(p_static, static_samples);
+        int exact_seeds = 1;
+        for (int i = 0; i < total_agents; i++) {
+            if (static_samples[i].seed != (bt_u64)(10000 + i)) exact_seeds = 0;
+        }
+        check_cond(exact_seeds == 1,
+            "GPU static single-char seed_offset=10000 sets raw env.state.seed == 10000 + i");
+        close_pufferl(p_static);
+        puf_ini_free(&ini_static);
+    }
+}
+
 int main(int argc, char** argv) {
     setbuf(stdout, NULL);
     if (argc == 4 && strcmp(argv[1], "--try-resume") == 0) {
@@ -1253,6 +1492,7 @@ int main(int argc, char** argv) {
     run_all74_adaptive_resume_test(argv[0], tmp_dir);
     run_curriculum_and_roster_joint_resume_test(tmp_dir);
     run_allzones_resume_test(tmp_dir);
+    run_dp_rank_seed_isolation_and_resume_test(tmp_dir);
 
     printf("test_brotato_resume: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

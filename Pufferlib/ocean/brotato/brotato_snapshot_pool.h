@@ -43,6 +43,10 @@ typedef struct BtSnapPreserve {
     unsigned char ban_mode;
 } BtSnapPreserve;
 
+BT_HD static inline void bt_snap_pool_rng_init(BT_DEVICE BtRng* r, bt_u64 base_off) {
+    bt_rng_seed(r, BT_SNAP_POOL_SEED ^ base_off);
+}
+
 BT_HD static inline void bt_snap_env_rng_init(BT_DEVICE BtRng* r, bt_u64 env_seed) {
     bt_rng_seed(r, env_seed ^ BT_SNAP_ENV_SEED_XOR);
 }

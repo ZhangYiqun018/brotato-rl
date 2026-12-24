@@ -764,6 +764,159 @@ int main(int argc, char** argv) {
         puf_ini_free(&ini_v2);
     }
 
+    printf("[11] multi-rank (_dp_rank) and seed_offset isolation plus cross-rank .state resume\n");
+    {
+        /* rank 0, seed_offset=0 baseline vs explicit seed_offset=0 must be bit-identical. */
+        Ini ini_r0 = {0};
+        puf_ini_load_env_with_config(&ini_r0, "brotato", "config/brotato_d6_endless_all74_allzones_v3.ini", 0, NULL);
+        Dict* ek_r0 = puf_ini_section(&ini_r0, "env", 0);
+
+        const int N = 6;
+        struct CpuSample {
+            unsigned short ch;
+            unsigned short wpn;
+            int zone;
+            bt_u64 seed;
+            bt_u64 snap_rng_state;
+        };
+        CpuSample r0_init[N];
+        for (int i = 0; i < N; i++) {
+            init_env(&g_envs[i], i, ek_r0);
+            r0_init[i] = {
+                g_envs[i].state.character,
+                g_envs[i].state.starting_weapon,
+                g_envs[i].state.zone,
+                g_envs[i].state.seed,
+                g_envs[i].snap_rng.state,
+            };
+        }
+        /* Verify bit-exact equivalence against direct bt_roster_seed / bt_zone_seed baseline. */
+        for (int i = 0; i < N; i++) {
+            BtRosterDraw rd;
+            bt_roster_seed(&rd, (unsigned int)i);
+            int slot = bt_roster_slot(&g_envs[i].roster.config, &rd);
+            BtZoneDraw zd;
+            bt_zone_seed(&zd, (unsigned int)i);
+            int z_want = bt_zone_pick(&g_envs[i].zones, &zd);
+            bt_u64 want_seed = (i == 0) ? (bt_u64)1 : (bt_u64)i;
+            check(r0_init[i].ch == g_envs[i].roster.config.chars[slot] &&
+                  r0_init[i].zone == z_want &&
+                  r0_init[i].seed == want_seed,
+                  "dp_rank=0, seed_offset=0 matches legacy baseline bit-for-bit");
+        }
+
+        /* Make adaptive CDF strongly non-uniform on rank 0 and save .state blob. */
+        BtCharStats inbox[BT_NCHARACTERS];
+        std::memset(inbox, 0, sizeof(inbox));
+        for (int c = 0; c < BT_NCHARACTERS; c++) {
+            inbox[c].wave1_n = 10.0;
+            inbox[c].waves = (c < 10) ? 160.0 : 12.0;
+        }
+        bt_roster_update(&g_envs[0].roster.config, &g_envs[0].roster_window, inbox);
+        for (int i = 1; i < N; i++) g_envs[i].roster.config = g_envs[0].roster.config;
+        bt_u64 saved_cdf[BT_NCHARACTERS];
+        std::memcpy(saved_cdf, g_envs[0].roster.config.cdf, sizeof(saved_cdf));
+        for (int i = 0; i < N; i++) puf_reset(&g_envs[i]);
+
+        void* r0_blob = NULL;
+        size_t r0_bytes = puf_env_state_save(g_envs, N, &r0_blob);
+        check(r0_blob != NULL && r0_bytes > 0, "rank 0 saved non-empty v2 env_state blob");
+        for (int i = 0; i < N; i++) puf_close(&g_envs[i]);
+
+        /* Rank 0 reload: baseline post-resume draws. */
+        CpuSample r0_after[N];
+        for (int i = 0; i < N; i++) init_env(&g_envs[i], i, ek_r0);
+        puf_env_state_load(g_envs, N, r0_blob, r0_bytes);
+        for (int i = 0; i < N; i++) {
+            r0_after[i] = {
+                g_envs[i].state.character,
+                g_envs[i].state.starting_weapon,
+                g_envs[i].state.zone,
+                g_envs[i].state.seed,
+                g_envs[i].snap_rng.state,
+            };
+        }
+        for (int i = 0; i < N; i++) puf_close(&g_envs[i]);
+
+        /* Rank 1 (simulated env_setup: env->rng = rank*N + i and _dp_rank = 1). */
+        Dict ek_r1 = {0};
+        dict_copy(&ek_r1, ek_r0);
+        dict_set(&ek_r1, "_dp_rank", 1.0);
+        CpuSample r1_init[N];
+        for (int i = 0; i < N; i++) {
+            std::memset(&g_envs[i], 0, sizeof(g_envs[i]));
+            g_envs[i].rng = (unsigned int)(N + i);
+            g_envs[i].agents[0].observations = g_obs_buf[i];
+            g_envs[i].agents[0].actions = g_act_buf[i];
+            g_envs[i].agents[0].rewards = g_rew_buf[i];
+            g_envs[i].agents[0].terminals = g_term_buf[i];
+            g_envs[i].agents[0].action_mask = g_mask_buf[i];
+            puf_init(&g_envs[i], &ek_r1);
+            g_envs[i].agents[0].action_mask = g_mask_buf[i];
+            r1_init[i] = {
+                g_envs[i].state.character,
+                g_envs[i].state.starting_weapon,
+                g_envs[i].state.zone,
+                g_envs[i].state.seed,
+                g_envs[i].snap_rng.state,
+            };
+        }
+        int init_seed_overlap = 0;
+        int init_tuple_diff = 0;
+        for (int i = 0; i < N; i++) {
+            for (int j = 0; j < N; j++) {
+                if (r1_init[i].seed == r0_init[j].seed) init_seed_overlap++;
+            }
+            if (r1_init[i].ch != r0_init[i].ch || r1_init[i].zone != r0_init[i].zone ||
+                r1_init[i].seed != r0_init[i].seed || r1_init[i].snap_rng_state != r0_init[i].snap_rng_state) {
+                init_tuple_diff++;
+            }
+        }
+        check(init_seed_overlap == 0 && init_tuple_diff == N,
+              "dp_rank=1 initial (seed, character, zone, snap_rng) has zero overlap with dp_rank=0");
+
+        /* Rank 1 loads rank 0's .state blob: inherits exact adaptive cdf, diverges on draws! */
+        puf_env_state_load(g_envs, N, r0_blob, r0_bytes);
+        check(std::memcmp(saved_cdf, g_envs[0].roster.config.cdf, sizeof(saved_cdf)) == 0,
+              "dp_rank=1 loading dp_rank=0 .state inherits byte-exact adaptive cdf");
+        int post_seed_overlap = 0;
+        int post_char_or_zone_diff = 0;
+        for (int i = 0; i < N; i++) {
+            for (int j = 0; j < N; j++) {
+                if (g_envs[i].state.seed == r0_after[j].seed) post_seed_overlap++;
+            }
+            if (g_envs[i].state.character != r0_after[i].ch || g_envs[i].state.zone != r0_after[i].zone) {
+                post_char_or_zone_diff++;
+            }
+        }
+        check(post_seed_overlap == 0 && post_char_or_zone_diff > 0,
+              "dp_rank=1 post-resume sampling stream diverges from dp_rank=0 with zero seed collision");
+        for (int i = 0; i < N; i++) puf_close(&g_envs[i]);
+        dict_clear(&ek_r1);
+
+        /* Explicit seed_offset > 0 on rank 0 isolates env seeds and sampling streams. */
+        Ini ini_so = {0};
+        char so_arg[] = "--env.seed_offset=50000";
+        char* so_av[] = { so_arg };
+        puf_ini_load_env_with_config(&ini_so, "brotato", "config/brotato_d6_endless_all74_allzones_v3.ini", 1, so_av);
+        Dict* ek_so = puf_ini_section(&ini_so, "env", 0);
+        int so_overlap = 0;
+        for (int i = 0; i < N; i++) {
+            init_env(&g_envs[i], i, ek_so);
+            check(g_envs[i].state.seed == (bt_u64)(50000 + i),
+                  "seed_offset=50000 shifts env initial seed to 50000 + i");
+            for (int j = 0; j < N; j++) {
+                if (g_envs[i].state.seed == r0_init[j].seed) so_overlap++;
+            }
+        }
+        check(so_overlap == 0, "seed_offset=50000 has zero seed overlap with default seed_offset=0");
+        for (int i = 0; i < N; i++) puf_close(&g_envs[i]);
+        puf_ini_free(&ini_so);
+
+        free(r0_blob);
+        puf_ini_free(&ini_r0);
+    }
+
     printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

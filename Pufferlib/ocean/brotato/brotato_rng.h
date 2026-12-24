@@ -151,6 +151,13 @@ BT_HD static void bt_rng_seed(BT_DEVICE BtRng* r, bt_u64 seed) {
     (void)bt_rng_next(r);
 }
 
+BT_HD static inline bt_u64 bt_splitmix64(bt_u64 x) {
+    x += (bt_u64)0x9E3779B97F4A7C15;
+    x = (x ^ (x >> 30)) * (bt_u64)0xBF58476D1CE4E5B9;
+    x = (x ^ (x >> 27)) * (bt_u64)0x94D049BB133111EB;
+    return x ^ (x >> 31);
+}
+
 /* Uniform in [0, bound). Godot 3.7 RandomNumberGenerator::randi_range uses
  * the same modulo reduction, then adds the inclusive lower endpoint.
  * Even bound == 1 consumes an output. bound == 0 is invalid and yields 0. */

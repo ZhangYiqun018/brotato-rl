@@ -42,9 +42,14 @@ typedef struct BtRosterDraw {
     unsigned int index;
 } BtRosterDraw;
 
+BT_HD static inline void bt_roster_seed_ex(BtRosterDraw* draw, unsigned int index, bt_u64 base_off) {
+    bt_u64 eff = (bt_u64)index + base_off;
+    draw->index = (unsigned int)eff;
+    bt_rng_seed(&draw->rng, eff ^ (bt_u64)0x524f535445525f31);
+}
+
 BT_HD static inline void bt_roster_seed(BtRosterDraw* draw, unsigned int index) {
-    draw->index = index;
-    bt_rng_seed(&draw->rng, (bt_u64)index ^ 0x524f535445525f31ull);
+    bt_roster_seed_ex(draw, index, (bt_u64)0);
 }
 
 BT_HD static inline unsigned short bt_roster_weapon(BtRng* rng, unsigned short cid, int locked) {
@@ -176,6 +181,34 @@ BT_HD static inline void bt_roster_reduce_static(const BtState* s, BtCharStats* 
 }
 
 #ifndef __CUDA_ARCH__
+static inline bt_u64 bt_env_seed_offset(Dict* kwargs) {
+    if (kwargs == NULL) return (bt_u64)0;
+    DictItem* it = dict_find(kwargs, "seed_offset");
+    if (it == NULL || it->value <= 0.0) return (bt_u64)0;
+    return (bt_u64)it->value;
+}
+
+static inline int bt_env_dp_rank(Dict* kwargs) {
+    if (kwargs == NULL) return 0;
+    DictItem* it = dict_find(kwargs, "_dp_rank");
+    if (it == NULL || it->value <= 0.0) return 0;
+    return (int)it->value;
+}
+
+static inline void bt_roster_perturb_draws_for_dp_rank(
+        BtRosterDraw* draws, int count, int dp_rank, bt_u64 base_off) {
+    if (draws == NULL || count <= 0 || dp_rank <= 0) return;
+    for (int i = 0; i < count; i++) {
+        bt_u64 eff = (bt_u64)i + base_off;
+        bt_u64 mixed = bt_splitmix64(
+            draws[i].rng.state
+            ^ ((bt_u64)dp_rank * (bt_u64)0xD1B54A32D192ED03)
+            ^ eff);
+        bt_rng_seed(&draws[i].rng, mixed);
+        draws[i].index = (unsigned int)eff;
+    }
+}
+
 static inline int bt_roster_due(const BtEnvRoster* cfg, BtRosterWindow* w, long step) {
     if (!cfg->adaptive || step <= 0 || ++w->epochs < cfg->interval) return 0;
     w->epochs = 0;
@@ -520,10 +553,10 @@ static inline size_t bt_roster_serialize(
     return total;
 }
 
-static inline int bt_roster_deserialize(
+static inline int bt_roster_deserialize_ex(
         BtEnvRoster* cfg, BtRosterWindow* w, BtCharStats* inbox_out,
         BtRosterDraw* draws_out, int num_envs,
-        const void* buf, size_t nbytes) {
+        const void* buf, size_t nbytes, bt_u64 base_off) {
     if (cfg == NULL || w == NULL || inbox_out == NULL || buf == NULL ||
         num_envs < 0 || (num_envs > 0 && draws_out == NULL) ||
         nbytes < sizeof(BtRosterBlobHeader)) {
@@ -643,12 +676,19 @@ static inline int bt_roster_deserialize(
     if (copy_n > 0) {
         memcpy(draws_out, p_draws, (size_t)copy_n * sizeof(BtRosterDraw));
         for (int i = 0; i < copy_n; i++) {
-            draws_out[i].index = (unsigned int)i;
+            draws_out[i].index = (unsigned int)((bt_u64)i + base_off);
         }
     }
     for (int i = copy_n; i < num_envs; i++) {
-        bt_roster_seed(&draws_out[i], (unsigned int)i);
+        bt_roster_seed_ex(&draws_out[i], (unsigned int)i, base_off);
     }
     return 1;
+}
+
+static inline int bt_roster_deserialize(
+        BtEnvRoster* cfg, BtRosterWindow* w, BtCharStats* inbox_out,
+        BtRosterDraw* draws_out, int num_envs,
+        const void* buf, size_t nbytes) {
+    return bt_roster_deserialize_ex(cfg, w, inbox_out, draws_out, num_envs, buf, nbytes, (bt_u64)0);
 }
 #endif

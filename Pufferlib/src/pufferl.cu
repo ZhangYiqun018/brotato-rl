@@ -1022,9 +1022,16 @@ static Env* puf_vec_create(int, Dict*, obs_t*, float*, float*, float*) {
 #endif
 
 static void env_setup(PuffeRL* p, VecEnv* vec, Dict* vk, Dict* ek) {
+    Dict ek_local = {0};
+    Dict* eff_ek = ek;
+    if (p->hypers.rank > 0) {
+        dict_copy(&ek_local, ek);
+        dict_set(&ek_local, "_dp_rank", (double)p->hypers.rank);
+        eff_ek = &ek_local;
+    }
     if (PUF_BACKEND == PUF_GPU) {
         assert(vec->buffers == 1 && "GPU env: num_buffers must be 1");
-        vec->envs = puf_vec_create(vec->total_agents, ek,
+        vec->envs = puf_vec_create(vec->total_agents, eff_ek,
             p->env.obs.data, p->env.actions.data,
             p->env.rewards.data, p->env.terminals.data);
         /* Per-agent action mask: the env rewrites these bytes on every reset and
@@ -1036,6 +1043,9 @@ static void env_setup(PuffeRL* p, VecEnv* vec, Dict* vk, Dict* ek) {
         cudaMemset(vec->log_scratch, 0, sizeof(Log));
         vec->policy_layout[0] = 0;
         vec->policy_layout[1] = vec->agents_per_buf;
+        if (eff_ek == &ek_local) {
+            dict_clear(&ek_local);
+        }
         return;
     }
     int total_agents = vec->total_agents;
@@ -1050,13 +1060,14 @@ static void env_setup(PuffeRL* p, VecEnv* vec, Dict* vk, Dict* ek) {
     int num_envs = 0;
 #ifdef MY_VEC_INIT
     vec->envs = my_vec_init(&num_envs, vec->env_starts,
-        vec->env_counts, vk, ek);
+        vec->env_counts, vk, eff_ek);
 #else
     Env* envs = (Env*)calloc(total_agents, sizeof(Env));
     int agents_created = 0;
     while (agents_created < total_agents) {
-        envs[num_envs].rng = num_envs;
-        puf_init(&envs[num_envs], ek);
+        envs[num_envs].rng = (unsigned long long)p->hypers.rank * (unsigned long long)total_agents
+            + (unsigned long long)num_envs;
+        puf_init(&envs[num_envs], eff_ek);
         agents_created += envs[num_envs].num_agents;
         num_envs++;
     }
@@ -1073,6 +1084,9 @@ static void env_setup(PuffeRL* p, VecEnv* vec, Dict* vk, Dict* ek) {
     }
     vec->envs = envs;
 #endif
+    if (eff_ek == &ek_local) {
+        dict_clear(&ek_local);
+    }
     vec->size = num_envs;
 
     size_t obs_bytes = total_agents * OBS_SIZE * sizeof(obs_t);
@@ -3229,10 +3243,18 @@ typedef struct {
 
 static volatile sig_atomic_t g_puf_stop = 0;
 static volatile sig_atomic_t g_puf_stop_sig = 0;
+static pid_t g_puf_dp_children[64] = {0};
+static volatile sig_atomic_t g_puf_dp_nchildren = 0;
 
 static void puf_handle_stop(int sig) {
     g_puf_stop_sig = sig;
     g_puf_stop = 1;
+    int n = (int)g_puf_dp_nchildren;
+    for (int i = 0; i < n; i++) {
+        if (g_puf_dp_children[i] > 0) {
+            kill(g_puf_dp_children[i], sig);
+        }
+    }
 }
 
 static int puf_has_meta_str(const char* s) {
@@ -3570,7 +3592,8 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     const char* rng_mode = "reseeded_v1";
 
     int has_rng_hdr = (hdr.version == PUF_STATE_VERSION_V2 || hdr.version == PUF_STATE_VERSION);
-    if (has_rng_hdr
+    if (p->hypers.rank == 0
+            && has_rng_hdr
             && hdr.rng_num_buffers == num_buffers
             && hdr.rng_agents_per_buf == agents_per_buf
             && hdr.rng_state_sizeof == rng_sizeof
@@ -3590,9 +3613,10 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
             assert(fseek(fp, (long)hdr.rng_payload_bytes, SEEK_CUR) == 0
                 && "failed to skip resized RNG payload");
         }
-        // When world geometry changes across sessions (e.g. L4 6144 -> A100 8192) or
-        // loading legacy v1 state, advance RNG seed deterministically by step/epoch so
-        // resumed rollouts never replay step-0 action noise.
+        // When world geometry changes across sessions (e.g. L4 6144 -> A100 8192),
+        // resuming DP rank > 0 from rank 0's state, or loading legacy v1 state,
+        // advance RNG seed deterministically by rank/step/epoch so resumed rollouts
+        // never replay step-0 action noise or duplicate rank 0's stream.
         ulong derived_seed = p->seed
             ^ ((ulong)hdr.global_step * 0x9E3779B97F4A7C15ULL)
             ^ ((ulong)hdr.epoch * 0xBF58476D1CE4E5B9ULL);
@@ -3600,7 +3624,9 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
             rng_init<<<grid_size(agents_per_buf), BLOCK_SIZE>>>(
                 p->rng_states[i], derived_seed + (ulong)i, agents_per_buf);
         }
-        rng_mode = has_rng_hdr ? "reseeded_shape_changed" : "reseeded_v1";
+        rng_mode = (p->hypers.rank > 0 && has_rng_hdr)
+            ? "reseeded_dp_rank"
+            : (has_rng_hdr ? "reseeded_shape_changed" : "reseeded_v1");
     }
     void* env_state_buf = NULL;
     size_t env_state_bytes = 0;
@@ -4346,7 +4372,13 @@ TrainResult launch_train(Ini* ini) {
         .artifact_owner = 1,
         .nccl_id = nccl_ptr,
     };
+    int tracked_children = n_workers < 64 ? n_workers : 64;
+    for (int i = 0; i < tracked_children; i++) {
+        g_puf_dp_children[i] = pids[i];
+    }
+    g_puf_dp_nchildren = tracked_children;
     TrainResult result = run_train(ini, &host);
+    g_puf_dp_nchildren = 0;
     if (world_size > 1) {
         close(nccl_pipe[1]);
     }
