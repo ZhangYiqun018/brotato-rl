@@ -531,6 +531,9 @@ BT_HD static void bt_progress_open_shop(BT_DEVICE BtState* s) {
 BT_HD static long long bt_progress_lvl_reroll_price(BT_DEVICE BtState* s) {
     return bt_discounted_reroll(s, s->lvl_reroll_count);
 }
+#if defined(__CUDACC__)
+__attribute__((noinline))
+#endif
 BT_HD static float bt_progress_choose_upgrade(BT_DEVICE BtState* s, int action) {
     /* Crate offers (BT_ACT_CRATE_TAKE/RECYCLE) are held in phase 2 while
      * crate_kind != BT_SHOP_NONE (upgrades_ui.gd:88-115 shows one at a time). */
@@ -904,6 +907,9 @@ BT_HD static void bt_progress_curse_locks(BT_DEVICE BtState* s) {
  * increment + the player rebuild) and the caller then returns WITHOUT running an
  * arena frame, exactly as the GO frame's own physics belongs to the Shop scene
  * (see bt_core_step).  The new scene's first arena frame is the NEXT tick. */
+#if defined(__CUDACC__)
+__attribute__((noinline))
+#endif
 BT_HD static void bt_progress_shop_go(BT_DEVICE BtState* s) {
     s->shop_go_pending = 0;
     s->phase = 0;
@@ -1170,6 +1176,9 @@ BT_HD static float bt_progress_shop_action_core(BT_DEVICE BtState* s, int action
 }
 
 /* Every shop action, then the previews of the copies the action created. */
+#if defined(__CUDACC__)
+__attribute__((noinline))
+#endif
 BT_HD static float bt_progress_shop_action(BT_DEVICE BtState* s, int action) {
     if (s->shop_action_budget > 0 && s->shop_actions_used >= s->shop_action_budget) {
         action = BT_ACT_SKIP;
@@ -1229,6 +1238,9 @@ BT_HD static void bt_progress_harvest(BT_DEVICE BtState* s) {
     if (s->harvest > 0.0f) s->harvest_timer = BT_HARVEST_TICKS;
 }
 
+#if defined(__CUDACC__)
+__attribute__((noinline))
+#endif
 BT_HD static void bt_progress_end_wave(BT_DEVICE BtState* s) {
     s->burned_weapon = 0;
     /* The wave's end-of-wave upgrade UI runs in the wave's OWN main.tscn, which
@@ -1344,6 +1356,9 @@ BT_HD static void bt_progress_advance_dino_eggs(BT_DEVICE BtState* s) {
 /* main.gd:1075-1133 _on_EndWaveTimer_timeout: RunData.on_wave_end() +
  * LinkedStats.reset(), then for a live run the item boxes / upgrade choices
  * (the upgrades UI, phase 2), else the shop scene (phase 1). */
+#if defined(__CUDACC__)
+__attribute__((noinline))
+#endif
 BT_HD static void bt_progress_wave_end_finish(BT_DEVICE BtState* s) {
     s->end_wave_active = 0;
     s->end_wave_timer = 0;

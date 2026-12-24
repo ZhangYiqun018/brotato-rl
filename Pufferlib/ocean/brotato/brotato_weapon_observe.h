@@ -121,7 +121,7 @@
 /* Append the 82-float weapon/shop/profile/shop-action block. `b` is the index
  * the caller has written up to (79 when called from bt_core_observe); returns
  * the new index (161). Writes exactly BT_OBS_WEAPON_SIZE floats. */
-BT_HD int bt_weapon_observe_append(BT_DEVICE BtState* s, BT_DEVICE float* o, int b) {
+BT_CORE_LINKAGE BT_HD int bt_weapon_observe_append(BT_DEVICE BtState* s, BT_DEVICE float* o, int b) {
     /* --- 6 weapon records -------------------------------------------------- */
     for (int slot = 0; slot < BT_WEAPON_SLOTS; slot++) {
         unsigned short id = s->wpn_id[slot];

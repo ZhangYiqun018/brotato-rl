@@ -883,7 +883,11 @@ static int bt_gpu_eval_load_tasks_tsv(const char* path, BtGpuEvalTask** out_task
     return 1;
 }
 
+#ifdef PUFFER_BROTATO_SPLIT_TU
+int bt_gpu_eval_cli(int argc, char** argv) {
+#else
 static int bt_gpu_eval_cli(int argc, char** argv) {
+#endif
     const char* model_path = NULL;
     const char* config_path = "config/brotato_d6_endless.ini";
     const char* tasks_path = NULL;

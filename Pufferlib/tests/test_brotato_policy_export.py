@@ -1421,9 +1421,9 @@ def test_brotato_emb_encoder_layout_parsed_from_sources_and_invariants(tmp_path)
     for header in export.CORE_HEADERS:
         (core_dir / header).write_bytes(
             (export.DEFAULT_CORE_DIR / header).read_bytes())
-    net_cu = core_dir / "brotato_net.cu"
-    net_cu.write_text(net_cu.read_text().replace("#define BT_ENC_EMB_D       16",
-                                                 "#define BT_ENC_EMB_D       8"))
+    enc_hdr = core_dir / "brotato_enc_layout.h"
+    enc_hdr.write_text(enc_hdr.read_text().replace("#define BT_ENC_EMB_D       16",
+                                                   "#define BT_ENC_EMB_D       8"))
     mutated = export.read_core_schema(str(core_dir))
     m_enc = mutated.constants["brotato_encoder"]
     assert m_enc["emb_dim"] == 8

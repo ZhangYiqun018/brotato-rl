@@ -960,6 +960,89 @@ class TestBrotatoA100Cluster(unittest.TestCase):
             self.assertIn("eval/eval_summary.md", b_t2["members"])
             self.assertIn("logs/bundle_512x3_metrics.csv", b_t2["members"])
 
+    def test_multi_arch_build_cache_dir_and_embedded_probe(self) -> None:
+        import stat
+
+        script = str(TOOLS_DIR / "brotato_a100_cluster.py")
+        layout = brotato_train_meta.read_layout(PUFFER_DIR)
+        bih = str(layout["build_inputs_hash"])
+        self.assertEqual(len(bih), 64)
+
+        with tempfile.TemporaryDirectory() as td:
+            cache_dir = Path(td) / "bin_cache"
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    script,
+                    "--puffer-dir",
+                    str(PUFFER_DIR),
+                    "build",
+                    "--arch",
+                    "sm_80,sm_90",
+                    "--cache-dir",
+                    str(cache_dir),
+                    "--dry-run",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            out = json.loads(res.stdout)
+            self.assertIn("--arch=sm_80,sm_90", out["build_cmd"])
+            self.assertEqual(out["expected_build_inputs_hash"], bih)
+            self.assertIn(f"puffer_brotato_{bih[:16]}_sm_80_sm_90_cuda", out["cache_path"])
+            self.assertTrue(out["cache_path"].endswith("_fastmid"))
+
+            # Populate a matching executable in cache_dir and confirm cache hit skips build.sh.
+            cache_path = Path(out["cache_path"])
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            payload = json.dumps(
+                {
+                    "env": "brotato",
+                    "obs_size": layout["obs_size"],
+                    "num_atns": 1,
+                    "act_n": layout["actions"],
+                    "layout_hash": layout["layout_hash"],
+                    "git_commit": "0123456789abcdef0123456789abcdef01234567",
+                    "build_inputs_hash": bih,
+                    "cuda_arch": "sm_80,sm_90",
+                    "nvcc_version": "13.3.73",
+                }
+            )
+            cache_path.write_text(f"#!/usr/bin/env bash\necho '{payload}'\n", encoding="utf-8")
+            cache_path.chmod(cache_path.stat().st_mode | stat.S_IXUSR)
+
+            out_bin = Path(td) / "out_puffer_brotato"
+            built = brotato_a100_cluster.build_puffer_binary(
+                puffer_dir=PUFFER_DIR,
+                out_name=str(out_bin),
+                sm_arch="sm_80,sm_90",
+                full_opt=False,
+                ptxas_fast_compile="mid",
+                dry_run=False,
+                cache_dir=cache_dir,
+            )
+            self.assertTrue(built["cache_hit"])
+            self.assertEqual(built["build_wall_s"], 0.0)
+            self.assertEqual(built["verified_layout"]["build_inputs_hash"], bih)
+            self.assertEqual(built["verified_layout"]["cuda_arch"], "sm_80,sm_90")
+
+            probe = brotato_a100_cluster.probe_cluster(
+                puffer_dir=PUFFER_DIR,
+                config_path=brotato_a100_cluster.DEFAULT_CLUSTER_CONFIG,
+                snapshot_pool_size=128,
+                throughput_profile="balanced",
+                total_agents_override=None,
+                minibatch_size_override=None,
+                horizon_override=None,
+                simulated_gpu_count=8,
+                simulated_gpu_mem_mib=40960,
+                simulated_sm_arch="sm_80",
+                bin_path=out_bin,
+            )
+            self.assertEqual(probe["layout"]["build_inputs_hash"], bih)
+            self.assertEqual(probe["layout"]["binary_build_info"]["cuda_arch"], "sm_80,sm_90")
+
 
 if __name__ == "__main__":
     unittest.main()

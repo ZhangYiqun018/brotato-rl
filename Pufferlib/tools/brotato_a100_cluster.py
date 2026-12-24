@@ -683,6 +683,23 @@ def detect_gpus() -> list[dict[str, Any]]:
     return gpus
 
 
+def _arch_slug(arch: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9_]+", "_", arch.strip()).strip("_")
+    return slug or "native"
+
+
+def build_cache_filename(
+    build_inputs_hash: str,
+    arch: str,
+    nvcc_release: str,
+    full_opt: bool,
+    ptxas_fast_compile: str,
+) -> str:
+    ver = re.sub(r"[^A-Za-z0-9._-]+", "_", (nvcc_release or "unknown").strip()) or "unknown"
+    fast = "" if full_opt or not ptxas_fast_compile or ptxas_fast_compile == "0" else f"_fast{ptxas_fast_compile}"
+    return f"puffer_brotato_{build_inputs_hash[:16]}_{_arch_slug(arch)}_cuda{ver}{fast}"
+
+
 def probe_cluster(
     puffer_dir: Path,
     config_path: str,
@@ -694,8 +711,9 @@ def probe_cluster(
     simulated_gpu_count: int | None,
     simulated_gpu_mem_mib: int | None,
     simulated_sm_arch: str | None,
+    bin_path: Path | None = None,
 ) -> dict[str, Any]:
-    layout = brotato_train_meta.read_layout(puffer_dir)
+    layout = brotato_train_meta.read_layout(puffer_dir, bin_path=bin_path)
     state_bytes = brotato_train_meta.read_state_bytes(puffer_dir)
     cfg = brotato_train_meta.resolve_effective_config(puffer_dir, config_path)
     horizon = int(horizon_override) if horizon_override is not None else int(cfg["horizon"])
@@ -750,7 +768,13 @@ def probe_cluster(
             "characters_count": int(layout["characters_count"]),
             "layout_hash": str(layout["layout_hash"]),
             "base_commit": str(layout["base_commit"]),
+            "build_inputs_hash": str(layout["build_inputs_hash"]),
             "state_bytes": int(state_bytes),
+            **(
+                {"binary_build_info": layout["binary_build_info"]}
+                if "binary_build_info" in layout
+                else {}
+            ),
         },
         "gpus": gpus,
         "gpu_count": len(gpus),
@@ -768,12 +792,25 @@ def build_puffer_binary(
     full_opt: bool,
     ptxas_fast_compile: str,
     dry_run: bool,
+    cache_dir: Path | None = None,
 ) -> dict[str, Any]:
     layout = brotato_train_meta.read_layout(puffer_dir)
     arch = sm_arch
     if not arch or arch == "auto":
         gpus = detect_gpus()
         arch = gpus[0]["sm_arch"] if gpus else "native"
+
+    nvcc_info = detect_nvcc()
+    nvcc_rel = str(nvcc_info.get("release") or "unknown")
+    build_inputs_hash = str(layout["build_inputs_hash"])
+    cache_name = build_cache_filename(
+        build_inputs_hash=build_inputs_hash,
+        arch=arch,
+        nvcc_release=nvcc_rel,
+        full_opt=full_opt,
+        ptxas_fast_compile=ptxas_fast_compile,
+    )
+    cache_path = (Path(cache_dir).resolve() / cache_name) if cache_dir else None
 
     env = dict(os.environ)
     if full_opt:
@@ -783,7 +820,7 @@ def build_puffer_binary(
 
     build_cmd = ["bash", "./build.sh", "brotato", out_name, "--cu", f"--arch={arch}"]
     bin_path = puffer_dir / out_name
-    layout_cmd = [str(bin_path), "layout"]
+    layout_cmd = [str(bin_path), "layout", "--json"]
 
     info: dict[str, Any] = {
         "build_cmd": build_cmd,
@@ -795,35 +832,76 @@ def build_puffer_binary(
         "expected_obs_size": int(layout["obs_size"]),
         "expected_actions": int(layout["actions"]),
         "expected_layout_hash": str(layout["layout_hash"]),
+        "expected_build_inputs_hash": build_inputs_hash,
+        "cache_path": str(cache_path) if cache_path else None,
+        "cache_hit": False,
     }
     if dry_run:
         info["dry_run"] = True
         return info
 
-    t0 = time.monotonic()
-    res = subprocess.run(build_cmd, cwd=str(puffer_dir), env=env, check=False)
-    info["build_wall_s"] = round(time.monotonic() - t0, 2)
-    if res.returncode != 0:
-        raise RuntimeError(f"build failed (rc={res.returncode}): {' '.join(build_cmd)}")
+    cache_hit = False
+    if cache_path is not None and cache_path.is_file():
+        try:
+            ver = brotato_train_meta.verify_binary_matches_source(puffer_dir, cache_path)
+            bin_arch = str(ver.get("binary_cuda_arch", ""))
+            arch_ok = (bin_arch == arch) or (arch == "native" and bool(bin_arch) and bin_arch != "unknown")
+            if ver.get("matches") and arch_ok:
+                bin_path.parent.mkdir(parents=True, exist_ok=True)
+                tmp_dst = bin_path.with_name(f"{bin_path.name}.tmp.{os.getpid()}")
+                shutil.copy2(cache_path, tmp_dst)
+                os.replace(tmp_dst, bin_path)
+                cache_hit = True
+        except Exception:
+            cache_hit = False
 
-    lres = subprocess.run(layout_cmd, cwd=str(puffer_dir), capture_output=True, text=True, check=False)
-    if lres.returncode != 0:
-        raise RuntimeError(f"layout check failed (rc={lres.returncode}): {lres.stderr}")
-    m = _LAYOUT_LINE_RE.search(lres.stdout)
-    if not m:
-        raise RuntimeError(f"unexpected layout output: {lres.stdout!r}")
-    got_env, got_obs, got_heads, got_act = m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(4))
+    if cache_hit:
+        info["cache_hit"] = True
+        info["build_wall_s"] = 0.0
+    else:
+        t0 = time.monotonic()
+        res = subprocess.run(build_cmd, cwd=str(puffer_dir), env=env, check=False)
+        info["build_wall_s"] = round(time.monotonic() - t0, 2)
+        if res.returncode != 0:
+            raise RuntimeError(f"build failed (rc={res.returncode}): {' '.join(build_cmd)}")
+
+    bin_info = brotato_train_meta.read_binary_build_info(bin_path)
+    got_env = str(bin_info["env"])
+    got_obs = int(bin_info["obs_size"])
+    got_heads = int(bin_info["num_atns"])
+    got_act = int(bin_info["act_n"])
     if got_obs != int(layout["obs_size"]) or got_act != int(layout["actions"]):
         raise RuntimeError(
             f"layout mismatch: binary=(obs={got_obs}, act={got_act}) "
             f"!= schema=(obs={layout['obs_size']}, act={layout['actions']})"
         )
+    got_lh = str(bin_info.get("layout_hash", "none"))
+    if got_lh not in ("", "none") and got_lh != str(layout["layout_hash"]):
+        raise RuntimeError(
+            f"layout_hash mismatch: binary={got_lh} != schema={layout['layout_hash']}"
+        )
+    got_bih = str(bin_info.get("build_inputs_hash", "unknown"))
+    if got_bih not in ("", "unknown") and got_bih != build_inputs_hash:
+        raise RuntimeError(
+            f"build_inputs_hash mismatch: binary={got_bih} != source={build_inputs_hash}"
+        )
+
+    if cache_path is not None and not cache_hit:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_cache = cache_path.with_name(f"{cache_path.name}.tmp.{os.getpid()}")
+        shutil.copy2(bin_path, tmp_cache)
+        os.replace(tmp_cache, cache_path)
+
     info["verified_layout"] = {
         "env": got_env,
         "obs_size": got_obs,
         "num_atns": got_heads,
         "actions": got_act,
         "layout_hash": str(layout["layout_hash"]),
+        "git_commit": str(bin_info.get("git_commit", "unknown")),
+        "build_inputs_hash": got_bih,
+        "cuda_arch": str(bin_info.get("cuda_arch", "unknown")),
+        "nvcc_version": str(bin_info.get("nvcc_version", "unknown")),
     }
     return info
 
@@ -1571,6 +1649,7 @@ def run_ablation(args: argparse.Namespace) -> int:
         simulated_gpu_count=args.sim_gpus,
         simulated_gpu_mem_mib=args.sim_mem_mib,
         simulated_sm_arch=args.sim_arch,
+        bin_path=bin_path if bin_path.is_file() else None,
     )
     if probe["plan"] is None or not probe["gpus"]:
         raise RuntimeError("no GPUs detected; pass --sim-gpus for --dry-run planning")
@@ -1738,6 +1817,7 @@ def run_cluster_train(args: argparse.Namespace) -> int:
         simulated_gpu_count=args.sim_gpus,
         simulated_gpu_mem_mib=args.sim_mem_mib,
         simulated_sm_arch=args.sim_arch,
+        bin_path=bin_path if bin_path.is_file() else None,
     )
     if probe["plan"] is None or not probe["gpus"]:
         raise RuntimeError("no GPUs detected; pass --sim-gpus for --dry-run planning")
@@ -1981,6 +2061,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_probe.add_argument("--sim-gpus", type=int, default=None)
     p_probe.add_argument("--sim-mem-mib", type=int, default=None)
     p_probe.add_argument("--sim-arch", default=None)
+    p_probe.add_argument("--bin-path", default="")
     p_probe.add_argument("--json", action="store_true")
 
     p_build = sub.add_parser("build", help="Compile puffer_brotato for cluster GPU arch and verify layout")
@@ -1988,6 +2069,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--arch", default="auto")
     p_build.add_argument("--full-opt", action="store_true")
     p_build.add_argument("--ptxas-fast-compile", default="mid")
+    p_build.add_argument("--cache-dir", default="")
     p_build.add_argument("--dry-run", action="store_true")
 
     p_abl = sub.add_parser("ablate", help="Run parallel multi-GPU ablation matrix and rank all trials")
@@ -2064,6 +2146,7 @@ def main(argv: list[str] | None = None) -> int:
     puffer_dir = Path(args.puffer_dir).resolve()
 
     if args.cmd == "probe":
+        bp = Path(args.bin_path).resolve() if args.bin_path else None
         out = probe_cluster(
             puffer_dir=puffer_dir,
             config_path=args.config,
@@ -2075,6 +2158,7 @@ def main(argv: list[str] | None = None) -> int:
             simulated_gpu_count=args.sim_gpus,
             simulated_gpu_mem_mib=args.sim_mem_mib,
             simulated_sm_arch=args.sim_arch,
+            bin_path=bp,
         )
         print(json.dumps(out, indent=2, ensure_ascii=False))
         return 0
@@ -2087,6 +2171,7 @@ def main(argv: list[str] | None = None) -> int:
             full_opt=bool(args.full_opt),
             ptxas_fast_compile=args.ptxas_fast_compile,
             dry_run=bool(args.dry_run),
+            cache_dir=Path(args.cache_dir) if args.cache_dir else None,
         )
         print(json.dumps(out, indent=2, ensure_ascii=False))
         return 0

@@ -3322,7 +3322,10 @@ BT_HD static inline float bt_obs_v8_spec(BT_DEVICE BtState* s, int k) {
     }
 }
 
-BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
+#if defined(__CUDACC__)
+__attribute__((noinline))
+#endif
+BT_CORE_LINKAGE BT_HD void bt_core_observe(BT_DEVICE BtState* s, BT_DEVICE float* o) {
     if (o == 0) return;
     for (int i = 0; i < BT_OBS_SIZE; i++) o[i] = 0.0f;
 
@@ -3904,16 +3907,16 @@ BT_HD static void bt_progress_piggy_bank(BT_DEVICE BtState* s);
  * compiles the environment translation unit as C, where default arguments do not
  * exist).  C++ callers that historically omitted it keep the old 6-arg form via
  * the inline wrapper below; C callers use bt_core_init_rng(..., 1u). */
-BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_steps,
+BT_CORE_LINKAGE BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_steps,
         unsigned short character, unsigned short starting_weapon,
         unsigned char audio_rng);
 #if defined(__cplusplus)
-BT_HD void bt_core_init(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_steps,
+BT_CORE_LINKAGE BT_HD void bt_core_init(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_steps,
         unsigned short character, unsigned short starting_weapon) {
     bt_core_init_rng(s, seed, zone, shop_steps, character, starting_weapon, (unsigned char)1);
 }
 #endif
-BT_HD void bt_core_configure(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_steps,
+BT_CORE_LINKAGE BT_HD void bt_core_configure(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_steps,
         unsigned short character, unsigned short starting_weapon,
         unsigned char audio_rng) {
     /* Init accepts uninitialized storage; subsequent resets only clear slots
@@ -4060,7 +4063,7 @@ BT_HD void bt_core_configure(BT_DEVICE BtState* s, bt_u64 seed, int zone, int sh
     s->rew.on = 0;
 }
 
-BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_steps,
+BT_CORE_LINKAGE BT_HD void bt_core_init_rng(BT_DEVICE BtState* s, bt_u64 seed, int zone, int shop_steps,
         unsigned short character, unsigned short starting_weapon,
         unsigned char audio_rng) {
     bt_core_configure(s, seed, zone, shop_steps, character, starting_weapon, audio_rng);
@@ -4282,7 +4285,7 @@ BT_HD static void bt_schedule_run(BT_DEVICE BtState* s) {
 #if defined(__CUDACC__)
 __attribute__((noinline))
 #endif
-BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
+BT_CORE_LINKAGE BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->entity_truncations = s->elite_slot_warnings = 0;
     s->projectile_truncations = s->enemy_queue_wraps = s->summon_queue_wraps = 0;
     if (s->pending_difficulty > 0 && s->pending_difficulty <= BT_NDIFFICULTIES) {
@@ -4649,7 +4652,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     bt_reward_anchor_reset(s);
 }
 
-BT_HD void bt_core_add_log(BT_DEVICE BtState* s) {
+BT_CORE_LINKAGE BT_HD void bt_core_add_log(BT_DEVICE BtState* s) {
     /* Primary objective: the wave REACHED.  The game records a run as
      * ProgressData's DifficultyScore (difficulty + wave): run_data.gd:1819
      * max_difficulty_beaten.set_info(current_difficulty, current_wave, ...) and,
@@ -8681,7 +8684,6 @@ BT_HD static void bt_brachio_tween_step(BT_DEVICE BtState* s, int i) {
  * animation in progress overwrites when it finishes.  reset_speed_stat is
  * moot: the unit never moves. */
 BT_HD static void bt_brachio_state_changed(BT_DEVICE BtState* s, int i) {
-    short br = BT_KIND_BRACHIO[s->ekind[i]];
     int n = (int)s->e_br_state_n[i];
     bt_brachio_move_to_new_edge(s, i);
     if (n == 0) {
@@ -9795,7 +9797,7 @@ BT_HD static int bt_item_callback_pass(BT_DEVICE BtState* s) {
     return gold_collected;
 }
 
-BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
+BT_CORE_LINKAGE BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
                         BT_THREAD float* reward, BT_THREAD float* terminal) {
     float r = 0.0f;
     /* Materials/Consumables containers precede the Player's node walk. Their
@@ -10315,8 +10317,6 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
         }
 
         if (beh == BT_BEH_SHOOT) {
-            float minr = (float)atk->min_range;
-            float maxr = (float)atk->max_range;
             /* shooting_attack_behavior.gd:70-81: the cooldown expiring (and the
              * range test) starts the scene's `shoot` animation; enemy.gd:325-330
              * arms the next cooldown with get_cd() when it finishes.  The
@@ -11262,7 +11262,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
  * observation writer) both call exactly this, so the row can never drift
  * between backends.  Conditions mirror what the game's own handlers accept
  * (see the per-branch comments). */
-BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
+BT_CORE_LINKAGE BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
     if (id < 0 || id >= BT_ACTIONS) return 0;
     if (s->phase == 0) return id < BT_ACT_MOVE_COUNT;
     if (s->phase == 2) {
@@ -11362,7 +11362,7 @@ BT_HD int bt_action_legal(BT_DEVICE BtState* s, int id) {
 }
 
 /* The whole legality row (CPU env, and any backend that writes it in one go). */
-BT_HD void bt_action_mask(BT_DEVICE BtState* s, BT_DEVICE unsigned char* mask) {
+BT_CORE_LINKAGE BT_HD void bt_action_mask(BT_DEVICE BtState* s, BT_DEVICE unsigned char* mask) {
     if (mask == 0) return;
     for (int i = 0; i < BT_ACTIONS; i++) mask[i] = (unsigned char)(bt_action_legal(s, i) ? 1 : 0);
 }

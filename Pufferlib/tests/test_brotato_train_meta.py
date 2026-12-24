@@ -1032,17 +1032,17 @@ class TestBrotatoTrainInfra(unittest.TestCase):
             state_h.write_text(orig_state, encoding="utf-8")
 
             # 4. Changing an encoder dimension (BT_ENC_EMB_D) must change encoder_layout_sha256 and layout_hash.
-            net_cu = fake_core / "brotato_net.cu"
-            orig_net = net_cu.read_text(encoding="utf-8")
-            net_cu.write_text(
-                orig_net.replace("#define BT_ENC_EMB_D       16", "#define BT_ENC_EMB_D       8"),
+            enc_hdr = fake_core / "brotato_enc_layout.h"
+            orig_enc = enc_hdr.read_text(encoding="utf-8")
+            enc_hdr.write_text(
+                orig_enc.replace("#define BT_ENC_EMB_D       16", "#define BT_ENC_EMB_D       8"),
                 encoding="utf-8",
             )
             enc_changed = brotato_train_meta.read_layout(fake_puffer)
             self.assertEqual(enc_changed["obs_layout_sha256"], base_layout["obs_layout_sha256"])
             self.assertNotEqual(enc_changed["encoder_layout_sha256"], base_layout["encoder_layout_sha256"])
             self.assertNotEqual(enc_changed["layout_hash"], base_layout["layout_hash"])
-            net_cu.write_text(orig_net, encoding="utf-8")
+            enc_hdr.write_text(orig_enc, encoding="utf-8")
 
         # 5. Direct structural field mutations (norm, dim, order, source) must all alter layout_hash.
         schema = export_policy.read_core_schema(core_dir=PUFFER_DIR / "ocean" / "brotato")
@@ -1221,6 +1221,153 @@ class TestBrotatoTrainInfra(unittest.TestCase):
                         run_id="run_v8_leg",
                     )
                 self.assertIn("layout_hash", str(ctx.exception))
+
+    def test_build_inputs_hash_without_git_and_embedded_fallback(self) -> None:
+        import os
+        import shutil
+        import stat
+        import brotato_train_meta
+
+        src_hash = brotato_train_meta.compute_build_inputs_hash(PUFFER_DIR)
+        self.assertEqual(len(src_hash), 64)
+        src_layout = brotato_train_meta.read_layout(PUFFER_DIR)
+
+        with tempfile.TemporaryDirectory() as td:
+            pkg = Path(td) / "no_git_pkg"
+            pkg.mkdir()
+            shutil.copy2(PUFFER_DIR / "build.sh", pkg / "build.sh")
+            shutil.copytree(PUFFER_DIR / "src", pkg / "src")
+            shutil.copytree(PUFFER_DIR / "vendor", pkg / "vendor")
+            shutil.copytree(
+                PUFFER_DIR / "ocean" / "brotato",
+                pkg / "ocean" / "brotato",
+                ignore=shutil.ignore_patterns("__pycache__", "bridge"),
+            )
+            (pkg / "ocean" / "brotato" / "bridge").mkdir(parents=True)
+            shutil.copy2(
+                PUFFER_DIR / "ocean" / "brotato" / "bridge" / "state_contract.json",
+                pkg / "ocean" / "brotato" / "bridge" / "state_contract.json",
+            )
+
+            # CRLF normalization must preserve the exact build_inputs_hash across checkouts.
+            hdr = pkg / "src" / "puffer_build_info.h"
+            hdr.write_bytes(hdr.read_bytes().replace(b"\n", b"\r\n"))
+            pkg_hash = brotato_train_meta.compute_build_inputs_hash(pkg)
+            self.assertEqual(pkg_hash, src_hash)
+
+            # Without .git and without a binary, base_commit is "unknown" unless overridden.
+            old_override = os.environ.pop("PUFFER_GIT_COMMIT_OVERRIDE", None)
+            try:
+                no_git_layout = brotato_train_meta.read_layout(pkg)
+                self.assertEqual(no_git_layout["base_commit"], "unknown")
+
+                fake_bin = pkg / "puffer_brotato_probe"
+                payload = json.dumps(
+                    {
+                        "env": "brotato",
+                        "obs_size": src_layout["obs_size"],
+                        "num_atns": 1,
+                        "act_n": src_layout["actions"],
+                        "layout_hash": src_layout["layout_hash"],
+                        "git_commit": "deadbeef1234567890abcdef1234567890abcdef",
+                        "build_inputs_hash": pkg_hash,
+                        "cuda_arch": "sm_80,sm_90",
+                        "nvcc_version": "13.3.73",
+                    }
+                )
+                fake_bin.write_text(f"#!/usr/bin/env bash\necho '{payload}'\n", encoding="utf-8")
+                fake_bin.chmod(fake_bin.stat().st_mode | stat.S_IXUSR)
+
+                with_bin_layout = brotato_train_meta.read_layout(pkg, bin_path=fake_bin)
+                self.assertEqual(with_bin_layout["base_commit"], "deadbeef1234567890abcdef1234567890abcdef")
+
+                ver_ok = brotato_train_meta.verify_binary_matches_source(pkg, fake_bin)
+                self.assertTrue(ver_ok["matches"])
+
+                hdr.write_text(hdr.read_text(encoding="utf-8") + "\n/* change */\n", encoding="utf-8")
+                ver_drift = brotato_train_meta.verify_binary_matches_source(pkg, fake_bin)
+                self.assertFalse(ver_drift["matches"])
+                self.assertFalse(ver_drift["inputs_match"])
+            finally:
+                if old_override is not None:
+                    os.environ["PUFFER_GIT_COMMIT_OVERRIDE"] = old_override
+
+    def test_build_sh_multi_arch_and_dep_freshness(self) -> None:
+        import os
+
+        build_sh = (PUFFER_DIR / "build.sh").read_text(encoding="utf-8")
+        self.assertIn("PUFFER_BROTATO_SPLIT_TU", build_sh)
+        self.assertIn("brotato_gpu_eval.cu", build_sh)
+        self.assertIn("build_info.o", build_sh)
+        self.assertIn("MemAvailable", build_sh)
+
+        # Extract resolve_cuda_arch_flags and test real bash parsing directly.
+        m_arch = build_sh.index("resolve_cuda_arch_flags()")
+        m_arch_end = build_sh.index('resolve_cuda_arch_flags "$ARCH"', m_arch)
+        arch_fn = build_sh[m_arch:m_arch_end]
+
+        def _eval_arch(spec: str) -> subprocess.CompletedProcess[str]:
+            script = (
+                "set -e\n"
+                + arch_fn
+                + f'\nresolve_cuda_arch_flags "{spec}"\n'
+                + 'printf "LABEL=%s\\nSLUG=%s\\nFLAGS=%s\\n" "$CUDA_ARCH_LABEL" "$CUDA_ARCH_SLUG" "${CUDA_ARCH_FLAGS[*]}"\n'
+            )
+            return subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+
+        r1 = _eval_arch("native")
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertIn("FLAGS=-arch=native", r1.stdout)
+
+        r2 = _eval_arch("sm_80,sm_90")
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn("LABEL=sm_80,sm_90", r2.stdout)
+        self.assertIn("SLUG=sm_80_sm_90", r2.stdout)
+        self.assertIn("FLAGS=-gencode arch=compute_80,code=sm_80 -gencode arch=compute_90,code=sm_90", r2.stdout)
+
+        r3 = _eval_arch("sm_80;sm_90+ptx")
+        self.assertEqual(r3.returncode, 0, r3.stderr)
+        self.assertIn("code=[sm_90,compute_90]", r3.stdout)
+
+        r_bad = _eval_arch("bogus_arch")
+        self.assertNotEqual(r_bad.returncode, 0)
+
+        # Extract dep_is_fresh and test Makefile .d parsing (line continuations & escaped spaces).
+        m_dep = build_sh.index("dep_is_fresh()")
+        m_dep_end = build_sh.index("COMMON_CU_FLAGS=", m_dep)
+        dep_fn = build_sh[m_dep:m_dep_end]
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            h1 = root / "a.h"
+            h2 = root / "dir with space" / "b.h"
+            h2.parent.mkdir(parents=True)
+            h1.write_text("int a;\n", encoding="utf-8")
+            h2.write_text("int b;\n", encoding="utf-8")
+            obj = root / "unit.o"
+            dep = root / "unit.d"
+            obj.write_bytes(b"obj")
+            os.utime(h1, (1000, 1000))
+            os.utime(h2, (1000, 1000))
+            os.utime(obj, (2000, 2000))
+            escaped_h2 = str(h2).replace(" ", "\\ ")
+            dep.write_text(
+                f"{obj}: {h1} \\\n  {escaped_h2}\n",
+                encoding="utf-8",
+            )
+
+            def _check_fresh(force: int = 0) -> int:
+                script = f"FORCE_REBUILD={force}\n" + dep_fn + f'\ndep_is_fresh "{obj}" "{dep}"\n'
+                return subprocess.run(["bash", "-c", script], capture_output=True, text=True).returncode
+
+            self.assertEqual(_check_fresh(0), 0)
+            self.assertNotEqual(_check_fresh(1), 0)
+            os.utime(h2, (3000, 3000))
+            self.assertNotEqual(_check_fresh(0), 0)
+            os.utime(obj, (4000, 4000))
+            self.assertEqual(_check_fresh(0), 0)
+            h1.unlink()
+            self.assertNotEqual(_check_fresh(0), 0)
 
 
 if __name__ == "__main__":

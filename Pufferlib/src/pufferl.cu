@@ -36,87 +36,30 @@
 
 // Project
 #include "ini.h"
+#include "puffer_net_api.h"
+#include "puffer_build_info.h"
 
-#ifdef PRECISION_FLOAT
-typedef float precision_t;
-constexpr bool USE_BF16 = false;
-constexpr cudaDataType_t CUBLAS_PRECISION = CUDA_R_32F;
-constexpr cublasComputeType_t CUBLAS_COMPUTE = CUBLAS_COMPUTE_32F;
-#define NCCL_PRECISION ncclFloat
-#define to_float(x) (x)
-#define from_float(x) (x)
-#else
-typedef __nv_bfloat16 precision_t;
-constexpr bool USE_BF16 = true;
-constexpr cudaDataType_t CUBLAS_PRECISION = CUDA_R_16BF;
-constexpr cublasComputeType_t CUBLAS_COMPUTE = CUBLAS_COMPUTE_32F;
-#define NCCL_PRECISION ncclBfloat16
-#define to_float(x) __bfloat162float(x)
-#define from_float(x) __float2bfloat16(x)
-#endif
-
-#define PUF_MAX_DIMS 8
-#define BLOCK_SIZE 256
-int grid_size(int N) {
-    return (N + BLOCK_SIZE - 1) / BLOCK_SIZE;
+extern "C" {
+__attribute__((weak)) const char* puf_build_git_commit(void) { return "unknown"; }
+__attribute__((weak)) const char* puf_build_inputs_hash(void) { return "unknown"; }
+__attribute__((weak)) const char* puf_build_cuda_arch(void) { return "unknown"; }
+__attribute__((weak)) const char* puf_build_nvcc_version(void) { return "unknown"; }
+__attribute__((weak)) const char* puf_build_layout_hash(void) { return "none"; }
 }
 
 // Compile vs a single env: -DENV_HEADER=ocean/<env>/<env>.h or .cu (--cu)
+#ifdef PUFFER_BROTATO_SPLIT_TU
+#include "../ocean/brotato/brotato_puffer_contract.h"
+#else
 #include ENV_HEADER
+#endif
 
-// The GPU action-mask hook is optional per environment: an env implements it by
-// defining PUF_HAS_ACTION_MASK_BIND before pufferenv.h and providing
-// puf_bind_action_mask (ocean/brotato/brotato.cu does). Every other GPU env gets
-// this weak no-op, so their builds keep working and the trainer's action-mask
-// buffer stays exactly as it was initialised (all ones, see the cudaMemset in
-// env_setup below).
 #ifndef PUF_HAS_ACTION_MASK_BIND
 __attribute__((weak)) void puf_bind_action_mask(unsigned char* device_mask, int mask_size) {
     (void)device_mask;
     (void)mask_size;
 }
 #endif
-
-typedef struct {
-    float* data;
-    int64_t shape[PUF_MAX_DIMS];
-} Float;
-
-typedef struct {
-    unsigned char* data;
-    int64_t shape[PUF_MAX_DIMS];
-} Byte;
-
-typedef struct {
-    long* data;
-    int64_t shape[PUF_MAX_DIMS];
-} Long;
-
-typedef struct {
-    int* data;
-    int64_t shape[PUF_MAX_DIMS];
-} Int;
-
-typedef struct {
-    precision_t* data;
-    int64_t shape[PUF_MAX_DIMS];
-} Prec;
-
-__host__ __device__ int ndim(int64_t* shape) {
-    int n = 0;
-    while (n < PUF_MAX_DIMS && shape[n] != 0) {
-        n++;
-    }
-    return n;
-}
-
-__host__ __device__ int64_t numel(int64_t* shape) {
-    int64_t n = 1;
-    for (int i = 0; i < PUF_MAX_DIMS && shape[i] != 0; i++) {
-        n *= shape[i];
-    }
-    return n;
-}
 
 int64_t batch_size(int64_t* shape) {
     int n = ndim(shape);
@@ -229,21 +172,6 @@ __global__ void cast_rew_term(
     }
 }
 
-// Allocates large buffers (params/acts/grads) in contiguous memory.
-struct AllocEntry {
-    void** data_ptr;
-    long* shape;
-    int elem_size;
-};
-
-struct Allocator {
-    AllocEntry* regs;
-    int num_regs;
-    void* mem;
-    long total_elems;
-    long total_bytes;
-};
-
 void _alloc_register(Allocator* alloc,
         void** data_ptr, long* shape, int elem_size) {
     alloc->regs = (AllocEntry*)realloc(alloc->regs,
@@ -336,7 +264,7 @@ __device__ __forceinline__ void block_reduce_sum(
 // Algo + sweeps only depend on basic tensor types and utilities
 #include "algo.cu"
 
-#if defined(PUFFER_BROTATO) && (PUF_BACKEND == PUF_GPU)
+#if defined(PUFFER_BROTATO) && (PUF_BACKEND == PUF_GPU) && !defined(PUFFER_BROTATO_SPLIT_TU)
 #include "../ocean/brotato/brotato_gpu_eval.cuh"
 #endif
 #include "protein.cu"
@@ -973,6 +901,7 @@ double wall_clock() {
 // Log is a flat float struct (host + device).
 constexpr int LOG_NF = (int)(sizeof(Log) / sizeof(float));
 
+#if !defined(PUF_HAS_VEC_LOG_SUM) || (PUF_BACKEND != PUF_GPU)
 // Shared host/device: fold Log into float acc; optionally clear the source.
 __host__ __device__ static inline void log_accum(float* acc, Log* log, int clear) {
     if (log->n != 0.0f) {
@@ -988,7 +917,9 @@ __host__ __device__ static inline void log_accum(float* acc, Log* log, int clear
         }
     }
 }
+#endif
 
+#if !defined(PUF_HAS_VEC_LOG_SUM)
 __global__ void log_reduce(Env* envs,
         float* out, int total_agents, int clear) {
     extern __shared__ float sh[];
@@ -1002,18 +933,23 @@ __global__ void log_reduce(Env* envs,
     }
     block_reduce_sum(sh, out, tid, blockDim.x, LOG_NF);
 }
+#endif
 
 static void env_log_sum(VecEnv* vec, Log* out, int clear) {
-    if (PUF_BACKEND == PUF_GPU) {
-        log_reduce<<<1, 256, LOG_NF * 256 * sizeof(float)>>>(
-            vec->envs, vec->log_scratch, vec->total_agents, clear);
-        cudaMemcpy(out, vec->log_scratch, sizeof(Log), cudaMemcpyDeviceToHost);
-        return;
-    }
+#if PUF_BACKEND == PUF_GPU
+#ifdef PUF_HAS_VEC_LOG_SUM
+    puf_vec_log_sum(vec->envs, vec->log_scratch, out, vec->total_agents, clear);
+#else
+    log_reduce<<<1, 256, LOG_NF * 256 * sizeof(float)>>>(
+        vec->envs, vec->log_scratch, vec->total_agents, clear);
+    cudaMemcpy(out, vec->log_scratch, sizeof(Log), cudaMemcpyDeviceToHost);
+#endif
+#else
     float* acc = (float*)out;
     for (int i = 0; i < vec->size; i++) {
         log_accum(acc, &vec->envs[i].log, clear);
     }
+#endif
 }
 
 #if PUF_BACKEND != PUF_GPU
@@ -1031,25 +967,21 @@ static void env_setup(PuffeRL* p, VecEnv* vec, Dict* vk, Dict* ek) {
         dict_set(&ek_local, "_dp_rank", (double)p->hypers.rank);
         eff_ek = &ek_local;
     }
-    if (PUF_BACKEND == PUF_GPU) {
-        assert(vec->buffers == 1 && "GPU env: num_buffers must be 1");
-        vec->envs = puf_vec_create(vec->total_agents, eff_ek,
-            p->env.obs.data, p->env.actions.data,
-            p->env.rewards.data, p->env.terminals.data);
-        /* Per-agent action mask: the env rewrites these bytes on every reset and
-         * step from the live phase (bt_action_mask). The buffer is already
-         * cudaMemset to 1 above, so an env that does not implement the hook
-         * (pufferenv.h no-op) keeps the previous all-ones behaviour. */
-        puf_bind_action_mask(p->env.action_mask.data, (int)vec->mask_size);
-        cudaMalloc((void**)&vec->log_scratch, sizeof(Log));
-        cudaMemset(vec->log_scratch, 0, sizeof(Log));
-        vec->policy_layout[0] = 0;
-        vec->policy_layout[1] = vec->agents_per_buf;
-        if (eff_ek == &ek_local) {
-            dict_clear(&ek_local);
-        }
-        return;
+#if PUF_BACKEND == PUF_GPU
+    assert(vec->buffers == 1 && "GPU env: num_buffers must be 1");
+    vec->envs = puf_vec_create(vec->total_agents, eff_ek,
+        p->env.obs.data, p->env.actions.data,
+        p->env.rewards.data, p->env.terminals.data);
+    puf_bind_action_mask(p->env.action_mask.data, (int)vec->mask_size);
+    cudaMalloc((void**)&vec->log_scratch, sizeof(Log));
+    cudaMemset(vec->log_scratch, 0, sizeof(Log));
+    vec->policy_layout[0] = 0;
+    vec->policy_layout[1] = vec->agents_per_buf;
+    if (eff_ek == &ek_local) {
+        dict_clear(&ek_local);
     }
+    return;
+#else
     int total_agents = vec->total_agents;
     int num_buffers = vec->buffers;
     int apb = vec->agents_per_buf;
@@ -1159,6 +1091,7 @@ static void env_setup(PuffeRL* p, VecEnv* vec, Dict* vk, Dict* ek) {
         free(cursors);
         free(counts);
     }
+#endif
 }
 
 static void cpu_upload(PuffeRL* p, int start, int n, cudaStream_t stream) {
@@ -1199,9 +1132,11 @@ static void* vec_thread_main(void* arg) {
     cudaSetDevice(pufferl->hypers.gpu_id);
     int apb = vec->agents_per_buf;
     int agent_start = buf * apb;
+#if PUF_BACKEND != PUF_GPU
     int env_start = vec->env_starts[buf];
     int env_count = vec->env_counts[buf];
     Env* envs = vec->envs;
+#endif
     cudaStream_t stream = pufferl->streams[buf];
     cublas_init_stream(stream);
     cudaEvent_t ev[NUM_EV];
@@ -1251,10 +1186,12 @@ static void* vec_thread_main(void* arg) {
             memset(&vec->rewards[agent_start], 0, apb * sizeof(float));
             memset(&vec->terminals[agent_start], 0, apb * sizeof(float));
             clock_gettime(CLOCK_MONOTONIC, &t0);
+#if PUF_BACKEND != PUF_GPU
             #pragma omp parallel for schedule(static) num_threads(vec->num_workers)
             for (int i = env_start; i < env_start + env_count; i++) {
                 puf_step(&envs[i]);
             }
+#endif
             clock_gettime(CLOCK_MONOTONIC, &t1);
             my_accum[PROF_ENV] += (t1.tv_sec - t0.tv_sec) * 1000.0f
                 + (t1.tv_nsec - t0.tv_nsec) / 1e6f;
@@ -1275,15 +1212,15 @@ static void* vec_thread_main(void* arg) {
 // Fresh episodes + zero RNN carry. Workers sit in BUF_WAITING between rollouts.
 static void env_restart(PuffeRL* p) {
     VecEnv* vec = p->vec;
-    if (PUF_BACKEND == PUF_GPU) {
-        puf_reset(vec->envs);
-    } else {
-        #pragma omp parallel for schedule(static) num_threads(vec->num_workers)
-        for (int i = 0; i < vec->size; i++) {
-            puf_reset(&vec->envs[i]);
-        }
-        cpu_upload(p, 0, vec->total_agents, p->default_stream);
+#if PUF_BACKEND == PUF_GPU
+    puf_reset(vec->envs);
+#else
+    #pragma omp parallel for schedule(static) num_threads(vec->num_workers)
+    for (int i = 0; i < vec->size; i++) {
+        puf_reset(&vec->envs[i]);
     }
+    cpu_upload(p, 0, vec->total_agents, p->default_stream);
+#endif
     for (int b = 0; b < p->num_policies; b++) {
         for (int i = 0; i < vec->buffers; i++) {
             Prec* st = &p->policies[b].buffer_states[i];
@@ -1414,11 +1351,11 @@ void rollout_finish(PuffeRL* p, double t0) {
 }
 
 static void env_close(VecEnv* vec) {
-    if (PUF_BACKEND == PUF_GPU) {
-        puf_close(vec->envs);
-        cudaFree(vec->log_scratch);
-        return;
-    }
+#if PUF_BACKEND == PUF_GPU
+    puf_close(vec->envs);
+    cudaFree(vec->log_scratch);
+    return;
+#else
     __atomic_store_n(&vec->shutdown, 1, __ATOMIC_SEQ_CST);
     for (int i = 0; i < vec->buffers; i++) {
         pthread_join(vec->threads[i], NULL);
@@ -1428,6 +1365,7 @@ static void env_close(VecEnv* vec) {
     }
 #ifdef MY_VEC_CLOSE
     my_vec_close(vec->envs);
+#endif
 #endif
 }
 
@@ -3106,10 +3044,14 @@ static PuffeRL* eval_make(Ini* ini, TrainContext* ctx, int mode, int render) {
         // One env on screen. Some envs (drone num_drones, boids num_boids) do
         // not use env.num_agents; default.ini's 1 then under-sizes the buffer
         // and env_setup's offset==apb assert fires.
+#if PUF_BACKEND == PUF_GPU
+        int n = 1;
+#else
         Env probe = {0};
         puf_init(&probe, puf_ini_section(ini, "env", 0));
         int n = probe.num_agents;
         puf_close(&probe);
+#endif
         assert(n > 0 && "render eval: env reported 0 agents");
         char nb[32];
         snprintf(nb, sizeof(nb), "%d", n);
@@ -3269,6 +3211,30 @@ static int puf_has_meta_str(const char* s) {
     return s && s[0] && strcmp(s, "None") != 0;
 }
 
+static const char* puf_effective_git_commit(Ini* ini) {
+    const char* s = puf_ini_get_str(ini, "base", "git_commit");
+    if (puf_has_meta_str(s) && strcmp(s, "unknown") != 0) {
+        return s;
+    }
+    const char* embedded = puf_build_git_commit();
+    if (puf_has_meta_str(embedded) && strcmp(embedded, "unknown") != 0) {
+        return embedded;
+    }
+    return "unknown";
+}
+
+static const char* puf_effective_layout_hash(Ini* ini) {
+    const char* s = puf_ini_get_str(ini, "base", "layout_hash");
+    if (puf_has_meta_str(s) && strcmp(s, "none") != 0) {
+        return s;
+    }
+    const char* embedded = puf_build_layout_hash();
+    if (puf_has_meta_str(embedded) && strcmp(embedded, "none") != 0) {
+        return embedded;
+    }
+    return s;
+}
+
 static const char* puf_basename(const char* path) {
     if (!path) {
         return "";
@@ -3282,8 +3248,8 @@ void puf_save_train_state(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     cudaDeviceSynchronize();
     Policy* pol = &p->policies[0];
     long total_elems = pol->params_alloc.total_elems;
-    const char* layout_hash = puf_ini_get_str(ini, "base", "layout_hash");
-    const char* git_commit = puf_ini_get_str(ini, "base", "git_commit");
+    const char* layout_hash = puf_effective_layout_hash(ini);
+    const char* git_commit = puf_effective_git_commit(ini);
     double elapsed_sec = wall_clock() - p->start_time;
 
     float saved_lr = p->hypers.lr;
@@ -3389,6 +3355,9 @@ void puf_save_train_state(Ini* ini, PuffeRL* p, const char* ckpt_path) {
         "  \"run_id\": \"%s\",\n"
         "  \"base_commit\": \"%s\",\n"
         "  \"layout_hash\": \"%s\",\n"
+        "  \"build_inputs_hash\": \"%s\",\n"
+        "  \"cuda_arch\": \"%s\",\n"
+        "  \"nvcc_version\": \"%s\",\n"
         "  \"state_version\": %u,\n"
         "  \"obs_size\": %d,\n"
         "  \"actions\": %d,\n"
@@ -3409,6 +3378,9 @@ void puf_save_train_state(Ini* ini, PuffeRL* p, const char* ckpt_path) {
         puf_ini_get_str(ini, "base", "run_id"),
         hdr.git_commit[0] ? hdr.git_commit : "unknown",
         hdr.layout_hash[0] ? hdr.layout_hash : "none",
+        puf_build_inputs_hash(),
+        puf_build_cuda_arch(),
+        puf_build_nvcc_version(),
         PUF_STATE_VERSION,
         (int)OBS_SIZE, p->vec->mask_size, (int)NUM_ATNS,
         p->hypers.hidden_size, p->hypers.num_layers, total_elems,
@@ -3436,7 +3408,11 @@ void puf_save_train_state(Ini* ini, PuffeRL* p, const char* ckpt_path) {
         fprintf(mfp, ",\n  \"action_repeat\": %d", (int)it_repeat->value);
     }
 #ifdef PUFFER_BROTATO
+#ifdef PUFFER_BROTATO_SPLIT_TU
+    fprintf(mfp, ",\n  \"shop_lock_toggle_cap\": %d", (int)bt_env_shop_lock_toggle_cap(env_sec));
+#else
     fprintf(mfp, ",\n  \"shop_lock_toggle_cap\": %d", (int)bt_shop_lock_toggle_cap(env_sec));
+#endif
 #endif
     if (it_decay) {
         fprintf(mfp, ",\n  \"rw_decay_steps\": %lld", (long long)it_decay->value);
@@ -3550,8 +3526,8 @@ int puf_resume_train_checkpoint(Ini* ini, PuffeRL* p, const char* ckpt_path) {
     hdr.layout_hash[64] = 0;
     hdr.git_commit[64] = 0;
     long expected_elems = p->policies[0].params_alloc.total_elems;
-    const char* cur_hash = puf_ini_get_str(ini, "base", "layout_hash");
-    const char* cur_commit = puf_ini_get_str(ini, "base", "git_commit");
+    const char* cur_hash = puf_effective_layout_hash(ini);
+    const char* cur_commit = puf_effective_git_commit(ini);
     int hash_mismatch = 0;
     if (puf_has_meta_str(cur_hash) || puf_has_meta_str(hdr.layout_hash)) {
         hash_mismatch = !puf_layout_hash_compatible(
@@ -3936,7 +3912,7 @@ TrainResult run_train(Ini* ini, TrainContext* ctx) {
         log_dir, run_id);
     if (resumed_checkpoint[0] && ctx->artifact_owner) {
         long agent_steps = pufferl->global_step * pufferl->hypers.world_size;
-        const char* cur_hash = puf_ini_get_str(ini, "base", "layout_hash");
+        const char* cur_hash = puf_effective_layout_hash(ini);
         puf_append_metrics_resume_marker(metrics_csv_path, agent_steps, pufferl->epoch,
             resumed_checkpoint, cur_hash);
         printf("[RESUME] agent_steps=%ld epoch=%ld full_state=%d checkpoint=%s layout_hash=%s\n",
@@ -4239,11 +4215,11 @@ TrainResult run_train(Ini* ini, TrainContext* ctx) {
         PuffeRL* ep = eval_make(ini, ctx, EVAL_SCORE, 0);
         float sum = 0;
         for (int i = 0; i < rungs; i++) {
-            if (PUF_BACKEND != PUF_GPU) {
-                for (int e = 0; e < ep->vec->size; e++) {
-                    puf_set_bot_policy(&ep->vec->envs[e], (int)ladder[i]);
-                }
+#if PUF_BACKEND != PUF_GPU
+            for (int e = 0; e < ep->vec->size; e++) {
+                puf_set_bot_policy(&ep->vec->envs[e], (int)ladder[i]);
             }
+#endif
             env_restart(ep);
             EvalResult r = eval_loop(ini, ep, EVAL_SCORE, 0, 0, bot_games, NULL, 0);
             sum += r.perf;
@@ -4450,8 +4426,28 @@ int main(int argc, char** argv) {
         for (int i = 0; i < (int)NUM_ATNS; i++) {
             act_n += act_sizes[i];
         }
-        printf("env=%s obs_size=%d num_atns=%d act_n=%d\n",
-            PUFFER_ENV_NAME, (int)OBS_SIZE, (int)NUM_ATNS, act_n);
+        int want_json = 0;
+        for (int i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--json") == 0) {
+                want_json = 1;
+            }
+        }
+        const char* lh = puf_build_layout_hash();
+        const char* gc = puf_build_git_commit();
+        const char* bih = puf_build_inputs_hash();
+        const char* arch = puf_build_cuda_arch();
+        const char* nvcc_v = puf_build_nvcc_version();
+        if (want_json) {
+            printf("{\"env\":\"%s\",\"obs_size\":%d,\"num_atns\":%d,\"act_n\":%d,"
+                   "\"layout_hash\":\"%s\",\"git_commit\":\"%s\","
+                   "\"build_inputs_hash\":\"%s\",\"cuda_arch\":\"%s\",\"nvcc_version\":\"%s\"}\n",
+                PUFFER_ENV_NAME, (int)OBS_SIZE, (int)NUM_ATNS, act_n,
+                lh, gc, bih, arch, nvcc_v);
+        } else {
+            printf("env=%s obs_size=%d num_atns=%d act_n=%d layout_hash=%s git_commit=%s build_inputs_hash=%s cuda_arch=%s nvcc_version=%s\n",
+                PUFFER_ENV_NAME, (int)OBS_SIZE, (int)NUM_ATNS, act_n,
+                lh, gc, bih, arch, nvcc_v);
+        }
         return 0;
     }
     if (strcmp(mode, "eval-table") == 0) {

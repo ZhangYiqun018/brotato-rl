@@ -56,7 +56,11 @@ __device__ static const float OSRS_ITEM_OBS_TABLE_DEV
 #include "../ocean/brotato_fast/brotato_fast_net.cu"
 #endif
 #ifdef PUFFER_BROTATO
+#ifdef PUFFER_BROTATO_SPLIT_TU
+void create_brotato_encoder(Encoder* enc);
+#else
 #include "../ocean/brotato/brotato_net.cu"
+#endif
 #endif
 
 // Override encoder vtable when this env has a custom net. No-op otherwise.

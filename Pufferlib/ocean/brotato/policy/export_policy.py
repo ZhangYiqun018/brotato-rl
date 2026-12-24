@@ -114,7 +114,7 @@ CORE_HEADERS = ("brotato.h", "brotato_waves.h", "brotato_items.h",
                 "brotato_weapons.h", "brotato_characters.h", "brotato_state.h",
                 "brotato_core.h", "brotato_weapon_observe.h",
                 "brotato_weapon_inventory.h", "brotato_weapon_shop.h",
-                "brotato_progression.h", "brotato_net.cu")
+                "brotato_progression.h", "brotato_enc_layout.h", "brotato_net.cu")
 
 # Masked-off action logits.  The trainer substitutes -1e4 (not -inf) before the
 # softmax (``load_logit_masked``, src/algo.cu:1364-1371), so in-game inference

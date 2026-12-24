@@ -1466,16 +1466,6 @@ BT_HD static void bt_melee_step(BT_DEVICE BtState* s, int player_moving, float m
         if (st.kind != BT_WEAPON_KIND_MELEE) continue;
 
         BT_CONST_PTR(BtWeaponGeom) G = &BT_WEAPON_GEOM[BT_WEAPONS[wid].geom];
-        /* rows is a CONSTANT canonical slice (BT_WEAPON_EFF_INDEX through the
-         * weapon's fx_first/fx_count); row_curse is the copy's own BT_DEVICE
-         * stored per-top-level-effect modifier array, index-parallel to rows
-         * (zeroed for an uncursed copy, so no uncursed branch is needed). */
-        int n_effs = (int)BT_WEAPONS[wid].fx_count;
-        if (n_effs > BT_MELEE_MAX_FX) n_effs = BT_MELEE_MAX_FX;
-        BT_CONST_PTR(unsigned short) fx_rows = &BT_WEAPON_EFF_INDEX[0];
-        if (n_effs > 0 && (int)BT_WEAPONS[wid].fx_first < BT_NWEAPON_EFF_INDEX)
-            fx_rows = &BT_WEAPON_EFF_INDEX[(int)BT_WEAPONS[wid].fx_first];
-        BT_DEVICE const float* fx_curse = s->wpn_fxcurse[slot];
 
         if (move_dir_x > 0.0f) s->wpn_melee_facing[slot] = 1;
         else if (move_dir_x < 0.0f) s->wpn_melee_facing[slot] = 0;

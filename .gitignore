@@ -3,6 +3,8 @@ build/
 *.so
 puffer
 puffer_*
+!Pufferlib/src/puffer_*.h
+!Pufferlib/src/puffer_*.c
 __pycache__/
 .pytest_cache/
 Pufferlib/checkpoints/

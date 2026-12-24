@@ -6,96 +6,10 @@
 
 #include <stddef.h>
 #include <math.h>
-#include "brotato_state.h"
-
-#define BT_ENC_EMB_D       16
-#define BT_ENC_CHAR_ROWS   (BT_NCHARACTERS + 1)
-#define BT_ENC_WPN_ROWS    (BT_NWEAPONS + 1)
-#define BT_ENC_ITEM_ROWS   (BT_NITEMS + 1)
-#define BT_ENC_ENEMY_ROWS  (BT_NKINDS + 1)
-
-/* Layout constants pinned against brotato_state.h v8 (BT_OBS_SIZE == 875). */
-#define BT_ENC_WPN_BASE    79
-#define BT_ENC_WPN_STRIDE  8
-#define BT_ENC_SHOP_BASE   127
-#define BT_ENC_SHOP_STRIDE 3
-#define BT_ENC_CHAR_IDX    139
-#define BT_ENC_CRATE_KIND  169
-#define BT_ENC_CRATE_ID    170
-#define BT_ENC_HI_BASE     (BT_OBS_SIZE - BT_OBS_T_ID_HI - BT_OBS_T_STEAL - BT_OBS_T_V7 - BT_OBS_T_V8)
-#define BT_ENC_HI_WPN_BASE BT_ENC_HI_BASE
-#define BT_ENC_HI_SHOP_BASE (BT_ENC_HI_BASE + BT_WEAPON_SLOTS)
-#define BT_ENC_HI_CRATE_IDX (BT_ENC_HI_BASE + BT_WEAPON_SLOTS + 4)
-#define BT_ENC_ENKIND_BASE (BT_OBS_SIZE - BT_OBS_T_V7 - BT_OBS_T_V8 + BT_OBS_T_V7_STATS + BT_OBS_T_V7_CAPS + \
-                            BT_OBS_T_V7_HITPROT + BT_OBS_T_V7_LVLEXT + BT_OBS_T_V7_ENEXT + \
-                            BT_OBS_T_V7_BOSS + BT_OBS_T_V7_PROJVEL + BT_OBS_T_V7_MAT + \
-                            BT_OBS_T_V7_CONSEXT + BT_OBS_T_V7_WAVEEXT + BT_OBS_T_V7_BIRTH)
-
-#define BT_ENC_NCAT_SLOTS  18  /* 1 char + 6 weapons + 4 shop offers + 1 crate + 6 enemies */
-#define BT_ENC_NRAW_ID_COLS 29 /* 12 lo/char + 11 hi buckets + 6 enemy kinds excluded from dense copy */
-#define BT_ENC_CONT_D      (BT_OBS_SIZE - BT_ENC_NRAW_ID_COLS) /* 846 */
-#define BT_ENC_EMB_TOTAL   (BT_ENC_NCAT_SLOTS * BT_ENC_EMB_D)  /* 288 */
-#define BT_ENC_PACKED_RAW  (BT_ENC_CONT_D + BT_ENC_EMB_TOTAL)  /* 1134 */
-#define BT_ENC_PACKED_D    (((BT_ENC_PACKED_RAW + 7) / 8) * 8) /* 1136 */
-
-static_assert(BT_OBS_SIZE == 875, "brotato_net.cu expects v8 BT_OBS_SIZE == 875");
-static_assert(BT_ENC_HI_BASE == 473, "brotato_net.cu expects BT_OBS_T_ID_HI at offset 473");
-static_assert(BT_ENC_ENKIND_BASE == 603, "brotato_net.cu expects BT_OBS_T_V7_ENKIND at offset 603");
-static_assert((BT_ENC_CHAR_ROWS * BT_ENC_EMB_D) % 8 == 0, "char_emb must be 8-aligned");
-static_assert((BT_ENC_WPN_ROWS * BT_ENC_EMB_D) % 8 == 0, "wpn_emb must be 8-aligned");
-static_assert((BT_ENC_ITEM_ROWS * BT_ENC_EMB_D) % 8 == 0, "item_emb must be 8-aligned");
-static_assert((BT_ENC_ENEMY_ROWS * BT_ENC_EMB_D) % 8 == 0, "enemy_emb must be 8-aligned");
-static_assert(BT_ENC_PACKED_D % 8 == 0, "packed dim must be 8-aligned");
-
-/* Maps dense continuous index [0..BT_ENC_CONT_D-1] -> raw obs index [0..624],
- * skipping the 12 raw categorical ID columns (79+8k, 128+3i, 139, 170),
- * the 11 high-bucket ID columns (473..483), and the 6 enemy kind columns (603..608). */
-__device__ __host__ static inline int bt_enc_is_raw_id_col(int col) {
-    if (col >= BT_ENC_HI_BASE && col < BT_ENC_HI_BASE + BT_OBS_T_ID_HI) return 1;
-    if (col >= BT_ENC_ENKIND_BASE && col < BT_ENC_ENKIND_BASE + BT_OBS_T_V7_ENKIND) return 1;
-    if (col == BT_ENC_CHAR_IDX || col == BT_ENC_CRATE_ID) return 1;
-    if (col >= BT_ENC_WPN_BASE && col < BT_ENC_WPN_BASE + BT_WEAPON_SLOTS * BT_ENC_WPN_STRIDE) {
-        if ((col - BT_ENC_WPN_BASE) % BT_ENC_WPN_STRIDE == 0) return 1;
-    }
-    if (col >= BT_ENC_SHOP_BASE && col < BT_ENC_SHOP_BASE + 4 * BT_ENC_SHOP_STRIDE) {
-        if ((col - BT_ENC_SHOP_BASE) % BT_ENC_SHOP_STRIDE == 1) return 1;
-    }
-    return 0;
-}
-
-__device__ static __constant__ short BT_ENC_CONT_MAP[BT_ENC_CONT_D];
-static int g_bt_enc_cont_map_ready = 0;
-
-static void bt_enc_init_cont_map(void) {
-    if (g_bt_enc_cont_map_ready) return;
-    short host_map[BT_ENC_CONT_D];
-    int k = 0;
-    for (int c = 0; c < BT_OBS_SIZE; c++) {
-        if (!bt_enc_is_raw_id_col(c)) {
-            host_map[k++] = (short)c;
-        }
-    }
-    assert(k == BT_ENC_CONT_D);
-    cudaError_t err = cudaMemcpyToSymbol(BT_ENC_CONT_MAP, host_map, sizeof(host_map));
-    assert(err == cudaSuccess);
-    g_bt_enc_cont_map_ready = 1;
-}
-
-__device__ __forceinline__ int bt_enc_decode_single(float v, int max_code) {
-    int c = (int)floorf(v + 0.5f);
-    if (c <= 0 || c > max_code) return 0;
-    return c;
-}
-
-__device__ __forceinline__ int bt_enc_decode_split(float vlo, float vhi, int max_code) {
-    int lo = (int)floorf(vlo + 0.5f);
-    if (lo <= 0) return 0;
-    int hi = (int)floorf(vhi + 0.5f);
-    if (hi < 0) return 0;
-    int c = lo + (hi << BT_OBS_ID_HI_SHIFT);
-    if (c <= 0 || c > max_code) return 0;
-    return c;
-}
+#ifdef PUFFER_BROTATO_SPLIT_TU
+#include "puffer_net_api.h"
+#endif
+#include "brotato_enc_layout.h"
 
 struct BrotatoEncoderWeights {
     Prec proj_w;
@@ -138,7 +52,7 @@ __global__ void bt_enc_pack_fwd_kernel(
         int B) {
     int b = blockIdx.x;
     if (b >= B) return;
-    const precision_t* row = obs + (long)b * BT_OBS_SIZE;
+    const precision_t* row = obs + (long)b * BT_ENC_OBS_SIZE;
     precision_t* dst = packed + (long)b * BT_ENC_PACKED_D;
 
     for (int i = threadIdx.x; i < BT_ENC_CONT_D; i += blockDim.x) {
@@ -150,41 +64,41 @@ __global__ void bt_enc_pack_fwd_kernel(
         int d = i - slot * BT_ENC_EMB_D;
         float val = 0.0f;
         if (slot == 0) {
-            int code = bt_enc_decode_single(to_float(row[BT_ENC_CHAR_IDX]), BT_NCHARACTERS);
+            int code = bt_enc_decode_single(to_float(row[BT_ENC_CHAR_IDX]), BT_ENC_NCHARACTERS);
             if (code > 0) val = to_float(char_emb[code * BT_ENC_EMB_D + d]);
-        } else if (slot < 1 + BT_WEAPON_SLOTS) {
+        } else if (slot < 1 + BT_ENC_WEAPON_SLOTS) {
             int w = slot - 1;
             int code = bt_enc_decode_split(
                 to_float(row[BT_ENC_WPN_BASE + w * BT_ENC_WPN_STRIDE]),
                 to_float(row[BT_ENC_HI_WPN_BASE + w]),
-                BT_NWEAPONS);
+                BT_ENC_NWEAPONS);
             if (code > 0) val = to_float(wpn_emb[code * BT_ENC_EMB_D + d]);
-        } else if (slot < 1 + BT_WEAPON_SLOTS + 4) {
-            int s = slot - (1 + BT_WEAPON_SLOTS);
+        } else if (slot < 1 + BT_ENC_WEAPON_SLOTS + 4) {
+            int s = slot - (1 + BT_ENC_WEAPON_SLOTS);
             int kind = (int)floorf(to_float(row[BT_ENC_SHOP_BASE + s * BT_ENC_SHOP_STRIDE]) + 0.5f);
             float vlo = to_float(row[BT_ENC_SHOP_BASE + s * BT_ENC_SHOP_STRIDE + 1]);
             float vhi = to_float(row[BT_ENC_HI_SHOP_BASE + s]);
-            if (kind == BT_SHOP_ITEM) {
-                int code = bt_enc_decode_split(vlo, vhi, BT_NITEMS);
+            if (kind == BT_ENC_SHOP_ITEM) {
+                int code = bt_enc_decode_split(vlo, vhi, BT_ENC_NITEMS);
                 if (code > 0) val = to_float(item_emb[code * BT_ENC_EMB_D + d]);
-            } else if (kind == BT_SHOP_WEAPON) {
-                int code = bt_enc_decode_split(vlo, vhi, BT_NWEAPONS);
+            } else if (kind == BT_ENC_SHOP_WEAPON) {
+                int code = bt_enc_decode_split(vlo, vhi, BT_ENC_NWEAPONS);
                 if (code > 0) val = to_float(wpn_emb[code * BT_ENC_EMB_D + d]);
             }
-        } else if (slot == 1 + BT_WEAPON_SLOTS + 4) {
+        } else if (slot == 1 + BT_ENC_WEAPON_SLOTS + 4) {
             int kind = (int)floorf(to_float(row[BT_ENC_CRATE_KIND]) + 0.5f);
             float vlo = to_float(row[BT_ENC_CRATE_ID]);
             float vhi = to_float(row[BT_ENC_HI_CRATE_IDX]);
-            if (kind == BT_SHOP_ITEM) {
-                int code = bt_enc_decode_split(vlo, vhi, BT_NITEMS);
+            if (kind == BT_ENC_SHOP_ITEM) {
+                int code = bt_enc_decode_split(vlo, vhi, BT_ENC_NITEMS);
                 if (code > 0) val = to_float(item_emb[code * BT_ENC_EMB_D + d]);
-            } else if (kind == BT_SHOP_WEAPON) {
-                int code = bt_enc_decode_split(vlo, vhi, BT_NWEAPONS);
+            } else if (kind == BT_ENC_SHOP_WEAPON) {
+                int code = bt_enc_decode_split(vlo, vhi, BT_ENC_NWEAPONS);
                 if (code > 0) val = to_float(wpn_emb[code * BT_ENC_EMB_D + d]);
             }
         } else {
-            int e = slot - (1 + BT_WEAPON_SLOTS + 4 + 1);
-            int code = bt_enc_decode_single(to_float(row[BT_ENC_ENKIND_BASE + e]), BT_NKINDS);
+            int e = slot - (1 + BT_ENC_WEAPON_SLOTS + 4 + 1);
+            int code = bt_enc_decode_single(to_float(row[BT_ENC_ENKIND_BASE + e]), BT_ENC_NKINDS);
             if (code > 0) val = to_float(enemy_emb[code * BT_ENC_EMB_D + d]);
         }
         dst[BT_ENC_CONT_D + i] = from_float(val);
@@ -215,43 +129,43 @@ __global__ void bt_enc_emb_bwd_kernel(
     float g = to_float(d_packed[(long)b * BT_ENC_PACKED_D + BT_ENC_CONT_D + rem]);
     if (g == 0.0f) return;
 
-    const precision_t* row = obs + (long)b * BT_OBS_SIZE;
+    const precision_t* row = obs + (long)b * BT_ENC_OBS_SIZE;
     if (slot == 0) {
-        int code = bt_enc_decode_single(to_float(row[BT_ENC_CHAR_IDX]), BT_NCHARACTERS);
+        int code = bt_enc_decode_single(to_float(row[BT_ENC_CHAR_IDX]), BT_ENC_NCHARACTERS);
         if (code > 0) atomicAdd(&char_grad_f[code * BT_ENC_EMB_D + d], g);
-    } else if (slot < 1 + BT_WEAPON_SLOTS) {
+    } else if (slot < 1 + BT_ENC_WEAPON_SLOTS) {
         int w = slot - 1;
         int code = bt_enc_decode_split(
             to_float(row[BT_ENC_WPN_BASE + w * BT_ENC_WPN_STRIDE]),
             to_float(row[BT_ENC_HI_WPN_BASE + w]),
-            BT_NWEAPONS);
+            BT_ENC_NWEAPONS);
         if (code > 0) atomicAdd(&wpn_grad_f[code * BT_ENC_EMB_D + d], g);
-    } else if (slot < 1 + BT_WEAPON_SLOTS + 4) {
-        int s = slot - (1 + BT_WEAPON_SLOTS);
+    } else if (slot < 1 + BT_ENC_WEAPON_SLOTS + 4) {
+        int s = slot - (1 + BT_ENC_WEAPON_SLOTS);
         int kind = (int)floorf(to_float(row[BT_ENC_SHOP_BASE + s * BT_ENC_SHOP_STRIDE]) + 0.5f);
         float vlo = to_float(row[BT_ENC_SHOP_BASE + s * BT_ENC_SHOP_STRIDE + 1]);
         float vhi = to_float(row[BT_ENC_HI_SHOP_BASE + s]);
-        if (kind == BT_SHOP_ITEM) {
-            int code = bt_enc_decode_split(vlo, vhi, BT_NITEMS);
+        if (kind == BT_ENC_SHOP_ITEM) {
+            int code = bt_enc_decode_split(vlo, vhi, BT_ENC_NITEMS);
             if (code > 0) atomicAdd(&item_grad_f[code * BT_ENC_EMB_D + d], g);
-        } else if (kind == BT_SHOP_WEAPON) {
-            int code = bt_enc_decode_split(vlo, vhi, BT_NWEAPONS);
+        } else if (kind == BT_ENC_SHOP_WEAPON) {
+            int code = bt_enc_decode_split(vlo, vhi, BT_ENC_NWEAPONS);
             if (code > 0) atomicAdd(&wpn_grad_f[code * BT_ENC_EMB_D + d], g);
         }
-    } else if (slot == 1 + BT_WEAPON_SLOTS + 4) {
+    } else if (slot == 1 + BT_ENC_WEAPON_SLOTS + 4) {
         int kind = (int)floorf(to_float(row[BT_ENC_CRATE_KIND]) + 0.5f);
         float vlo = to_float(row[BT_ENC_CRATE_ID]);
         float vhi = to_float(row[BT_ENC_HI_CRATE_IDX]);
-        if (kind == BT_SHOP_ITEM) {
-            int code = bt_enc_decode_split(vlo, vhi, BT_NITEMS);
+        if (kind == BT_ENC_SHOP_ITEM) {
+            int code = bt_enc_decode_split(vlo, vhi, BT_ENC_NITEMS);
             if (code > 0) atomicAdd(&item_grad_f[code * BT_ENC_EMB_D + d], g);
-        } else if (kind == BT_SHOP_WEAPON) {
-            int code = bt_enc_decode_split(vlo, vhi, BT_NWEAPONS);
+        } else if (kind == BT_ENC_SHOP_WEAPON) {
+            int code = bt_enc_decode_split(vlo, vhi, BT_ENC_NWEAPONS);
             if (code > 0) atomicAdd(&wpn_grad_f[code * BT_ENC_EMB_D + d], g);
         }
     } else {
-        int e = slot - (1 + BT_WEAPON_SLOTS + 4 + 1);
-        int code = bt_enc_decode_single(to_float(row[BT_ENC_ENKIND_BASE + e]), BT_NKINDS);
+        int e = slot - (1 + BT_ENC_WEAPON_SLOTS + 4 + 1);
+        int code = bt_enc_decode_single(to_float(row[BT_ENC_ENKIND_BASE + e]), BT_ENC_NKINDS);
         if (code > 0) atomicAdd(&enemy_grad_f[code * BT_ENC_EMB_D + d], g);
     }
 }
@@ -268,8 +182,8 @@ static Prec bt_encoder_forward(void* w, void* activations, Prec input, cudaStrea
     BrotatoEncoderWeights* ew = (BrotatoEncoderWeights*)w;
     BrotatoEncoderActivations* a = (BrotatoEncoderActivations*)activations;
     bt_enc_init_cont_map();
-    int B = (int)(numel(input.shape) / BT_OBS_SIZE);
-    Prec in_view = {.data = input.data, .shape = {B, BT_OBS_SIZE}};
+    int B = (int)(numel(input.shape) / BT_ENC_OBS_SIZE);
+    Prec in_view = {.data = input.data, .shape = {B, BT_ENC_OBS_SIZE}};
     if (a->saved_obs.data) {
         puf_copy(&a->saved_obs, &in_view, stream);
     }
@@ -392,14 +306,18 @@ static void bt_encoder_reg_rollout(void* w, void* activations, Allocator* alloc,
 
 static void* bt_encoder_create_weights(void* self) {
     Encoder* e = (Encoder*)self;
-    assert(e->in_dim == BT_OBS_SIZE && "brotato encoder expects BT_OBS_SIZE inputs");
+    assert(e->in_dim == BT_ENC_OBS_SIZE && "brotato encoder expects BT_OBS_SIZE inputs");
     BrotatoEncoderWeights* ew = (BrotatoEncoderWeights*)calloc(1, sizeof(BrotatoEncoderWeights));
     ew->in_dim = e->in_dim;
     ew->out_dim = e->out_dim;
     return ew;
 }
 
+#ifdef PUFFER_BROTATO_SPLIT_TU
+void create_brotato_encoder(Encoder* enc) {
+#else
 static void create_brotato_encoder(Encoder* enc) {
+#endif
     *enc = Encoder{
         .forward = bt_encoder_forward,
         .backward = bt_encoder_backward,

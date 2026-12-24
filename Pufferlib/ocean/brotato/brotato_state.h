@@ -30,6 +30,14 @@
 #include "brotato_rng.h"
 #include "brotato_cuda_layout.h"
 
+#ifndef BT_CORE_LINKAGE
+#if defined(__cplusplus)
+#define BT_CORE_LINKAGE inline
+#else
+#define BT_CORE_LINKAGE
+#endif
+#endif
+
 /* Generated tables. brotato_waves.h / brotato_attacks.h / brotato_items.h /
  * brotato_upgrades.h are all device-portable (BT_TABLE storage + BT_HOST_ONLY
  * names), so every backend includes the same canonical headers. */

@@ -1,36 +1,5 @@
 // PufferNet model API + architecture
-// Writing custom nets in 4.0+ requires a fair bit of code because you are
-// responsible for defining your own activation and gradient buffers.
-// You usually only ever need a custom Encoder.
-typedef void (*init_weights_fn)(void* weights, ulong* seed, cudaStream_t stream);
-typedef void (*reg_params_fn)(void* weights, Allocator* alloc);
-typedef void (*reg_train_fn)(void* weights, void* buf, Allocator* acts, Allocator* grads, int B_TT);
-typedef void (*reg_rollout_fn)(void* weights, void* buf, Allocator* alloc, int B);
-typedef void* (*create_weights_fn)(void* self);
-typedef Prec (*forward_fn)(void* weights, void* activations, Prec input, cudaStream_t stream);
-typedef void (*encoder_backward_fn)(void* weights, void* activations,
-    Prec grad, cudaStream_t stream);
-typedef Prec (*decoder_backward_fn)(void* weights, void* activations,
-    Float grad_logits, Float grad_logstd, Float grad_value, cudaStream_t stream);
-typedef Prec (*network_forward_fn)(void* weights, Prec x,
-    Prec state, void* activations, cudaStream_t stream);
-typedef Prec (*network_forward_train_fn)(void* weights, Prec x,
-    Prec state, Prec terminals, void* activations, int agent_off,
-    cudaStream_t stream);
-typedef Prec (*network_backward_fn)(void* weights,
-    Prec grad, void* activations, cudaStream_t stream);
-
-struct Encoder {
-    forward_fn forward;
-    encoder_backward_fn backward;
-    init_weights_fn init_weights;
-    reg_params_fn reg_params;
-    reg_train_fn reg_train;
-    reg_rollout_fn reg_rollout;
-    create_weights_fn create_weights;
-    int in_dim, out_dim;
-    size_t activation_size;  // sizeof(EncoderActivations) or custom override
-};
+// Encoder and callback typedefs live in puffer_net_api.h so standalone net TUs share them.
 
 struct EncoderWeights {
     Prec weight;
@@ -135,7 +104,7 @@ static void cublasGemmExDense(cublasOperation_t op_a, cublasOperation_t op_b,
 
 // out(...,N) = alpha * a(...,K) @ b(N,K)^T + beta * out: leading dims folded into M
 void puf_mm(Prec* a, Prec* b, Prec* out, cudaStream_t stream,
-        float alpha = 1.0f, float beta = 0.0f) {
+        float alpha, float beta) {
     int M = batch_size(a->shape) * a->shape[ndim(a->shape)-2];
     int K = a->shape[ndim(a->shape)-1];
     int N = b->shape[ndim(b->shape)-2];
@@ -145,7 +114,7 @@ void puf_mm(Prec* a, Prec* b, Prec* out, cudaStream_t stream,
 
 // out(M,N) = alpha * a(...,M)^T @ b(...,N) + beta * out: leading dims folded into K
 void puf_mm_tn(Prec* a, Prec* b, Prec* out, cudaStream_t stream,
-        float alpha = 1.0f, float beta = 0.0f) {
+        float alpha, float beta) {
     int M = a->shape[ndim(a->shape)-1];
     int K = batch_size(a->shape) * a->shape[ndim(a->shape)-2];
     int N = b->shape[ndim(b->shape)-1];
@@ -155,7 +124,7 @@ void puf_mm_tn(Prec* a, Prec* b, Prec* out, cudaStream_t stream,
 
 // out(...,N) = alpha * a(...,K) @ b(K,N) + beta * out: leading dims folded into M
 void puf_mm_nn(Prec* a, Prec* b, Prec* out, cudaStream_t stream,
-        float alpha = 1.0f, float beta = 0.0f) {
+        float alpha, float beta) {
     int M = batch_size(a->shape) * a->shape[ndim(a->shape)-2];
     int K = a->shape[ndim(a->shape)-1];
     int N = b->shape[ndim(b->shape)-1];

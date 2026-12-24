@@ -24,7 +24,7 @@ set -e
 # Env is compiled in. Run: ./puffer train|eval|match|sweep [--section.key=value ...]
 
 if [ -z "$1" ]; then
-    echo "Usage: ./build.sh ENV [OUT] [--cu] [--arch=sm_XX] [--float] [--debug] [--cpu] [--metal] [--web] [--profile]"
+    echo "Usage: ./build.sh ENV [OUT] [--cu] [--arch=sm_XX[,sm_YY[+ptx]]] [--float] [--debug] [--cpu] [--metal] [--web] [--profile] [--rebuild]"
     exit 1
 fi
 ENV=$1
@@ -37,6 +37,7 @@ fi
 
 USE_GPU_ENV=0
 SNAKE_RAW=0
+FORCE_REBUILD=${PUFFER_FORCE_REBUILD:-0}
 while [ $# -gt 0 ]; do
     case $1 in
         --cu) USE_GPU_ENV=1 ;;
@@ -49,6 +50,7 @@ while [ $# -gt 0 ]; do
         --profile) MODE=profile ;;
         --cpu)   MODE=cpu ;;
         --metal) MODE=metal ;;
+        --rebuild) FORCE_REBUILD=1 ;;
         *) echo "Error: unknown argument '$1'" && exit 1 ;;
     esac
     shift
@@ -519,9 +521,63 @@ fi
 export CCACHE_DIR="${CCACHE_DIR:-$HOME/.ccache}"
 export CCACHE_BASEDIR="$(pwd)"
 export CCACHE_COMPILERCHECK=content
-NVCC="$(command -v ccache >/dev/null && echo "ccache $CUDA_HOME/bin/nvcc" || echo "$CUDA_HOME/bin/nvcc")"
+NVCC_RAW="$CUDA_HOME/bin/nvcc"
+NVCC="$(command -v ccache >/dev/null && echo "ccache $NVCC_RAW" || echo "$NVCC_RAW")"
 CC="${CC:-$(command -v ccache >/dev/null && echo 'ccache clang' || echo 'clang')}"
 ARCH=${NVCC_ARCH:-native}
+
+CUDA_ARCH_FLAGS=()
+CUDA_ARCH_LABEL=""
+CUDA_ARCH_SLUG=""
+resolve_cuda_arch_flags() {
+    local spec="$1"
+    local normalized="${spec//;/,}"
+    local IFS=','
+    local raw_items=()
+    read -ra raw_items <<< "$normalized"
+    local items=()
+    local item
+    for item in "${raw_items[@]}"; do
+        item="${item#"${item%%[![:space:]]*}"}"
+        item="${item%"${item##*[![:space:]]}"}"
+        [ -n "$item" ] && items+=("$item")
+    done
+    if [ "${#items[@]}" -eq 0 ]; then
+        items=("native")
+    fi
+    CUDA_ARCH_FLAGS=()
+    CUDA_ARCH_LABEL=$(IFS=','; echo "${items[*]}")
+    CUDA_ARCH_SLUG=$(printf '%s' "$CUDA_ARCH_LABEL" | tr ',;+ ' '____')
+    if [ "${#items[@]}" -eq 1 ] && [[ "${items[0]}" != *+ptx ]]; then
+        item="${items[0]}"
+        if [ "$item" = "native" ] || [ "$item" = "all" ] || [ "$item" = "all-major" ] \
+                || [[ "$item" =~ ^sm_([0-9]+[a-z]?)$ ]] \
+                || [[ "$item" =~ ^compute_([0-9]+[a-z]?)$ ]]; then
+            CUDA_ARCH_FLAGS=("-arch=$item")
+            return 0
+        fi
+        echo "Error: invalid CUDA arch item '$item' in '--arch=$spec'" >&2
+        exit 1
+    fi
+    for item in "${items[@]}"; do
+        if [ "$item" = "native" ]; then
+            CUDA_ARCH_FLAGS+=("-arch=native")
+        elif [[ "$item" =~ ^sm_([0-9]+[a-z]?)\+ptx$ ]]; then
+            local cc="${BASH_REMATCH[1]}"
+            CUDA_ARCH_FLAGS+=(-gencode "arch=compute_${cc},code=[sm_${cc},compute_${cc}]")
+        elif [[ "$item" =~ ^sm_([0-9]+[a-z]?)$ ]]; then
+            local cc="${BASH_REMATCH[1]}"
+            CUDA_ARCH_FLAGS+=(-gencode "arch=compute_${cc},code=sm_${cc}")
+        elif [[ "$item" =~ ^compute_([0-9]+[a-z]?)$ ]]; then
+            local cc="${BASH_REMATCH[1]}"
+            CUDA_ARCH_FLAGS+=(-gencode "arch=compute_${cc},code=compute_${cc}")
+        else
+            echo "Error: invalid CUDA arch item '$item' in '--arch=$spec'" >&2
+            exit 1
+        fi
+    done
+}
+resolve_cuda_arch_flags "$ARCH"
 
 # CPU and CUDA envs are separate sources. --cu selects the .cu; default is .h.
 # Only one is compiled in (never both).
@@ -612,6 +668,240 @@ if [ "$MODE" = "native" ]; then
     if [ "$SNAKE_RAW" = "1" ]; then
         EXTRA_CFLAGS+=(-DSNAKE_ONEHOT=0)
     fi
+    mkdir -p "$(dirname "$TRAIN_BIN")"
+
+    if [ "$ENV" = "brotato" ] && [ "$USE_GPU_ENV" = "1" ]; then
+        NVCC_VER=$("$NVCC_RAW" --version 2>/dev/null | sed -n 's/.*V\([0-9][0-9.]*\).*/\1/p' | head -n 1)
+        NVCC_VER=${NVCC_VER:-unknown}
+        OPT_SIG="arch=${CUDA_ARCH_LABEL}|dbg=${DEBUG:-0}|prec=${PRECISION:-bf16}|fast=${PTXAS_FAST_COMPILE:-0}|nvcc=${NVCC_VER}|opt=${NVCC_OPT}|extra=${EXTRA_CFLAGS[*]}|narrow=${NVCC_NARROW[*]}"
+        OPT_HASH=$(printf '%s' "$OPT_SIG" | sha256sum | cut -c1-12)
+        OBJ_DIR="build/cuda_objs/brotato_${CUDA_ARCH_SLUG}_${OPT_HASH}"
+        mkdir -p "$OBJ_DIR"
+
+        dep_is_fresh() {
+            local obj="$1" dep="$2"
+            [ "$FORCE_REBUILD" = "1" ] && return 1
+            [ -f "$obj" ] && [ -f "$dep" ] || return 1
+            python3 - "$obj" "$dep" <<'PY'
+import os, sys
+obj, dep = sys.argv[1], sys.argv[2]
+try:
+    obj_mtime = os.path.getmtime(obj)
+    raw = open(dep, "r", encoding="utf-8", errors="replace").read()
+except OSError:
+    sys.exit(1)
+joined = raw.replace("\\\r\n", " ").replace("\\\n", " ")
+colon = joined.find(":")
+if colon < 0:
+    sys.exit(1)
+rhs = joined[colon + 1:]
+deps = []
+buf = []
+i = 0
+n = len(rhs)
+while i < n:
+    ch = rhs[i]
+    if ch == "\\" and i + 1 < n and rhs[i + 1] in (" ", "\t", "#", "$", "\\"):
+        buf.append(rhs[i + 1])
+        i += 2
+        continue
+    if ch in (" ", "\t", "\r", "\n"):
+        if buf:
+            deps.append("".join(buf))
+            buf = []
+        i += 1
+        continue
+    buf.append(ch)
+    i += 1
+if buf:
+    deps.append("".join(buf))
+if not deps:
+    sys.exit(1)
+for p in deps:
+    if not os.path.exists(p) or os.path.getmtime(p) > obj_mtime:
+        sys.exit(1)
+sys.exit(0)
+PY
+        }
+
+        COMMON_CU_FLAGS=(
+            $NVCC_OPT "${CUDA_ARCH_FLAGS[@]}" -std=c++17
+            -I. -Isrc -I"$SRC_DIR" -Ivendor
+            "${INCLUDES[@]}"
+            -I"$CUDA_HOME/include" -I"$CUDA_HOME/include/cccl" $NCCL_IFLAG -I"$RAYLIB_NAME/include"
+            -DPUFFER_BROTATO_SPLIT_TU
+            -DENV_NAME=brotato
+            -DPUFFER_ENV_NAME=\"brotato\"
+            -Xcompiler=-DPLATFORM_DESKTOP
+            -Xcompiler=-fopenmp
+            "${NVCC_NARROW[@]}"
+            "${EXTRA_CFLAGS[@]}"
+            $PRECISION
+        )
+
+        LIGHT_UNITS=(pufferl brotato_net)
+        HEAVY_UNITS=(brotato_env brotato_eval)
+        unit_src() {
+            case "$1" in
+                pufferl)      echo "src/pufferl.cu" ;;
+                brotato_net)  echo "ocean/brotato/brotato_net.cu" ;;
+                brotato_env)  echo "ocean/brotato/brotato.cu" ;;
+                brotato_eval) echo "ocean/brotato/brotato_gpu_eval.cu" ;;
+            esac
+        }
+        compile_unit() {
+            local unit="$1"
+            local src
+            src=$(unit_src "$unit")
+            local obj="$OBJ_DIR/${unit}.o"
+            local dep="$OBJ_DIR/${unit}.d"
+            local unit_flags=()
+            if [ "$unit" = "pufferl" ]; then
+                unit_flags+=(-DPUFFERLIB_BUILD_MAIN)
+            fi
+            $NVCC "${COMMON_CU_FLAGS[@]}" "${unit_flags[@]}" -MD -MF "$dep" -c "$src" -o "$obj"
+        }
+
+        REBUILT_ANY=0
+        PIDS=()
+        PID_UNITS=()
+        LIGHT_TO_BUILD=()
+        HEAVY_TO_BUILD=()
+        for u in "${LIGHT_UNITS[@]}"; do
+            if dep_is_fresh "$OBJ_DIR/${u}.o" "$OBJ_DIR/${u}.d"; then
+                echo "[skip] ${u}.o (up to date)"
+            else
+                echo "[build] ${u}.o"
+                LIGHT_TO_BUILD+=("$u")
+                REBUILT_ANY=1
+            fi
+        done
+        for u in "${HEAVY_UNITS[@]}"; do
+            if dep_is_fresh "$OBJ_DIR/${u}.o" "$OBJ_DIR/${u}.d"; then
+                echo "[skip] ${u}.o (up to date)"
+            else
+                echo "[build] ${u}.o"
+                HEAVY_TO_BUILD+=("$u")
+                REBUILT_ANY=1
+            fi
+        done
+
+        # Protect low-memory hosts from OOM when full-opt ptxas runs two heavy simulation TUs at once.
+        HEAVY_JOBS=2
+        if [ -n "${PUFFER_CUDA_BUILD_JOBS:-}" ]; then
+            HEAVY_JOBS="${PUFFER_CUDA_BUILD_JOBS}"
+        elif [ -z "${PTXAS_FAST_COMPILE:-}" ] || [ "${PTXAS_FAST_COMPILE}" = "0" ]; then
+            MEM_AVAIL_KB=$(awk '/^MemAvailable:/ {print $2; exit}' /proc/meminfo 2>/dev/null || echo 0)
+            MEM_AVAIL_GB=$((MEM_AVAIL_KB / 1024 / 1024))
+            if [ "$MEM_AVAIL_GB" -lt 40 ]; then
+                HEAVY_JOBS=1
+            fi
+        fi
+        [ "$HEAVY_JOBS" -lt 1 ] && HEAVY_JOBS=1
+
+        for u in "${LIGHT_TO_BUILD[@]}"; do
+            compile_unit "$u" &
+            PIDS+=($!)
+            PID_UNITS+=("$u")
+        done
+
+        BUILD_FAIL=0
+        if [ "$HEAVY_JOBS" -ge 2 ]; then
+            for u in "${HEAVY_TO_BUILD[@]}"; do
+                compile_unit "$u" &
+                PIDS+=($!)
+                PID_UNITS+=("$u")
+            done
+        else
+            for u in "${HEAVY_TO_BUILD[@]}"; do
+                if ! compile_unit "$u"; then
+                    echo "Error: failed to compile ${u}.o" >&2
+                    BUILD_FAIL=1
+                    break
+                fi
+            done
+        fi
+
+        for idx in "${!PIDS[@]}"; do
+            if ! wait "${PIDS[$idx]}"; then
+                echo "Error: failed to compile ${PID_UNITS[$idx]}.o" >&2
+                BUILD_FAIL=1
+            fi
+        done
+        if [ "$BUILD_FAIL" != "0" ]; then
+            exit 1
+        fi
+
+        # Standalone host-only metadata object keeps all four .cu TUs commit-independent.
+        PUFFER_GIT_COMMIT="unknown"
+        PUFFER_BUILD_INPUTS_HASH="unknown"
+        PUFFER_LAYOUT_HASH="none"
+        if _binfo_shell=$(python3 tools/brotato_train_meta.py --puffer-dir "$(pwd)" build-info --shell 2>/dev/null); then
+            eval "$_binfo_shell"
+        fi
+        BUILD_INFO_STAMP="$OBJ_DIR/build_info.stamp"
+        BUILD_INFO_OBJ="$OBJ_DIR/build_info.o"
+        STAMP_CONTENT=$(printf 'commit=%s\ninputs=%s\narch=%s\nnvcc=%s\nlayout=%s\n' \
+            "$PUFFER_GIT_COMMIT" "$PUFFER_BUILD_INPUTS_HASH" "$CUDA_ARCH_LABEL" "$NVCC_VER" "$PUFFER_LAYOUT_HASH")
+        NEED_BUILD_INFO=0
+        if [ "$FORCE_REBUILD" = "1" ] || [ ! -f "$BUILD_INFO_OBJ" ] || [ ! -f "$BUILD_INFO_STAMP" ]; then
+            NEED_BUILD_INFO=1
+        elif [ "$(cat "$BUILD_INFO_STAMP")" != "$STAMP_CONTENT" ]; then
+            NEED_BUILD_INFO=1
+        elif [ src/puffer_build_info.c -nt "$BUILD_INFO_OBJ" ] || [ src/puffer_build_info.h -nt "$BUILD_INFO_OBJ" ]; then
+            NEED_BUILD_INFO=1
+        fi
+        if [ "$NEED_BUILD_INFO" = "1" ]; then
+            echo "[build] build_info.o"
+            $CC -O2 -I./src \
+                -DPUFFER_GIT_COMMIT="\"$PUFFER_GIT_COMMIT\"" \
+                -DPUFFER_BUILD_INPUTS_HASH="\"$PUFFER_BUILD_INPUTS_HASH\"" \
+                -DPUFFER_CUDA_ARCH="\"$CUDA_ARCH_LABEL\"" \
+                -DPUFFER_NVCC_VERSION="\"$NVCC_VER\"" \
+                -DPUFFER_LAYOUT_HASH="\"$PUFFER_LAYOUT_HASH\"" \
+                -c src/puffer_build_info.c -o "$BUILD_INFO_OBJ"
+            printf '%s\n' "$STAMP_CONTENT" > "$BUILD_INFO_STAMP"
+            REBUILT_ANY=1
+        else
+            echo "[skip] build_info.o (up to date)"
+        fi
+
+        ALL_OBJS=(
+            "$OBJ_DIR/pufferl.o"
+            "$OBJ_DIR/brotato_net.o"
+            "$OBJ_DIR/brotato_env.o"
+            "$OBJ_DIR/brotato_eval.o"
+            "$BUILD_INFO_OBJ"
+        )
+        NEED_LINK=0
+        if [ "$FORCE_REBUILD" = "1" ] || [ "$REBUILT_ANY" = "1" ] || [ ! -f "$TRAIN_BIN" ]; then
+            NEED_LINK=1
+        else
+            for dep_item in "${ALL_OBJS[@]}" "${LINK_ARCHIVES[@]}"; do
+                if [ "$dep_item" -nt "$TRAIN_BIN" ]; then
+                    NEED_LINK=1
+                    break
+                fi
+            done
+        fi
+        if [ "$NEED_LINK" = "1" ]; then
+            echo "[link] -> $TRAIN_BIN"
+            "$NVCC_RAW" $LINK_OPT "${CUDA_ARCH_FLAGS[@]}" \
+                "${ALL_OBJS[@]}" \
+                "${LINK_ARCHIVES[@]}" \
+                -L"$CUDA_HOME/lib64" $CUDA_STUBS_LFLAG $NCCL_LFLAG \
+                "${EXTRA_LDFLAGS[@]}" \
+                -lcudart $NCCL_LIB -lnvidia-ml -lcublas -lcusolver -lcurand \
+                -lm -Xlinker=-lpthread $OMP_LIB "${STANDALONE_LDFLAGS[@]}" \
+                -o "$TRAIN_BIN"
+            echo "Built: ./$TRAIN_BIN"
+        else
+            echo "[skip] $TRAIN_BIN (up to date)"
+            echo "Built: ./$TRAIN_BIN"
+        fi
+        exit 0
+    fi
+
     OSRS_RENDER_OBJECT=""
     case "$ENV" in
         osrs_*)
@@ -628,7 +918,7 @@ if [ "$MODE" = "native" ]; then
             ;;
     esac
     echo "Compiling $ENV_HEADER -> $TRAIN_BIN..."
-    $NVCC $NVCC_OPT -arch=$ARCH -std=c++17 \
+    $NVCC $NVCC_OPT "${CUDA_ARCH_FLAGS[@]}" -std=c++17 \
         -I. -Isrc -I$SRC_DIR -Ivendor \
         "${INCLUDES[@]}" \
         -I$CUDA_HOME/include -I$CUDA_HOME/include/cccl $NCCL_IFLAG -I$RAYLIB_NAME/include \
@@ -655,7 +945,7 @@ if [ "$MODE" = "native" ]; then
 elif [ "$MODE" = "profile" ]; then
     PROFILE_BIN="build/profile_${ENV}"
     echo "Compiling $ENV_HEADER -> $PROFILE_BIN..."
-    $NVCC $NVCC_OPT -arch=$ARCH -std=c++17 \
+    $NVCC $NVCC_OPT "${CUDA_ARCH_FLAGS[@]}" -std=c++17 \
         -I. -Isrc -I$SRC_DIR -Ivendor \
         "${INCLUDES[@]}" \
         -I$CUDA_HOME/include -I$CUDA_HOME/include/cccl $NCCL_IFLAG -I$RAYLIB_NAME/include \

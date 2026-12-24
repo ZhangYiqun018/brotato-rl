@@ -43,114 +43,24 @@
 
 #define PUF_BACKEND PUF_GPU
 
-// This env implements the optional GPU action-mask hook (pufferenv.h): reset and
-// step write the trainer's per-agent mask buffer from the live phase, so the
-// policy sees the phase-legal action set instead of all-ones.
 #define PUF_HAS_ACTION_MASK_BIND 1
 #define PUF_HAS_VEC_LOG_EXTRA 1
 #define PUF_HAS_STEP_HOOK 1
 #define PUF_HAS_ENV_STATE_HOOK 1
+#define PUF_HAS_VEC_LOG_SUM 1
 
-#include <cuda_runtime.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-// Fixed env obs dtype (independent of the trainer precision build flag).
+#ifndef BT_GPU_OBS_T_DEFINED
+#define BT_GPU_OBS_T_DEFINED
 typedef float obs_t;
-
-#include "pufferenv.h"
-
-// Shared core: defines BtState (with struct Log first), BT_ACTIONS,
-// BT_OBS_SIZE and bt_core_* (BT_HD, so callable from host and device here).
-//
-// Canonical table headers use BT_TABLE storage and exclude names with
-// BT_HOST_ONLY on devices; no numeric mirror is needed.
-#ifndef BT_CUDA
-#define BT_CUDA 1
-#endif
-#include "brotato_rng.h"
-/* COMPILE-TIME ISOLATION of the cooperative tick (Main's production hard gate).
- *
- * Production: parse the PLAIN core. brotato_core.h then supplies the identity
- * BT_SERIAL/BT_COOP/BTF_IS_LEADER fallbacks, so the one-thread-per-env tick
- * carries no dynamic btf_group_bp test, no physics-hook dispatch, no
- * btf_phys_ctx and no warp scratch/arming at all - none of that code exists in
- * this build (register pressure and branches included). The simulation source is
- * SHARED: the same bt_core_step and the same bt_phys_* stages.
- *
- * Experimental (-DBTFW_EXPERIMENTAL_LANE_SCHED): include the warp driver instead,
- * which installs the framework + the runtime physics hook BEFORE brotato_core.h
- * is parsed and pulls the core in itself, so it must replace the direct core
- * include. BTF_NO_NAME_STUBS keeps brotato.cu's own device-pass resolver stubs
- * below (this file defines them later); BTFW_NO_COMBAT keeps this TU to the
- * physics backend only. The warp scratch setup, the kernel call and the backend
- * symbol arming exist only in this branch.
- */
-#if defined(BTFW_EXPERIMENTAL_LANE_SCHED)
-#define BTF_NO_NAME_STUBS 1
-#define BTFW_NO_COMBAT 1
-#include "brotato_gpu_warp.cuh"
-#else
-#include "brotato_core.h"
 #endif
 
-// nvcc parses this file's HOST code in the device pass too, where BT_HOST_ONLY
-// has already erased the generated name resolvers (and the char* name fields
-// they read) from the device view of brotato_characters.h / brotato_weapons.h /
-// brotato_upgrades.h. The create path and the renderer call them from host
-// functions, so the device pass needs a declaration that resolves. These are
-// deliberately plain `static inline` (implicitly __host__): they exist only to
-// satisfy the device parse of host code and a device call would fail to
-// compile rather than silently return a wrong id.
-#if defined(__CUDA_ARCH__)
-static inline unsigned short bt_character_id_from_name(const char* name) { (void)name; return 0xFFFFu; }
-static inline unsigned short bt_weapon_id_from_name(const char* name) { (void)name; return 0xFFFFu; }
-static inline const char* bt_stat_display_name(int stat) { (void)stat; return "?"; }
-static inline const char* bt_character_token(unsigned short id) { (void)id; return "?"; }
-#endif
+#include "brotato_gpu_env_types.cuh"
+#include "brotato_enc_layout.h"
+BT_ENC_ASSERT_STATE_LAYOUT();
 
-#define NUM_ATNS 1
-#define ACT_SIZES {BT_ACTIONS}
-#define OBS_SIZE BT_OBS_SIZE
-
-// Launch geometry: one thread per environment (each env is fully independent).
-#define BT_GPU_BLOCK 128
-static int bt_gpu_grid(int n) {
-    return (n + BT_GPU_BLOCK - 1) / BT_GPU_BLOCK;
-}
-
-#include "brotato_roster_training.h"
-
-// Per-env device state. `log` aliases `state.log` (both at offset 0), which is
-// what the harness log reduce requires; the Agent pointers stay NULL on device
-// and are never dereferenced by the kernels.
-typedef struct Env {
-    union {
-        BtState state;
-        struct Log log;
-    };
-    Agent agents[1];
-    int tag;
-    int boundary_reached;
-    int num_agents;
-    unsigned int rng;
-    float curr_seen_fn;
-    float curr_seen_fp;
-    BtStepStats steps;
-} Env;
-
-static void bt_gpu_check(cudaError_t err, const char* what) {
-    if (err != cudaSuccess) {
-        fprintf(stderr, "Brotato CUDA error (%s): %s\n", what, cudaGetErrorString(err));
-        exit(1);
-    }
-}
-
-#include "brotato_cuda_layout.cuh"
-#include "brotato_curriculum.h"
-
-static_assert(sizeof(BtState) % sizeof(bt_u64) == 0, "BtState size must be 8-byte aligned");
+#define PUFFER_BROTATO_CONTRACT_VERIFY
+#include "brotato_puffer_contract.h"
+#undef PUFFER_BROTATO_CONTRACT_VERIFY
 
 #if defined(BT_CUDA_HOT_ARRAYS)
 template<class T, int N, int Field>
@@ -159,77 +69,62 @@ static __device__ void bt_gpu_layout_unpack_array(BtCudaHotArray<T, N, Field>& a
 }
 #endif
 
-// ---------------------------------------------------------------------------
-// Kernels. State lives entirely in the device Env array; actions/obs/rewards/
-// terminals are the trainer's device buffers (no staging buffers).
-// ---------------------------------------------------------------------------
+static constexpr int BT_LOG_NF = (int)(sizeof(struct Log) / sizeof(float));
 
-// Per-env action mask row: bt_action_mask writes BT_ACTIONS bytes from the
-// env's phase; a wider trainer row (mask_size > BT_ACTIONS, e.g. reserved ids)
-// is zero-filled so the policy can never pick them.
-static __device__ void bt_gpu_write_mask(BtState* s, unsigned char* row, int mask_size) {
-    if (row == 0 || mask_size <= 0) return;
-    bt_action_mask(s, row);
-    for (int a = BT_ACTIONS; a < mask_size; a++) row[a] = 0;
+__device__ __forceinline__ static void bt_log_block_reduce_sum(
+        float* smem, float* out, int tid, int nthreads, int nchan) {
+    __syncthreads();
+    for (int s = nthreads / 2; s > 0; s >>= 1) {
+        if (tid < s) {
+            for (int c = 0; c < nchan; c++) {
+                smem[c * nthreads + tid] += smem[c * nthreads + tid + s];
+            }
+        }
+        __syncthreads();
+    }
+    if (tid == 0) {
+        for (int c = 0; c < nchan; c++) {
+            out[c] = smem[c * nthreads];
+        }
+    }
 }
 
-// ---------------------------------------------------------------------------
-// Implementation-capacity fail-closed latch (StateCompact's contract).
-//
-// The port models the source's UNBOUNDED pools with fixed tables; when one of
-// them rejects work the source would have accepted, the env is a TRUNCATED
-// simulation and training on it is invalid. bt_capacity_mask() reports every
-// such loss class (brotato_capacity.h) as a 64-bit word, so the latch keeps TWO
-// device words: the OR of the FULL 64-bit masks and the lowest env index that
-// faulted. (A single `(mask << 32) | env` word would silently DROP every loss
-// class >= 32.) The host consumes the latch at the rollout boundary
-// (puf_vec_create / puf_reset / puf_log), where aborting cannot train on a
-// truncated env, and every read is error-checked - a failed memcpy must FAIL
-// CLOSED, never look clean.
-// ---------------------------------------------------------------------------
-__device__ unsigned long long btf_cap_fault_mask = 0ull;   /* OR of every 64-bit mask seen */
-__device__ unsigned int btf_cap_fault_env = 0xFFFFFFFFu;   /* first faulting env, RAW; UINT_MAX = none */
-
-static __device__ void bt_gpu_cap_latch(BtState* s, int env) {
-    unsigned long long m = bt_capacity_mask(s);
-    if (m == 0ull) return;
-    atomicOr(&btf_cap_fault_mask, m);
-    atomicCAS(&btf_cap_fault_env, 0xFFFFFFFFu, (unsigned int)env);
-    /* Fail-closed on the DEVICE (Main's decision): the trap aborts the kernel, so
-     * the invalid buffer can never reach the learner and no per-step D2H is added.
-     * The host keeps a secondary read of the two words for the diagnostic. */
-    printf("brotato: capacity loss env=%d wave=%d mask=0x%016llx\n",
-           env, (int)s->wave, m);
-    __trap();
+__device__ static inline void bt_log_accum(float* acc, struct Log* log, int clear) {
+    if (log->n > 0.0f) {
+        float* el = (float*)log;
+        for (int j = 0; j < BT_LOG_NF; j++) {
+            acc[j] += el[j];
+        }
+    }
+    if (clear) {
+        float* el = (float*)log;
+        for (int j = 0; j < BT_LOG_NF; j++) {
+            el[j] = 0.0f;
+        }
+    }
 }
 
-// Host side: 0 = clean, 1 = fault. NEVER fails open: a CUDA error on either read
-// aborts through bt_gpu_check (names the failing copy) instead of returning
-// "clean". `where` names the call site; the full 64-bit mask is printed with its
-// lowest set bit decoded by index (bt_capacity_name(bit) names it host-side).
-static int bt_gpu_cap_faulted(const char* where) {
-    unsigned long long mask = 0ull;
-    unsigned int env = 0xFFFFFFFFu;
-    bt_gpu_check(cudaMemcpyFromSymbol(&mask, btf_cap_fault_mask, sizeof(mask)),
-                 "cap fault mask read");
-    bt_gpu_check(cudaMemcpyFromSymbol(&env, btf_cap_fault_env, sizeof(env)),
-                 "cap fault env read");
-    if (mask == 0ull) return 0;
-    int first = __builtin_ctzll(mask);
-    fprintf(stderr,
-        "Brotato CUDA capacity loss (fidelity bound reached): %s\n"
-        "  first faulting env %u, loss mask 0x%016llx, first class bit %d\n"
-        "  a fixed table rejected work the source accepts -> the env is truncated;\n"
-        "  refusing to continue rather than train on a truncated simulation.\n",
-        where, env, mask, first);
-    return 1;
+__global__ void bt_gpu_log_reduce_kernel(Env* envs, float* out, int total_agents, int clear) {
+    extern __shared__ float sh[];
+    int tid = threadIdx.x;
+    float local[BT_LOG_NF] = {};
+    for (int i = tid; i < total_agents / envs->num_agents; i += blockDim.x) {
+        bt_log_accum(local, &envs[i].log, clear);
+    }
+    for (int j = 0; j < BT_LOG_NF; j++) {
+        sh[j * blockDim.x + tid] = local[j];
+    }
+    bt_log_block_reduce_sum(sh, out, tid, blockDim.x, BT_LOG_NF);
 }
 
-static void bt_gpu_cap_reset(void) {
-    unsigned long long z = 0ull;
-    unsigned int e = 0xFFFFFFFFu;
-    bt_gpu_check(cudaMemcpyToSymbol(btf_cap_fault_mask, &z, sizeof(z)), "cap fault mask reset");
-    bt_gpu_check(cudaMemcpyToSymbol(btf_cap_fault_env, &e, sizeof(e)), "cap fault env reset");
+void puf_vec_log_sum(Env* envs, float* scratch_d, Log* out_h, int total_agents, int clear) {
+    bt_gpu_log_reduce_kernel<<<1, 256, BT_LOG_NF * 256 * sizeof(float)>>>(
+        envs, scratch_d, total_agents, clear);
+    cudaMemcpy(out_h, scratch_d, sizeof(Log), cudaMemcpyDeviceToHost);
+}
+
+unsigned char bt_env_shop_lock_toggle_cap(Dict* env_sec) {
+    return bt_shop_lock_toggle_cap(env_sec);
 }
 
 

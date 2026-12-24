@@ -6,12 +6,17 @@ import csv
 import hashlib
 import json
 import math
+import os
 import random
 import re
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Sequence
+
+_BUILD_INPUT_SUFFIXES = frozenset({".c", ".cc", ".cpp", ".h", ".hpp", ".inc", ".cu", ".cuh"})
+_BUILD_INPUT_SKIP_DIRS = frozenset({"bridge", "__pycache__", ".git", "build"})
+_LAYOUT_KV_RE = re.compile(r"([A-Za-z0-9_]+)=([^\s]+)")
 
 
 V7_STRUCTURAL_LAYOUT_HASH = "1b1c35998b58375a4f5bae5089c25811f8ded1e9f2748283a3f9a69624c9db8f"
@@ -119,16 +124,160 @@ def _canonical_sha256(obj: Any) -> str:
 
 
 def _git_commit(repo_dir: Path) -> str:
+    override = os.environ.get("PUFFER_GIT_COMMIT_OVERRIDE", "").strip()
+    if override:
+        return override
+    for exe in ("git", "git.exe", "/mnt/c/Program Files/Git/cmd/git.exe"):
+        try:
+            res = subprocess.run(
+                [exe, "rev-parse", "HEAD"],
+                cwd=str(repo_dir),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except FileNotFoundError:
+            continue
+        if res.returncode == 0 and res.stdout.strip():
+            return res.stdout.strip()
+    return "unknown"
+
+
+def _iter_build_input_files(puffer_dir: Path) -> list[tuple[str, Path]]:
+    items: list[tuple[str, Path]] = []
+    build_sh = puffer_dir / "build.sh"
+    if build_sh.is_file():
+        items.append(("build.sh", build_sh))
+
+    roots = (
+        puffer_dir / "src",
+        puffer_dir / "ocean" / "brotato",
+        puffer_dir / "vendor",
+    )
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(
+                d for d in dirnames
+                if d not in _BUILD_INPUT_SKIP_DIRS and not d.startswith(".")
+            )
+            base = Path(dirpath)
+            for fname in sorted(filenames):
+                p = base / fname
+                if p.suffix.lower() not in _BUILD_INPUT_SUFFIXES:
+                    continue
+                if not p.is_file():
+                    continue
+                rel = p.relative_to(puffer_dir).as_posix()
+                items.append((rel, p))
+    items.sort(key=lambda pair: pair[0])
+    return items
+
+
+def compute_build_inputs_hash(puffer_dir: Path) -> str:
+    root = puffer_dir.resolve()
+    total = hashlib.sha256()
+    for rel, path in _iter_build_input_files(root):
+        raw = path.read_bytes().replace(b"\r\n", b"\n")
+        file_sha = hashlib.sha256(raw).hexdigest()
+        total.update(rel.encode("utf-8"))
+        total.update(b"\0")
+        total.update(file_sha.encode("ascii"))
+        total.update(b"\n")
+    return total.hexdigest()
+
+
+def parse_binary_layout_output(text: str) -> dict[str, Any]:
+    stripped = text.strip()
+    if stripped.startswith("{"):
+        data = json.loads(stripped)
+        if not isinstance(data, dict):
+            raise RuntimeError(f"unexpected JSON layout output: {text!r}")
+        return {
+            "env": str(data.get("env", "")),
+            "obs_size": int(data["obs_size"]),
+            "num_atns": int(data["num_atns"]),
+            "act_n": int(data["act_n"]),
+            "layout_hash": str(data.get("layout_hash", "none")),
+            "git_commit": str(data.get("git_commit", "unknown")),
+            "build_inputs_hash": str(data.get("build_inputs_hash", "unknown")),
+            "cuda_arch": str(data.get("cuda_arch", "unknown")),
+            "nvcc_version": str(data.get("nvcc_version", "unknown")),
+        }
+
+    kv: dict[str, str] = {}
+    for line in stripped.splitlines():
+        pairs = _LAYOUT_KV_RE.findall(line)
+        if any(k == "obs_size" for k, _ in pairs):
+            kv = dict(pairs)
+            break
+    if "obs_size" not in kv or "num_atns" not in kv or "act_n" not in kv:
+        raise RuntimeError(f"unexpected layout output: {text!r}")
+    return {
+        "env": kv.get("env", ""),
+        "obs_size": int(kv["obs_size"]),
+        "num_atns": int(kv["num_atns"]),
+        "act_n": int(kv["act_n"]),
+        "layout_hash": kv.get("layout_hash", "none"),
+        "git_commit": kv.get("git_commit", "unknown"),
+        "build_inputs_hash": kv.get("build_inputs_hash", "unknown"),
+        "cuda_arch": kv.get("cuda_arch", "unknown"),
+        "nvcc_version": kv.get("nvcc_version", "unknown"),
+    }
+
+
+def read_binary_build_info(bin_path: Path) -> dict[str, Any]:
+    path = Path(bin_path).resolve()
     res = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=str(repo_dir),
+        [str(path), "layout", "--json"],
         capture_output=True,
         text=True,
         check=False,
     )
     if res.returncode != 0:
-        return "unknown"
-    return res.stdout.strip()
+        res = subprocess.run(
+            [str(path), "layout"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    if res.returncode != 0:
+        raise RuntimeError(f"binary layout failed (rc={res.returncode}): {res.stderr.strip()}")
+    return parse_binary_layout_output(res.stdout)
+
+
+def verify_binary_matches_source(puffer_dir: Path, bin_path: Path) -> dict[str, Any]:
+    root = puffer_dir.resolve()
+    source_inputs_hash = compute_build_inputs_hash(root)
+    layout = read_layout(root)
+    bin_info = read_binary_build_info(bin_path)
+    inputs_match = (
+        bin_info.get("build_inputs_hash") == source_inputs_hash
+        and source_inputs_hash != "unknown"
+    )
+    layout_ok, layout_mode = check_layout_hash_compatible(
+        bin_info.get("layout_hash"),
+        bin_info.get("obs_size"),
+        bin_info.get("act_n"),
+        str(layout["layout_hash"]),
+        int(layout["obs_size"]),
+        int(layout["actions"]),
+    )
+    return {
+        "matches": bool(inputs_match and layout_ok),
+        "inputs_match": bool(inputs_match),
+        "layout_match": bool(layout_ok),
+        "layout_match_mode": layout_mode,
+        "source_build_inputs_hash": source_inputs_hash,
+        "binary_build_inputs_hash": bin_info.get("build_inputs_hash", "unknown"),
+        "source_layout_hash": str(layout["layout_hash"]),
+        "binary_layout_hash": bin_info.get("layout_hash", "none"),
+        "binary_git_commit": bin_info.get("git_commit", "unknown"),
+        "binary_cuda_arch": bin_info.get("cuda_arch", "unknown"),
+        "binary_nvcc_version": bin_info.get("nvcc_version", "unknown"),
+        "binary_info": bin_info,
+    }
 
 
 def read_supported_characters(core_dir: Path) -> list[dict[str, Any]]:
@@ -185,7 +334,7 @@ def read_supported_characters(core_dir: Path) -> list[dict[str, Any]]:
     return characters
 
 
-def read_layout(puffer_dir: Path) -> dict[str, Any]:
+def read_layout(puffer_dir: Path, bin_path: Path | None = None) -> dict[str, Any]:
     core_dir = puffer_dir / "ocean" / "brotato"
     policy_dir = core_dir / "policy"
     if str(policy_dir) not in sys.path:
@@ -213,9 +362,22 @@ def read_layout(puffer_dir: Path) -> dict[str, Any]:
         state_contract_version=contract_version,
     )
 
+    commit = _git_commit(puffer_dir)
+    bin_info: dict[str, Any] | None = None
+    if bin_path is not None and Path(bin_path).is_file():
+        try:
+            bin_info = read_binary_build_info(Path(bin_path))
+        except Exception:
+            bin_info = None
+        if commit == "unknown" and bin_info is not None:
+            emb_commit = str(bin_info.get("git_commit", "")).strip()
+            if emb_commit and emb_commit not in ("unknown", "None"):
+                commit = emb_commit
+
     characters = read_supported_characters(core_dir)
-    return {
-        "base_commit": _git_commit(puffer_dir),
+    out: dict[str, Any] = {
+        "base_commit": commit,
+        "build_inputs_hash": compute_build_inputs_hash(puffer_dir),
         "obs_size": schema.obs_size,
         "actions": actions,
         "num_atns": 1,
@@ -233,6 +395,9 @@ def read_layout(puffer_dir: Path) -> dict[str, Any]:
         "state_contract_version": contract_version,
         "state_contract_sha256": contract_sha256,
     }
+    if bin_info is not None:
+        out["binary_build_info"] = bin_info
+    return out
 
 
 def select_character(
@@ -1197,7 +1362,15 @@ def main() -> int:
     parser.add_argument("--puffer-dir", default=None)
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("layout", help="Print live obs/action layout metadata and supported characters")
+    p_layout = sub.add_parser("layout", help="Print live obs/action layout metadata and supported characters")
+    p_layout.add_argument("--bin-path", default="")
+
+    p_binfo = sub.add_parser("build-info", help="Compute deterministic git_commit, build_inputs_hash, and layout_hash")
+    p_binfo.add_argument("--shell", action="store_true")
+    p_binfo.add_argument("--bin-path", default="")
+
+    p_vbin = sub.add_parser("verify-binary", help="Verify binary embedded build_inputs_hash and layout_hash against source tree")
+    p_vbin.add_argument("--bin-path", required=True)
 
     p_char = sub.add_parser("select-character", help="Select character and starting weapon from supported list")
     p_char.add_argument("--mode", choices=("fixed", "rotate", "random"), required=True)
@@ -1238,8 +1411,37 @@ def main() -> int:
     puffer_dir = _puffer_root(args.puffer_dir)
 
     if args.cmd == "layout":
-        print(json.dumps(read_layout(puffer_dir), indent=2, ensure_ascii=False))
+        bp = Path(args.bin_path) if args.bin_path else None
+        print(json.dumps(read_layout(puffer_dir, bin_path=bp), indent=2, ensure_ascii=False))
         return 0
+
+    if args.cmd == "build-info":
+        bp = Path(args.bin_path) if args.bin_path else None
+        layout = read_layout(puffer_dir, bin_path=bp)
+        info = {
+            "git_commit": str(layout["base_commit"]),
+            "build_inputs_hash": str(layout["build_inputs_hash"]),
+            "layout_hash": str(layout["layout_hash"]),
+            "obs_size": int(layout["obs_size"]),
+            "actions": int(layout["actions"]),
+            "num_atns": int(layout["num_atns"]),
+        }
+        if args.shell:
+            for k, env_k in (
+                ("git_commit", "PUFFER_GIT_COMMIT"),
+                ("build_inputs_hash", "PUFFER_BUILD_INPUTS_HASH"),
+                ("layout_hash", "PUFFER_LAYOUT_HASH"),
+            ):
+                val = str(info[k]).replace("'", "'\"'\"'")
+                print(f"{env_k}='{val}'")
+        else:
+            print(json.dumps(info, indent=2, ensure_ascii=False))
+        return 0
+
+    if args.cmd == "verify-binary":
+        res = verify_binary_matches_source(puffer_dir, Path(args.bin_path))
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return 0 if res["matches"] else 1
 
     if args.cmd == "inspect-config":
         print(json.dumps(resolve_effective_config(puffer_dir, args.config_path), indent=2, ensure_ascii=False))
