@@ -253,6 +253,10 @@ BT_HD static void bt_weapon_statfx_apply(BT_DEVICE BtState* s, unsigned short id
         int row = (int)BT_WEAPON_EFF_INDEX[idx];
         if (row < 0 || row >= BT_NITEM_EFF_ROWS) continue;
         BT_CONST_PTR(BtItemEff) E = &BT_ITEM_EFF_ROWS[row];
+        if (E->custom_key == BT_ISTR_GAIN_STAT_FOR_EVERY_STEP_AFTER_EQUIP) {
+            s->step_weapon_count += dir;
+            continue;
+        }
         if (E->opcode != BT_ITEMEFF_EFFECT || E->storage != 0) continue;
         if (id == BT_WEAPON_IDX_WEAPON_HARPOON_GUN_2 &&
                 E->key == BT_ISTR_ENEMY_HEALTH)

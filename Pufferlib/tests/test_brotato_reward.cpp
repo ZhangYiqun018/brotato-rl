@@ -232,9 +232,9 @@ int main(void) {
         uint64_t h_wr = run_digest(7ull, bt_character_id_from_name("well_rounded"),
             (unsigned short)bt_weapon_id_from_name("weapon_pistol"), 0, 1, 6.0f, 3000);
         uint64_t h_bull = run_digest(19ull, BT_CHARACTER_BULL, BT_WEAPON_NONE, 3, 1, 6.0f, 3000);
-        check(h_demon == 0xd5c4fec9a235e696ull, "demon_d6_short reward stream bit-exact with 68df911");
-        // 41061c9 仅改用 item_service.tscn:288 的 upgrades 顺序分档，按 item_service.gd:265,948 重放 3000 步。
-        check(h_wr == 0x4037b4abed605075ull, "well_rounded_d0 奖励序列与按游戏候选顺序重放的 41061c9 逐位一致");
+        // unit.gd:676–678，在命中队列中过滤待死亡目标并按游戏升级候选顺序重放 3000 步。
+        check(h_demon == 0x1dead2e9b280c3d7ull, "Demon 跳过待死亡目标后的奖励序列");
+        check(h_wr == 0x96e4d776268007c5ull, "Well Rounded 跳过待死亡目标且对齐升级顺序后的奖励序列");
         check(h_bull == 0xec59c734cf7a931bull, "bull_d3 reward stream bit-exact with 68df911");
     }
 

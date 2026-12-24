@@ -2423,7 +2423,12 @@ func v8_features(phase: int, scene: Node, player: Node, px: float, py: float,
 	# WaveTimer 在首个战斗观测前已计时一帧，按物理帧取整避免浮点误差提前触发半波转换。
 	var wave_ticks := round((wave_duration - time_left) * 60.0) - 1.0
 	out.push_back(float(phase == 1 or wave_ticks >= wave_duration * 30.0))
-	out.push_back(0.0)
+	var gold_steps := 0.0
+	for effect in RunData.get_player_effect(Keys.gain_stat_for_every_step_after_equip_hash, 0):
+		if effect[0] == Keys.gold_hash and effect[2] > 0:
+			gold_steps = float(RunData.steps_taken_this_wave[0] % int(effect[2])) / effect[2]
+			break
+	out.push_back(gold_steps)
 
 	# M5 weapon summary + extra slots 7..24 (11)
 	var pweapons: Array = RunData.get_player_weapons(0)

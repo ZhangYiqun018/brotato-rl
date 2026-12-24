@@ -1,3 +1,6 @@
+#include <vector>
+static std::vector<int> health_losses;
+#define BT_PLAYER_HIT_OBSERVER(state, value) health_losses.push_back((int)(value))
 #include "../ocean/brotato/brotato_core.h"
 #include <cassert>
 #include <cstdio>
@@ -20,10 +23,18 @@ static void test_player_damage() {
     s.scalar_effect[BT_ISTR_DIE_IN_ONE_HIT] = 1;
     s.hit_prot = 1;
     float reward = 0;
+    health_losses.clear();
     assert(bt_player_damage(&s, 8, 0, -1, &reward) == 0);
     assert(s.hp == 100 && s.hit_prot == 0);
+    assert(health_losses.empty());
     assert(bt_player_damage(&s, 8, 1, -1, &reward) == 4);
     assert(bt_player_dead(&s) && s.iframe == 0);
+    // player.gd:538、583–586，首次扣血已经致死时，第二次信号没有生命损失。
+    assert(health_losses == std::vector<int>({4, 96}));
+    s.hp = 4;
+    health_losses.clear();
+    assert(bt_player_damage(&s, 8, 0, -1, &reward) == 4);
+    assert(health_losses == std::vector<int>({4}));
 
     // player.gd:1000-1006,326-335
     reset();

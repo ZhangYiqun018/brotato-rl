@@ -53,6 +53,7 @@ static void player_hit(const BtState& s, int value) {
     auto& wave = measurements[s.wave];
     ++wave.hits;
     wave.damage_taken += value;
+    damage += value;
 }
 
 static void acid_pool(const BtState& s) {
@@ -95,7 +96,7 @@ static void capture(const BtState& s) {
     wave.duration = s.wave_duration;
     wave.dropped = s.pr_dropped;
     wave.horde = s.is_horde_wave;
-    damage = (long long)s.dmg_taken;
+    if (!measure_characters) damage = (long long)s.dmg_taken;
     if (pickups != s.con_seq_next) {
         unsigned seen = 0;
         for (int i = 0; i < s.con_used; ++i) {

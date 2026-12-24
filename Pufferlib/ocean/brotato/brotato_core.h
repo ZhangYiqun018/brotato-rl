@@ -637,6 +637,15 @@ BT_HD static int bt_enemy_charmed(BT_DEVICE BtState* s, int slot);
 BT_HD static unsigned int bt_object_uid(BT_DEVICE BtState* s, int slot) {
     return s->e_object_uid[slot];
 }
+// area_2d_sw.h:70–80、rid.h:70–72，同帧回调按 RID 地址排序。用实例编号置换近似，保留游戏随机流。
+BT_HD static unsigned int bt_physics_rid_rank(unsigned int uid, unsigned int salt) {
+    unsigned int x = uid ^ salt;
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    return x ^ (x >> 16);
+}
 /* Mint one new uid, or 0 with object_uid_overflow when the per-wave space is
  * exhausted (never an aliased id and never a slot fallback). */
 BT_HD static unsigned int bt_object_uid_mint(BT_DEVICE BtState* s) {
@@ -1473,8 +1482,14 @@ BT_HD static void bt_generation_pick_position(BT_DEVICE BtState* s, float edge,
     float best_x = 0.0f, best_y = 0.0f;
     float best_score = -1.0f;
     for (int attempt = 0; attempt <= 30; attempt++) {
-        float x = bt_rand_range(s, 0.0f, map_w);
-        float y = bt_rand_range(s, 0.0f, map_h);
+        // dig_site_scene_effect_behavior.gd:65–69、poacher_zone_scene_effect_behavior.gd:116–120，先按区域采样再限制边距。
+        float x, y;
+        if (map_w == BT_ARENA_W && map_h == BT_ARENA_H) {
+            bt_rand_pos(s, BT_EDGE_MAP_DIST, &x, &y);
+        } else {
+            x = bt_rand_range(s, BT_EDGE_MAP_DIST, map_w - BT_EDGE_MAP_DIST);
+            y = bt_rand_range(s, BT_EDGE_MAP_DIST, map_h - BT_EDGE_MAP_DIST);
+        }
         float lo_x = edge, hi_x = map_w - edge;
         float lo_y = edge, hi_y = map_h - edge;
         if (x < lo_x) x = lo_x; else if (x > hi_x) x = hi_x;
@@ -1518,7 +1533,7 @@ BT_HD static void bt_generation_wave_start(BT_DEVICE BtState* s) {
             if (s->poacher_zone_n >= BT_MAX_POACHER_ZONES) { s->poacher_zone_overflow = 1; break; }
             float x, y;
             bt_generation_pick_position(s, 350.0f, 1.0f, 350.0f,
-                                        s->dig_sites, (int)s->dig_site_n,
+                                        s->dig_sites, 0,
                                         s->poacher_zones, (int)s->poacher_zone_n, &x, &y);
             BtPoacherZone* zone = &s->poacher_zones[s->poacher_zone_n++];
             zone->x = x; zone->y = y; zone->owner = (signed char)player;
@@ -1546,8 +1561,10 @@ BT_HD static void bt_generation_step(BT_DEVICE BtState* s) {
     for (int i = 0; i < (int)s->dig_site_n; i++) {
         BtDigSite* site = &s->dig_sites[i];
         if (!site->active || site->dug_up) continue;
-        float dx = s->px - site->x, dy = s->py - site->y;
-        if (dx * dx + dy * dy > 90.0f * 90.0f) continue;
+        // dig_site.tscn:74–75、98–104，player.tscn:63、1242–1245，挖掘区与玩家身体相交。
+        float dx = bt_maxf(0.0f, bt_fabsf(s->px - site->x) - 90.0f);
+        float dy = bt_maxf(0.0f, bt_fabsf(s->py + BT_PLAYER_BODY_Y - site->y) - 90.0f);
+        if (dx * dx + dy * dy > BT_PLAYER_BODY_R * BT_PLAYER_BODY_R) continue;
         site->progress += BT_DT;
         if (site->progress < site->dig_time) continue;
         site->progress = site->dig_time;
@@ -4420,6 +4437,7 @@ BT_HD void bt_core_reset(BT_DEVICE BtState* s) {
     s->gold_step_value = 0;
     s->gold_step_interval = 0;
     s->gold_step_count = 0;
+    s->movement_steps = 0.0;
     s->n_scdr = 0;
     for (int i = 0; i < BT_NITEM_STRS; i++) s->scalar_effect[i] = 0.0f;
     s->remove_shop_tag_count = 0;
@@ -4987,11 +5005,8 @@ BT_HD static void bt_resolve_enemy_death(BT_DEVICE BtState* s, int j, int allow_
         else if (cls == 2) s->bosses_killed_this_run++;
         if (bt_kind_is_loot_alien(s, kind)) s->loot_aliens_killed_this_run++;
     }
-    if (cleaning_up) {
-        if (!s->eneutral[j])
-            bt_spawn_death_children(s, x, y, kind, j, bt_enemy_lifecycle_charmed_by(s, j));
-        return;
-    }
+    // spawner.gd:9、bloated_spawner.gd:9、blobfish.gd:31、infected_blobfish.gd:31，清场不抽取子代位置。
+    if (cleaning_up) return;
     /* main.gd:477-496 _on_enemy_died, in source order: the Boss branch of the
      * `enemy_killed_by_player` block runs BEFORE dmg_when_death / projectiles /
      * explode.  The spawner's `_on_boss_died` already erased the dying boss from
@@ -8061,9 +8076,6 @@ BT_HD static void bt_charge_target_dir(BT_DEVICE BtState* s, int i, BtAttack A,
 
 /* Death-spawns (spawner.gd:9-18 and any kind with a die() emit): child kinds,
  * counts and radii come from BT_KIND_DEATH_SPAWN_* (generator). */
-
-/* Death-spawns (spawner.gd:9-18 and any kind with a die() emit): child kinds,
- * counts and radii come from BT_KIND_DEATH_SPAWN_* (generator). */
 BT_HD static void bt_spawn_death_children(BT_DEVICE BtState* s, float x, float y, int kind, int src,
                                          int charmed_by) {
     int n = (int)BT_KIND_NDEATH_SPAWNS[kind];
@@ -8388,9 +8400,18 @@ BT_HD static float bt_player_take_damage(BT_DEVICE BtState* s, double raw_dmg, i
     } else {
         taken = taken < s->hp ? taken : s->hp;
         s->hp -= taken;
+#ifdef BT_PLAYER_HIT_OBSERVER
+        if (taken > 0.0f) BT_PLAYER_HIT_OBSERVER(s, taken);
+#endif
     }
     if (taken > 0.0f) bt_loot_attract_on_damage(s);
-    if (taken > 0.0f && s->scalar_effect[BT_ISTR_DIE_IN_ONE_HIT] > 0.0f) s->hp = 0.0f;
+    if (taken > 0.0f && s->scalar_effect[BT_ISTR_DIE_IN_ONE_HIT] > 0.0f) {
+#ifdef BT_PLAYER_HIT_OBSERVER
+        // player.gd:538、583–586，一击致死会再次发出 health_updated。
+        if (s->hp > 0.0f) BT_PLAYER_HIT_OBSERVER(s, s->hp);
+#endif
+        s->hp = 0.0f;
+    }
     bt_combat_audio_player_hurt(s, 0);
     /* TempStatsPerIntervalEffect.reset_on_hit: clear accumulated temp stacks */
     for (int t = 0; t < s->n_tsi; t++) {
@@ -8438,9 +8459,6 @@ BT_HD static float bt_player_take_damage(BT_DEVICE BtState* s, double raw_dmg, i
     if (s->hp <= 0.0f && s->scalar_effect[BT_ISTR_DAMAGE_TAKEN_ON_MATERIALS] > 0.0f &&
         s->scalar_effect[BT_ISTR_MATERIALS_AS_HEALTH] <= 0.0f)
         s->materials = s->materials > overflow ? s->materials - overflow : 0.0;
-#ifdef BT_PLAYER_HIT_OBSERVER
-    if (taken > 0.0f) BT_PLAYER_HIT_OBSERVER(s, taken);
-#endif
     s->dmg_taken += taken;
     if (bt_player_dead(s)) {
         s->iframe = 0.0f;
@@ -8933,8 +8951,9 @@ BT_HD static void bt_burn_spread(BT_DEVICE BtState* s) {
     for (int i = bt_enemy_next(s, 0, 1); i < (int)s->e_used; i = bt_enemy_next(s, i + 1, 1)) {
         if (!s->eburn_spread[i] || s->eburn[i] <= 0.0f || s->epend_die[i]) continue;
         if (received[i >> 5] & (1u << (i & 31))) continue;
-        // burning_particles.gd:43-51,89-95. Use enemy insertion order for simultaneous area entries.
+        // burning_particles.gd:43–51、89–95，重复进入同一组物体时，复用的节点保留原有 RID。
         int recipient = -1;
+        unsigned int first_rank = 0;
         for (int j = bt_enemy_next(s, 0, 1); j < (int)s->e_used; j = bt_enemy_next(s, j + 1, 1)) {
             if (s->eburn[j] > 0.0f || s->eneutral[j] || s->epend_die[j]) continue;
             if (!(bt_enemy_body_layer(s, j) & BT_LBIT_ENEMIES)) continue;
@@ -8943,7 +8962,11 @@ BT_HD static void bt_burn_spread(BT_DEVICE BtState* s) {
             if (!bt_phys_shape_overlap(bt_v2(s->ex[i], s->ey[i]), 128.0f, 0, 0, BT_PHYS_SHAPE_CIRCLE,
                     pos, g->body_radius, g->body_height, g->body_rotation,
                     g->body_shape ? BT_PHYS_SHAPE_CAPSULE : BT_PHYS_SHAPE_CIRCLE, 0)) continue;
-            if (recipient < 0 || s->e_act[j] < s->e_act[recipient]) recipient = j;
+            unsigned int rank = bt_physics_rid_rank(bt_object_uid(s, j), (unsigned int)s->seed * 0x9e3779b9u);
+            if (recipient < 0 || rank < first_rank) {
+                recipient = j;
+                first_rank = rank;
+            }
         }
         if (recipient >= 0) {
             int j = recipient;
@@ -10031,6 +10054,7 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
          * calls therefore take res.motion unconditionally. */
         int player_collided = bt_phys_test_body_motion(&s->phys, &player, motion, 0.08f, &res);
         player.pos = bt_v2add(player.pos, res.motion);
+        BtVec2 displacement = res.motion;
         /* unit.gd:151 branches on `is_colliding`, which is the SCRIPT-LEVEL
          * test_motion wrapper and NOT the server's own collided flag (see
          * bt_phys_test_motion_colliding).  The two disagree whenever the STEP-1
@@ -10049,8 +10073,11 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
             BtVec2 slide = bt_v2sub(vel, bt_v2mul(res.collision_normal, bt_v2dot(vel, res.collision_normal)));
             bt_phys_test_body_motion(&s->phys, &player, bt_v2mul(slide, BT_DT), 0.08f, &res);
             player.pos = bt_v2add(player.pos, res.motion);
+            displacement = bt_v2add(displacement, res.motion);
         }
         s->px = player.pos.x; s->py = player.pos.y;
+        if (!s->end_wave_active && (s->gold_step_interval || s->step_weapon_count))
+            bt_movement_step_effects(s, displacement, spd);
     });
 
     BT_SERIAL({
@@ -11145,7 +11172,6 @@ BT_HD void bt_core_step(BT_DEVICE BtState* s, int action, BT_DEVICE float* obs,
     int visual_steps = bt_player_visual_step(s,
         BT_MOVE_X[action] != 0.0f || BT_MOVE_Y[action] != 0.0f,
         updated_speed / BT_PLAYER_SPEED);
-    bt_character_step_gold(s, visual_steps);
     bt_player_visual_emit_steps(s, visual_steps);
     });
     /* weapon.gd:181-185 -- the Player's _physics_process runs before the

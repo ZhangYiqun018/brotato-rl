@@ -229,12 +229,21 @@ BT_HD static void bt_character_apply_bonus_gold_conversion(BT_DEVICE BtState* s)
     }
 }
 
-BT_HD static void bt_character_step_gold(BT_DEVICE BtState* s, int steps) {
-    if (steps <= 0 || s->gold_step_value == 0 || s->gold_step_interval <= 0) return;
-    s->gold_step_count += steps;
-    while (s->gold_step_count >= s->gold_step_interval) {
-        s->gold_step_count -= s->gold_step_interval;
-        s->materials += (float)s->gold_step_value;
+BT_HD static void bt_character_step_effects(BT_DEVICE BtState* s, int step) {
+    if (!s->gold_step_interval) return;
+    s->gold_step_count = (unsigned char)(step % s->gold_step_interval);
+    if (!s->gold_step_count) s->materials += s->gold_step_value;
+    for (int a = 0; a < s->n_bk_active; ++a) {
+        int row = s->bk_active[a];
+        BT_CONST_PTR(BtItemEff) effect = &BT_ITEM_EFF_ROWS[row];
+        if (effect->custom_key != BT_ISTR_GAIN_STAT_FOR_EVERY_STEP_AFTER_EQUIP) continue;
+        int id = bt_core_id_from_istr(effect->key);
+        if (id == 255) continue;
+        for (int i = 0, n = bt_row_owned(s, row); i < n; ++i) {
+            int value, interval;
+            if (!bt_row_get(s, row, effect, i, &value, &interval)) break;
+            if (interval > 0 && step % interval == 0) bt_core_stat_add(s, id, (float)value);
+        }
     }
 }
 
