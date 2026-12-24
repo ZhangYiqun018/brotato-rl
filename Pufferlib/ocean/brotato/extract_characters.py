@@ -620,12 +620,22 @@ def build(args):
         char["token"] = token
         char["effect_rows"] = []
         char["gain_masks"] = []
+        has_no_weapon_in_shop = False
+        has_damage_compensation = False
         for path in char["effect_paths"]:
             row = item_data["character_rows"][path]
             effect = item_data["builder"].rows[row]
             props = resolver.parse(path).root_props
             key = get_str(props, "key", "")
             custom_key = get_str(props, "custom_key", "")
+            if key == "effect_no_weapon_in_shop":
+                has_no_weapon_in_shop = True
+            if (key == "explosion_damage" and effect["value"] > 0) or (
+                custom_key == "temp_stats_on_hit" and key == "stat_percent_damage" and effect["value"] > 0
+            ) or (
+                effect["opcode"] == CLASS_STAT_LINK and key == "stat_percent_damage" and effect["value"] > 0
+            ):
+                has_damage_compensation = True
             if custom_key in ("starting_item", "cursed_starting_item"):
                 if key not in id_to_index:
                     raise ExtractError("%s: starting item %s is not in the item pool" % (rel, key))
@@ -685,7 +695,10 @@ def build(args):
 
         penalized_mask = 0
         stat_pos = [0.0] * NSTATS
+        base_pct_dmg = 0.0
         for sid, kind, val in char["stats"]:
+            if sid == CHAR_STAT_ID["stat_percent_damage"] and kind == 0:
+                base_pct_dmg += val
             if val < 0.0:
                 penalized_mask |= 1 << sid
             elif val > 0.0:
@@ -693,6 +706,30 @@ def build(args):
         link = char["link"]
         if link is not None and link["source"] < NSTATS and link["value"] > 0:
             stat_pos[link["source"]] = max(stat_pos[link["source"]], 0.5)
+
+        if base_pct_dmg <= -100.0 and not has_damage_compensation:
+            for k in ("stat_melee_damage", "stat_ranged_damage", "stat_elemental_damage",
+                      "stat_attack_speed", "stat_crit_chance"):
+                penalized_mask |= 1 << CHAR_STAT_ID[k]
+            for k in ("stat_max_hp", "stat_armor", "stat_dodge", "stat_speed",
+                      "stat_hp_regeneration", "stat_harvesting"):
+                sid = CHAR_STAT_ID[k]
+                stat_pos[sid] = max(stat_pos[sid], 0.5)
+
+        if has_no_weapon_in_shop:
+            stat_pos[CHAR_STAT_ID["stat_luck"]] = max(stat_pos[CHAR_STAT_ID["stat_luck"]], 0.8)
+            for k in ("stat_harvesting", "stat_max_hp", "stat_armor", "stat_speed",
+                      "stat_hp_regeneration"):
+                sid = CHAR_STAT_ID[k]
+                stat_pos[sid] = max(stat_pos[sid], 0.5)
+
+        is_weaponless_pet = (char["weapon_slots"] == 0 and char["explode"] is None)
+        if is_weaponless_pet:
+            penalized_mask |= 1 << CHAR_STAT_ID["stat_attack_speed"]
+            for k in ("stat_max_hp", "stat_armor", "stat_speed", "stat_hp_regeneration"):
+                sid = CHAR_STAT_ID[k]
+                stat_pos[sid] = max(stat_pos[sid], 0.5)
+
         stat_w = []
         for sid in range(NSTATS):
             if penalized_mask & (1 << sid):
@@ -713,6 +750,7 @@ def build(args):
         want_id_set = set(want_ids)
         ban_index_set = set(char["ban_indices"])
         rw_items = []
+        tag_item_w = 0.85 if is_weaponless_pet else 0.5
         if want_id_set:
             for item_row in item_data["items"]:
                 idx = item_row["index"]
@@ -722,7 +760,7 @@ def build(args):
                     continue
                 hits = sum(1 for tag in item_row.get("tags", ()) if tag in want_id_set)
                 if hits > 0:
-                    rw_items.append((idx, min(1.0, 0.5 * hits)))
+                    rw_items.append((idx, min(1.0, tag_item_w * hits)))
 
         char["reward"] = {
             "stat_w": stat_w,

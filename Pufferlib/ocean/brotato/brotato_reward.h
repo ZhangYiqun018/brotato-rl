@@ -38,10 +38,12 @@
 #define BT_RW_STAT_PERCENT_DAMAGE 5
 #define BT_RW_STAT_MELEE_DAMAGE 6
 #define BT_RW_STAT_RANGED_DAMAGE 7
+#define BT_RW_STAT_ELEMENTAL_DAMAGE 8
 #define BT_RW_STAT_CRIT_CHANCE 9
 #define BT_RW_STAT_LUCK 10
 #define BT_RW_STAT_HARVESTING 12
 #define BT_RW_STAT_ATTACK_SPEED 15
+#define BT_RW_STAT_ENGINEERING 16
 #define BT_RW_STAT_LIFESTEAL 17
 
 /* Default shaping scale keeps shaping clearly below base game rewards
@@ -262,13 +264,28 @@ BT_HD static float bt_reward_phi_impl(BT_DEVICE BtState* s, BT_THREAD float* par
                     float dv = bt_rw_stat_perm(s, dmg_stat);
                     flat_dmg_term = bt_rw_concave_signed(dv, 0.10f, 0.02f, -2.0f);
                 }
+            } else if (s->starting_weapon == BT_WEAPON_NONE && s->weapon_slot_limit == 0) {
+                const int no_wpn_stats[4] = {
+                    BT_RW_STAT_MELEE_DAMAGE,
+                    BT_RW_STAT_RANGED_DAMAGE,
+                    BT_RW_STAT_ELEMENTAL_DAMAGE,
+                    BT_RW_STAT_ENGINEERING
+                };
+                for (int k = 0; k < 4; k++) {
+                    int sid = no_wpn_stats[k];
+                    if (!(role_gate && (penalized & (1u << sid)))) {
+                        float dv = bt_rw_stat_perm(s, sid);
+                        flat_dmg_term += 0.30f * bt_rw_concave_signed(dv, 0.10f, 0.02f, -2.0f);
+                    }
+                }
             }
             float off_score = 0.0f;
             if (!(role_gate && (penalized & (1u << BT_RW_STAT_PERCENT_DAMAGE)))) {
                 float pdmg = bt_rw_stat_perm(s, BT_RW_STAT_PERCENT_DAMAGE);
                 off_score += 0.55f * bt_rw_concave_signed(pdmg, 0.05f, 0.015f, -1.5f);
             }
-            if (!(role_gate && (penalized & (1u << BT_RW_STAT_ATTACK_SPEED)))) {
+            if (s->weapon_slot_limit > 0 &&
+                !(role_gate && (penalized & (1u << BT_RW_STAT_ATTACK_SPEED)))) {
                 float aspd = bt_rw_stat_perm(s, BT_RW_STAT_ATTACK_SPEED);
                 off_score += 0.60f * bt_rw_concave_signed(aspd, 0.05f, 0.015f, -1.5f);
             }
